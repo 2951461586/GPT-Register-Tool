@@ -13,8 +13,8 @@ from urllib.parse import urlsplit
 _LOGGER = logging.getLogger(__name__)
 
 _NATIVE_BROWSER_FLOW_DOM = load_native_module(
-    "browser-flow-dom-rs",
-    "browser_flow_dom_rs",
+    "sms-registration-rs",
+    "sms_registration_rs.browser_flow_dom",
     "RUST_ANYTHING_UNIT_BROWSER_FLOW_DOM",
 )
 _NATIVE_IS_OPENAI_AUTH_URL = getattr(_NATIVE_BROWSER_FLOW_DOM, "_is_openai_auth_url", None)

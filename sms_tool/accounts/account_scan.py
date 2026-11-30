@@ -24,7 +24,7 @@ def _emit(text: str) -> None:
 
 
 _NATIVE_ACCOUNT_SCAN_JWT = load_native_module(
-    "account-scan-jwt-rs", "account_scan_jwt_rs", "RUST_ANYTHING_UNIT_ACCOUNT_SCAN_JWT"
+    "sms-accounts-rs", "sms_accounts_rs.account_scan_jwt", "RUST_ANYTHING_UNIT_ACCOUNT_SCAN_JWT"
 )
 _NATIVE_JWT_PLAN_TYPE = getattr(_NATIVE_ACCOUNT_SCAN_JWT, "_jwt_plan_type", None)
 

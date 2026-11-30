@@ -81,7 +81,7 @@ from ..kernel.native_loader import load_native_module
 logger = logging.getLogger(__name__)
 
 _NATIVE_QUALIFICATION_PARSE = load_native_module(
-    "qualification-parse-rs", "qualification_parse_rs", "RUST_ANYTHING_UNIT_QUALIFICATION_PARSE"
+    "sms-payment-rs", "sms_payment_rs.qualification_parse", "RUST_ANYTHING_UNIT_QUALIFICATION_PARSE"
 )
 _NATIVE_PARSE_METHOD_SELECTION = getattr(_NATIVE_QUALIFICATION_PARSE, "parse_method_selection", None)
 

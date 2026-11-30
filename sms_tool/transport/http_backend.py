@@ -452,14 +452,26 @@ class WreqSession:
             data = kwargs.pop("data")
             options["form" if isinstance(data, (Mapping, list, tuple)) else "body"] = data
         timeout = self.timeout
+        connect_timeout: float | None = None
         if "timeout" in kwargs:
-            # A garbage timeout must not become a transport-level surprise; the
-            # session default is the only value this lane ever intends.
-            try:
-                timeout = float(kwargs.pop("timeout"))
-            except (TypeError, ValueError):
-                timeout = self.timeout
+            raw_timeout: object = kwargs.pop("timeout")
+            if isinstance(raw_timeout, (tuple, list)) and len(raw_timeout) >= 2:
+                try:
+                    connect_timeout = max(1.0, float(raw_timeout[0]))
+                    timeout = max(connect_timeout, float(raw_timeout[1]))
+                except (TypeError, ValueError):
+                    timeout = self.timeout
+                    connect_timeout = None
+            elif isinstance(raw_timeout, (int, float, str)):
+                # A garbage timeout must not become a transport-level surprise; the
+                # session default is the only value this lane ever intends.
+                try:
+                    timeout = float(raw_timeout)
+                except (TypeError, ValueError):
+                    timeout = self.timeout
         options["timeout"] = _timedelta(timeout)
+        if connect_timeout is not None and connect_timeout < timeout:
+            options["read_timeout"] = _timedelta(timeout)
         allow_redirects = kwargs.pop("allow_redirects", True)
         options["redirect"] = module.redirect.Policy.limited(30) if allow_redirects else module.redirect.Policy.none()
         proxies = kwargs.pop("proxies", None) or self.proxies

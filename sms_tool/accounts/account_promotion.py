@@ -63,8 +63,8 @@ _UUID_RE = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.I)
 
 _DEFAULT_CHATGPT_BASE = endpoints.CHATGPT_BASE
 _NATIVE_ACCOUNT_PROMOTION_URL = load_native_module(
-    "account-promotion-url-rs",
-    "account_promotion_url_rs",
+    "sms-accounts-rs",
+    "sms_accounts_rs.account_promotion_url",
     "RUST_ANYTHING_UNIT_ACCOUNT_PROMOTION_URL",
 )
 _NATIVE_COUPON_URL_FOR_CAMPAIGN = getattr(_NATIVE_ACCOUNT_PROMOTION_URL, "coupon_url_for_campaign", None)

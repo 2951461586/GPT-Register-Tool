@@ -20,8 +20,8 @@ from urllib.parse import urlsplit
 logger = logging.getLogger(__name__)
 
 _NATIVE_BROWSER_FLOW_SESSION = dom_fields.load_native_module(
-    "browser-flow-session-rs",
-    "browser_flow_session_rs",
+    "sms-registration-rs",
+    "sms_registration_rs.browser_flow_session",
     "RUST_ANYTHING_UNIT_BROWSER_FLOW_SESSION",
 )
 _NATIVE_BROWSER_FAILURE_CLASS = getattr(_NATIVE_BROWSER_FLOW_SESSION, "_browser_failure_class", None)

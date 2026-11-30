@@ -15,8 +15,8 @@ from urllib.parse import urlparse
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_PAYPAL_REVERSE_HTML = load_native_module(
-    "paypal-reverse-html-rs",
-    "paypal_reverse_html_rs",
+    "sms-payment-rs",
+    "sms_payment_rs.paypal_reverse_html",
     "RUST_ANYTHING_UNIT_PAYPAL_REVERSE_HTML",
 )
 _NATIVE_EXTRACT_HIDDEN_FIELDS = getattr(_NATIVE_PAYPAL_REVERSE_HTML, "extract_hidden_fields", None)

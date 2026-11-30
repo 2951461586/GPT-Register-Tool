@@ -9,7 +9,7 @@ import time
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_SESSION_BUILDER = load_native_module(
-    "session-builder-rs", "session_builder_rs", "RUST_ANYTHING_UNIT_SESSION_BUILDER"
+    "sms-accounts-rs", "sms_accounts_rs.session_builder", "RUST_ANYTHING_UNIT_SESSION_BUILDER"
 )
 _NATIVE_SESSION_TOKEN_FROM_COOKIE_HEADER = getattr(_NATIVE_SESSION_BUILDER, "_session_token_from_cookie_header", None)
 

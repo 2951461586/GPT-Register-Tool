@@ -40,8 +40,8 @@ from .payment.contracts import PaymentResult
 from .kernel.sanitizer import load_native_module, sanitize_text
 
 _NATIVE_OPERATION_JOURNAL = load_native_module(
-    "operation-journal-rs",
-    "operation_journal_rs",
+    "sms-kernel-rs",
+    "sms_kernel_rs.operation_journal",
     "RUST_ANYTHING_UNIT_OPERATION_JOURNAL",
 )
 _NATIVE_HASH_PUBLIC_OPERATION_ID = getattr(_NATIVE_OPERATION_JOURNAL, "_hash_public_operation_id", None)

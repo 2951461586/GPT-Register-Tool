@@ -15,7 +15,7 @@ from typing import Any, Callable, Mapping
 from urllib.parse import quote
 from ..kernel.native_loader import load_native_module
 
-_NATIVE_TEAM_TRIAL = load_native_module("team-trial-rs", "team_trial_rs", "RUST_ANYTHING_UNIT_TEAM_TRIAL")
+_NATIVE_TEAM_TRIAL = load_native_module("sms-payment-rs", "sms_payment_rs.team_trial", "RUST_ANYTHING_UNIT_TEAM_TRIAL")
 _NATIVE_JWT_CHATGPT_ACCOUNT_ID = getattr(_NATIVE_TEAM_TRIAL, "_jwt_chatgpt_account_id", None)
 
 from ..payment.checkout_contract import (

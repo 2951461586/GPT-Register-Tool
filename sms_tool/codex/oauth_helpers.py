@@ -70,8 +70,8 @@ LOGIN_EMAIL_OTP_SUBJECT_KEYWORD = "login code"
 _SEND_OTP_MODE_ENUM = frozenset({"passwordless_signup", "passwordless_login", "login_challenge"})
 
 _NATIVE_CODEX_OAUTH_STAGE = load_native_module(
-    "codex-oauth-stage-rs",
-    "codex_oauth_stage_rs",
+    "sms-accounts-rs",
+    "sms_accounts_rs.codex_oauth_stage",
     "RUST_ANYTHING_UNIT_CODEX_OAUTH_STAGE",
 )
 _NATIVE_DETECT_PROTOCOL_STAGE = getattr(_NATIVE_CODEX_OAUTH_STAGE, "_detect_protocol_stage", None)

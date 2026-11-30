@@ -27,6 +27,7 @@ namespace SmsWorkbench.ViewModels
         private PoolRow? selectedRow;
         private string sortMember = "";
         private ListSortDirection? sortDirection;
+        private bool isLoading;
 
         public PoolViewModel()
         {
@@ -61,6 +62,13 @@ namespace SmsWorkbench.ViewModels
         public RelayCommand ClearSelectionCommand { get; }
 
         public int CurrentPage { get; set; } = 1;
+
+        /// <summary>True while an initial or full pool refresh is populating an empty grid.</summary>
+        public bool IsLoading
+        {
+            get => isLoading;
+            set => SetProperty(ref isLoading, value);
+        }
 
         /// <summary>Rows matching the filter, before paging.</summary>
         public int FilteredCount { get; private set; }

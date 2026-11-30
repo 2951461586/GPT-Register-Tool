@@ -68,7 +68,7 @@ SKIP_DIRS = {
     "obj",
 }
 # 仓库根目录散落的入口脚本（不属于上面任何一个目录）
-ROOT_SCRIPTS = ["chatgpt_phone_reg.py", "start_proxy_pool.py", "verify_proxy.py"]
+ROOT_SCRIPTS = ["chatgpt_phone_reg.py"]
 
 #: 变量名里的「凭据词」。**按段匹配，不做子串匹配。**
 #:

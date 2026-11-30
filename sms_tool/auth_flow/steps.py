@@ -51,7 +51,7 @@ _TURB_AUTH_RETURN_TARGET = "chatgpt_home"
 _NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
 
 _NATIVE_AUTH_FLOW_STEPS = load_native_module(
-    "auth-flow-steps-rs", "auth_flow_steps_rs", "RUST_ANYTHING_UNIT_AUTH_FLOW_STEPS"
+    "sms-registration-rs", "sms_registration_rs.auth_flow_steps", "RUST_ANYTHING_UNIT_AUTH_FLOW_STEPS"
 )
 _NATIVE_IS_CHATGPT_AUTH_LOGIN_LANDING = getattr(_NATIVE_AUTH_FLOW_STEPS, "_is_chatgpt_auth_login_landing", None)
 _NATIVE_IS_SIGNUP_PASSWORD_PAGE = getattr(_NATIVE_AUTH_FLOW_STEPS, "_is_signup_password_page", None)

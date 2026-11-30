@@ -13,7 +13,7 @@ import re
 import time
 from ..kernel.native_loader import load_native_module
 
-_NATIVE_PAYPAL_DOM = load_native_module("paypal-dom-rs", "paypal_dom_rs", "RUST_ANYTHING_UNIT_PAYPAL_DOM")
+_NATIVE_PAYPAL_DOM = load_native_module("sms-payment-rs", "sms_payment_rs.paypal_dom", "RUST_ANYTHING_UNIT_PAYPAL_DOM")
 _NATIVE_VALUE_MATCHES = getattr(_NATIVE_PAYPAL_DOM, "_value_matches", None)
 
 

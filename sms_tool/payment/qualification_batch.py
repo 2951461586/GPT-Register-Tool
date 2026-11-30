@@ -51,8 +51,8 @@ from .qualification_states import (
 )
 
 _NATIVE_QUALIFICATION_BATCH_PARSE = load_native_module(
-    "qualification-batch-parse-rs",
-    "qualification_batch_parse_rs",
+    "sms-payment-rs",
+    "sms_payment_rs.qualification_batch_parse",
     "RUST_ANYTHING_UNIT_QUALIFICATION_BATCH_PARSE",
 )
 _NATIVE_PROXY_FINGERPRINT = getattr(_NATIVE_QUALIFICATION_BATCH_PARSE, "_proxy_fingerprint", None)

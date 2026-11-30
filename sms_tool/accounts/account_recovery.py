@@ -79,7 +79,7 @@ from ..kernel.native_loader import load_native_module
 logger = logging.getLogger(__name__)
 
 _NATIVE_ACCOUNT_RECOVERY = load_native_module(
-    "account-recovery-rs", "account_recovery_rs", "RUST_ANYTHING_UNIT_ACCOUNT_RECOVERY"
+    "sms-accounts-rs", "sms_accounts_rs.account_recovery", "RUST_ANYTHING_UNIT_ACCOUNT_RECOVERY"
 )
 _NATIVE_REDACT_RECOVERY_ERROR = getattr(_NATIVE_ACCOUNT_RECOVERY, "_redact_recovery_error", None)
 _NATIVE_RELOGIN_FAILURE_QUOTA_STATUS = getattr(_NATIVE_ACCOUNT_RECOVERY, "_relogin_failure_quota_status", None)

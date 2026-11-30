@@ -43,7 +43,7 @@ FAKE_OTP_CONTEXT_MARKERS = (
     "message-id",
 )
 
-_NATIVE_MAIL_OTP = load_native_module("mail-otp-rs", "mail_otp_rs", "RUST_ANYTHING_UNIT_MAIL_OTP")
+_NATIVE_MAIL_OTP = load_native_module("sms-messaging-rs", "sms_messaging_rs.mail_otp", "RUST_ANYTHING_UNIT_MAIL_OTP")
 
 
 def extract_otp_from_text(text):

@@ -16,7 +16,9 @@ from urllib.parse import parse_qsl, unquote_to_bytes, urlencode, urljoin, urlspl
 from curl_cffi import requests as curl_requests
 from ..kernel.native_loader import load_native_module
 
-_NATIVE_ICLOUD_HTML = load_native_module("icloud-html-rs", "icloud_html_rs", "RUST_ANYTHING_UNIT_ICLOUD_HTML")
+_NATIVE_ICLOUD_HTML = load_native_module(
+    "sms-messaging-rs", "sms_messaging_rs.icloud_html", "RUST_ANYTHING_UNIT_ICLOUD_HTML"
+)
 _NATIVE_STRIP_HTML_TO_VISIBLE_TEXT = getattr(_NATIVE_ICLOUD_HTML, "_strip_html_to_visible_text", None)
 _NATIVE_LATEST_MAIL_RECEIVED_AT = getattr(_NATIVE_ICLOUD_HTML, "_latest_mail_received_at", None)
 _NATIVE_DECODE_JS_STRING = getattr(_NATIVE_ICLOUD_HTML, "_decode_js_string", None)

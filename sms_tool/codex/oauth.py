@@ -86,7 +86,7 @@ from .sentinel import (
 _LOGGER = logging.getLogger(__name__)
 
 _NATIVE_CODEX_OAUTH_JWT = load_native_module(
-    "codex-oauth-jwt-rs", "codex_oauth_jwt_rs", "RUST_ANYTHING_UNIT_CODEX_OAUTH_JWT"
+    "sms-accounts-rs", "sms_accounts_rs.codex_oauth_jwt", "RUST_ANYTHING_UNIT_CODEX_OAUTH_JWT"
 )
 _NATIVE_JWT_SEGMENT = getattr(_NATIVE_CODEX_OAUTH_JWT, "_jwt_segment", None)
 _NATIVE_SAFE_URL = getattr(_NATIVE_CODEX_OAUTH_JWT, "_safe_url", None)

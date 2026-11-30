@@ -15,8 +15,8 @@
     <Setter Property="FontFamily" Value="{StaticResource Font.Ui}"/>
     <Setter Property="FontSize" Value="{StaticResource Type.Data.Size}"/>
     <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
-    <Setter Property="RowHeight" Value="36"/>
-    <Setter Property="ColumnHeaderHeight" Value="32"/>
+    <Setter Property="RowHeight" Value="{DynamicResource Size.DataGrid.RowHeight}"/>
+    <Setter Property="ColumnHeaderHeight" Value="{DynamicResource Size.DataGrid.HeaderHeight}"/>
     <Setter Property="SelectionMode" Value="Extended"/>
     <Setter Property="CanUserResizeRows" Value="False"/>
     <Setter Property="CanUserReorderColumns" Value="True"/>
@@ -30,7 +30,7 @@
         <ControlTemplate TargetType="DataGridRow">
           <Border x:Name="RowChrome"
                   Background="{TemplateBinding Background}"
-                  CornerRadius="{StaticResource Corner.Xs}"
+                  CornerRadius="{DynamicResource Corner.Xs}"
                   SnapsToDevicePixels="True">
             <Grid>
               <Border x:Name="SelectionBar"
@@ -91,11 +91,11 @@
     <Setter Property="FontSize" Value="{StaticResource Type.Caption.Size}"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
     <Setter Property="Padding" Value="10,0"/>
-    <Setter Property="Height" Value="32"/>
+    <Setter Property="Height" Value="{DynamicResource Size.DataGrid.HeaderHeight}"/>
   </Style>
 
   <Style x:Key="StatusBadge" TargetType="Border">
-    <Setter Property="CornerRadius" Value="{StaticResource Corner.Xs}"/>
+    <Setter Property="CornerRadius" Value="{DynamicResource Corner.Xs}"/>
     <Setter Property="Padding" Value="7,2"/>
     <Setter Property="HorizontalAlignment" Value="Left"/>
     <Setter Property="VerticalAlignment" Value="Center"/>

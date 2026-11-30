@@ -44,12 +44,12 @@
                   <Grid>
                     <Border x:Name="HoverFill"
                             Background="{DynamicResource SidebarHover}"
-                            CornerRadius="{StaticResource Corner.Md}"
+                            CornerRadius="{DynamicResource Corner.Md}"
                             Opacity="0"
                             IsHitTestVisible="False"/>
                     <Border x:Name="PressedFill"
                             Background="{DynamicResource SidebarPressed}"
-                            CornerRadius="{StaticResource Corner.Md}"
+                            CornerRadius="{DynamicResource Corner.Md}"
                             Opacity="0"
                             IsHitTestVisible="False"/>
                     <ContentPresenter Margin="{TemplateBinding Padding}"
@@ -122,7 +122,7 @@
                 Background="{DynamicResource Surface.Card}"
                 BorderBrush="{DynamicResource WorkspaceFrameOutline}"
                 BorderThickness="1"
-                CornerRadius="{StaticResource Corner.Lg}">
+                CornerRadius="{DynamicResource Corner.Lg}">
           <Border.Effect>
             <DropShadowEffect Color="{DynamicResource ShadowColor}" BlurRadius="{StaticResource Shadow.Md.Blur}" ShadowDepth="{StaticResource Shadow.Md.Depth}" Direction="270"/>
           </Border.Effect>

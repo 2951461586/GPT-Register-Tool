@@ -14,8 +14,8 @@ from ..kernel.sanitizer import sanitize_text
 from .batch_helpers import load_native_module
 
 _NATIVE_DEVICE_SEED = load_native_module(
-    "registration-device-seed-rs",
-    "registration_device_seed_rs",
+    "sms-registration-rs",
+    "sms_registration_rs.registration_device_seed",
     "RUST_ANYTHING_UNIT_REGISTRATION_DEVICE_SEED",
 )
 _NATIVE_DERIVE_SEEDED_DEVICE_IDS = getattr(_NATIVE_DEVICE_SEED, "_derive_seeded_device_ids", None)

@@ -25,12 +25,12 @@ from ..kernel.native_loader import load_native_module
 _LOGGER = logging.getLogger(__name__)
 
 _NATIVE_SENTINEL_TOKENS = load_native_module(
-    "sentinel-tokens-rs", "sentinel_tokens_rs", "RUST_ANYTHING_UNIT_SENTINEL_TOKENS"
+    "sms-registration-rs", "sms_registration_rs.sentinel_tokens", "RUST_ANYTHING_UNIT_SENTINEL_TOKENS"
 )
 _NATIVE_SOLVE_POW = getattr(_NATIVE_SENTINEL_TOKENS, "_solve_pow", None)
 _NATIVE_SENTINEL_DEVICE_CHECK = load_native_module(
-    "sentinel-device-check-rs",
-    "sentinel_device_check_rs",
+    "sms-registration-rs",
+    "sms_registration_rs.sentinel_device_check",
     "RUST_ANYTHING_UNIT_SENTINEL_DEVICE_CHECK",
 )
 _NATIVE_VALIDATE_SENTINEL_DEVICE_PAYLOAD = getattr(

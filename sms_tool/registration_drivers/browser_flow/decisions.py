@@ -25,8 +25,8 @@ from urllib.parse import urlsplit
 from ..data_saver import load_native_module
 
 _NATIVE_BROWSER_FLOW_DECISIONS = load_native_module(
-    "browser-flow-decisions-rs",
-    "browser_flow_decisions_rs",
+    "sms-registration-rs",
+    "sms_registration_rs.browser_flow_decisions",
     "RUST_ANYTHING_UNIT_BROWSER_FLOW_DECISIONS",
 )
 _NATIVE_NEEDS_CHAT_BASE_NAVIGATION = getattr(_NATIVE_BROWSER_FLOW_DECISIONS, "needs_chat_base_navigation", None)

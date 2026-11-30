@@ -20,6 +20,53 @@ SESSION_PENDING_STATE = "auth_session_pending"
 SESSION_RECOVERY_LIMIT = 2
 SESSION_RECOVERY_TTL_SECONDS = 900
 
+_NEXTAUTH_SESSION_COOKIE_NAMES = frozenset(
+    {
+        "__Secure-next-auth.session-token",
+        "next-auth.session-token",
+    }
+)
+
+
+def has_nextauth_session_cookie(source: Any) -> bool:
+    """True when ``source`` (cookie list, payload mapping, or HTTP session) holds a NextAuth session cookie."""
+    if isinstance(source, Mapping):
+        if source.get("has_nextauth_session") is True:
+            return True
+        cookies = source.get("session_cookies")
+        if isinstance(cookies, list):
+            return any(
+                isinstance(row, Mapping)
+                and str(row.get("name") or "") in _NEXTAUTH_SESSION_COOKIE_NAMES
+                and bool(row.get("value"))
+                for row in cookies
+            )
+        return False
+    if isinstance(source, list):
+        return any(
+            isinstance(row, Mapping)
+            and str(row.get("name") or "") in _NEXTAUTH_SESSION_COOKIE_NAMES
+            and bool(row.get("value"))
+            for row in source
+        )
+    jar = getattr(getattr(source, "cookies", None), "jar", None)
+    if jar is None:
+        return False
+    return any(
+        str(getattr(c, "name", "") or "") in _NEXTAUTH_SESSION_COOKIE_NAMES and bool(getattr(c, "value", ""))
+        for c in jar
+    )
+
+
+def _extract_continue_url(create_data: Any) -> str:
+    if not isinstance(create_data, Mapping):
+        return ""
+    for key in ("continue_url", "_external_url", "url"):
+        value = str(create_data.get(key) or "").strip()
+        if value.startswith(("https://", "http://")):
+            return value
+    return ""
+
 
 def build_checkpoint_payload(runtime: Any, mailbox_snapshot: Callable[[], dict]) -> dict[str, Any]:
     """Checkpoint payload 与最终 result 共享的键形状（邮箱快照由调用方注入，
@@ -60,6 +107,8 @@ def build_checkpoint_payload(runtime: Any, mailbox_snapshot: Callable[[], dict])
         "mailbox": mailbox_snapshot(),
         "registration_mode": s.registration_mode,
         "create_ok": s.create_ok and not s.existing_account,
+        "create_account_continue_url": _extract_continue_url(getattr(s, "create_data", None)),
+        "has_nextauth_session": has_nextauth_session_cookie(cookies),
         "name": s.full_name,
         "birthdate": s.birthdate,
         "session_cookies": cookies,
@@ -129,6 +178,9 @@ def apply_resume_payload(runtime: Any, payload: Mapping[str, Any]) -> None:
     s.auth_session = {"cookie_header": str(payload.get("cookie_header") or "")}
     s.registration_mode = str(payload.get("registration_mode") or "passwordless")
     s.create_ok = True
+    saved_continue_url = str(payload.get("create_account_continue_url") or "").strip()
+    if saved_continue_url and not s.create_data:
+        s.create_data = {"continue_url": saved_continue_url}
     s.full_name = str(payload.get("name") or "")
     s.birthdate = str(payload.get("birthdate") or "")
     s.session_recovery_attempts = int(payload.get("session_recovery_attempts") or 0)

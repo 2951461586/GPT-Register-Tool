@@ -4,7 +4,7 @@ using SmsWorkbench.Localization;
 
 namespace SmsWorkbench.Dialogs
 {
-    public partial class InboxDialogWindow : Window
+    public partial class InboxDialogWindow : FluentWindow
     {
         private readonly string identifier;
         private readonly Action refreshAction;
@@ -33,11 +33,26 @@ namespace SmsWorkbench.Dialogs
             MailDataGrid.ItemsSource = MailItems;
             PreviewKeyDown += InboxDialogWindow_PreviewKeyDown;
             MouseDown += InboxDialogWindow_MouseDown;
+            Loaded += (_, _) =>
+            {
+                if (FindName("ContentSheet") is UIElement sheet)
+                {
+                    MotionBehaviors.PlaySoftEntrance(sheet, offsetY: 5.0, durationMs: 145);
+                }
+            };
         }
 
         public void SetHeaderText(string text)
         {
             HeaderTextBlock.Text = text;
+        }
+
+        public void SetLoading(bool isLoading)
+        {
+            if (FindName("InboxSkeleton") is UIElement skeleton)
+            {
+                skeleton.Visibility = isLoading ? Visibility.Visible : Visibility.Collapsed;
+            }
         }
 
         public void ShowDetail(MailItem item)
@@ -154,6 +169,7 @@ namespace SmsWorkbench.Dialogs
             {
                 Clipboard.SetText(copiedCode);
                 log(Loc.T("验证码已复制：") + copiedCode);
+                MotionBehaviors.TriggerCopyFeedback(CopyCodeButton);
                 CopyCodeButton.Content = Loc.T("已复制");
                 await Task.Delay(1200);
                 if (activeCode == copiedCode)
@@ -174,6 +190,7 @@ namespace SmsWorkbench.Dialogs
             try
             {
                 Clipboard.SetText(activeBody);
+                MotionBehaviors.TriggerCopyFeedback(CopyBodyButton);
                 CopyBodyButton.Content = Loc.T("已复制");
                 await Task.Delay(1200);
                 CopyBodyButton.Content = Loc.T("复制正文");

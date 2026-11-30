@@ -50,8 +50,8 @@
       <Setter.Value>
         <ControlTemplate>
           <Rectangle Margin="-2"
-                     RadiusX="{StaticResource Radius.Sm}"
-                     RadiusY="{StaticResource Radius.Sm}"
+                     RadiusX="{DynamicResource Radius.Sm}"
+                     RadiusY="{DynamicResource Radius.Sm}"
                      SnapsToDevicePixels="True"
                      Stroke="{DynamicResource FocusRing}"
                      StrokeThickness="2"/>
@@ -321,7 +321,7 @@
     </Setter>
   </Style>
 
-  <!-- Modern rounded ProgressBar with subtle shimmer sheen sweep while active -->
+  <!-- Modern rounded ProgressBar with active-only, theme-aware sheen sweep -->
   <Style TargetType="ProgressBar">
     <Setter Property="Height" Value="8"/>
     <Setter Property="Background" Value="{DynamicResource Surface.Block}"/>
@@ -333,44 +333,17 @@
           <Grid x:Name="TemplateRoot" SnapsToDevicePixels="True">
             <Border x:Name="PART_Track"
                     Background="{TemplateBinding Background}"
-                    CornerRadius="{StaticResource Corner.Xs}"/>
+                    CornerRadius="{DynamicResource Corner.Xs}"/>
             <Grid x:Name="PART_Indicator" HorizontalAlignment="Left" ClipToBounds="True">
               <Border Background="{TemplateBinding Foreground}"
-                      CornerRadius="{StaticResource Corner.Xs}"/>
+                      CornerRadius="{DynamicResource Corner.Xs}"/>
               <Border x:Name="Sheen"
-                      CornerRadius="{StaticResource Corner.Xs}"
-                      Opacity="0.28"
-                      IsHitTestVisible="False">
-                <Border.Background>
-                  <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                    <GradientStop Color="#00FFFFFF" Offset="0.0"/>
-                    <GradientStop Color="#CCFFFFFF" Offset="0.5"/>
-                    <GradientStop Color="#00FFFFFF" Offset="1.0"/>
-                    <LinearGradientBrush.RelativeTransform>
-                      <TranslateTransform x:Name="SheenSlide" X="-1"/>
-                    </LinearGradientBrush.RelativeTransform>
-                  </LinearGradientBrush>
-                </Border.Background>
-              </Border>
+                      CornerRadius="{DynamicResource Corner.Xs}"
+                      Opacity="0"
+                      IsHitTestVisible="False"
+                      local:MotionBehaviors.EnableProgressSheen="True"/>
             </Grid>
           </Grid>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsVisible" Value="True">
-              <Trigger.EnterActions>
-                <BeginStoryboard x:Name="SheenLoop">
-                  <Storyboard RepeatBehavior="Forever">
-                    <DoubleAnimation Storyboard.TargetName="SheenSlide"
-                                     Storyboard.TargetProperty="X"
-                                     From="-1" To="2"
-                                     Duration="{StaticResource Motion.Pulse}"/>
-                  </Storyboard>
-                </BeginStoryboard>
-              </Trigger.EnterActions>
-              <Trigger.ExitActions>
-                <StopStoryboard BeginStoryboardName="SheenLoop"/>
-              </Trigger.ExitActions>
-            </Trigger>
-          </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value>
     </Setter>
@@ -394,7 +367,7 @@
           <Border Background="{TemplateBinding Background}"
                   BorderBrush="{TemplateBinding BorderBrush}"
                   BorderThickness="{TemplateBinding BorderThickness}"
-                  CornerRadius="{StaticResource Corner.Md}"
+                  CornerRadius="{DynamicResource Corner.Md}"
                   Padding="{TemplateBinding Padding}">
             <Border.Effect>
               <DropShadowEffect Color="{DynamicResource ShadowColor}" BlurRadius="{StaticResource Shadow.Sm.Blur}" ShadowDepth="{StaticResource Shadow.Sm.Depth}" Direction="270"/>

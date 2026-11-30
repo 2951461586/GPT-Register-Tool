@@ -13,8 +13,8 @@ from ..transport.http_utils import load_native_module, minimal_chatgpt_cookie_he
 from ..transport import endpoints
 
 _NATIVE_SESSION_REFRESH_PARSE = load_native_module(
-    "session-refresh-parse-rs",
-    "session_refresh_parse_rs",
+    "sms-accounts-rs",
+    "sms_accounts_rs.session_refresh_parse",
     "RUST_ANYTHING_UNIT_SESSION_REFRESH_PARSE",
 )
 _NATIVE_HAS_SESSION_COOKIE = getattr(_NATIVE_SESSION_REFRESH_PARSE, "_has_session_cookie", None)

@@ -20,8 +20,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
+import os
 import signal
+import subprocess
 import sys
 from pathlib import Path
 
@@ -142,8 +145,102 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "this many seconds (0 = disabled, per-connection round-robin)."
         ),
     )
+    p.add_argument(
+        "--engine",
+        default="auto",
+        choices=["auto", "rust", "python"],
+        help=(
+            "Proxy pool engine: 'rust' uses native Tokio binary (native/proxy_pool_rs), "
+            "'python' uses asyncio Socks5Server, 'auto' prefers rust when built and compatible."
+        ),
+    )
     p.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     return p.parse_args(argv)
+
+
+def _find_rust_proxy_pool_binary(repo_root: Path = ROOT) -> Path | None:
+    """Return the compiled native Tokio proxy-pool binary if present."""
+    names = ("proxy-pool-rs.exe", "proxy-pool-rs") if os.name == "nt" else ("proxy-pool-rs", "proxy-pool-rs.exe")
+    release_dir = repo_root / "native" / "proxy_pool_rs" / "target" / "release"
+    for name in names:
+        candidate = release_dir / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _can_use_rust_engine(
+    args: argparse.Namespace,
+    upstreams: list[UpstreamProxy],
+    *,
+    binary: Path | None = None,
+) -> tuple[bool, str]:
+    """Return ``(usable, reason)`` for running the native Tokio proxy pool."""
+    if getattr(args, "health_edge_probe", False):
+        return False, "edge_probe requires Python curl_cffi callback"
+    if any((u.scheme or "").lower() == "https" for u in upstreams):
+        return False, "https:// TLS-to-proxy upstream uses Python engine"
+    resolved = binary if binary is not None else _find_rust_proxy_pool_binary()
+    if resolved is None or not resolved.is_file():
+        return False, "native/proxy_pool_rs binary not built"
+    return True, ""
+
+
+def _build_rust_config_payload(
+    *,
+    host: str,
+    port: int,
+    stats_host: str,
+    stats_port: int,
+    health_interval: float,
+    health_timeout: float,
+    connect_timeout: float,
+    sticky_ttl: float,
+    upstreams: list[UpstreamProxy],
+) -> dict:
+    return {
+        "listen_host": host,
+        "listen_port": int(port),
+        "stats_host": stats_host,
+        "stats_port": int(stats_port),
+        "health_check_interval": float(health_interval),
+        "health_check_timeout": float(health_timeout),
+        "connect_timeout": float(connect_timeout),
+        "sticky_session_ttl": float(sticky_ttl),
+        "upstreams": [
+            {
+                "host": u.host,
+                "port": int(u.port),
+                "username": u.username,
+                "password": u.password,
+                "label": u.label,
+                "priority": int(u.priority),
+                "scheme": u.scheme or "socks5",
+            }
+            for u in upstreams
+        ],
+    }
+
+
+def _run_rust_proxy_pool(binary: Path, payload: dict) -> int:
+    """Launch ``proxy-pool-rs --config-stdin`` with credentials kept out of argv."""
+    proc = subprocess.Popen(
+        [str(binary), "--config-stdin"],
+        stdin=subprocess.PIPE,
+    )
+    assert proc.stdin is not None
+    try:
+        proc.stdin.write(json.dumps(payload).encode("utf-8"))
+        proc.stdin.close()
+        return int(proc.wait())
+    except KeyboardInterrupt:
+        logger.info("Interrupted; stopping native Rust proxy pool...")
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        return 0
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -186,6 +283,41 @@ def main(argv: list[str] | None = None) -> None:
     edge_probe = edge_health if args.health_edge_probe else None
     connect_timeout = args.connect_timeout or 10.0
     sticky_ttl = args.sticky_session_ttl or 0.0
+
+    engine = getattr(args, "engine", "auto") or "auto"
+    rust_bin = _find_rust_proxy_pool_binary()
+    rust_ok, rust_reason = _can_use_rust_engine(args, upstreams, binary=rust_bin)
+    if engine == "rust" and not rust_ok:
+        logger.error("Cannot start Rust proxy pool engine: %s", rust_reason)
+        sys.exit(1)
+    if engine in {"rust", "auto"} and rust_ok and rust_bin is not None:
+        logger.info(
+            "Proxy pool config (engine=rust-tokio): host=%s port=%d stats=%s:%d upstreams=%d",
+            host,
+            port,
+            stats_host,
+            stats_port,
+            len(upstreams),
+        )
+        for u in upstreams:
+            logger.info("  upstream: %s [%s] user=%s", u.label, u.addr, "***" if u.username else "-")
+        payload = _build_rust_config_payload(
+            host=host,
+            port=port,
+            stats_host=stats_host,
+            stats_port=stats_port,
+            health_interval=health_interval,
+            health_timeout=health_timeout,
+            connect_timeout=connect_timeout,
+            sticky_ttl=sticky_ttl,
+            upstreams=upstreams,
+        )
+        rc = _run_rust_proxy_pool(rust_bin, payload)
+        if rc != 0:
+            sys.exit(rc)
+        return
+    if engine == "auto" and rust_reason:
+        logger.info("Using Python proxy pool engine (%s)", rust_reason)
 
     health_tracker = ProxyHealthTracker(health_cfg)
 

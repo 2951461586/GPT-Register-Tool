@@ -14,51 +14,50 @@ namespace SmsWorkbench.Views
             async Task LoadEmails(CancellationToken token = default)
             {
                 if (dialog == null || token.IsCancellationRequested) return;
-                if (IsCfWorkerRow(row) || IsReMailRow(row) || IsSmailrRow(row))
+                dialog.SetLoading(true);
+                try
                 {
-                    dialog.SetHeaderText(IsReMailRow(row) ? Loc.T("正在获取 ReMail 邮件...") : IsSmailrRow(row) ? Loc.T("正在获取 Smailr 邮件...") : Loc.T("正在获取 CFWorker 邮件..."));
+                    if (IsCfWorkerRow(row) || IsReMailRow(row) || IsSmailrRow(row))
+                    {
+                        dialog.SetHeaderText(IsReMailRow(row) ? Loc.T("正在获取 ReMail 邮件...") : IsSmailrRow(row) ? Loc.T("正在获取 Smailr 邮件...") : Loc.T("正在获取 CFWorker 邮件..."));
+                        try
+                        {
+                            dialog.MailItems.Clear();
+                            foreach (MailItem item in await FetchBackendInbox(row, 25, token))
+                            {
+                                if (token.IsCancellationRequested) return;
+                                dialog.MailItems.Add(item);
+                            }
+                            dialog.SetHeaderText(Loc.F("{0} - 最近 {1} 封邮件", row.Identifier, dialog.MailItems.Count));
+                        }
+                        catch (OperationCanceledException) { }
+                        catch (Exception ex)
+                        {
+                            dialog.SetHeaderText(Loc.T("获取邮件失败：") + ex.Message);
+                            Log((IsReMailRow(row) ? "ReMail" : IsSmailrRow(row) ? "Smailr" : "CFWorker") + Loc.T("收件箱获取失败：") + ex.Message);
+                        }
+                        return;
+                    }
+
+                    dialog.SetHeaderText(Loc.T("正在刷新令牌..."));
                     try
                     {
                         dialog.MailItems.Clear();
-                        foreach (MailItem item in await FetchBackendInbox(row, 25, token))
+                        foreach (MailItem item in await FetchBackendInbox(row, 20, token))
                         {
                             if (token.IsCancellationRequested) return;
                             dialog.MailItems.Add(item);
                         }
                         dialog.SetHeaderText(Loc.F("{0} - 最近 {1} 封邮件", row.Identifier, dialog.MailItems.Count));
                     }
-                    catch (OperationCanceledException)
-                    {
-                        // Dialog closed while inbox request was still in flight.
-                    }
+                    catch (OperationCanceledException) { }
                     catch (Exception ex)
                     {
-                        dialog.SetHeaderText(Loc.T("获取邮件失败：") + ex.Message);
-                        Log((IsReMailRow(row) ? "ReMail" : IsSmailrRow(row) ? "Smailr" : "CFWorker") + Loc.T("收件箱获取失败：") + ex.Message);
+                        dialog.SetHeaderText(Loc.T("加载失败：") + ex.Message);
+                        Log(Loc.T("收件箱加载异常：") + ex.Message);
                     }
-                    return;
                 }
-
-                dialog.SetHeaderText(Loc.T("正在刷新令牌..."));
-                try
-                {
-                    dialog.MailItems.Clear();
-                    foreach (MailItem item in await FetchBackendInbox(row, 20, token))
-                    {
-                        if (token.IsCancellationRequested) return;
-                        dialog.MailItems.Add(item);
-                    }
-                    dialog.SetHeaderText(Loc.F("{0} - 最近 {1} 封邮件", row.Identifier, dialog.MailItems.Count));
-                }
-                catch (OperationCanceledException)
-                {
-                    // Dialog closed while inbox request was still in flight.
-                }
-                catch (Exception ex)
-                {
-                    dialog.SetHeaderText(Loc.T("加载失败：") + ex.Message);
-                    Log(Loc.T("收件箱加载异常：") + ex.Message);
-                }
+                finally { dialog.SetLoading(false); }
             }
 
             dialog = new InboxDialogWindow(

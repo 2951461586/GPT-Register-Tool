@@ -23,7 +23,7 @@ from urllib.parse import quote, unquote
 from .qualification_states import load_native_module
 
 _NATIVE_PROTOCOL_PAYMENT = load_native_module(
-    "protocol-payment-rs", "protocol_payment_rs", "RUST_ANYTHING_UNIT_PROTOCOL_PAYMENT"
+    "sms-payment-rs", "sms_payment_rs.protocol_payment", "RUST_ANYTHING_UNIT_PROTOCOL_PAYMENT"
 )
 _NATIVE_ENCODE_RV_TIMESTAMP = getattr(_NATIVE_PROTOCOL_PAYMENT, "encode_rv_timestamp", None)
 _NATIVE_DECODE_RV_TIMESTAMP_DICT = getattr(_NATIVE_PROTOCOL_PAYMENT, "_decode_rv_timestamp_dict", None)

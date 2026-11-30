@@ -22,9 +22,10 @@ suffixes etc.) are recognized there — never hand-build provider URLs elsewhere
 
 ## Pool Server
 
-`scripts/start_proxy_pool.py` (with root `start_proxy_pool.py` kept as a
-compatibility forwarding shell) serves a local **SOCKS5** endpoint that rotates
-over a pool of upstreams with health checks. Clients always speak SOCKS5 to the
+`scripts/start_proxy_pool.py` serves a local **SOCKS5** endpoint that rotates
+over a pool of upstreams with health checks (pass `--engine auto|rust|python` to
+select between the native Tokio server under `native/proxy_pool_rs/` and the
+pure-Python `asyncio` server). Clients always speak SOCKS5 to the
 listener; how each upstream is dialed depends on that entry's own scheme:
 
 | Upstream scheme | Dialed with |
@@ -34,10 +35,10 @@ listener; how each upstream is dialed depends on that entry's own scheme:
 
 ```powershell
 # Upstreams from the proxy shard (proxy.pool), any supported scheme:
-python start_proxy_pool.py
+python scripts/start_proxy_pool.py
 
 # Or explicit upstreams:
-python start_proxy_pool.py --upstreams "http://user:pass@host:8080,socks5://127.0.0.1:7897"
+python scripts/start_proxy_pool.py --upstreams "http://user:pass@host:8080,socks5://127.0.0.1:7897"
 ```
 
 HTTP upstreams are not an optional extra: **every residential provider we buy
@@ -62,7 +63,7 @@ username/password auth to one upstream for that window (sliding: each reuse
 refreshes it):
 
 ```powershell
-python start_proxy_pool.py --sticky-session-ttl 900
+python scripts/start_proxy_pool.py --sticky-session-ttl 900
 ```
 
 The **username** is the session key; the password is accepted but ignored
@@ -95,7 +96,7 @@ classification `scripts/proxy_pool_probe.py` uses, so a 403-challenged exit is
 marked unhealthy and rotated out:
 
 ```powershell
-python start_proxy_pool.py --health-edge-probe
+python scripts/start_proxy_pool.py --health-edge-probe
 ```
 
 Off by default: the tunnel-only probe is unchanged. Each probe costs one HTTP
@@ -172,8 +173,7 @@ real checkout:
 python -m sms_tool.cli --test-payment-proxies
 ```
 
-Verify configured proxies (merged shards) from `scripts/verify_proxy.py` (root
-`verify_proxy.py` remains a compatibility forwarding shell) — proxy credentials
+Verify configured proxies (merged shards) from `scripts/verify_proxy.py` — proxy credentials
 are redacted in its output:
 
 ```powershell

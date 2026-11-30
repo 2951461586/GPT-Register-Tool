@@ -26,5 +26,13 @@ namespace SmsWorkbench.Views
         {
             AuthorizationQueueColumn.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         }
+
+        private void CopyRowResult_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button button)
+            {
+                MotionBehaviors.TriggerCopyFeedback(button);
+            }
+        }
     }
 }

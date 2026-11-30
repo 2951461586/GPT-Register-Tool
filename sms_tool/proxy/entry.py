@@ -408,7 +408,7 @@ _IPWO_CUSTOM_ZONE_RE = re.compile(
 # Rule 13 therefore covers six helpers, not five.
 
 _NATIVE_PROXY_ENTRY = load_native_module(
-    "normalize-proxy-url-rs", "normalize_proxy_url_rs", "RUST_ANYTHING_UNIT_NORMALIZE_PROXY_URL"
+    "sms-kernel-rs", "sms_kernel_rs.normalize_proxy_url", "RUST_ANYTHING_UNIT_NORMALIZE_PROXY_URL"
 )
 _NATIVE_MASK_CREDENTIALS = getattr(_NATIVE_PROXY_ENTRY, "_mask_credentials", None)
 _NATIVE_REDACT_PROXY_TEXT = getattr(_NATIVE_PROXY_ENTRY, "redact_proxy_text", None)

@@ -19,7 +19,7 @@ from ..kernel.native_loader import load_native_module
 _LOGGER = logging.getLogger(__name__)
 
 _NATIVE_PLAYWRIGHT_PROXY_MOD = load_native_module(
-    "playwright-proxy-rs", "playwright_proxy_rs", "RUST_ANYTHING_UNIT_PLAYWRIGHT_PROXY"
+    "sms-registration-rs", "sms_registration_rs.playwright_proxy", "RUST_ANYTHING_UNIT_PLAYWRIGHT_PROXY"
 )
 _NATIVE_PLAYWRIGHT_PROXY = getattr(_NATIVE_PLAYWRIGHT_PROXY_MOD, "_playwright_proxy", None)
 _NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)

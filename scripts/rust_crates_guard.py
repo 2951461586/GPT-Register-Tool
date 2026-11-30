@@ -103,38 +103,69 @@ def validate_crates(rust_dir: Path = RUST_DIR, repo_root: Path = ROOT) -> tuple[
                 problems.append(f"{name}: invalid rust-anything.json ({exc})")
                 manifest = None
             if isinstance(manifest, dict):
-                unit = str(manifest.get("unit") or "").strip()
-                unit_path = repo_root / unit if unit else None
-                if not unit or unit_path is None or not unit_path.is_file():
-                    problems.append(f"{name}: manifest unit does not exist: {unit!r}")
+                unit_entries = manifest.get("units")
+                if isinstance(unit_entries, list):
+                    if not unit_entries:
+                        problems.append(f"{name}: manifest declares empty units list")
+                    for idx, entry in enumerate(unit_entries):
+                        if not isinstance(entry, dict):
+                            problems.append(f"{name}: units[{idx}] is not an object")
+                            continue
+                        unit = str(entry.get("unit") or "").strip()
+                        unit_label = str(entry.get("name") or f"units[{idx}]")
+                        unit_path = repo_root / unit if unit else None
+                        if not unit or unit_path is None or not unit_path.is_file():
+                            problems.append(f"{name}/{unit_label}: manifest unit does not exist: {unit!r}")
+                            continue
+                        if unit_path not in ast_cache:
+                            try:
+                                ast_cache[unit_path] = _python_defined_functions(unit_path)
+                            except SyntaxError as exc:
+                                problems.append(f"{name}/{unit_label}: unit {unit} has syntax error ({exc})")
+                                ast_cache[unit_path] = set()
+                        defined = ast_cache[unit_path]
+                        raw_exports = entry.get("exports") or entry.get("functions") or []
+                        if not raw_exports:
+                            problems.append(f"{name}/{unit_label}: unit declares no exported functions")
+                        for item in raw_exports:
+                            fn_name = item["name"] if isinstance(item, dict) else str(item)
+                            if fn_name and fn_name not in defined:
+                                problems.append(
+                                    f"{name}/{unit_label}: exported function {fn_name!r} not found in {unit}"
+                                )
                 else:
-                    if unit_path not in ast_cache:
-                        try:
-                            ast_cache[unit_path] = _python_defined_functions(unit_path)
-                        except SyntaxError as exc:
-                            problems.append(f"{name}: unit {unit} has syntax error ({exc})")
-                            ast_cache[unit_path] = set()
-                    defined = ast_cache[unit_path]
-                    raw_exports = manifest.get("exports") or manifest.get("functions") or []
-                    if not raw_exports:
-                        problems.append(f"{name}: manifest declares no exported functions")
-                    for item in raw_exports:
-                        fn_name = item["name"] if isinstance(item, dict) else str(item)
-                        if fn_name and fn_name not in defined:
-                            problems.append(f"{name}: exported function {fn_name!r} not found in {unit}")
-
-                recorded_path = crate / "recorded-from.json"
-                if recorded_path.is_file():
-                    try:
-                        recorded = json.loads(recorded_path.read_text(encoding="utf-8"))
-                    except (OSError, ValueError) as exc:
-                        problems.append(f"{name}: invalid recorded-from.json ({exc})")
+                    unit = str(manifest.get("unit") or "").strip()
+                    unit_path = repo_root / unit if unit else None
+                    if not unit or unit_path is None or not unit_path.is_file():
+                        problems.append(f"{name}: manifest unit does not exist: {unit!r}")
                     else:
-                        rec_unit = str((recorded or {}).get("unit") or "").strip()
-                        if rec_unit and unit and rec_unit != unit:
-                            problems.append(
-                                f"{name}: recorded-from.json unit {rec_unit!r} disagrees with manifest {unit!r}"
-                            )
+                        if unit_path not in ast_cache:
+                            try:
+                                ast_cache[unit_path] = _python_defined_functions(unit_path)
+                            except SyntaxError as exc:
+                                problems.append(f"{name}: unit {unit} has syntax error ({exc})")
+                                ast_cache[unit_path] = set()
+                        defined = ast_cache[unit_path]
+                        raw_exports = manifest.get("exports") or manifest.get("functions") or []
+                        if not raw_exports:
+                            problems.append(f"{name}: manifest declares no exported functions")
+                        for item in raw_exports:
+                            fn_name = item["name"] if isinstance(item, dict) else str(item)
+                            if fn_name and fn_name not in defined:
+                                problems.append(f"{name}: exported function {fn_name!r} not found in {unit}")
+
+                    recorded_path = crate / "recorded-from.json"
+                    if recorded_path.is_file():
+                        try:
+                            recorded = json.loads(recorded_path.read_text(encoding="utf-8"))
+                        except (OSError, ValueError) as exc:
+                            problems.append(f"{name}: invalid recorded-from.json ({exc})")
+                        else:
+                            rec_unit = str((recorded or {}).get("unit") or "").strip()
+                            if rec_unit and unit and rec_unit != unit:
+                                problems.append(
+                                    f"{name}: recorded-from.json unit {rec_unit!r} disagrees with manifest {unit!r}"
+                                )
 
         cases_path = crate / "cases.jsonl"
         if cases_path.is_file():

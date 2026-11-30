@@ -24,8 +24,8 @@ from ..storage import upsert_account
 from .proxy import load_native_module
 
 _NATIVE_PAYPAL_CONFIG_PICKER = load_native_module(
-    "paypal-config-picker-rs",
-    "paypal_config_picker_rs",
+    "sms-payment-rs",
+    "sms_payment_rs.paypal_config_picker",
     "RUST_ANYTHING_UNIT_PAYPAL_CONFIG_PICKER",
 )
 _NATIVE_SAFE_PAYPAL_SESSION_STEM = getattr(_NATIVE_PAYPAL_CONFIG_PICKER, "_safe_paypal_session_stem", None)

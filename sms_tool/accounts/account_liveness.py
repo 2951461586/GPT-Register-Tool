@@ -19,7 +19,7 @@ from ..kernel.native_loader import load_native_module
 _LOGGER = logging.getLogger(__name__)
 
 _NATIVE_LIVENESS_PARSE = load_native_module(
-    "liveness-parse-rs", "liveness_parse_rs", "RUST_ANYTHING_UNIT_LIVENESS_PARSE"
+    "sms-accounts-rs", "sms_accounts_rs.liveness_parse", "RUST_ANYTHING_UNIT_LIVENESS_PARSE"
 )
 _NATIVE_IS_TOKEN_INVALID = getattr(_NATIVE_LIVENESS_PARSE, "_is_token_invalid", None)
 

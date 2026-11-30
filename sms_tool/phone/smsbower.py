@@ -21,7 +21,7 @@ from ..kernel.native_loader import load_native_module
 _LOGGER = logging.getLogger(__name__)
 
 _NATIVE_SMSBOWER_PHONE = load_native_module(
-    "smsbower-phone-rs", "smsbower_phone_rs", "RUST_ANYTHING_UNIT_SMSBOWER_PHONE"
+    "sms-messaging-rs", "sms_messaging_rs.smsbower_phone", "RUST_ANYTHING_UNIT_SMSBOWER_PHONE"
 )
 _NATIVE_NORMALIZE_PHONE = getattr(_NATIVE_SMSBOWER_PHONE, "normalize_phone", None)
 

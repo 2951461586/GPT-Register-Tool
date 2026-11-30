@@ -228,38 +228,51 @@ def run_email_registration_batch(
 ):
     proxy_pool = proxy_pool_values_fn(args)
     if effective_count > 1:
+        promo_queue_cls = getattr(registration_commands_mod, "AsyncPromotionQueue", None)
+        ctx_instance = registration_context_fn()
 
-        def persist_completed_result(_index, result):
-            registration_commands_mod.persist_registration_result(
-                args,
-                result,
-                base_dir,
-                registration_context_fn(),
-                pipeline_timing=registration_commands_mod.registration_pipeline_timing(
-                    pipeline_started,
-                    mailbox_seconds,
-                    register_started,
-                ),
-            )
+        def _run_with_queue(promo_queue):
+            def persist_completed_result(_index, result):
+                kwargs = {
+                    "pipeline_timing": registration_commands_mod.registration_pipeline_timing(
+                        pipeline_started,
+                        mailbox_seconds,
+                        register_started,
+                    ),
+                }
+                if promo_queue is not None:
+                    kwargs["promotion_queue"] = promo_queue
+                registration_commands_mod.persist_registration_result(
+                    args,
+                    result,
+                    base_dir,
+                    ctx_instance,
+                    **kwargs,
+                )
 
-        batch_kwargs = {
-            "count": effective_count,
-            "proxy": args.proxy,
-            "proxy_pool": proxy_pool,
-            "mailboxes": mailboxes,
-            "workers": args.workers,
-            "phone_pool": phone_pool,
-            "codex_oauth": False,
-            "registration_mode": args.registration_mode,
-            "registration_driver": getattr(args, "registration_driver", None),
-            "browser_headless": getattr(args, "browser_headless", None),
-            "enroll_2fa": not getattr(args, "no_2fa", False),
-            "run_email_func": run_email_fn,
-            "on_result": persist_completed_result,
-        }
-        if target_success > 0:
-            batch_kwargs["target_success"] = target_success
-        return run_batch_fn(**batch_kwargs)
+            batch_kwargs = {
+                "count": effective_count,
+                "proxy": args.proxy,
+                "proxy_pool": proxy_pool,
+                "mailboxes": mailboxes,
+                "workers": args.workers,
+                "phone_pool": phone_pool,
+                "codex_oauth": False,
+                "registration_mode": args.registration_mode,
+                "registration_driver": getattr(args, "registration_driver", None),
+                "browser_headless": getattr(args, "browser_headless", None),
+                "enroll_2fa": not getattr(args, "no_2fa", False),
+                "run_email_func": run_email_fn,
+                "on_result": persist_completed_result,
+            }
+            if target_success > 0:
+                batch_kwargs["target_success"] = target_success
+            return run_batch_fn(**batch_kwargs)
+
+        if promo_queue_cls is not None and getattr(args, "check_promotion_after_registration", False):
+            with promo_queue_cls(args, ctx_instance, max_workers=2) as promo_queue:
+                return _run_with_queue(promo_queue)
+        return _run_with_queue(None)
 
     mailbox = mailboxes[0] if mailboxes else None
     return run_batch_fn(

@@ -10,8 +10,8 @@ from ..proxy.edge_probe import EDGE_CHALLENGE, EDGE_UNKNOWN, edge_challenge_verd
 from ..kernel.sanitizer import load_native_module, sanitize_text
 
 _NATIVE_HTTP_CLIENT_PARSE = load_native_module(
-    "http-client-parse-rs",
-    "http_client_parse_rs",
+    "sms-kernel-rs",
+    "sms_kernel_rs.http_client_parse",
     "RUST_ANYTHING_UNIT_HTTP_CLIENT_PARSE",
 )
 _NATIVE_IS_TRANSIENT_TRANSPORT_ERROR = getattr(_NATIVE_HTTP_CLIENT_PARSE, "is_transient_transport_error", None)
@@ -217,6 +217,32 @@ def request_timeout():
         return 30
 
 
+def request_connect_timeout():
+    """Bounded TCP/proxy-CONNECT timeout so dead tunnels fail fast instead of stalling 15-20s."""
+    try:
+        raw = _timeout_cfg().get("connect", 8)
+        value = float(8 if raw is None else raw)
+    except (TypeError, ValueError):
+        return 8.0
+    return max(3.0, min(value, 30.0))
+
+
+def _effective_timeout(timeout):
+    """Expand a scalar timeout into ``(connect_timeout, total_timeout)`` for fast dead-proxy fail."""
+    if isinstance(timeout, (tuple, list)):
+        return timeout
+    try:
+        total = float(timeout)
+    except (TypeError, ValueError):
+        return timeout
+    if total <= 0:
+        return timeout
+    connect = request_connect_timeout()
+    if connect < total:
+        return (connect, total)
+    return timeout
+
+
 def request_attempts():
     try:
         return max(1, int(_timeout_cfg().get("http_retries", 3) or 3))
@@ -243,7 +269,7 @@ def is_transient_transport_error(error):
 def request_with_retry(session, method, url, *, label="", attempts=None, retry_delay=None, **kwargs):
     base_attempts = request_attempts() if attempts is None else max(1, int(attempts or 1))
     base_delay = request_retry_delay() if retry_delay is None else max(0.0, float(retry_delay or 0))
-    kwargs.setdefault("timeout", request_timeout())
+    kwargs["timeout"] = _effective_timeout(kwargs.get("timeout", request_timeout()))
 
     caller = getattr(session, method.lower())
     last_error = None

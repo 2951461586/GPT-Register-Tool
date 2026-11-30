@@ -13,6 +13,15 @@ namespace SmsWorkbench.Models
     }
 
     /// <summary>
+    /// Global UI spacing density affecting DataGrid row heights and KPI strip cadence.
+    /// </summary>
+    public enum UiDensity
+    {
+        Comfortable = 0,
+        Compact = 1,
+    }
+
+    /// <summary>
     /// Window-independent sRGB color value used by <c>ThemePresetEngine</c> and
     /// <c>TweakCnCssParser</c> so color math and WCAG contrast checks stay testable
     /// without WPF or an STA thread.
@@ -81,7 +90,9 @@ namespace SmsWorkbench.Models
         RgbColor Warn,
         RgbColor Info,
         RgbColor Line,
-        RgbColor LineStrong);
+        RgbColor LineStrong,
+        RgbColor? Ring = null,
+        RgbColor? AccentTint = null);
 
     /// <summary>
     /// Named visual preset combining light and dark semantic seeds with preview
@@ -93,7 +104,9 @@ namespace SmsWorkbench.Models
         string TaglineKey,
         ThemeSchemeSeed Light,
         ThemeSchemeSeed Dark,
-        CornerDensity DefaultCornerDensity = CornerDensity.Default);
+        CornerDensity DefaultCornerDensity = CornerDensity.Default,
+        string? FontUiOverride = null,
+        string? FontMonoOverride = null);
 
     /// <summary>
     /// Persisted appearance preferences beyond light/dark/system mode
@@ -102,7 +115,9 @@ namespace SmsWorkbench.Models
     public sealed record DesktopAppearancePreferences(
         string PresetId = "default",
         CornerDensity CornerDensity = CornerDensity.Default,
-        string CustomTweakCnCss = "");
+        string CustomTweakCnCss = "",
+        UiDensity UiDensity = UiDensity.Comfortable,
+        string AccentOverrideHex = "");
 
     /// <summary>
     /// Automated WCAG 2.1 AA contrast audit summary for a resolved palette.

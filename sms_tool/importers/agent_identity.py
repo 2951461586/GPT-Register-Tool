@@ -19,7 +19,7 @@ from ..transport import endpoints
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_AGENT_IDENTITY_JWT = load_native_module(
-    "agent-identity-jwt-rs", "agent_identity_jwt_rs", "RUST_ANYTHING_UNIT_AGENT_IDENTITY_JWT"
+    "sms-accounts-rs", "sms_accounts_rs.agent_identity_jwt", "RUST_ANYTHING_UNIT_AGENT_IDENTITY_JWT"
 )
 _NATIVE_JWT_CLAIMS = getattr(_NATIVE_AGENT_IDENTITY_JWT, "_jwt_claims", None)
 _NATIVE_CHATGPT_USER_ID = getattr(_NATIVE_AGENT_IDENTITY_JWT, "_chatgpt_user_id", None)

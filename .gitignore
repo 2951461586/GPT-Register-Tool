@@ -135,8 +135,9 @@ local/*
 # 会落到这里。它既不是 runtime/ 那份活状态，也不该被提交。
 /sms_tool/runtime/
 
-# Rust Sentinel VM build artefacts (source + shipped DLL live outside target/)
+# Rust native build artefacts (source + shipped binaries live outside target/)
 native/sentinel_vm/target/
+native/proxy_pool_rs/target/
 
 # rust-anything generated crate build artefacts, scratch caches & compiled extensions
 rust/target/

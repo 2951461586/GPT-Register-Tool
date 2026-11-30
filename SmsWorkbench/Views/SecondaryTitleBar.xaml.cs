@@ -16,6 +16,9 @@ namespace SmsWorkbench.Views
         public static readonly DependencyProperty IsWindowMaximizedProperty = DependencyProperty.Register(
             nameof(IsWindowMaximized), typeof(bool), typeof(SecondaryTitleBar), new PropertyMetadata(false));
 
+        public static readonly DependencyProperty ShowMinMaxButtonsProperty = DependencyProperty.Register(
+            nameof(ShowMinMaxButtons), typeof(bool), typeof(SecondaryTitleBar), new PropertyMetadata(true));
+
         private Window? hostWindow;
 
         public SecondaryTitleBar()
@@ -47,6 +50,12 @@ namespace SmsWorkbench.Views
         {
             get => (bool)GetValue(IsWindowMaximizedProperty);
             set => SetValue(IsWindowMaximizedProperty, value);
+        }
+
+        public bool ShowMinMaxButtons
+        {
+            get => (bool)GetValue(ShowMinMaxButtonsProperty);
+            set => SetValue(ShowMinMaxButtonsProperty, value);
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e)

@@ -21,7 +21,9 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from ..kernel.native_loader import load_native_module
 
-_NATIVE_PHONE_PROXY = load_native_module("phone-proxy-rs", "phone_proxy_rs", "RUST_ANYTHING_UNIT_PHONE_PROXY")
+_NATIVE_PHONE_PROXY = load_native_module(
+    "sms-messaging-rs", "sms_messaging_rs.phone_proxy", "RUST_ANYTHING_UNIT_PHONE_PROXY"
+)
 _NATIVE_API_URL_FOR_REGION = getattr(_NATIVE_PHONE_PROXY, "_api_url_for_region", None)
 
 import requests

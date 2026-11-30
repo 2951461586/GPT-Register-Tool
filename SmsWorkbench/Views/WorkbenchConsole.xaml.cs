@@ -299,6 +299,10 @@ namespace SmsWorkbench.Views
             try
             {
                 Clipboard.SetText(text);
+                if (sender is Button copyButton)
+                {
+                    MotionBehaviors.TriggerCopyFeedback(copyButton);
+                }
             }
             catch (ExternalException)
             {

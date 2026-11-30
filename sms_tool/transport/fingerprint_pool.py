@@ -213,17 +213,24 @@ class FingerprintPool:
             hint = str(infer_proxy_country(proxy) or "").strip().upper()
         except Exception:
             hint = ""
-        # Only pay for a measurement when the curated table cannot answer.
-        # ``geo_profile`` covers a handful of markets wired up by hand; any
-        # other country needs the measured clock, otherwise the profile keeps
-        # its hard-coded US one.
+        # Only ask for a JSON timezone probe when the curated 50-market table
+        # cannot answer or ASN measurement is explicitly enabled. When
+        # ``verify_hint=True`` on a curated market (e.g. JP/US/DE/VN), Cloudflare's
+        # plain-text ``cdn-cgi/trace`` (~0.3s) confirms the real exit country
+        # without stalling 6-16s on rate-limited JSON geo APIs.
         resolved = self._resolve_geo(
             proxy,
             hint,
-            need_timezone=geo_profile(hint) is None or self._verify_hint or self._measure_asn,
+            need_timezone=geo_profile(hint) is None or self._measure_asn,
         )
         country = resolved.country
         geo = geo_profile(country) if country else None
+        if not geo and country and not resolved.timezone:
+            # Rare fallback: measured exit landed outside MARKET_PROFILES, so fetch
+            # the timezone now rather than falling back to the US default clock.
+            resolved = self._resolve_geo(proxy, country, need_timezone=True)
+            country = resolved.country or country
+            geo = geo_profile(country) if country else None
         if not geo:
             # The country is real but has no curated entry (``geo_profile`` only
             # covers the markets that were wired up by hand).

@@ -21,8 +21,8 @@ from ..kernel.sanitizer import load_native_module, sanitize_text
 
 
 _NATIVE_PAYPAL_AUTH_QUEUE = load_native_module(
-    "paypal-auth-queue-rs",
-    "paypal_auth_queue_rs",
+    "sms-payment-rs",
+    "sms_payment_rs.paypal_auth_queue",
     "RUST_ANYTHING_UNIT_PAYPAL_AUTH_QUEUE",
 )
 _NATIVE_ACCOUNT_REF = getattr(_NATIVE_PAYPAL_AUTH_QUEUE, "_account_ref", None)

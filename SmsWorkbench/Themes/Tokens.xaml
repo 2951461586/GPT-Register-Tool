@@ -39,8 +39,12 @@
   <sys:Double x:Key="Radius.Sm">6</sys:Double>
   <sys:Double x:Key="Radius.Md">8</sys:Double>
 
-  <!-- ═══ Spacing (4px grid) ══════════════════════════════════════════════ -->
+  <!-- ═══ Spacing & density (4px grid; overridden live by UiDensity) ═════ -->
   <Thickness x:Key="Space.Bottom1">0,0,0,4</Thickness>
+  <sys:Double x:Key="Size.DataGrid.RowHeight">36</sys:Double>
+  <sys:Double x:Key="Size.DataGrid.HeaderHeight">32</sys:Double>
+  <sys:Double x:Key="Size.Kpi.Height">48</sys:Double>
+  <Thickness x:Key="Space.Card.Padding">12,9</Thickness>
 
   <!-- ═══ Scrollbar / splitter ═══════════════════════════════════════════
        Refined low-chrome metrics inspired by DeepAI Code Desktop: an 8px track

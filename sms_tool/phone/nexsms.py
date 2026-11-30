@@ -65,7 +65,9 @@ from ..kernel.native_loader import load_native_module
 
 _LOGGER = logging.getLogger(__name__)
 
-_NATIVE_NEXSMS_PHONE = load_native_module("nexsms-phone-rs", "nexsms_phone_rs", "RUST_ANYTHING_UNIT_NEXSMS_PHONE")
+_NATIVE_NEXSMS_PHONE = load_native_module(
+    "sms-messaging-rs", "sms_messaging_rs.nexsms_phone", "RUST_ANYTHING_UNIT_NEXSMS_PHONE"
+)
 _NATIVE_API_PHONE_NUMBER = getattr(_NATIVE_NEXSMS_PHONE, "api_phone_number", None)
 
 #: Base host only -- this family appends its own ``/api/...`` path per call, so

@@ -16,7 +16,7 @@ public sealed class ThemePresetEngineTests
             .Select(m => m.Groups[1].Value)
             .ToHashSet(StringComparer.Ordinal);
 
-        Assert.True(ThemePresetEngine.BuiltInPresets.Count >= 5);
+        Assert.True(ThemePresetEngine.BuiltInPresets.Count >= 6);
 
         foreach (ThemePresetDefinition preset in ThemePresetEngine.BuiltInPresets)
         {
@@ -102,12 +102,65 @@ public sealed class ThemePresetEngineTests
         var original = new DesktopAppearancePreferences(
             PresetId: "claude",
             CornerDensity: CornerDensity.Sharp,
-            CustomTweakCnCss: ":root { --primary: #2563eb; }");
+            CustomTweakCnCss: ":root { --primary: #2563eb; }",
+            UiDensity: UiDensity.Compact,
+            AccentOverrideHex: "#0F7A52");
 
         DesktopAppearancePreference.Save(fixture.Path, original);
         DesktopAppearancePreferences loaded = DesktopAppearancePreference.Load(fixture.Path);
 
         Assert.Equal(original, loaded);
+    }
+
+    [Fact]
+    public void ExportAndReimportTweakCnCssRoundTripsWithRingChartAndFonts()
+    {
+        ThemePresetDefinition nord = ThemePresetEngine.ResolvePreset("nord");
+        ThemePresetDefinition accented = ThemePresetEngine.ApplyAccentOverride(nord, "#0F7A52");
+        string exported = ThemePresetEngine.ExportTweakCnCss(accented, CornerDensity.Soft);
+
+        Assert.Contains("--ring:", exported, StringComparison.Ordinal);
+        Assert.Contains("--chart-1:", exported, StringComparison.Ordinal);
+        Assert.Contains("--radius: 0.75rem;", exported, StringComparison.Ordinal);
+
+        TweakCnParseResult reparsed = ThemePresetEngine.TryParseTweakCnCss(
+            exported.Replace("}", "  --font-sans: \"Inter\", sans-serif;\n  --font-mono: 'JetBrains Mono', monospace;\n}"));
+        Assert.True(reparsed.Ok, reparsed.ErrorMessage);
+        Assert.Equal(CornerDensity.Soft, reparsed.SuggestedCornerDensity);
+        Assert.Equal("Inter", reparsed.Preset!.FontUiOverride);
+        Assert.Equal("JetBrains Mono", reparsed.Preset!.FontMonoOverride);
+
+        foreach (bool isDark in new[] { false, true })
+        {
+            Dictionary<string, RgbColor> map = ThemePresetEngine.BuildColorMap(
+                isDark ? reparsed.Preset.Dark : reparsed.Preset.Light,
+                isDark);
+            ThemeContrastReport report = ThemePresetEngine.EvaluateContrast(map);
+            Assert.True(report.PassesAa, $"Round-tripped CSS (dark={isDark}) failed WCAG AA: {string.Join("; ", report.Warnings)}");
+        }
+    }
+
+    [Fact]
+    public void LightOnlyTweakCnCssSynthesizesTemperaturePreservingDarkScheme()
+    {
+        const string warmLightOnly = """
+            :root {
+              --background: #F6F3EC;
+              --foreground: #26221E;
+              --card: #FCFBF8;
+              --primary: #B54B27;
+              --primary-foreground: #FFFFFF;
+              --ring: #D97706;
+              --chart-1: #1D4ED8;
+              --chart-2: #15803D;
+              --chart-3: #B45309;
+            }
+            """;
+        TweakCnParseResult parsed = ThemePresetEngine.TryParseTweakCnCss(warmLightOnly);
+        Assert.True(parsed.Ok, parsed.ErrorMessage);
+        Dictionary<string, RgbColor> darkMap = ThemePresetEngine.BuildColorMap(parsed.Preset!.Dark, isDark: true);
+        Assert.True(darkMap["Surface.Page"].R > darkMap["Surface.Page"].B, "Synthesized dark page should preserve warm hue tint");
+        Assert.True(ThemePresetEngine.EvaluateContrast(darkMap).PassesAa);
     }
 
     [Fact]

@@ -12,8 +12,8 @@ from collections.abc import Mapping
 from ...transport.http_client import is_transient_transport_error, load_native_module
 
 _NATIVE_BROWSER_FLOW_RECOVERY = load_native_module(
-    "browser-flow-recovery-rs",
-    "browser_flow_recovery_rs",
+    "sms-registration-rs",
+    "sms_registration_rs.browser_flow_recovery",
     "RUST_ANYTHING_UNIT_BROWSER_FLOW_RECOVERY",
 )
 _NATIVE_IS_NAVIGATION_RETRYABLE = getattr(_NATIVE_BROWSER_FLOW_RECOVERY, "is_navigation_retryable", None)

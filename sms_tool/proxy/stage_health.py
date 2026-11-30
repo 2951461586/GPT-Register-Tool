@@ -27,7 +27,7 @@ from .entry import (
 )
 
 _NATIVE_STAGE_PROXY_KEY = load_native_module(
-    "stage-proxy-key-rs", "stage_proxy_key_rs", "RUST_ANYTHING_UNIT_STAGE_PROXY_KEY"
+    "sms-kernel-rs", "sms_kernel_rs.stage_proxy_key", "RUST_ANYTHING_UNIT_STAGE_PROXY_KEY"
 )
 _NATIVE_PROXY_KEY = getattr(_NATIVE_STAGE_PROXY_KEY, "proxy_key", None) if _NATIVE_STAGE_PROXY_KEY is not None else None
 

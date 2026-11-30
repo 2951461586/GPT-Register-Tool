@@ -23,7 +23,7 @@ from typing import Any
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_ACCOUNT_TERMINAL = load_native_module(
-    "account-terminal-rs", "account_terminal_rs", "RUST_ANYTHING_UNIT_ACCOUNT_TERMINAL"
+    "sms-accounts-rs", "sms_accounts_rs.account_terminal", "RUST_ANYTHING_UNIT_ACCOUNT_TERMINAL"
 )
 _NATIVE_TEXT_HAS_ACCOUNT_DEACTIVATED = (
     getattr(_NATIVE_ACCOUNT_TERMINAL, "text_has_account_deactivated", None)

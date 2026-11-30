@@ -72,7 +72,9 @@ _LOG_TEXT_PATTERNS = tuple(
     if isinstance(item, dict) and item.get("pattern")
 )
 
-_NATIVE_SANITIZER = load_native_module("sanitize-text-rs", "sanitize_text_rs", "RUST_ANYTHING_UNIT_SANITIZE_TEXT")
+_NATIVE_SANITIZER = load_native_module(
+    "sms-kernel-rs", "sms_kernel_rs.sanitize_text", "RUST_ANYTHING_UNIT_SANITIZE_TEXT"
+)
 
 
 def sanitize_text(value: Any) -> str:

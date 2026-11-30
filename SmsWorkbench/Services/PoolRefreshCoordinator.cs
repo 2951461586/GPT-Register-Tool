@@ -40,6 +40,8 @@ namespace SmsWorkbench.Services
             }
 
             refreshRunning = true;
+            bool showSkeleton = !preserveView && pool.AllRows.Count == 0;
+            if (showSkeleton) pool.IsLoading = true;
             HashSet<string>? checkedIds = preserveView
                 ? CaptureCheckedIdentifiers(pool.AllRows)
                 : null;
@@ -83,6 +85,7 @@ namespace SmsWorkbench.Services
             }
             finally
             {
+                if (showSkeleton) pool.IsLoading = false;
                 refreshRunning = false;
                 if (refreshPending)
                 {

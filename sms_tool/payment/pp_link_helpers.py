@@ -40,7 +40,7 @@ except ImportError:
 # ─── 原生 Rust 加速加载 ──────────────────────────────────────────────────────
 
 _NATIVE_PP_LINK_HELPERS = load_native_module(
-    "pp-link-helpers-rs", "pp_link_helpers_rs", "RUST_ANYTHING_UNIT_PP_LINK_HELPERS"
+    "sms-payment-rs", "sms_payment_rs.pp_link_helpers", "RUST_ANYTHING_UNIT_PP_LINK_HELPERS"
 )
 _NATIVE_NORMALIZE_PROXY_TEMPLATE = getattr(_NATIVE_PP_LINK_HELPERS, "normalize_proxy_template", None)
 _NATIVE_PROXY_FOR_COUNTRY_TEMPLATE = getattr(_NATIVE_PP_LINK_HELPERS, "proxy_for_country_template", None)

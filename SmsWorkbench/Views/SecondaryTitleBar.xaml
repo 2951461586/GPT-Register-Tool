@@ -129,8 +129,10 @@
       <Button Style="{StaticResource SecCaptionButtonStyle}"
               Tag="{StaticResource Glyph.WindowMinimize}"
               Click="Minimize_Click"
-              ToolTip="{loc:Tr Key='最小化'}"/>
-      <Button Click="Maximize_Click">
+              ToolTip="{loc:Tr Key='最小化'}"
+              Visibility="{Binding ShowMinMaxButtons, RelativeSource={RelativeSource AncestorType=local:SecondaryTitleBar}, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+      <Button Click="Maximize_Click"
+              Visibility="{Binding ShowMinMaxButtons, RelativeSource={RelativeSource AncestorType=local:SecondaryTitleBar}, Converter={StaticResource BooleanToVisibilityConverter}}">
         <Button.Style>
           <Style TargetType="Button" BasedOn="{StaticResource SecCaptionButtonStyle}">
             <Setter Property="Tag" Value="{StaticResource Glyph.WindowMaximize}"/>

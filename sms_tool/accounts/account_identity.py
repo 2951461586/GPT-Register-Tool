@@ -20,7 +20,7 @@ from ..proxy.entry import infer_region, rebuild_proxy_credentials
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_ACCOUNT_IDENTITY = load_native_module(
-    "account-identity-rs", "account_identity_rs", "RUST_ANYTHING_UNIT_ACCOUNT_IDENTITY"
+    "sms-accounts-rs", "sms_accounts_rs.account_identity", "RUST_ANYTHING_UNIT_ACCOUNT_IDENTITY"
 )
 _NATIVE_PROXY_EGRESS_KEY = getattr(_NATIVE_ACCOUNT_IDENTITY, "proxy_egress_key", None)
 _NATIVE_CHATGPT_ACCOUNT_ID_FROM_TOKEN = getattr(_NATIVE_ACCOUNT_IDENTITY, "chatgpt_account_id_from_token", None)

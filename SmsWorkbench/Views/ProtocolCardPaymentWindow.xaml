@@ -278,7 +278,8 @@
 
           <Button Grid.Column="1"
                   Style="{StaticResource GhostToolbarButton}"
-                  Command="{Binding CopyResultJsonCommand}">
+                  Command="{Binding CopyResultJsonCommand}"
+                  Click="CopyResultButton_Click">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
               <Path Style="{StaticResource CompactIconPath}" Data="{StaticResource Glyph.Copy}"/>
               <TextBlock Text="{loc:Tr Key='复制结果'}" Margin="5,0,0,0" VerticalAlignment="Center"/>
@@ -296,7 +297,7 @@
         <!-- Manual browser handoff banner on 3DS / challenge -->
         <Border Grid.Row="2"
                 Background="{DynamicResource BadgeWarnBg}"
-                CornerRadius="{StaticResource Corner.Lg}"
+                CornerRadius="{DynamicResource Corner.Lg}"
                 Padding="12,8"
                 Margin="0,0,0,8"
                 Visibility="{Binding HasChallengeUrl, Converter={StaticResource BooleanToVisibilityConverter}}">

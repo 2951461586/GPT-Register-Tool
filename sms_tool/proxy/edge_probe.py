@@ -46,7 +46,7 @@ from ..transport import endpoints
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_PROXY_EDGE_PROBE = load_native_module(
-    "proxy-edge-probe-rs", "proxy_edge_probe_rs", "RUST_ANYTHING_UNIT_PROXY_EDGE_PROBE"
+    "sms-kernel-rs", "sms_kernel_rs.proxy_edge_probe", "RUST_ANYTHING_UNIT_PROXY_EDGE_PROBE"
 )
 _NATIVE_CLASSIFY_EDGE_RESPONSE = getattr(_NATIVE_PROXY_EDGE_PROBE, "classify_edge_response", None)
 

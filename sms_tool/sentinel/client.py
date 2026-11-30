@@ -28,8 +28,8 @@ from .surface import random_probes
 
 _apply_tls_fingerprint = tls_fingerprint.apply_to_session
 _NATIVE_SENTINEL_CLIENT_DIGEST = load_native_module(
-    "sentinel-client-digest-rs",
-    "sentinel_client_digest_rs",
+    "sms-registration-rs",
+    "sms_registration_rs.sentinel_client_digest",
     "RUST_ANYTHING_UNIT_SENTINEL_CLIENT_DIGEST",
 )
 _NATIVE_SECRET_DIGEST = getattr(_NATIVE_SENTINEL_CLIENT_DIGEST, "_secret_digest", None)

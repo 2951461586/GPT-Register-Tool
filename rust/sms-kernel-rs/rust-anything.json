@@ -1,0 +1,767 @@
+{
+  "schema": "rust-anything/domain-bridge@1",
+  "crate_name": "sms-kernel-rs",
+  "package": "sms_kernel_rs",
+  "language": "python",
+  "kind": "pyo3",
+  "units": [
+    {
+      "name": "auth-headers-rs",
+      "module": "sms_kernel_rs.auth_headers",
+      "unit": "sms_tool/transport/auth_headers.py",
+      "cases": 934,
+      "speedup": "2.8×",
+      "exports": [
+        {
+          "name": "_full_version_list",
+          "file": "sms_tool/transport/auth_headers.py",
+          "line": 939,
+          "params": [
+            {
+              "name": "sec_ch_ua",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "full_version",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "accept_encoding_for",
+          "file": "sms_tool/transport/auth_headers.py",
+          "line": 1075,
+          "params": [
+            {
+              "name": "impersonate",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "origin_from_referer",
+          "file": "sms_tool/transport/auth_headers.py",
+          "line": 1114,
+          "params": [
+            {
+              "name": "referer",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_browser_version",
+          "file": "sms_tool/transport/auth_headers.py",
+          "line": 380,
+          "params": [
+            {
+              "name": "impersonate",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "auth-wire-rs",
+      "module": "sms_kernel_rs.auth_wire",
+      "unit": "sms_tool/transport/auth_wire.py",
+      "cases": 32,
+      "speedup": "1.9×",
+      "exports": [
+        {
+          "name": "_is_existing_login_redirect",
+          "file": "sms_tool/transport/auth_wire.py",
+          "line": 42,
+          "params": [
+            {
+              "name": "url",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "env-loader-rs",
+      "module": "sms_kernel_rs.env_loader",
+      "unit": "sms_tool/kernel/env_loader.py",
+      "cases": 205,
+      "speedup": "1.7×",
+      "exports": [
+        {
+          "name": "_parse_lines",
+          "file": "sms_tool/kernel/env_loader.py",
+          "line": 62,
+          "params": [
+            {
+              "name": "lines",
+              "ts_type": "string[]",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "error-classification-rs",
+      "module": "sms_kernel_rs.error_classification",
+      "unit": "sms_tool/kernel/error_classification.py",
+      "cases": 851,
+      "speedup": "6.2×",
+      "exports": [
+        {
+          "name": "classify_error",
+          "file": "sms_tool/kernel/error_classification.py",
+          "line": 137,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "is_terminal_registration_error",
+          "file": "sms_tool/kernel/error_classification.py",
+          "line": 166,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "http-client-parse-rs",
+      "module": "sms_kernel_rs.http_client_parse",
+      "unit": "sms_tool/transport/http_client.py",
+      "cases": 234,
+      "speedup": "2.4×",
+      "exports": [
+        {
+          "name": "is_transient_transport_error",
+          "file": "sms_tool/transport/http_client.py",
+          "line": 227,
+          "params": [
+            {
+              "name": "err",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "http-utils-rs",
+      "module": "sms_kernel_rs.http_utils",
+      "unit": "sms_tool/transport/http_utils.py",
+      "cases": 76,
+      "speedup": "1.8×",
+      "exports": [
+        {
+          "name": "_is_allowed_callback_url",
+          "file": "sms_tool/transport/http_utils.py",
+          "line": 63,
+          "params": [
+            {
+              "name": "url",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "auth_base",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "chat_base",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_minimal_chatgpt_cookie_header",
+          "file": "sms_tool/transport/http_utils.py",
+          "line": 322,
+          "params": [
+            {
+              "name": "cookie_header",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "normalize-proxy-url-rs",
+      "module": "sms_kernel_rs.normalize_proxy_url",
+      "unit": "sms_tool/proxy/entry.py",
+      "cases": 1828,
+      "speedup": "3.4×",
+      "exports": [
+        {
+          "name": "normalize_proxy_url",
+          "file": "sms_tool/proxy/entry.py",
+          "line": 408,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "string | undefined",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "default_scheme",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"http\""
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "redact_proxy_url",
+          "file": "sms_tool/proxy/entry.py",
+          "line": 435,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "string | undefined",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "empty_placeholder",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"DIRECT\""
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "strip_session_id",
+          "file": "sms_tool/proxy/entry.py",
+          "line": 666,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "infer_proxy_country",
+          "file": "sms_tool/proxy/entry.py",
+          "line": 717,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_mask_credentials",
+          "file": "sms_tool/proxy/entry.py",
+          "line": 52,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "redact_proxy_text",
+          "file": "sms_tool/proxy/entry.py",
+          "line": 499,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "string | undefined",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "proxy",
+              "ts_type": "string | undefined",
+              "optional": true,
+              "rest": false,
+              "default": "None"
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "retarget_region",
+          "file": "sms_tool/proxy/entry.py",
+          "line": 582,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "iso_code",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "infer_region",
+          "file": "sms_tool/proxy/entry.py",
+          "line": 735,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "operation-journal-rs",
+      "module": "sms_kernel_rs.operation_journal",
+      "unit": "sms_tool/operation_journal.py",
+      "cases": 231,
+      "speedup": "4.0×",
+      "exports": [
+        {
+          "name": "_hash_public_operation_id",
+          "file": "sms_tool/operation_journal.py",
+          "line": 250,
+          "params": [
+            {
+              "name": "raw",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "proxy-bridge-parse-rs",
+      "module": "sms_kernel_rs.proxy_bridge_parse",
+      "unit": "sms_tool/proxy/bridge.py",
+      "cases": 541,
+      "speedup": "1.9×",
+      "exports": [
+        {
+          "name": "_addr_type",
+          "file": "sms_tool/proxy/bridge.py",
+          "line": 80,
+          "params": [
+            {
+              "name": "host",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "number",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_host_matches_blocked",
+          "file": "sms_tool/proxy/bridge.py",
+          "line": 143,
+          "params": [
+            {
+              "name": "host",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "rules",
+              "ts_type": "string[]",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "proxy-edge-probe-rs",
+      "module": "sms_kernel_rs.proxy_edge_probe",
+      "unit": "sms_tool/proxy/edge_probe.py",
+      "cases": 92,
+      "speedup": "1.3×",
+      "exports": [
+        {
+          "name": "classify_edge_response",
+          "file": "sms_tool/proxy/edge_probe.py",
+          "line": 135,
+          "params": [
+            {
+              "name": "status_code",
+              "ts_type": "number",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "body",
+              "ts_type": "string | undefined",
+              "optional": true,
+              "rest": false
+            },
+            {
+              "name": "headers",
+              "ts_type": "unknown",
+              "optional": true,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "proxy-screening-rs",
+      "module": "sms_kernel_rs.proxy_screening",
+      "unit": "sms_tool/proxy/screening.py",
+      "cases": 45,
+      "speedup": "2.6×",
+      "exports": [
+        {
+          "name": "classify_network_type",
+          "file": "sms_tool/proxy/screening.py",
+          "line": 192,
+          "params": [
+            {
+              "name": "intel",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "sanitize-text-rs",
+      "module": "sms_kernel_rs.sanitize_text",
+      "unit": "sms_tool/kernel/sanitizer.py",
+      "cases": 1038,
+      "speedup": "8.3×",
+      "exports": [
+        {
+          "name": "sanitize_text",
+          "file": "sms_tool/kernel/sanitizer.py",
+          "line": 75,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "sanitize_log_text",
+          "file": "sms_tool/kernel/sanitizer.py",
+          "line": 82,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "sanitize",
+          "file": "sms_tool/kernel/sanitizer.py",
+          "line": 147,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "key",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false
+            },
+            {
+              "name": "path",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "stage-proxy-key-rs",
+      "module": "sms_kernel_rs.stage_proxy_key",
+      "unit": "sms_tool/proxy/stage_health.py",
+      "cases": 436,
+      "speedup": "1.7×",
+      "exports": [
+        {
+          "name": "proxy_key",
+          "file": "sms_tool/proxy/stage_health.py",
+          "line": 53,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "tls-fingerprint-rs",
+      "module": "sms_kernel_rs.tls_fingerprint",
+      "unit": "sms_tool/transport/tls_fingerprint.py",
+      "cases": 241,
+      "speedup": "1.3×",
+      "exports": [
+        {
+          "name": "permute_extension_order",
+          "file": "sms_tool/transport/tls_fingerprint.py",
+          "line": 183,
+          "params": [
+            {
+              "name": "base",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "seed",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "token-telemetry-rs",
+      "module": "sms_kernel_rs.token_telemetry",
+      "unit": "sms_tool/observability/token_telemetry.py",
+      "cases": 220,
+      "speedup": "3.4×",
+      "exports": [
+        {
+          "name": "_parse_token_claims_and_hash",
+          "file": "sms_tool/observability/token_telemetry.py",
+          "line": 12,
+          "params": [
+            {
+              "name": "token",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "[string, number, number]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    }
+  ]
+}

@@ -14,7 +14,7 @@ from .failure_registry import FAILURE_CLASSES, TERMINAL_ERROR_MARKERS as _TERMIN
 from .native_loader import load_native_module
 
 _NATIVE_ERROR_CLASSIFICATION = load_native_module(
-    "error-classification-rs", "error_classification_rs", "RUST_ANYTHING_UNIT_ERROR_CLASSIFICATION"
+    "sms-kernel-rs", "sms_kernel_rs.error_classification", "RUST_ANYTHING_UNIT_ERROR_CLASSIFICATION"
 )
 _NATIVE_CLASSIFY_ERROR = getattr(_NATIVE_ERROR_CLASSIFICATION, "classify_error", None)
 _NATIVE_IS_TERMINAL = getattr(_NATIVE_ERROR_CLASSIFICATION, "is_terminal_registration_error", None)

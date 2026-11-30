@@ -18,7 +18,7 @@ from ..transport import endpoints
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_SESSION_CONVERTER = load_native_module(
-    "session-converter-rs", "session_converter_rs", "RUST_ANYTHING_UNIT_SESSION_CONVERTER"
+    "sms-accounts-rs", "sms_accounts_rs.session_converter", "RUST_ANYTHING_UNIT_SESSION_CONVERTER"
 )
 _NATIVE_PARSE_JWT_PAYLOAD = getattr(_NATIVE_SESSION_CONVERTER, "parse_jwt_payload", None)
 _NATIVE_COLLECT_SESSIONS = getattr(_NATIVE_SESSION_CONVERTER, "collect_session_like_objects", None)

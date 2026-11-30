@@ -11,6 +11,8 @@ TYPE_CHECKING import, the same shape ``account_stages`` uses to avoid a cycle.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import contextvars
 import logging
 from typing import TYPE_CHECKING
 
@@ -99,9 +101,30 @@ def bootstrap(workflow: RegistrationWorkflow) -> None:
     s.email_cfg = dict(config.get("email_registration") or {})
     r.validate_config(config, workflow="registration")
     s.proxy = r._resolve_proxy_scheme(workflow.input_proxy, cfg=config)
-    preflight = r.registration_network_preflight(proxy=s.proxy, proxy_attempts=2)
-    s.proxy = str(preflight.get("proxy") or s.proxy or "")
-    s.mailbox = r.ensure_mailbox_account(workflow.input_mailbox)
+    if workflow.input_mailbox is not None:
+        # Pre-supplied pool/batch mailboxes do not spend purchase credit on a
+        # failed preflight, so network preflight and mailbox setup can overlap.
+        preflight_ctx = contextvars.copy_context()
+        mailbox_ctx = contextvars.copy_context()
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="reg-bootstrap") as pool:
+            preflight_future = pool.submit(
+                preflight_ctx.run,
+                r.registration_network_preflight,
+                proxy=s.proxy,
+                proxy_attempts=2,
+            )
+            mailbox_future = pool.submit(
+                mailbox_ctx.run,
+                r.ensure_mailbox_account,
+                workflow.input_mailbox,
+            )
+            preflight = preflight_future.result()
+            s.proxy = str(preflight.get("proxy") or s.proxy or "")
+            s.mailbox = mailbox_future.result()
+    else:
+        preflight = r.registration_network_preflight(proxy=s.proxy, proxy_attempts=2)
+        s.proxy = str(preflight.get("proxy") or s.proxy or "")
+        s.mailbox = r.ensure_mailbox_account(workflow.input_mailbox)
     if not s.mailbox or not s.mailbox.email:
         workflow._abort("mailbox_required")
     s.username = str(getattr(s.mailbox, "email", "") or "").strip()

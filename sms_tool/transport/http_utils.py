@@ -30,7 +30,7 @@ from ..kernel.native_loader import load_native_module
 
 _LOGGER = logging.getLogger(__name__)
 
-_NATIVE_HTTP_UTILS = load_native_module("http-utils-rs", "http_utils_rs", "RUST_ANYTHING_UNIT_HTTP_UTILS")
+_NATIVE_HTTP_UTILS = load_native_module("sms-kernel-rs", "sms_kernel_rs.http_utils", "RUST_ANYTHING_UNIT_HTTP_UTILS")
 _NATIVE_IS_ALLOWED_CALLBACK_URL = getattr(_NATIVE_HTTP_UTILS, "_is_allowed_callback_url", None)
 _NATIVE_MINIMAL_CHATGPT_COOKIE_HEADER = getattr(_NATIVE_HTTP_UTILS, "_minimal_chatgpt_cookie_header", None)
 _NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)

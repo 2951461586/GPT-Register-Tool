@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_proxy_edge_probe_markers_match_rust_port() -> None:
-    rust_port = ROOT / "rust" / "proxy-edge-probe-rs" / "src" / "port.rs"
+    rust_port = ROOT / "rust" / "sms-kernel-rs" / "src" / "units" / "proxy_edge_probe" / "port.rs"
     text = rust_port.read_text(encoding="utf-8")
     match = re.search(r"pub const CHALLENGE_MARKERS:\s*\[&str;\s*\d+\]\s*=\s*\[(?P<body>.*?)\];", text, re.S)
     assert match is not None, "CHALLENGE_MARKERS table missing from rust/proxy-edge-probe-rs/src/port.rs"

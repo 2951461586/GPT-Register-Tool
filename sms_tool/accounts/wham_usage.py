@@ -17,7 +17,9 @@ from typing import Any
 
 from ..kernel.native_loader import load_native_module
 
-_NATIVE_WHAM_USAGE = load_native_module("wham-usage-rs", "wham_usage_rs", "RUST_ANYTHING_UNIT_WHAM_USAGE")
+_NATIVE_WHAM_USAGE = load_native_module(
+    "sms-accounts-rs", "sms_accounts_rs.wham_usage", "RUST_ANYTHING_UNIT_WHAM_USAGE"
+)
 _NATIVE_PARSE_WHAM_USAGE = getattr(_NATIVE_WHAM_USAGE, "parse_wham_usage", None)
 
 WINDOW_KEYS = ("5h", "7d")

@@ -41,7 +41,9 @@ from ..kernel.native_loader import load_native_module
 
 _LOGGER = logging.getLogger(__name__)
 
-_NATIVE_DATA_SAVER = load_native_module("data-saver-rs", "data_saver_rs", "RUST_ANYTHING_UNIT_DATA_SAVER")
+_NATIVE_DATA_SAVER = load_native_module(
+    "sms-registration-rs", "sms_registration_rs.data_saver", "RUST_ANYTHING_UNIT_DATA_SAVER"
+)
 _NATIVE_IS_CACHEABLE_STATIC_ASSET = getattr(_NATIVE_DATA_SAVER, "is_cacheable_static_asset", None)
 _NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
 

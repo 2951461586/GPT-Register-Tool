@@ -8,7 +8,7 @@ from pathlib import Path
 from sms_tool.store.constants import KNOWN_EMAIL_DOMAINS
 
 ROOT = Path(__file__).resolve().parents[2]
-RUST_PORT = ROOT / "rust" / "store-normalize-rs" / "src" / "port.rs"
+RUST_PORT = ROOT / "rust" / "sms-accounts-rs" / "src" / "units" / "store_normalize" / "port.rs"
 
 
 def test_known_email_domains_match_rust_port() -> None:

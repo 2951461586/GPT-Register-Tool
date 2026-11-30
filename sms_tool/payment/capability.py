@@ -9,8 +9,8 @@ from .qualification_states import load_native_module
 from ..transport import endpoints
 
 _NATIVE_PAYMENT_CAPABILITY_PARSE = load_native_module(
-    "payment-capability-parse-rs",
-    "payment_capability_parse_rs",
+    "sms-payment-rs",
+    "sms_payment_rs.payment_capability_parse",
     "RUST_ANYTHING_UNIT_PAYMENT_CAPABILITY_PARSE",
 )
 _NATIVE_REDACT_CAPABILITY_ERROR = getattr(_NATIVE_PAYMENT_CAPABILITY_PARSE, "_redact_capability_error", None)

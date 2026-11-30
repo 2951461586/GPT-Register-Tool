@@ -9,8 +9,8 @@ from . import deps, steps, totp
 from ..kernel.transport import TRANSPORT_ERRORS
 
 _NATIVE_AUTH_PASSWORD_STEP = steps.load_native_module(
-    "auth-password-step-rs",
-    "auth_password_step_rs",
+    "sms-registration-rs",
+    "sms_registration_rs.auth_password_step",
     "RUST_ANYTHING_UNIT_AUTH_PASSWORD_STEP",
 )
 _NATIVE_IS_LOGIN_PASSWORD_STEP = getattr(_NATIVE_AUTH_PASSWORD_STEP, "_is_login_password_step", None)

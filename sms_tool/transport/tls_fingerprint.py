@@ -74,7 +74,7 @@ from ..kernel.native_loader import load_native_module
 logger = logging.getLogger(__name__)
 
 _NATIVE_TLS_FINGERPRINT = load_native_module(
-    "tls-fingerprint-rs", "tls_fingerprint_rs", "RUST_ANYTHING_UNIT_TLS_FINGERPRINT"
+    "sms-kernel-rs", "sms_kernel_rs.tls_fingerprint", "RUST_ANYTHING_UNIT_TLS_FINGERPRINT"
 )
 _NATIVE_PERMUTE_EXTENSION_ORDER = getattr(_NATIVE_TLS_FINGERPRINT, "permute_extension_order", None)
 

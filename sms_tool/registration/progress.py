@@ -25,8 +25,8 @@ from .policy import registration_retry_decision
 from ..observability.telemetry import correlation_fields, current_run_id
 
 _NATIVE_REGISTRATION_QUALITY = load_native_module(
-    "registration-quality-rs",
-    "registration_quality_rs",
+    "sms-registration-rs",
+    "sms_registration_rs.registration_quality",
     "RUST_ANYTHING_UNIT_REGISTRATION_QUALITY",
 )
 _NATIVE_AGGREGATE_PROGRESS_JSONL = getattr(_NATIVE_REGISTRATION_QUALITY, "_aggregate_progress_jsonl", None)

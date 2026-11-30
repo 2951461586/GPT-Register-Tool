@@ -1,0 +1,454 @@
+{
+  "schema": "rust-anything/domain-bridge@1",
+  "crate_name": "sms-messaging-rs",
+  "package": "sms_messaging_rs",
+  "language": "python",
+  "kind": "pyo3",
+  "units": [
+    {
+      "name": "cfworker-html-rs",
+      "module": "sms_messaging_rs.cfworker_html",
+      "unit": "sms_tool/providers/cfworker_client.py",
+      "cases": 122,
+      "speedup": "4.0×",
+      "exports": [
+        {
+          "name": "_display_text",
+          "file": "sms_tool/providers/cfworker_client.py",
+          "line": 469,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_strip_leading_css",
+          "file": "sms_tool/providers/cfworker_client.py",
+          "line": 488,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_extract_emails",
+          "file": "sms_tool/providers/cfworker_client.py",
+          "line": 292,
+          "params": [
+            {
+              "name": "data",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "domain",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            }
+          ],
+          "returns": "string[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "gmail-html-rs",
+      "module": "sms_messaging_rs.gmail_html",
+      "unit": "sms_tool/providers/mailbox_gmail.py",
+      "cases": 60,
+      "speedup": "2.2×",
+      "exports": [
+        {
+          "name": "_html_to_text",
+          "file": "sms_tool/providers/mailbox_gmail.py",
+          "line": 525,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_parse_proxy_url",
+          "file": "sms_tool/providers/mailbox_gmail.py",
+          "line": 355,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "icloud-html-rs",
+      "module": "sms_messaging_rs.icloud_html",
+      "unit": "sms_tool/providers/mailbox_icloud_url.py",
+      "cases": 1316,
+      "speedup": "2.3×",
+      "exports": [
+        {
+          "name": "_strip_html_to_visible_text",
+          "file": "sms_tool/providers/mailbox_icloud_url.py",
+          "line": 920,
+          "params": [
+            {
+              "name": "raw_html",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_latest_mail_received_at",
+          "file": "sms_tool/providers/mailbox_icloud_url.py",
+          "line": 363,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_decode_js_string",
+          "file": "sms_tool/providers/mailbox_icloud_url.py",
+          "line": 351,
+          "params": [
+            {
+              "name": "raw",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_with_message_limit",
+          "file": "sms_tool/providers/mailbox_icloud_url.py",
+          "line": 320,
+          "params": [
+            {
+              "name": "url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "limit",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_same_origin",
+          "file": "sms_tool/providers/mailbox_icloud_url.py",
+          "line": 736,
+          "params": [
+            {
+              "name": "base_url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "candidate_url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_extract_url_credentials",
+          "file": "sms_tool/providers/mailbox_icloud_url.py",
+          "line": 756,
+          "params": [
+            {
+              "name": "url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "fallback_email",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_yangyang_api_paths",
+          "file": "sms_tool/providers/mailbox_icloud_url.py",
+          "line": 524,
+          "params": [
+            {
+              "name": "text",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "mail-otp-rs",
+      "module": "sms_messaging_rs.mail_otp",
+      "unit": "sms_tool/mailbox/mail_otp.py",
+      "cases": 353,
+      "speedup": "6.9×",
+      "exports": [
+        {
+          "name": "_extract_otp_from_text",
+          "file": "sms_tool/mailbox/mail_otp.py",
+          "line": 46,
+          "params": [
+            {
+              "name": "text",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_looks_fake_otp_context",
+          "file": "sms_tool/mailbox/mail_otp.py",
+          "line": 195,
+          "params": [
+            {
+              "name": "lowered_text",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_message_looks_fake_otp_noise",
+          "file": "sms_tool/mailbox/mail_otp.py",
+          "line": 202,
+          "params": [
+            {
+              "name": "text",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "nexsms-phone-rs",
+      "module": "sms_messaging_rs.nexsms_phone",
+      "unit": "sms_tool/phone/nexsms.py",
+      "cases": 221,
+      "speedup": "2.3×",
+      "exports": [
+        {
+          "name": "api_phone_number",
+          "file": "sms_tool/phone/nexsms.py",
+          "line": 139,
+          "params": [
+            {
+              "name": "phone",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "phone-proxy-rs",
+      "module": "sms_messaging_rs.phone_proxy",
+      "unit": "sms_tool/phone/phone_proxy.py",
+      "cases": 267,
+      "speedup": "1.5×",
+      "exports": [
+        {
+          "name": "_api_url_for_region",
+          "file": "sms_tool/phone/phone_proxy.py",
+          "line": 193,
+          "params": [
+            {
+              "name": "api_url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "country_iso",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "sms-code-rs",
+      "module": "sms_messaging_rs.sms_code",
+      "unit": "sms_tool/phone/sms_utils.py",
+      "cases": 58,
+      "speedup": "2.4×",
+      "exports": [
+        {
+          "name": "_extract_sms_code",
+          "file": "sms_tool/phone/sms_utils.py",
+          "line": 21,
+          "params": [
+            {
+              "name": "text",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string | null",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "smsbower-phone-rs",
+      "module": "sms_messaging_rs.smsbower_phone",
+      "unit": "sms_tool/phone/smsbower.py",
+      "cases": 220,
+      "speedup": "2.1×",
+      "exports": [
+        {
+          "name": "normalize_phone",
+          "file": "sms_tool/phone/smsbower.py",
+          "line": 58,
+          "params": [
+            {
+              "name": "phone",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    }
+  ]
+}

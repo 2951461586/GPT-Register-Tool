@@ -59,6 +59,9 @@ namespace SmsWorkbench.Models
         /// <summary>False when the fallback catalog could not produce a full pair.</summary>
         public bool CanStart => SelectedCountry is not null && SelectedTier is not null;
 
+        /// <summary>True when the provider returned no countries (drives SkeletonOverlay).</summary>
+        public bool IsCatalogEmpty => Countries is null || Countries.Count == 0;
+
         /// <summary>What the caller persists when the operator confirms.</summary>
         public SmsProviderCountryChoice ChosenCountry => SelectedCountry;
 

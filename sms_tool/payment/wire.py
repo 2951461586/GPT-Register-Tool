@@ -47,7 +47,9 @@ try:
 except ImportError:
     curl_requests = None
 
-_NATIVE_PAYMENT_WIRE = load_native_module("payment-wire-rs", "payment_wire_rs", "RUST_ANYTHING_UNIT_PAYMENT_WIRE")
+_NATIVE_PAYMENT_WIRE = load_native_module(
+    "sms-payment-rs", "sms_payment_rs.payment_wire", "RUST_ANYTHING_UNIT_PAYMENT_WIRE"
+)
 _NATIVE_EXTRACT_WEB_DEPLOYMENT_ATTESTATION = getattr(_NATIVE_PAYMENT_WIRE, "extract_web_deployment_attestation", None)
 _NATIVE_COMPACT_DIAGNOSTIC = getattr(_NATIVE_PAYMENT_WIRE, "_compact_diagnostic", None)
 _NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)

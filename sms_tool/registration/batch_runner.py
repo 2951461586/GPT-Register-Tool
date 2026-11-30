@@ -52,7 +52,9 @@ from .retry_guard import RegistrationRetryGuard, mailbox_registration_status
 
 _LOGGER = logging.getLogger(__name__)
 
-_NATIVE_BATCH_PROXY = load_native_module("batch-proxy-rs", "batch_proxy_rs", "RUST_ANYTHING_UNIT_BATCH_PROXY")
+_NATIVE_BATCH_PROXY = load_native_module(
+    "sms-registration-rs", "sms_registration_rs.batch_proxy", "RUST_ANYTHING_UNIT_BATCH_PROXY"
+)
 _NATIVE_INTERLEAVE_PROXY_ENDPOINTS = getattr(_NATIVE_BATCH_PROXY, "_interleave_proxy_endpoints", None)
 
 

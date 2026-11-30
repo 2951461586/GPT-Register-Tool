@@ -26,7 +26,7 @@
                   Background="{TemplateBinding Background}"
                   BorderBrush="{TemplateBinding BorderBrush}"
                   BorderThickness="{TemplateBinding BorderThickness}"
-                  CornerRadius="{StaticResource Corner.Md}">
+                  CornerRadius="{DynamicResource Corner.Md}">
             <ContentPresenter Margin="{TemplateBinding Padding}"
                               HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
@@ -95,15 +95,15 @@
                     Background="{TemplateBinding Background}"
                     BorderBrush="Transparent"
                     BorderThickness="0"
-                    CornerRadius="{StaticResource Corner.Md}"/>
+                    CornerRadius="{DynamicResource Corner.Md}"/>
             <Border x:Name="HoverFill"
                     Background="{DynamicResource SidebarHover}"
-                    CornerRadius="{StaticResource Corner.Md}"
+                    CornerRadius="{DynamicResource Corner.Md}"
                     Opacity="0"
                     IsHitTestVisible="False"/>
             <Border x:Name="PressedFill"
                     Background="{DynamicResource SidebarPressed}"
-                    CornerRadius="{StaticResource Corner.Md}"
+                    CornerRadius="{DynamicResource Corner.Md}"
                     Opacity="0"
                     IsHitTestVisible="False"/>
             <Grid>
@@ -242,9 +242,9 @@
       <Setter.Value>
         <ControlTemplate TargetType="local:IconNavButton">
           <Grid x:Name="RowRoot">
-            <Border x:Name="Chrome" Background="Transparent" CornerRadius="{StaticResource Corner.Md}"/>
-            <Border x:Name="HoverFill" Background="{DynamicResource SidebarHover}" CornerRadius="{StaticResource Corner.Md}" Opacity="0" IsHitTestVisible="False"/>
-            <Border x:Name="PressedFill" Background="{DynamicResource SidebarPressed}" CornerRadius="{StaticResource Corner.Md}" Opacity="0" IsHitTestVisible="False"/>
+            <Border x:Name="Chrome" Background="Transparent" CornerRadius="{DynamicResource Corner.Md}"/>
+            <Border x:Name="HoverFill" Background="{DynamicResource SidebarHover}" CornerRadius="{DynamicResource Corner.Md}" Opacity="0" IsHitTestVisible="False"/>
+            <Border x:Name="PressedFill" Background="{DynamicResource SidebarPressed}" CornerRadius="{DynamicResource Corner.Md}" Opacity="0" IsHitTestVisible="False"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}">
               <Path x:Name="Glyph"
                     Style="{StaticResource IconPath}"
@@ -316,9 +316,9 @@
       <Setter.Value>
         <ControlTemplate TargetType="Button">
           <Grid>
-            <Border x:Name="Chrome" Background="Transparent" CornerRadius="{StaticResource Corner.Md}"/>
-            <Border x:Name="HoverFill" Background="{DynamicResource SidebarHover}" CornerRadius="{StaticResource Corner.Md}" Opacity="0" IsHitTestVisible="False"/>
-            <Border x:Name="PressedFill" Background="{DynamicResource SidebarPressed}" CornerRadius="{StaticResource Corner.Md}" Opacity="0" IsHitTestVisible="False"/>
+            <Border x:Name="Chrome" Background="Transparent" CornerRadius="{DynamicResource Corner.Md}"/>
+            <Border x:Name="HoverFill" Background="{DynamicResource SidebarHover}" CornerRadius="{DynamicResource Corner.Md}" Opacity="0" IsHitTestVisible="False"/>
+            <Border x:Name="PressedFill" Background="{DynamicResource SidebarPressed}" CornerRadius="{DynamicResource Corner.Md}" Opacity="0" IsHitTestVisible="False"/>
             <ContentPresenter Margin="{TemplateBinding Padding}"
                               HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>

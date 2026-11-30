@@ -11,8 +11,8 @@ from typing import Any
 from .diagnostics import load_native_module
 
 _NATIVE_TOKEN_TELEMETRY = load_native_module(
-    "token-telemetry-rs",
-    "token_telemetry_rs",
+    "sms-kernel-rs",
+    "sms_kernel_rs.token_telemetry",
     "RUST_ANYTHING_UNIT_TOKEN_TELEMETRY",
 )
 _NATIVE_PARSE_TOKEN_CLAIMS_AND_HASH = getattr(_NATIVE_TOKEN_TELEMETRY, "_parse_token_claims_and_hash", None)

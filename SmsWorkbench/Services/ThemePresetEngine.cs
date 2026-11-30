@@ -33,7 +33,95 @@ namespace SmsWorkbench.Services
             BuildClaudeWarm(),
             BuildCatppuccin(),
             BuildSupabaseEmerald(),
+            BuildNordFrost(),
         };
+
+        /// <summary>
+        /// Curated accent swatches offered in the Appearance Popover for instant
+        /// tweakcn-style primary re-theming without pasting full CSS.
+        /// </summary>
+        public static IReadOnlyList<(string LabelKey, string Hex)> QuickAccentSwatches { get; } = new[]
+        {
+            ("紫罗兰", "#7C3AED"),
+            ("蔚蓝", "#2563EB"),
+            ("翡翠", "#0F7A52"),
+            ("琥珀", "#B45309"),
+            ("玫红", "#BE123C"),
+            ("靛青", "#4338CA"),
+            ("石墨", "#27272A"),
+        };
+
+        public static ThemePresetDefinition ApplyAccentOverride(ThemePresetDefinition preset, string? accentHex)
+        {
+            if (string.IsNullOrWhiteSpace(accentHex) || !TryParseCssColor(accentHex, out RgbColor raw))
+            {
+                return preset;
+            }
+
+            RgbColor lightPrimary = EnsureMinContrast(raw, preset.Light.SurfaceCard, 3.0, preferLighter: false);
+            RgbColor lightOnPrimary = EnsureReadableOn(new RgbColor(255, 255, 255), lightPrimary);
+            RgbColor darkPrimary = EnsureMinContrast(raw, preset.Dark.SurfaceCard, 3.5, preferLighter: true);
+            RgbColor darkOnPrimary = EnsureReadableOn(new RgbColor(255, 255, 255), darkPrimary);
+
+            return preset with
+            {
+                Light = preset.Light with { Primary = lightPrimary, OnPrimary = lightOnPrimary, Ring = lightPrimary },
+                Dark = preset.Dark with { Primary = darkPrimary, OnPrimary = darkOnPrimary, Ring = darkPrimary },
+            };
+        }
+
+        public static string ExportTweakCnCss(ThemePresetDefinition preset, CornerDensity density)
+        {
+            string radiusRem = density switch
+            {
+                CornerDensity.Sharp => "0.25rem",
+                CornerDensity.Soft => "0.75rem",
+                _ => "0.5rem",
+            };
+
+            var sb = new StringBuilder();
+            AppendSchemeBlock(sb, ":root", preset.Light, radiusRem, preset.FontUiOverride, preset.FontMonoOverride);
+            sb.AppendLine();
+            AppendSchemeBlock(sb, ".dark", preset.Dark, radiusRem, preset.FontUiOverride, preset.FontMonoOverride);
+            return sb.ToString();
+        }
+
+        private static void AppendSchemeBlock(
+            StringBuilder sb,
+            string selector,
+            ThemeSchemeSeed seed,
+            string radiusRem,
+            string? fontUi,
+            string? fontMono)
+        {
+            sb.Append(selector).AppendLine(" {");
+            sb.Append("  --background: ").Append(seed.SurfacePage.ToHex().ToLowerInvariant()).AppendLine(";");
+            sb.Append("  --foreground: ").Append(seed.TextMain.ToHex().ToLowerInvariant()).AppendLine(";");
+            sb.Append("  --card: ").Append(seed.SurfaceCard.ToHex().ToLowerInvariant()).AppendLine(";");
+            sb.Append("  --muted: ").Append(seed.SurfaceBlock.ToHex().ToLowerInvariant()).AppendLine(";");
+            sb.Append("  --muted-foreground: ").Append(seed.TextMuted.ToHex().ToLowerInvariant()).AppendLine(";");
+            sb.Append("  --accent: ").Append((seed.AccentTint ?? seed.SurfaceBlock).ToHex().ToLowerInvariant()).AppendLine(";");
+            sb.Append("  --primary: ").Append(seed.Primary.ToHex().ToLowerInvariant()).AppendLine(";");
+            sb.Append("  --primary-foreground: ").Append(seed.OnPrimary.ToHex().ToLowerInvariant()).AppendLine(";");
+            sb.Append("  --destructive: ").Append(seed.Danger.ToHex().ToLowerInvariant()).AppendLine(";");
+            sb.Append("  --destructive-foreground: ").Append(seed.OnDanger.ToHex().ToLowerInvariant()).AppendLine(";");
+            sb.Append("  --border: ").Append(seed.Line.ToHex().ToLowerInvariant()).AppendLine(";");
+            sb.Append("  --ring: ").Append((seed.Ring ?? seed.Primary).ToHex().ToLowerInvariant()).AppendLine(";");
+            sb.Append("  --sidebar: ").Append(seed.SurfaceChrome.ToHex().ToLowerInvariant()).AppendLine(";");
+            sb.Append("  --chart-1: ").Append(seed.Info.ToHex().ToLowerInvariant()).AppendLine(";");
+            sb.Append("  --chart-2: ").Append(seed.Success.ToHex().ToLowerInvariant()).AppendLine(";");
+            sb.Append("  --chart-3: ").Append(seed.Warn.ToHex().ToLowerInvariant()).AppendLine(";");
+            sb.Append("  --radius: ").Append(radiusRem).AppendLine(";");
+            if (!string.IsNullOrWhiteSpace(fontUi))
+            {
+                sb.Append("  --font-sans: ").Append(fontUi).AppendLine(";");
+            }
+            if (!string.IsNullOrWhiteSpace(fontMono))
+            {
+                sb.Append("  --font-mono: ").Append(fontMono).AppendLine(";");
+            }
+            sb.AppendLine("}");
+        }
 
         public static ThemePresetDefinition ResolvePreset(string? presetId, string? customCss = null)
         {
@@ -81,9 +169,16 @@ namespace SmsWorkbench.Services
             RgbColor dangerSoft = Mix(seed.SurfaceCard, seed.Danger, isDark ? 0.18 : 0.10);
             RgbColor dangerBorder = Mix(seed.SurfaceCard, seed.Danger, isDark ? 0.48 : 0.34);
 
-            RgbColor sidebarHover = isDark
-                ? Mix(seed.SurfaceChrome, new RgbColor(255, 255, 255), 0.08)
-                : Mix(seed.SurfaceChrome, new RgbColor(0, 0, 0), 0.06);
+            RgbColor sidebarHoverBase = seed.AccentTint.HasValue
+                ? Mix(seed.SurfaceChrome, seed.AccentTint.Value, isDark ? 0.35 : 0.30)
+                : (isDark
+                    ? Mix(seed.SurfaceChrome, new RgbColor(255, 255, 255), 0.08)
+                    : Mix(seed.SurfaceChrome, new RgbColor(0, 0, 0), 0.06));
+            RgbColor sidebarHover = sidebarHoverBase.Equals(seed.SurfaceChrome) || sidebarHoverBase.Equals(seed.SurfacePage)
+                ? (isDark
+                    ? Mix(seed.SurfaceChrome, new RgbColor(255, 255, 255), 0.10)
+                    : Mix(seed.SurfaceChrome, new RgbColor(0, 0, 0), 0.08))
+                : sidebarHoverBase;
             RgbColor sidebarPressed = isDark
                 ? Mix(seed.SurfaceChrome, new RgbColor(255, 255, 255), 0.14)
                 : Mix(seed.SurfaceChrome, new RgbColor(0, 0, 0), 0.11);
@@ -94,9 +189,14 @@ namespace SmsWorkbench.Services
                 ? Mix(seed.SurfaceChrome, new RgbColor(255, 255, 255), 0.16)
                 : Mix(seed.SurfaceChrome, new RgbColor(0, 0, 0), 0.13);
 
-            RgbColor panelHover = isDark
-                ? seed.SurfaceBlock
-                : Mix(seed.SurfaceCard, seed.SurfaceBlock, 0.72);
+            RgbColor panelHover = seed.AccentTint.HasValue
+                ? Mix(seed.SurfaceCard, seed.AccentTint.Value, isDark ? 0.28 : 0.22)
+                : (isDark
+                    ? seed.SurfaceBlock
+                    : Mix(seed.SurfaceCard, seed.SurfaceBlock, 0.72));
+            RgbColor focusRing = seed.Ring.HasValue
+                ? EnsureMinContrast(seed.Ring.Value, seed.SurfaceCard, 3.0, preferLighter: isDark)
+                : accentIndicator;
             RgbColor workspaceOutline = seed.TextMain.WithAlpha(isDark ? (byte)0x24 : (byte)0x1F);
             RgbColor divider = seed.TextMain.WithAlpha(isDark ? (byte)0x1F : (byte)0x1C);
             RgbColor shadowColor = new(0, 0, 0, isDark ? (byte)0x7A : (byte)0x24);
@@ -126,7 +226,7 @@ namespace SmsWorkbench.Services
                 // Outlines & depth
                 ["WorkspaceFrameOutline"] = workspaceOutline,
                 ["Divider"] = divider,
-                ["FocusRing"] = accentIndicator,
+                ["FocusRing"] = focusRing,
                 ["ShadowColor"] = shadowColor,
 
                 // Text & icon ladder
@@ -288,13 +388,24 @@ namespace SmsWorkbench.Services
                 : darkVars.TryGetValue("radius", out string? dr) ? dr
                 : null);
 
+            string? fontUi = ExtractPrimaryFontName(
+                lightVars.TryGetValue("font-sans", out string? ls) ? ls
+                : darkVars.TryGetValue("font-sans", out string? ds) ? ds
+                : null);
+            string? fontMono = ExtractPrimaryFontName(
+                lightVars.TryGetValue("font-mono", out string? lm) ? lm
+                : darkVars.TryGetValue("font-mono", out string? dm) ? dm
+                : null);
+
             var preset = new ThemePresetDefinition(
                 CustomPresetId,
                 "自定义 (tweakcn)",
                 "来自导入的 tweakcn CSS 变量",
                 lightSeed,
                 darkSeed,
-                suggestedRadius ?? CornerDensity.Default);
+                suggestedRadius ?? CornerDensity.Default,
+                FontUiOverride: fontUi,
+                FontMonoOverride: fontMono);
 
             return new TweakCnParseResult(true, preset, suggestedRadius, string.Empty);
         }
@@ -438,8 +549,17 @@ namespace SmsWorkbench.Services
 
             RgbColor primary = Pick("primary", fallback.Primary);
             RgbColor onPrimary = Pick("primary-foreground", fallback.OnPrimary);
-            RgbColor danger = Pick("destructive", fallback.Danger);
+            RgbColor danger = Pick("destructive", Pick("chart-5", fallback.Danger));
             RgbColor onDanger = Pick("destructive-foreground", fallback.OnDanger);
+            RgbColor info = Pick("chart-1", fallback.Info);
+            RgbColor success = Pick("chart-2", fallback.Success);
+            RgbColor warn = Pick("chart-3", fallback.Warn);
+            RgbColor? ring = vars.TryGetValue("ring", out string? ringRaw) && TryParseCssColor(ringRaw, out RgbColor ringColor)
+                ? ringColor
+                : null;
+            RgbColor? accentTint = vars.TryGetValue("accent", out string? accRaw) && TryParseCssColor(accRaw, out RgbColor accColor)
+                ? accColor
+                : null;
             RgbColor border = Pick("border", fallback.Line);
             RgbColor borderStrong = isDark
                 ? Mix(border, new RgbColor(255, 255, 255), 0.14)
@@ -460,19 +580,96 @@ namespace SmsWorkbench.Services
                 OnPrimary: onPrimary,
                 Danger: danger,
                 OnDanger: onDanger,
-                Success: fallback.Success,
-                Warn: fallback.Warn,
-                Info: fallback.Info,
+                Success: success,
+                Warn: warn,
+                Info: info,
                 Line: border,
-                LineStrong: borderStrong);
+                LineStrong: borderStrong,
+                Ring: ring,
+                AccentTint: accentTint);
         }
 
         private static ThemeSchemeSeed SynthesizeDarkFromLight(ThemeSchemeSeed light, ThemeSchemeSeed darkFallback)
-            => darkFallback with
+        {
+            // Preserve the color temperature (warmth/coolness) of the imported light surface
+            // by projecting its chroma deviation onto a neutral dark ladder (page < card < block < inset).
+            static RgbColor TintedDark(int baseLevel, RgbColor lightRef, double strength)
             {
-                Primary = EnsureMinContrast(light.Primary, darkFallback.SurfaceCard, 3.2, preferLighter: true),
-                OnPrimary = EnsureReadableOn(light.OnPrimary, light.Primary),
+                double avg = (lightRef.R + lightRef.G + lightRef.B) / 3.0;
+                double dr = (lightRef.R - avg) * strength;
+                double dg = (lightRef.G - avg) * strength;
+                double db = (lightRef.B - avg) * strength;
+                return new RgbColor(
+                    ClampByte(baseLevel + dr),
+                    ClampByte(baseLevel + dg),
+                    ClampByte(baseLevel + db));
+            }
+
+            RgbColor page = TintedDark(20, light.SurfacePage, 0.55);
+            RgbColor card = TintedDark(29, light.SurfacePage, 0.55);
+            if (RelativeLuminance(card) <= RelativeLuminance(page) + 0.003)
+            {
+                card = Mix(page, new RgbColor(255, 255, 255), 0.06);
+            }
+            RgbColor block = TintedDark(38, light.SurfacePage, 0.55);
+            if (RelativeLuminance(block) <= RelativeLuminance(card) + 0.003)
+            {
+                block = Mix(card, new RgbColor(255, 255, 255), 0.06);
+            }
+            RgbColor inset = TintedDark(47, light.SurfacePage, 0.55);
+            if (RelativeLuminance(inset) <= RelativeLuminance(block) + 0.003)
+            {
+                inset = Mix(block, new RgbColor(255, 255, 255), 0.06);
+            }
+            RgbColor chrome = TintedDark(32, light.SurfaceChrome, 0.55);
+            if (RelativeLuminance(chrome) <= RelativeLuminance(page) + 0.002)
+            {
+                chrome = Mix(page, new RgbColor(255, 255, 255), 0.055);
+            }
+            RgbColor terminal = Mix(page, new RgbColor(0, 0, 0), 0.25);
+
+            RgbColor darkPrimary = EnsureMinContrast(light.Primary, card, 3.5, preferLighter: true);
+            RgbColor darkOnPrimary = EnsureReadableOn(light.OnPrimary, darkPrimary);
+            RgbColor darkDanger = EnsureMinContrast(light.Danger, card, 3.5, preferLighter: true);
+            RgbColor? darkRing = light.Ring.HasValue
+                ? EnsureMinContrast(light.Ring.Value, card, 3.2, preferLighter: true)
+                : null;
+
+            return darkFallback with
+            {
+                SurfacePage = page,
+                SurfaceCard = card,
+                SurfaceBlock = block,
+                SurfaceInset = inset,
+                SurfaceChrome = chrome,
+                SurfaceTerminal = terminal,
+                Primary = darkPrimary,
+                OnPrimary = darkOnPrimary,
+                Danger = darkDanger,
+                OnDanger = EnsureReadableOn(light.OnDanger, darkDanger),
+                Success = EnsureMinContrast(light.Success, card, 4.5, preferLighter: true),
+                Warn = EnsureMinContrast(light.Warn, card, 4.5, preferLighter: true),
+                Info = EnsureMinContrast(light.Info, card, 4.5, preferLighter: true),
+                Ring = darkRing,
             };
+        }
+
+        private static string? ExtractPrimaryFontName(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            foreach (string part in raw.Split(','))
+            {
+                string cleaned = part.Trim().Trim('\'', '"');
+                if (cleaned.Length == 0) continue;
+                string lower = cleaned.ToLowerInvariant();
+                if (lower is "sans-serif" or "serif" or "monospace" or "ui-sans-serif" or "ui-monospace" or "system-ui" or "-apple-system")
+                {
+                    continue;
+                }
+                return cleaned;
+            }
+            return null;
+        }
 
         private static CornerDensity? ParseRadiusDensity(string? raw)
         {
@@ -859,5 +1056,50 @@ namespace SmsWorkbench.Services
                 Info: RgbColor.FromHex("#60A5FA"),
                 Line: RgbColor.FromHex("#2A302D"),
                 LineStrong: RgbColor.FromHex("#3B443F")));
+
+        private static ThemePresetDefinition BuildNordFrost() => new(
+            Id: "nord",
+            NameKey: "Nord 冰川",
+            TaglineKey: "北欧极地蓝灰与冰川青强调",
+            Light: new ThemeSchemeSeed(
+                SurfacePage: RgbColor.FromHex("#ECEFF4"),
+                SurfaceCard: RgbColor.FromHex("#F8FAFC"),
+                SurfaceBlock: RgbColor.FromHex("#E5E9F0"),
+                SurfaceInset: RgbColor.FromHex("#D8DEE9"),
+                SurfaceChrome: RgbColor.FromHex("#E4E8F0"),
+                SurfaceTerminal: RgbColor.FromHex("#F4F6FA"),
+                TextMain: RgbColor.FromHex("#2E3440"),
+                TextSub: RgbColor.FromHex("#4C566A"),
+                TextMuted: RgbColor.FromHex("#5E6779"),
+                IconMuted: RgbColor.FromHex("#717B8E"),
+                Primary: RgbColor.FromHex("#3B6EA5"),
+                OnPrimary: RgbColor.FromHex("#FFFFFF"),
+                Danger: RgbColor.FromHex("#B53844"),
+                OnDanger: RgbColor.FromHex("#FFFFFF"),
+                Success: RgbColor.FromHex("#2F6F4E"),
+                Warn: RgbColor.FromHex("#946200"),
+                Info: RgbColor.FromHex("#2E649B"),
+                Line: RgbColor.FromHex("#D0D7E2"),
+                LineStrong: RgbColor.FromHex("#B8C2D1")),
+            Dark: new ThemeSchemeSeed(
+                SurfacePage: RgbColor.FromHex("#1E222B"),
+                SurfaceCard: RgbColor.FromHex("#252B36"),
+                SurfaceBlock: RgbColor.FromHex("#2E3543"),
+                SurfaceInset: RgbColor.FromHex("#384152"),
+                SurfaceChrome: RgbColor.FromHex("#222732"),
+                SurfaceTerminal: RgbColor.FromHex("#181C24"),
+                TextMain: RgbColor.FromHex("#ECEFF4"),
+                TextSub: RgbColor.FromHex("#C2CAD8"),
+                TextMuted: RgbColor.FromHex("#9AA5B8"),
+                IconMuted: RgbColor.FromHex("#8894A8"),
+                Primary: RgbColor.FromHex("#7EB6E8"),
+                OnPrimary: RgbColor.FromHex("#111B26"),
+                Danger: RgbColor.FromHex("#E06C75"),
+                OnDanger: RgbColor.FromHex("#230D10"),
+                Success: RgbColor.FromHex("#8FBC8F"),
+                Warn: RgbColor.FromHex("#EBCB8B"),
+                Info: RgbColor.FromHex("#88C0D0"),
+                Line: RgbColor.FromHex("#353D4D"),
+                LineStrong: RgbColor.FromHex("#465166")));
     }
 }

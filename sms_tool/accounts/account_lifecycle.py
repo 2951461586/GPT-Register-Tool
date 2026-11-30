@@ -15,7 +15,7 @@ from ..storage import database_path
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_ACCOUNT_LIFECYCLE = load_native_module(
-    "account-lifecycle-rs", "account_lifecycle_rs", "RUST_ANYTHING_UNIT_ACCOUNT_LIFECYCLE"
+    "sms-accounts-rs", "sms_accounts_rs.account_lifecycle", "RUST_ANYTHING_UNIT_ACCOUNT_LIFECYCLE"
 )
 _NATIVE_EMAIL_CORE = getattr(_NATIVE_ACCOUNT_LIFECYCLE, "_email_core", None)
 

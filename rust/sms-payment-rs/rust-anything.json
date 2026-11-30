@@ -1,0 +1,834 @@
+{
+  "schema": "rust-anything/domain-bridge@1",
+  "crate_name": "sms-payment-rs",
+  "package": "sms_payment_rs",
+  "language": "python",
+  "kind": "pyo3",
+  "units": [
+    {
+      "name": "batch-report-parse-rs",
+      "module": "sms_payment_rs.batch_report_parse",
+      "unit": "sms_tool/payment/batch_report.py",
+      "cases": 466,
+      "speedup": "3.0×",
+      "exports": [
+        {
+          "name": "safe_batch_id",
+          "file": "sms_tool/payment/batch_report.py",
+          "line": 249,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "account_ref",
+          "file": "sms_tool/payment/batch_report.py",
+          "line": 245,
+          "params": [
+            {
+              "name": "email",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "capability-browser-parse-rs",
+      "module": "sms_payment_rs.capability_browser_parse",
+      "unit": "sms_tool/payment/capability_browser.py",
+      "cases": 99,
+      "speedup": "2.6×",
+      "exports": [
+        {
+          "name": "_playwright_proxy",
+          "file": "sms_tool/payment/capability_browser.py",
+          "line": 72,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "Record<string, string> | undefined",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "extract-server-parse-rs",
+      "module": "sms_payment_rs.extract_server_parse",
+      "unit": "sms_tool/pay_link/extract_server.py",
+      "cases": 222,
+      "speedup": "6.3×",
+      "exports": [
+        {
+          "name": "_validate_api_base",
+          "file": "sms_tool/pay_link/extract_server.py",
+          "line": 140,
+          "params": [
+            {
+              "name": "api_base",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "pay-link-normalize-rs",
+      "module": "sms_payment_rs.pay_link_normalize",
+      "unit": "sms_tool/pay_link/normalize.py",
+      "cases": 84,
+      "speedup": "2.0×",
+      "exports": [
+        {
+          "name": "_normalized_contract_value",
+          "file": "sms_tool/pay_link/normalize.py",
+          "line": 203,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_canonical_terminal_state",
+          "file": "sms_tool/pay_link/normalize.py",
+          "line": 173,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "payment-capability-parse-rs",
+      "module": "sms_payment_rs.payment_capability_parse",
+      "unit": "sms_tool/payment/capability.py",
+      "cases": 231,
+      "speedup": "3.7×",
+      "exports": [
+        {
+          "name": "_redact_capability_error",
+          "file": "sms_tool/payment/capability.py",
+          "line": 926,
+          "params": [
+            {
+              "name": "text",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "payment-wire-rs",
+      "module": "sms_payment_rs.payment_wire",
+      "unit": "sms_tool/payment/wire.py",
+      "cases": 226,
+      "speedup": "4.6×",
+      "exports": [
+        {
+          "name": "extract_web_deployment_attestation",
+          "file": "sms_tool/payment/wire.py",
+          "line": 367,
+          "params": [
+            {
+              "name": "html",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_compact_diagnostic",
+          "file": "sms_tool/payment/wire.py",
+          "line": 500,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "limit",
+              "ts_type": "number",
+              "optional": true,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "paypal-auth-queue-rs",
+      "module": "sms_payment_rs.paypal_auth_queue",
+      "unit": "sms_tool/paypal/authorization_queue.py",
+      "cases": 215,
+      "speedup": "2.4×",
+      "exports": [
+        {
+          "name": "_account_ref",
+          "file": "sms_tool/paypal/authorization_queue.py",
+          "line": 189,
+          "params": [
+            {
+              "name": "email",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "paypal-config-picker-rs",
+      "module": "sms_payment_rs.paypal_config_picker",
+      "unit": "sms_tool/paypal/config_picker.py",
+      "cases": 228,
+      "speedup": "2.9×",
+      "exports": [
+        {
+          "name": "_safe_paypal_session_stem",
+          "file": "sms_tool/paypal/config_picker.py",
+          "line": 94,
+          "params": [
+            {
+              "name": "email",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "paypal-dom-rs",
+      "module": "sms_payment_rs.paypal_dom",
+      "unit": "sms_tool/paypal/dom_fields.py",
+      "cases": 270,
+      "speedup": "2.1×",
+      "exports": [
+        {
+          "name": "_value_matches",
+          "file": "sms_tool/paypal/dom_fields.py",
+          "line": 16,
+          "params": [
+            {
+              "name": "actual",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "expected",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "paypal-proxy-parse-rs",
+      "module": "sms_payment_rs.paypal_proxy_parse",
+      "unit": "sms_tool/paypal/proxy.py",
+      "cases": 672,
+      "speedup": "3.2×",
+      "exports": [
+        {
+          "name": "is_retryable_network_error",
+          "file": "sms_tool/paypal/proxy.py",
+          "line": 117,
+          "params": [
+            {
+              "name": "err_text",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_proxy_scheme_candidates",
+          "file": "sms_tool/paypal/proxy.py",
+          "line": 189,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "paypal-reverse-html-rs",
+      "module": "sms_payment_rs.paypal_reverse_html",
+      "unit": "sms_tool/paypal/reverse_protocol.py",
+      "cases": 1459,
+      "speedup": "2.8×",
+      "exports": [
+        {
+          "name": "extract_hidden_fields",
+          "file": "sms_tool/paypal/reverse_protocol.py",
+          "line": 134,
+          "params": [
+            {
+              "name": "form_html",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "Record<string, string>",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "extract_input_fields",
+          "file": "sms_tool/paypal/reverse_protocol.py",
+          "line": 147,
+          "params": [
+            {
+              "name": "form_html",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "Record<string, string>",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "extract_select_fields",
+          "file": "sms_tool/paypal/reverse_protocol.py",
+          "line": 161,
+          "params": [
+            {
+              "name": "form_html",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "Record<string, string>",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "find_signup_form",
+          "file": "sms_tool/paypal/reverse_protocol.py",
+          "line": 195,
+          "params": [
+            {
+              "name": "html",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "current_url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "tuple | undefined",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "find_submit_form",
+          "file": "sms_tool/paypal/reverse_protocol.py",
+          "line": 204,
+          "params": [
+            {
+              "name": "html",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "current_url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "tuple | undefined",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "extract_challenge_form",
+          "file": "sms_tool/paypal/reverse_protocol.py",
+          "line": 225,
+          "params": [
+            {
+              "name": "html",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "current_url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "tuple | undefined",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "pp-link-helpers-rs",
+      "module": "sms_payment_rs.pp_link_helpers",
+      "unit": "sms_tool/payment/pp_link_helpers.py",
+      "cases": 160,
+      "speedup": "1.6×",
+      "exports": [
+        {
+          "name": "normalize_proxy_template",
+          "file": "sms_tool/payment/pp_link_helpers.py",
+          "line": 707,
+          "params": [
+            {
+              "name": "template",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "proxy_for_country_template",
+          "file": "sms_tool/payment/pp_link_helpers.py",
+          "line": 734,
+          "params": [
+            {
+              "name": "template",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "country",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "is_paypal_ba_approve_url",
+          "file": "sms_tool/payment/pp_link_helpers.py",
+          "line": 790,
+          "params": [
+            {
+              "name": "url",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "protocol-payment-rs",
+      "module": "sms_payment_rs.protocol_payment",
+      "unit": "sms_tool/payment/protocol_codec.py",
+      "cases": 820,
+      "speedup": "9.4×",
+      "exports": [
+        {
+          "name": "encode_rv_timestamp",
+          "file": "sms_tool/payment/protocol_codec.py",
+          "line": 86,
+          "params": [
+            {
+              "name": "rv_ts",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "rv",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "sv",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_decode_rv_timestamp_dict",
+          "file": "sms_tool/payment/protocol_codec.py",
+          "line": 106,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_extract_rv_build_fields_dict",
+          "file": "sms_tool/payment/protocol_codec.py",
+          "line": 218,
+          "params": [
+            {
+              "name": "text",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "rv_timestamp_from_script",
+          "file": "sms_tool/payment/protocol_codec.py",
+          "line": 259,
+          "params": [
+            {
+              "name": "text",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string | null",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_quote_from_payload_str",
+          "file": "sms_tool/payment/protocol_codec.py",
+          "line": 494,
+          "params": [
+            {
+              "name": "payload",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "default_currency",
+              "ts_type": "unknown",
+              "optional": true,
+              "rest": false
+            }
+          ],
+          "returns": "[string | null, string]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "qualification-batch-parse-rs",
+      "module": "sms_payment_rs.qualification_batch_parse",
+      "unit": "sms_tool/payment/qualification_batch.py",
+      "cases": 453,
+      "speedup": "2.3×",
+      "exports": [
+        {
+          "name": "_proxy_fingerprint",
+          "file": "sms_tool/payment/qualification_batch.py",
+          "line": 494,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "string | undefined",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "Record<string, string>",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_stripe_reason_text",
+          "file": "sms_tool/payment/qualification_batch.py",
+          "line": 695,
+          "params": [
+            {
+              "name": "text",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "qualification-parse-rs",
+      "module": "sms_payment_rs.qualification_parse",
+      "unit": "sms_tool/payment/qualification.py",
+      "cases": 219,
+      "speedup": "1.2×",
+      "exports": [
+        {
+          "name": "parse_method_selection",
+          "file": "sms_tool/payment/qualification.py",
+          "line": 177,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "qualification-states-rs",
+      "module": "sms_payment_rs.qualification_states",
+      "unit": "sms_tool/payment/qualification_states.py",
+      "cases": 176,
+      "speedup": "1.5×",
+      "exports": [
+        {
+          "name": "qualification_state",
+          "file": "sms_tool/payment/qualification_states.py",
+          "line": 166,
+          "params": [
+            {
+              "name": "result",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "qualification_label",
+          "file": "sms_tool/payment/qualification_states.py",
+          "line": 203,
+          "params": [
+            {
+              "name": "result",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "method",
+              "ts_type": "unknown",
+              "optional": true,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "team-trial-rs",
+      "module": "sms_payment_rs.team_trial",
+      "unit": "sms_tool/pay_link/team_trial.py",
+      "cases": 237,
+      "speedup": "2.4×",
+      "exports": [
+        {
+          "name": "_jwt_chatgpt_account_id",
+          "file": "sms_tool/pay_link/team_trial.py",
+          "line": 108,
+          "params": [
+            {
+              "name": "access_token",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    }
+  ]
+}

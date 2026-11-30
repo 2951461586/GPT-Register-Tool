@@ -100,7 +100,7 @@ _RETRYABLE_EXC_NAMES = frozenset(
     {"ReadTimeout", "ConnectTimeout", "ConnectionError", "Timeout", "SSLError", "ProxyError"}
 )
 _NATIVE_PAYPAL_PROXY_PARSE = load_native_module(
-    "paypal-proxy-parse-rs", "paypal_proxy_parse_rs", "RUST_ANYTHING_UNIT_PAYPAL_PROXY_PARSE"
+    "sms-payment-rs", "sms_payment_rs.paypal_proxy_parse", "RUST_ANYTHING_UNIT_PAYPAL_PROXY_PARSE"
 )
 _NATIVE_IS_RETRYABLE_NETWORK_ERROR = (
     getattr(_NATIVE_PAYPAL_PROXY_PARSE, "is_retryable_network_error", None)

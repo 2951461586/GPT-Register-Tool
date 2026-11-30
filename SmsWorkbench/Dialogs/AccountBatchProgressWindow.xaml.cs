@@ -7,10 +7,11 @@ namespace SmsWorkbench.Dialogs
     /// 2026-11-20; <see cref="AccountBatchProgressDialog"/> preserves the existing
     /// non-Window adapter API used by the task runner.
     /// </summary>
-    internal partial class AccountBatchProgressWindow : Window
+    internal partial class AccountBatchProgressWindow : FluentWindow
     {
         private readonly Action cancel;
         private readonly string cancellingText = Loc.T("正在取消...");
+        private readonly WorkflowStepper? batchStepper;
         private bool cancellationRequested;
         private bool allowClose;
 
@@ -29,9 +30,17 @@ namespace SmsWorkbench.Dialogs
             Owner = owner;
             Title = title;
             this.cancel = cancel;
+            batchStepper = FindName("BatchStepper") as WorkflowStepper;
             ProgressIndicator.Maximum = Math.Max(1, total);
             CountText.Text = $"0 / {Math.Max(0, total)}";
             Closing += OnClosing;
+            Loaded += (_, _) =>
+            {
+                if (FindName("ContentSheet") is UIElement sheet)
+                {
+                    MotionBehaviors.PlaySoftEntrance(sheet, offsetY: 5.0, durationMs: 145);
+                }
+            };
         }
 
         public void UpdateProgress(int completed, int total, string accountRef, string detail)
@@ -45,6 +54,25 @@ namespace SmsWorkbench.Dialogs
             DetailText.Text = account.Length > 0 && !string.IsNullOrWhiteSpace(detail)
                 ? $"{account}  {detail.Trim()}"
                 : account.Length > 0 ? account : detail ?? "";
+
+            if (batchStepper is not null && !cancellationRequested)
+            {
+                if (safeTotal > 0 && safeCompleted >= safeTotal)
+                {
+                    batchStepper.ActiveStepIndex = 3;
+                    batchStepper.StepState = "success";
+                }
+                else if (safeCompleted > 0 || account.Length > 0)
+                {
+                    batchStepper.ActiveStepIndex = 1;
+                    batchStepper.StepState = "running";
+                }
+                else
+                {
+                    batchStepper.ActiveStepIndex = 0;
+                    batchStepper.StepState = "running";
+                }
+            }
         }
 
         private void Cancel_Click(object sender, RoutedEventArgs e) => RequestCancellation();
@@ -62,6 +90,10 @@ namespace SmsWorkbench.Dialogs
             cancellationRequested = true;
             CancelButton.IsEnabled = false;
             DetailText.Text = cancellingText;
+            if (batchStepper is not null)
+            {
+                batchStepper.StepState = "warn";
+            }
             cancel();
         }
     }

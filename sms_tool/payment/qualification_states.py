@@ -16,7 +16,7 @@ from typing import Any
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_QUALIFICATION_STATES = load_native_module(
-    "qualification-states-rs", "qualification_states_rs", "RUST_ANYTHING_UNIT_QUALIFICATION_STATES"
+    "sms-payment-rs", "sms_payment_rs.qualification_states", "RUST_ANYTHING_UNIT_QUALIFICATION_STATES"
 )
 _NATIVE_QUALIFICATION_STATE = getattr(_NATIVE_QUALIFICATION_STATES, "qualification_state", None)
 _NATIVE_QUALIFICATION_LABEL = getattr(_NATIVE_QUALIFICATION_STATES, "qualification_label", None)

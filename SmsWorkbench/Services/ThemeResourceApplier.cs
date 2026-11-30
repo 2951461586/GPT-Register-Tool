@@ -12,14 +12,28 @@ namespace SmsWorkbench.Services
     {
         private const string PresetMarkerKey = "__SmsWorkbench.PresetOverlay";
         private const string RadiusMarkerKey = "__SmsWorkbench.RadiusOverlay";
+        private const string DensityMarkerKey = "__SmsWorkbench.DensityOverlay";
+        private const string FontMarkerKey = "__SmsWorkbench.FontOverlay";
 
-        public static void ApplyPresetOverlay(ThemePresetDefinition preset, bool isDark)
+        public static void ApplyAppearance(DesktopAppearancePreferences pref, bool isDark)
+        {
+            ThemePresetDefinition resolved = ThemePresetEngine.ResolvePreset(pref.PresetId, pref.CustomTweakCnCss);
+            ThemePresetDefinition effective = ThemePresetEngine.ApplyAccentOverride(resolved, pref.AccentOverrideHex);
+            bool hasCustomAccent = !string.IsNullOrWhiteSpace(pref.AccentOverrideHex);
+            ApplyPresetOverlay(effective, isDark, forceOverlay: hasCustomAccent);
+            ApplyCornerDensity(pref.CornerDensity);
+            ApplyUiDensity(pref.UiDensity);
+            ApplyFonts(effective.FontUiOverride, effective.FontMonoOverride);
+        }
+
+        public static void ApplyPresetOverlay(ThemePresetDefinition preset, bool isDark, bool forceOverlay = false)
         {
             if (Application.Current is null) return;
             var merged = Application.Current.Resources.MergedDictionaries;
 
             RemoveMarked(merged, PresetMarkerKey);
-            if (string.Equals(preset.Id, ThemePresetEngine.DefaultPresetId, StringComparison.OrdinalIgnoreCase))
+            if (!forceOverlay
+                && string.Equals(preset.Id, ThemePresetEngine.DefaultPresetId, StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
@@ -83,6 +97,69 @@ namespace SmsWorkbench.Services
                 ["Radius.Sm"] = sm,
                 ["Radius.Md"] = md,
             };
+
+            int tokensIndex = FindTokensIndex(merged);
+            if (tokensIndex >= 0 && tokensIndex + 1 <= merged.Count)
+            {
+                merged.Insert(tokensIndex + 1, overlay);
+            }
+            else
+            {
+                merged.Add(overlay);
+            }
+        }
+
+        public static void ApplyUiDensity(UiDensity density)
+        {
+            if (Application.Current is null) return;
+            var merged = Application.Current.Resources.MergedDictionaries;
+
+            RemoveMarked(merged, DensityMarkerKey);
+            if (density == UiDensity.Comfortable)
+            {
+                return;
+            }
+
+            var overlay = new ResourceDictionary
+            {
+                [DensityMarkerKey] = density.ToString(),
+                ["Size.DataGrid.RowHeight"] = 30.0,
+                ["Size.DataGrid.HeaderHeight"] = 28.0,
+                ["Size.Kpi.Height"] = 40.0,
+                ["Space.Card.Padding"] = new Thickness(10, 6, 10, 6),
+            };
+
+            int tokensIndex = FindTokensIndex(merged);
+            if (tokensIndex >= 0 && tokensIndex + 1 <= merged.Count)
+            {
+                merged.Insert(tokensIndex + 1, overlay);
+            }
+            else
+            {
+                merged.Add(overlay);
+            }
+        }
+
+        public static void ApplyFonts(string? fontUi, string? fontMono)
+        {
+            if (Application.Current is null) return;
+            var merged = Application.Current.Resources.MergedDictionaries;
+
+            RemoveMarked(merged, FontMarkerKey);
+            if (string.IsNullOrWhiteSpace(fontUi) && string.IsNullOrWhiteSpace(fontMono))
+            {
+                return;
+            }
+
+            var overlay = new ResourceDictionary { [FontMarkerKey] = "custom" };
+            if (!string.IsNullOrWhiteSpace(fontUi))
+            {
+                overlay["Font.Ui"] = new FontFamily($"{fontUi}, Microsoft YaHei UI, Segoe UI");
+            }
+            if (!string.IsNullOrWhiteSpace(fontMono))
+            {
+                overlay["Font.Mono"] = new FontFamily($"{fontMono}, Cascadia Mono, Consolas, Microsoft YaHei UI");
+            }
 
             int tokensIndex = FindTokensIndex(merged);
             if (tokensIndex >= 0 && tokensIndex + 1 <= merged.Count)

@@ -26,7 +26,7 @@ from ..kernel.native_loader import load_native_module
 logger = logging.getLogger(__name__)
 
 _NATIVE_CAPTCHA_CONFIG = load_native_module(
-    "captcha-config-rs", "captcha_config_rs", "RUST_ANYTHING_UNIT_CAPTCHA_CONFIG"
+    "sms-registration-rs", "sms_registration_rs.captcha_config", "RUST_ANYTHING_UNIT_CAPTCHA_CONFIG"
 )
 _NATIVE_EXTRACT_CAPTCHA_CONFIG = getattr(_NATIVE_CAPTCHA_CONFIG, "extract_captcha_config", None)
 _NATIVE_PLAYWRIGHT_PROXY = getattr(_NATIVE_CAPTCHA_CONFIG, "_playwright_proxy", None)

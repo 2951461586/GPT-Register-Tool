@@ -34,7 +34,7 @@ from ..transport.http_client import request_with_retry
 
 logger = logging.getLogger(__name__)
 _NATIVE_ACCOUNT_2FA_REAUTH = load_native_module(
-    "account-2fa-reauth-rs", "account_2fa_reauth_rs", "RUST_ANYTHING_UNIT_ACCOUNT_2FA_REAUTH"
+    "sms-accounts-rs", "sms_accounts_rs.account_2fa_reauth", "RUST_ANYTHING_UNIT_ACCOUNT_2FA_REAUTH"
 )
 _NATIVE_NEEDS_REAUTH = (
     getattr(_NATIVE_ACCOUNT_2FA_REAUTH, "_needs_reauth", None) if _NATIVE_ACCOUNT_2FA_REAUTH is not None else None

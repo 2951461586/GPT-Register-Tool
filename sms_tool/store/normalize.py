@@ -12,7 +12,7 @@ from .constants import KNOWN_EMAIL_DOMAINS
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_STORE_NORMALIZE = load_native_module(
-    "store-normalize-rs", "store_normalize_rs", "RUST_ANYTHING_UNIT_STORE_NORMALIZE"
+    "sms-accounts-rs", "sms_accounts_rs.store_normalize", "RUST_ANYTHING_UNIT_STORE_NORMALIZE"
 )
 _NATIVE_NORMALIZE_EMAIL = getattr(_NATIVE_STORE_NORMALIZE, "_normalize_account_email", None)
 _NATIVE_LOOKS_CODEX_RT = getattr(_NATIVE_STORE_NORMALIZE, "_looks_codex_refresh_token", None)

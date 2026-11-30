@@ -3,91 +3,6 @@
 version = 4
 
 [[package]]
-name = "account-2fa-reauth-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
-]
-
-[[package]]
-name = "account-identity-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "account-inspection-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "account-lifecycle-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "regex",
-]
-
-[[package]]
-name = "account-promotion-url-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "account-recovery-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "account-scan-jwt-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "account-stages-url-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
-]
-
-[[package]]
-name = "account-terminal-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
-]
-
-[[package]]
-name = "agent-identity-jwt-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -97,64 +12,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "auth-flow-steps-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "auth-headers-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "regex",
-]
-
-[[package]]
-name = "auth-password-step-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "auth-wire-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
-
-[[package]]
-name = "batch-proxy-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "batch-report-parse-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
- "sha2",
-]
 
 [[package]]
 name = "bit-set"
@@ -181,109 +42,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "browser-flow-decisions-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
-]
-
-[[package]]
-name = "browser-flow-dom-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "browser-flow-recovery-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "browser-flow-session-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "capability-browser-parse-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "captcha-config-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
-
-[[package]]
-name = "cfworker-html-rs"
-version = "0.1.0"
-dependencies = [
- "html-escape",
- "pyo3",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "codex-jwt-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "codex-oauth-jwt-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "codex-oauth-stage-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
-]
-
-[[package]]
-name = "cpa-classify-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "regex",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "cpufeatures"
@@ -305,15 +67,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "data-saver-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -324,38 +77,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "env-loader-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
-
-[[package]]
-name = "error-classification-rs"
-version = "0.1.0"
-dependencies = [
- "aho-corasick",
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "extract-server-parse-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "fancy-regex"
@@ -385,18 +110,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gmail-html-rs"
-version = "0.1.0"
-dependencies = [
- "html-escape",
- "memchr",
- "pyo3",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -413,35 +126,6 @@ name = "html-escape"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c9356095b4b41197bba32173600e1582792cda618f65d12f68e2e77d273413c5"
-
-[[package]]
-name = "http-client-parse-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "http-utils-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "icloud-html-rs"
-version = "0.1.0"
-dependencies = [
- "html-escape",
- "pyo3",
- "regex",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "indexmap"
@@ -466,46 +150,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
-name = "liveness-parse-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "mail-otp-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
-
-[[package]]
-name = "nexsms-phone-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "regex",
-]
-
-[[package]]
-name = "normalize-proxy-url-rs"
-version = "0.1.0"
-dependencies = [
- "fancy-regex",
- "pyo3",
- "regex",
-]
 
 [[package]]
 name = "once_cell"
@@ -514,115 +162,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "operation-journal-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "sha2",
-]
-
-[[package]]
-name = "pay-link-normalize-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "payment-capability-parse-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "regex",
-]
-
-[[package]]
-name = "payment-wire-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "paypal-auth-queue-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "sha2",
-]
-
-[[package]]
-name = "paypal-config-picker-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
-]
-
-[[package]]
-name = "paypal-dom-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "paypal-proxy-parse-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
-]
-
-[[package]]
-name = "paypal-reverse-html-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "phone-proxy-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "playwright-proxy-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "portable-atomic"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
-
-[[package]]
-name = "pp-link-helpers-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "regex",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "proc-macro2"
@@ -631,55 +174,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "profile-reclaim-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "protocol-payment-rs"
-version = "0.1.0"
-dependencies = [
- "base64",
- "pyo3",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "proxy-bridge-parse-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "proxy-edge-probe-rs"
-version = "0.1.0"
-dependencies = [
- "aho-corasick",
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "proxy-screening-rs"
-version = "0.1.0"
-dependencies = [
- "aho-corasick",
- "pyo3",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -740,32 +234,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "qualification-batch-parse-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "qualification-parse-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
-]
-
-[[package]]
-name = "qualification-states-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -802,66 +270,6 @@ name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
-
-[[package]]
-name = "registration-device-seed-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "registration-quality-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "sanitize-text-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "sentinel-client-digest-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "sha2",
-]
-
-[[package]]
-name = "sentinel-device-check-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "sentinel-runner-parse-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "regex",
-]
-
-[[package]]
-name = "sentinel-tokens-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
-]
 
 [[package]]
 name = "serde"
@@ -909,31 +317,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "session-builder-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
-]
-
-[[package]]
-name = "session-converter-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "session-refresh-parse-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "sha2"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -945,7 +328,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sms-code-rs"
+name = "sms-accounts-rs"
 version = "0.1.0"
 dependencies = [
  "pyo3",
@@ -955,38 +338,52 @@ dependencies = [
 ]
 
 [[package]]
-name = "smsbower-phone-rs"
+name = "sms-kernel-rs"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
+ "base64",
+ "fancy-regex",
  "pyo3",
  "regex",
-]
-
-[[package]]
-name = "stage-proxy-key-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "regex",
+ "serde",
+ "serde_json",
  "sha2",
 ]
 
 [[package]]
-name = "store-normalize-rs"
+name = "sms-messaging-rs"
 version = "0.1.0"
 dependencies = [
+ "html-escape",
+ "memchr",
  "pyo3",
+ "regex",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "sub2api-parse-rs"
+name = "sms-payment-rs"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "pyo3",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "sms-registration-rs"
 version = "0.1.0"
 dependencies = [
  "pyo3",
+ "regex",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -1007,33 +404,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c447be3a2abfa84b2d91680c56600bd6b2873866de27b36ec911be705e291da"
 
 [[package]]
-name = "team-trial-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "tls-fingerprint-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
-]
-
-[[package]]
-name = "token-telemetry-rs"
-version = "0.1.0"
-dependencies = [
- "base64",
- "pyo3",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1050,15 +420,6 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
-name = "wham-usage-rs"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "zmij"

@@ -70,8 +70,8 @@ _MAX_DEST_STATS = 512
 _DEAD_IP_TTL_SECONDS = 60.0
 
 _NATIVE_PROXY_BRIDGE_PARSE = load_native_module(
-    "proxy-bridge-parse-rs",
-    "proxy_bridge_parse_rs",
+    "sms-kernel-rs",
+    "sms_kernel_rs.proxy_bridge_parse",
     "RUST_ANYTHING_UNIT_PROXY_BRIDGE_PARSE",
 )
 _NATIVE_ADDR_TYPE = getattr(_NATIVE_PROXY_BRIDGE_PARSE, "_addr_type", None)

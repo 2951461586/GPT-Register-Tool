@@ -22,7 +22,9 @@ from ..storage import get_account_record, mark_quota_status, upsert_account
 from typing import Any
 from ..kernel.native_loader import load_native_module
 
-_NATIVE_CPA_CLASSIFY = load_native_module("cpa-classify-rs", "cpa_classify_rs", "RUST_ANYTHING_UNIT_CPA_CLASSIFY")
+_NATIVE_CPA_CLASSIFY = load_native_module(
+    "sms-accounts-rs", "sms_accounts_rs.cpa_classify", "RUST_ANYTHING_UNIT_CPA_CLASSIFY"
+)
 _NATIVE_CLASSIFY_CPA_AUTH_FILE = getattr(_NATIVE_CPA_CLASSIFY, "classify_cpa_auth_file", None)
 
 

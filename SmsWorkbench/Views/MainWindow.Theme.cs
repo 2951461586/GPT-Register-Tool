@@ -105,10 +105,7 @@ namespace SmsWorkbench.Views
         {
             bool isDark = theme == Wpf.Ui.Appearance.ApplicationTheme.Dark;
             SwapColorScheme(theme);
-            DesktopAppearancePreferences pref = themeCoordinator.CurrentAppearance;
-            ThemePresetDefinition preset = ThemePresetEngine.ResolvePreset(pref.PresetId, pref.CustomTweakCnCss);
-            ThemeResourceApplier.ApplyPresetOverlay(preset, isDark);
-            ThemeResourceApplier.ApplyCornerDensity(pref.CornerDensity);
+            ThemeResourceApplier.ApplyAppearance(themeCoordinator.CurrentAppearance, isDark);
         }
 
         private static void SwapColorScheme(Wpf.Ui.Appearance.ApplicationTheme theme)

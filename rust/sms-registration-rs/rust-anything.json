@@ -1,0 +1,778 @@
+{
+  "schema": "rust-anything/domain-bridge@1",
+  "crate_name": "sms-registration-rs",
+  "package": "sms_registration_rs",
+  "language": "python",
+  "kind": "pyo3",
+  "units": [
+    {
+      "name": "account-stages-url-rs",
+      "module": "sms_registration_rs.account_stages_url",
+      "unit": "sms_tool/registration/account_stages.py",
+      "cases": 220,
+      "speedup": "6.0×",
+      "exports": [
+        {
+          "name": "_strip_prompt_query",
+          "file": "sms_tool/registration/account_stages.py",
+          "line": 351,
+          "params": [
+            {
+              "name": "url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "auth-flow-steps-rs",
+      "module": "sms_registration_rs.auth_flow_steps",
+      "unit": "sms_tool/auth_flow/steps.py",
+      "cases": 323,
+      "speedup": "2.2×",
+      "exports": [
+        {
+          "name": "_is_chatgpt_auth_login_landing",
+          "file": "sms_tool/auth_flow/steps.py",
+          "line": 52,
+          "params": [
+            {
+              "name": "url",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_is_signup_password_page",
+          "file": "sms_tool/auth_flow/steps.py",
+          "line": 59,
+          "params": [
+            {
+              "name": "url",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_is_signup_password_step",
+          "file": "sms_tool/auth_flow/steps.py",
+          "line": 67,
+          "params": [
+            {
+              "name": "url",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_is_email_verification_step",
+          "file": "sms_tool/auth_flow/steps.py",
+          "line": 76,
+          "params": [
+            {
+              "name": "url",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "so_token_flow",
+          "file": "sms_tool/auth_flow/steps.py",
+          "line": 683,
+          "params": [
+            {
+              "name": "token",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "same_flow_so_token",
+          "file": "sms_tool/auth_flow/steps.py",
+          "line": 702,
+          "params": [
+            {
+              "name": "token",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "expected_flow",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "auth-password-step-rs",
+      "module": "sms_registration_rs.auth_password_step",
+      "unit": "sms_tool/auth_flow/password_step.py",
+      "cases": 327,
+      "speedup": "1.8×",
+      "exports": [
+        {
+          "name": "_is_login_password_step",
+          "file": "sms_tool/auth_flow/password_step.py",
+          "line": 31,
+          "params": [
+            {
+              "name": "url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "payload",
+              "ts_type": "Record<string, unknown> | undefined",
+              "optional": true,
+              "rest": false,
+              "default": "None"
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "batch-proxy-rs",
+      "module": "sms_registration_rs.batch_proxy",
+      "unit": "sms_tool/registration/batch_runner.py",
+      "cases": 208,
+      "speedup": "2.1×",
+      "exports": [
+        {
+          "name": "_interleave_proxy_endpoints",
+          "file": "sms_tool/registration/batch_runner.py",
+          "line": 55,
+          "params": [
+            {
+              "name": "proxies",
+              "ts_type": "string[]",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "browser-flow-decisions-rs",
+      "module": "sms_registration_rs.browser_flow_decisions",
+      "unit": "sms_tool/registration_drivers/browser_flow/decisions.py",
+      "cases": 241,
+      "speedup": "1.6×",
+      "exports": [
+        {
+          "name": "needs_chat_base_navigation",
+          "file": "sms_tool/registration_drivers/browser_flow/decisions.py",
+          "line": 173,
+          "params": [
+            {
+              "name": "chat_base",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "page_url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "browser-flow-dom-rs",
+      "module": "sms_registration_rs.browser_flow_dom",
+      "unit": "sms_tool/registration_drivers/browser_flow/dom_fields.py",
+      "cases": 950,
+      "speedup": "3.1×",
+      "exports": [
+        {
+          "name": "_is_openai_auth_url",
+          "file": "sms_tool/registration_drivers/browser_flow/dom_fields.py",
+          "line": 57,
+          "params": [
+            {
+              "name": "url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_unexpected_identity_provider",
+          "file": "sms_tool/registration_drivers/browser_flow/dom_fields.py",
+          "line": 65,
+          "params": [
+            {
+              "name": "url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_session_context_closed",
+          "file": "sms_tool/registration_drivers/browser_flow/dom_fields.py",
+          "line": 264,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_terminal_session_error",
+          "file": "sms_tool/registration_drivers/browser_flow/dom_fields.py",
+          "line": 283,
+          "params": [
+            {
+              "name": "status",
+              "ts_type": "number",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "error_marker",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "browser-flow-recovery-rs",
+      "module": "sms_registration_rs.browser_flow_recovery",
+      "unit": "sms_tool/registration_drivers/browser_flow/recovery.py",
+      "cases": 240,
+      "speedup": "2.6×",
+      "exports": [
+        {
+          "name": "is_navigation_retryable",
+          "file": "sms_tool/registration_drivers/browser_flow/recovery.py",
+          "line": 15,
+          "params": [
+            {
+              "name": "err",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "browser-flow-session-rs",
+      "module": "sms_registration_rs.browser_flow_session",
+      "unit": "sms_tool/registration_drivers/browser_flow/session.py",
+      "cases": 255,
+      "speedup": "3.9×",
+      "exports": [
+        {
+          "name": "_browser_failure_class",
+          "file": "sms_tool/registration_drivers/browser_flow/session.py",
+          "line": 331,
+          "params": [
+            {
+              "name": "code",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "captcha-config-rs",
+      "module": "sms_registration_rs.captcha_config",
+      "unit": "sms_tool/browser/captcha_solver.py",
+      "cases": 629,
+      "speedup": "2.6×",
+      "exports": [
+        {
+          "name": "extract_captcha_config",
+          "file": "sms_tool/browser/captcha_solver.py",
+          "line": 42,
+          "params": [
+            {
+              "name": "html",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_playwright_proxy",
+          "file": "sms_tool/browser/captcha_solver.py",
+          "line": 270,
+          "params": [
+            {
+              "name": "proxy_url",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_build_hcaptcha_bridge_html",
+          "file": "sms_tool/browser/captcha_solver.py",
+          "line": 169,
+          "params": [
+            {
+              "name": "frame_id",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "wrapper_url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "site_key",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "rqdata",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "merchant_id",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "locale",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "data-saver-rs",
+      "module": "sms_registration_rs.data_saver",
+      "unit": "sms_tool/registration_drivers/data_saver.py",
+      "cases": 43,
+      "speedup": "2.3×",
+      "exports": [
+        {
+          "name": "is_cacheable_static_asset",
+          "file": "sms_tool/registration_drivers/data_saver.py",
+          "line": 274,
+          "params": [
+            {
+              "name": "url",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "resource_type",
+              "ts_type": "unknown",
+              "optional": true,
+              "rest": false
+            },
+            {
+              "name": "method",
+              "ts_type": "unknown",
+              "optional": true,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "playwright-proxy-rs",
+      "module": "sms_registration_rs.playwright_proxy",
+      "unit": "sms_tool/registration_drivers/browser_session.py",
+      "cases": 22,
+      "speedup": "2.0×",
+      "exports": [
+        {
+          "name": "_playwright_proxy",
+          "file": "sms_tool/registration_drivers/browser_session.py",
+          "line": 21,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "profile-reclaim-rs",
+      "module": "sms_registration_rs.profile_reclaim",
+      "unit": "sms_tool/browser/profile_reclaim.py",
+      "cases": 266,
+      "speedup": "3.3×",
+      "exports": [
+        {
+          "name": "_references_profile",
+          "file": "sms_tool/browser/profile_reclaim.py",
+          "line": 80,
+          "params": [
+            {
+              "name": "command_line",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "target",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "registration-device-seed-rs",
+      "module": "sms_registration_rs.registration_device_seed",
+      "unit": "sms_tool/registration/state.py",
+      "cases": 434,
+      "speedup": "5.3×",
+      "exports": [
+        {
+          "name": "_derive_seeded_device_ids",
+          "file": "sms_tool/registration/state.py",
+          "line": 286,
+          "params": [
+            {
+              "name": "key",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "[string, string]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "registration-quality-rs",
+      "module": "sms_registration_rs.registration_quality",
+      "unit": "sms_tool/registration/progress.py",
+      "cases": 437,
+      "speedup": "1.7×",
+      "exports": [
+        {
+          "name": "_aggregate_progress_jsonl",
+          "file": "sms_tool/registration/progress.py",
+          "line": 311,
+          "params": [
+            {
+              "name": "raw_jsonl",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "sentinel-client-digest-rs",
+      "module": "sms_registration_rs.sentinel_client_digest",
+      "unit": "sms_tool/sentinel/client.py",
+      "cases": 215,
+      "speedup": "2.2×",
+      "exports": [
+        {
+          "name": "_secret_digest",
+          "file": "sms_tool/sentinel/client.py",
+          "line": 765,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "sentinel-device-check-rs",
+      "module": "sms_registration_rs.sentinel_device_check",
+      "unit": "sms_tool/registration/sentinel_tokens.py",
+      "cases": 575,
+      "speedup": "1.3×",
+      "exports": [
+        {
+          "name": "_validate_sentinel_device_payload",
+          "file": "sms_tool/registration/sentinel_tokens.py",
+          "line": 159,
+          "params": [
+            {
+              "name": "expected",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "actual",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "sentinel_token",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "sentinel_oauth_token",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "cookie_header",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "sentinel-runner-parse-rs",
+      "module": "sms_registration_rs.sentinel_runner_parse",
+      "unit": "sms_tool/sentinel/runner.py",
+      "cases": 229,
+      "speedup": "1.5×",
+      "exports": [
+        {
+          "name": "_impersonate_version",
+          "file": "sms_tool/sentinel/runner.py",
+          "line": 36,
+          "params": [
+            {
+              "name": "impersonate",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "sentinel-tokens-rs",
+      "module": "sms_registration_rs.sentinel_tokens",
+      "unit": "sms_tool/registration/sentinel_tokens.py",
+      "cases": 98,
+      "speedup": "6.9×",
+      "exports": [
+        {
+          "name": "_solve_pow",
+          "file": "sms_tool/registration/sentinel_tokens.py",
+          "line": 208,
+          "params": [
+            {
+              "name": "seed",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "difficulty_hex",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    }
+  ]
+}

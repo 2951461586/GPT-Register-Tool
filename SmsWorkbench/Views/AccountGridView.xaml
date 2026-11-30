@@ -58,7 +58,7 @@
             <Border x:Name="ItemChrome"
                     Height="{TemplateBinding Height}"
                     Background="Transparent"
-                    CornerRadius="{StaticResource Corner.Sm}"
+                    CornerRadius="{DynamicResource Corner.Sm}"
                     Padding="8,0,12,0"
                     SnapsToDevicePixels="True">
               <Grid>
@@ -393,6 +393,10 @@
           </DataTemplate>
         </ListBox.ItemTemplate>
       </ListBox>
+
+      <local:SkeletonOverlay Grid.Row="1"
+                             Margin="10,4,10,8"
+                             Visibility="{Binding Pool.IsLoading, Converter={StaticResource BooleanToVisibilityConverter}, FallbackValue=Collapsed}"/>
     </Grid>
   </Border>
 </UserControl>

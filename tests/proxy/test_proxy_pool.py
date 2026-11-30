@@ -556,7 +556,7 @@ class TestStatsJson(unittest.TestCase):
 
 class TestConfigLoading(unittest.TestCase):
     def test_upstreams_from_proxy_cfg(self):
-        from start_proxy_pool import _upstreams_from_proxy_cfg
+        from scripts.start_proxy_pool import _upstreams_from_proxy_cfg
 
         cfg = {
             "proxy": {
@@ -582,7 +582,7 @@ class TestConfigLoading(unittest.TestCase):
         A SOCKS5-only filter here emptied a 30-entry residential pool (all
         ``http://``) down to zero upstreams, and the server exited.
         """
-        from start_proxy_pool import _upstreams_from_proxy_cfg
+        from scripts.start_proxy_pool import _upstreams_from_proxy_cfg
 
         cfg = {
             "proxy": {
@@ -600,7 +600,7 @@ class TestConfigLoading(unittest.TestCase):
         self.assertEqual([u.scheme for u in upstreams], ["http", "socks5"])
 
     def test_upstreams_priority_from_proxy_cfg(self):
-        from start_proxy_pool import _upstreams_from_proxy_cfg
+        from scripts.start_proxy_pool import _upstreams_from_proxy_cfg
 
         cfg = {
             "proxy": {
@@ -615,7 +615,7 @@ class TestConfigLoading(unittest.TestCase):
         self.assertEqual(upstreams[1].priority, 1)
 
     def test_load_upstreams_from_str(self):
-        from start_proxy_pool import _load_upstreams_from_str
+        from scripts.start_proxy_pool import _load_upstreams_from_str
 
         upstreams = _load_upstreams_from_str("socks5://a:1,socks5://b:2")
         self.assertEqual(len(upstreams), 2)
@@ -1200,3 +1200,97 @@ class TestHealthLoopOrdering(unittest.TestCase):
         self.assertTrue(done, "the loop did not stop after cancellation")
         self.assertGreaterEqual(probes_before, 1)
         self.assertEqual(probes_after, probes_before, "the loop kept probing after cancellation")
+
+
+class TestRustProxyPoolIntegration(unittest.TestCase):
+    def test_engine_selection_and_payload_redaction(self):
+        from argparse import Namespace
+        from pathlib import Path
+        from scripts.start_proxy_pool import _build_rust_config_payload, _can_use_rust_engine
+
+        u = UpstreamProxy.from_url("http://alice:topsecret@127.0.0.1:8080")
+        ok, reason = _can_use_rust_engine(Namespace(health_edge_probe=True), [u], binary=Path(__file__))
+        self.assertFalse(ok)
+        self.assertIn("edge_probe", reason)
+
+        https_u = UpstreamProxy.from_url("https://127.0.0.1:8443")
+        ok2, reason2 = _can_use_rust_engine(Namespace(health_edge_probe=False), [https_u], binary=Path(__file__))
+        self.assertFalse(ok2)
+        self.assertIn("https://", reason2)
+
+        ok3, reason3 = _can_use_rust_engine(Namespace(health_edge_probe=False), [u], binary=Path(__file__))
+        self.assertTrue(ok3)
+        self.assertEqual(reason3, "")
+
+        payload = _build_rust_config_payload(
+            host="127.0.0.1",
+            port=18080,
+            stats_host="127.0.0.1",
+            stats_port=18081,
+            health_interval=30.0,
+            health_timeout=5.0,
+            connect_timeout=10.0,
+            sticky_ttl=900.0,
+            upstreams=[u],
+        )
+        self.assertEqual(payload["sticky_session_ttl"], 900.0)
+        self.assertNotIn("topsecret", payload["upstreams"][0]["label"])
+
+    def test_live_rust_binary_serves_stats_and_health_when_built(self):
+        import json
+        import socket
+        import subprocess
+        import time
+        import urllib.request
+        from scripts.start_proxy_pool import _build_rust_config_payload, _find_rust_proxy_pool_binary
+
+        binary = _find_rust_proxy_pool_binary()
+        if binary is None:
+            self.skipTest("native/proxy_pool_rs binary not built in this environment")
+
+        def _free_port() -> int:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                return int(s.getsockname()[1])
+
+        socks_port = _free_port()
+        stats_port = _free_port()
+        payload = _build_rust_config_payload(
+            host="127.0.0.1",
+            port=socks_port,
+            stats_host="127.0.0.1",
+            stats_port=stats_port,
+            health_interval=0.0,
+            health_timeout=2.0,
+            connect_timeout=2.0,
+            sticky_ttl=60.0,
+            upstreams=[UpstreamProxy.from_url("http://alice:pw123@127.0.0.1:9")],
+        )
+        proc = subprocess.Popen(
+            [str(binary), "--config-stdin"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        assert proc.stdin is not None
+        try:
+            proc.stdin.write(json.dumps(payload).encode("utf-8"))
+            proc.stdin.close()
+            stats = None
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{stats_port}/stats", timeout=1) as resp:
+                        stats = json.loads(resp.read().decode("utf-8"))
+                        break
+                except OSError:
+                    time.sleep(0.05)
+            self.assertIsNotNone(stats, "Rust proxy pool /stats did not come up in time")
+            assert stats is not None
+            self.assertEqual(stats["status"], "running")
+            self.assertEqual(stats["engine"], "rust-tokio")
+            self.assertEqual(len(stats["upstreams"]), 1)
+            self.assertNotIn("pw123", stats["upstreams"][0]["label"])
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)

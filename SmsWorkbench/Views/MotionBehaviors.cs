@@ -1,18 +1,25 @@
+using System.Text.RegularExpressions;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Shapes;
 
 namespace SmsWorkbench.Views
 {
     /// <summary>
     /// Lightweight, native-WPF micro-interaction attached behaviors inspired by
     /// restrained productivity patterns (CountUp numeric transitions, subtle
-    /// pointer-tracking radial spotlight glow, and soft panel entrance).
+    /// pointer-tracking radial spotlight glow, active-only ProgressBar sheen,
+    /// sliding segment pill indicator, copy-to-check feedback, and soft panel entrance).
     /// Every animation honours <see cref="SystemParameters.ClientAreaAnimation"/>.
     /// </summary>
     public static class MotionBehaviors
     {
         private const int CountUpDurationMs = 220;
+        private static readonly Regex CountUpNumberRegex = new(
+            @"^(?<prefix>[^\d-]*)(?<num>-?\d{1,3}(?:,\d{3})*|-?\d+)(?<suffix>.*)$",
+            RegexOptions.Compiled);
 
         // ── Placeholder (subtle muted hint for empty TextBoxes) ──────────────
         public static readonly DependencyProperty PlaceholderProperty =
@@ -82,13 +89,23 @@ namespace SmsWorkbench.Views
 
             public void Update(string nextText)
             {
-                if (!long.TryParse(nextText.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsed))
+                Match match = CountUpNumberRegex.Match(nextText);
+                if (!match.Success
+                    || !long.TryParse(
+                        match.Groups["num"].Value,
+                        NumberStyles.Integer | NumberStyles.AllowThousands,
+                        CultureInfo.InvariantCulture,
+                        out long parsed))
                 {
                     Stop();
                     initialized = false;
                     target.Text = nextText;
                     return;
                 }
+
+                string prefix = match.Groups["prefix"].Value;
+                string suffix = match.Groups["suffix"].Value;
+                bool useThousands = match.Groups["num"].Value.Contains(',', StringComparison.Ordinal);
 
                 if (!initialized || !target.IsLoaded || !SystemParameters.ClientAreaAnimation || displayedValue == parsed)
                 {
@@ -118,7 +135,10 @@ namespace SmsWorkbench.Views
                     if (current != displayedValue || t >= 1.0)
                     {
                         displayedValue = current;
-                        target.Text = current.ToString(CultureInfo.InvariantCulture);
+                        string formatted = useThousands
+                            ? current.ToString("N0", CultureInfo.InvariantCulture)
+                            : current.ToString(CultureInfo.InvariantCulture);
+                        target.Text = t >= 1.0 ? nextText : prefix + formatted + suffix;
                     }
 
                     if (t >= 1.0)
@@ -339,6 +359,293 @@ namespace SmsWorkbench.Views
             var slide = new DoubleAnimation(offsetY, 0.0, TimeSpan.FromMilliseconds(durationMs)) { EasingFunction = ease };
             element.BeginAnimation(UIElement.OpacityProperty, fade);
             translate.BeginAnimation(TranslateTransform.YProperty, slide);
+        }
+
+        // ── EnableProgressSheen (active-only, theme-aware ProgressBar shimmer) ─
+        public static readonly DependencyProperty EnableProgressSheenProperty =
+            DependencyProperty.RegisterAttached(
+                "EnableProgressSheen",
+                typeof(bool),
+                typeof(MotionBehaviors),
+                new PropertyMetadata(false, OnEnableProgressSheenChanged));
+
+        private static readonly DependencyProperty ProgressSheenControllerProperty =
+            DependencyProperty.RegisterAttached(
+                "ProgressSheenController",
+                typeof(ProgressSheenController),
+                typeof(MotionBehaviors),
+                new PropertyMetadata(null));
+
+        public static bool GetEnableProgressSheen(DependencyObject obj)
+            => (bool)obj.GetValue(EnableProgressSheenProperty);
+
+        public static void SetEnableProgressSheen(DependencyObject obj, bool value)
+            => obj.SetValue(EnableProgressSheenProperty, value);
+
+        private static void OnEnableProgressSheenChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is not Border sheen) return;
+            var existing = (ProgressSheenController?)sheen.GetValue(ProgressSheenControllerProperty);
+            existing?.Detach();
+            sheen.ClearValue(ProgressSheenControllerProperty);
+
+            if (e.NewValue is true)
+            {
+                var controller = new ProgressSheenController(sheen);
+                sheen.SetValue(ProgressSheenControllerProperty, controller);
+                controller.Attach();
+            }
+        }
+
+        private sealed class ProgressSheenController
+        {
+            private readonly Border sheen;
+            private ProgressBar? bar;
+            private TranslateTransform? slide;
+            private bool running;
+
+            public ProgressSheenController(Border sheen)
+            {
+                this.sheen = sheen;
+            }
+
+            public void Attach()
+            {
+                sheen.Loaded += OnLoaded;
+                sheen.Unloaded += OnUnloaded;
+                sheen.IsVisibleChanged += OnVisibleChanged;
+                if (sheen.IsLoaded) BindBar();
+            }
+
+            public void Detach()
+            {
+                sheen.Loaded -= OnLoaded;
+                sheen.Unloaded -= OnUnloaded;
+                sheen.IsVisibleChanged -= OnVisibleChanged;
+                UnbindBar();
+            }
+
+            private void OnLoaded(object sender, RoutedEventArgs e) => BindBar();
+
+            private void OnUnloaded(object sender, RoutedEventArgs e) => UnbindBar();
+
+            private void OnVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) => RefreshAnimation();
+
+            private void BindBar()
+            {
+                UnbindBar();
+                bar = sheen.TemplatedParent as ProgressBar;
+                if (bar is null) return;
+                bar.ValueChanged += OnValueChanged;
+                DependencyPropertyDescriptor.FromProperty(ProgressBar.IsIndeterminateProperty, typeof(ProgressBar))
+                    ?.AddValueChanged(bar, OnStateChanged);
+                RefreshAnimation();
+            }
+
+            private void UnbindBar()
+            {
+                StopAnimation();
+                if (bar is null) return;
+                bar.ValueChanged -= OnValueChanged;
+                DependencyPropertyDescriptor.FromProperty(ProgressBar.IsIndeterminateProperty, typeof(ProgressBar))
+                    ?.RemoveValueChanged(bar, OnStateChanged);
+                bar = null;
+            }
+
+            private void OnValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => RefreshAnimation();
+
+            private void OnStateChanged(object? sender, EventArgs e) => RefreshAnimation();
+
+            private void RefreshAnimation()
+            {
+                bool shouldRun = bar is not null
+                    && sheen.IsVisible
+                    && SystemParameters.ClientAreaAnimation
+                    && (bar.IsIndeterminate || (bar.Value > bar.Minimum && bar.Value < bar.Maximum));
+
+                if (!shouldRun)
+                {
+                    StopAnimation();
+                    return;
+                }
+
+                // Derive sheen color from OnPrimary so light-on-dark and dark-on-near-white
+                // (e.g. Vercel Minimal dark Primary=#F4F4F5) both remain visibly legible.
+                Color tint = (sheen.TryFindResource("OnPrimary") as SolidColorBrush)?.Color
+                    ?? Color.FromRgb(255, 255, 255);
+                if (slide is null)
+                {
+                    slide = new TranslateTransform { X = -1.0 };
+                }
+
+                var brush = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 0),
+                    RelativeTransform = slide,
+                    GradientStops = new GradientStopCollection
+                    {
+                        new GradientStop(Color.FromArgb(0x00, tint.R, tint.G, tint.B), 0.0),
+                        new GradientStop(Color.FromArgb(0xB8, tint.R, tint.G, tint.B), 0.5),
+                        new GradientStop(Color.FromArgb(0x00, tint.R, tint.G, tint.B), 1.0),
+                    },
+                };
+                sheen.Background = brush;
+                sheen.Opacity = 0.28;
+
+                if (running) return;
+                running = true;
+                var anim = new DoubleAnimation(-1.0, 2.0, TimeSpan.FromMilliseconds(1600))
+                {
+                    RepeatBehavior = RepeatBehavior.Forever,
+                };
+                slide.BeginAnimation(TranslateTransform.XProperty, anim);
+            }
+
+            private void StopAnimation()
+            {
+                if (slide is not null)
+                {
+                    slide.BeginAnimation(TranslateTransform.XProperty, null);
+                    slide.X = -1.0;
+                }
+                sheen.Opacity = 0.0;
+                running = false;
+            }
+        }
+
+        // ── AnimateSlidingPill (reusable react-bits segmented indicator) ─────
+        public static void AnimateSlidingPill(
+            Border? pill,
+            FrameworkElement? activeTarget,
+            FrameworkElement? track,
+            bool animate = true,
+            int durationMs = 155)
+        {
+            if (pill is null || activeTarget is null || track is null) return;
+            if (activeTarget.ActualWidth <= 0 || track.ActualWidth <= 0) return;
+
+            Point offset = activeTarget.TranslatePoint(new Point(0, 0), track);
+            double targetX = Math.Max(0.0, offset.X);
+            double targetWidth = activeTarget.ActualWidth;
+
+            if (pill.RenderTransform is not TranslateTransform translate || translate.IsFrozen)
+            {
+                translate = new TranslateTransform(targetX, 0);
+                pill.RenderTransform = translate;
+            }
+
+            if (!animate || !SystemParameters.ClientAreaAnimation || double.IsNaN(pill.Width) || pill.Width <= 0)
+            {
+                translate.BeginAnimation(TranslateTransform.XProperty, null);
+                pill.BeginAnimation(FrameworkElement.WidthProperty, null);
+                translate.X = targetX;
+                pill.Width = targetWidth;
+                return;
+            }
+
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var duration = TimeSpan.FromMilliseconds(durationMs);
+            translate.BeginAnimation(
+                TranslateTransform.XProperty,
+                new DoubleAnimation(targetX, duration) { EasingFunction = ease });
+            pill.BeginAnimation(
+                FrameworkElement.WidthProperty,
+                new DoubleAnimation(targetWidth, duration) { EasingFunction = ease });
+        }
+
+        // ── TriggerCopyFeedback (Copy -> Check icon morph & subtle scale pop) ─
+        private static readonly DependencyProperty CopyFeedbackTokenProperty =
+            DependencyProperty.RegisterAttached(
+                "CopyFeedbackToken",
+                typeof(int),
+                typeof(MotionBehaviors),
+                new PropertyMetadata(0));
+
+        public static void TriggerCopyFeedback(Button? button, int durationMs = 1200)
+        {
+            if (button is null) return;
+            _ = RunCopyFeedbackAsync(button, durationMs);
+        }
+
+        private static async Task RunCopyFeedbackAsync(Button button, int durationMs)
+        {
+            int token = (int)button.GetValue(CopyFeedbackTokenProperty) + 1;
+            button.SetValue(CopyFeedbackTokenProperty, token);
+
+            System.Windows.Shapes.Path? iconPath = FindFirstPath(button);
+            Geometry? originalGeometry = iconPath?.Data;
+            object? originalStroke = iconPath?.ReadLocalValue(Shape.StrokeProperty);
+            object originalBorderBrush = button.ReadLocalValue(Control.BorderBrushProperty);
+
+            if (iconPath is not null && button.TryFindResource("Glyph.Check") is Geometry checkGlyph)
+            {
+                iconPath.Data = checkGlyph;
+                iconPath.SetResourceReference(Shape.StrokeProperty, "Success");
+            }
+            button.SetResourceReference(Control.BorderBrushProperty, "Success");
+
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                button.RenderTransformOrigin = new Point(0.5, 0.5);
+                if (button.RenderTransform is not ScaleTransform scale || scale.IsFrozen)
+                {
+                    scale = new ScaleTransform(1.0, 1.0);
+                    button.RenderTransform = scale;
+                }
+                var pop = new DoubleAnimation(0.95, 1.0, TimeSpan.FromMilliseconds(160))
+                {
+                    EasingFunction = new BackEase { Amplitude = 0.35, EasingMode = EasingMode.EaseOut },
+                };
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, pop);
+            }
+
+            try
+            {
+                await Task.Delay(durationMs);
+            }
+            catch
+            {
+                return;
+            }
+
+            if ((int)button.GetValue(CopyFeedbackTokenProperty) != token) return;
+
+            if (iconPath is not null && originalGeometry is not null)
+            {
+                iconPath.Data = originalGeometry;
+                if (originalStroke == DependencyProperty.UnsetValue)
+                {
+                    iconPath.ClearValue(Shape.StrokeProperty);
+                }
+                else
+                {
+                    iconPath.SetValue(Shape.StrokeProperty, originalStroke);
+                }
+            }
+
+            if (originalBorderBrush == DependencyProperty.UnsetValue)
+            {
+                button.ClearValue(Control.BorderBrushProperty);
+            }
+            else
+            {
+                button.SetValue(Control.BorderBrushProperty, originalBorderBrush);
+            }
+        }
+
+        private static System.Windows.Shapes.Path? FindFirstPath(DependencyObject root)
+        {
+            int count = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(root, i);
+                if (child is System.Windows.Shapes.Path path) return path;
+                System.Windows.Shapes.Path? nested = FindFirstPath(child);
+                if (nested is not null) return nested;
+            }
+            return null;
         }
     }
 }

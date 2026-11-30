@@ -36,7 +36,7 @@ from urllib.parse import quote, urlparse
 from .auth_headers import openai_auth_headers
 from ..kernel.native_loader import load_native_module
 
-_NATIVE_AUTH_WIRE = load_native_module("auth-wire-rs", "auth_wire_rs", "RUST_ANYTHING_UNIT_AUTH_WIRE")
+_NATIVE_AUTH_WIRE = load_native_module("sms-kernel-rs", "sms_kernel_rs.auth_wire", "RUST_ANYTHING_UNIT_AUTH_WIRE")
 _NATIVE_IS_EXISTING_LOGIN_REDIRECT = getattr(_NATIVE_AUTH_WIRE, "_is_existing_login_redirect", None)
 
 #: Subject fragment that identifies a login (not signup) OTP mail.

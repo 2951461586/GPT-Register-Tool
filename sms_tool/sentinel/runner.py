@@ -11,8 +11,8 @@ from .bundle import SentinelBundleError, sentinel_version, validate_runtime_bund
 from .native_ffi import SentinelNativeError, native_version, solve_challenge
 
 _NATIVE_SENTINEL_RUNNER_PARSE = load_native_module(
-    "sentinel-runner-parse-rs",
-    "sentinel_runner_parse_rs",
+    "sms-registration-rs",
+    "sms_registration_rs.sentinel_runner_parse",
     "RUST_ANYTHING_UNIT_SENTINEL_RUNNER_PARSE",
 )
 _NATIVE_IMPERSONATE_VERSION = getattr(_NATIVE_SENTINEL_RUNNER_PARSE, "_impersonate_version", None)

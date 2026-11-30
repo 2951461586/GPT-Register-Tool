@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 from .native_loader import load_native_module
 
-_NATIVE_ENV_LOADER = load_native_module("env-loader-rs", "env_loader_rs", "RUST_ANYTHING_UNIT_ENV_LOADER")
+_NATIVE_ENV_LOADER = load_native_module("sms-kernel-rs", "sms_kernel_rs.env_loader", "RUST_ANYTHING_UNIT_ENV_LOADER")
 _NATIVE_PARSE_LINES = getattr(_NATIVE_ENV_LOADER, "_parse_lines", None)
 
 

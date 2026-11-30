@@ -32,8 +32,8 @@ from ..kernel.native_loader import load_native_module
 from .base import _LOGGER, _as_bool, _config_data, _protocol_cfg, _redact_sensitive_text, safe_int
 
 _NATIVE_EXTRACT_SERVER_PARSE = load_native_module(
-    "extract-server-parse-rs",
-    "extract_server_parse_rs",
+    "sms-payment-rs",
+    "sms_payment_rs.extract_server_parse",
     "RUST_ANYTHING_UNIT_EXTRACT_SERVER_PARSE",
 )
 _NATIVE_VALIDATE_API_BASE = getattr(_NATIVE_EXTRACT_SERVER_PARSE, "_validate_api_base", None)

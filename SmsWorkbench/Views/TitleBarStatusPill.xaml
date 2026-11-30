@@ -9,7 +9,7 @@
           VerticalAlignment="Center"
           Margin="4,0,0,0"
           Padding="10,3"
-          CornerRadius="{StaticResource Corner.Lg}"
+          CornerRadius="{DynamicResource Corner.Lg}"
           Background="{DynamicResource Surface.Card}"
           BorderBrush="{DynamicResource WorkspaceFrameOutline}"
           BorderThickness="1"

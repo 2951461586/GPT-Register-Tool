@@ -32,8 +32,8 @@ from .capability import (
 from .qualification_states import load_native_module
 
 _NATIVE_CAPABILITY_BROWSER_PARSE = load_native_module(
-    "capability-browser-parse-rs",
-    "capability_browser_parse_rs",
+    "sms-payment-rs",
+    "sms_payment_rs.capability_browser_parse",
     "RUST_ANYTHING_UNIT_CAPABILITY_BROWSER_PARSE",
 )
 _NATIVE_PLAYWRIGHT_PROXY = getattr(_NATIVE_CAPABILITY_BROWSER_PARSE, "_playwright_proxy", None)

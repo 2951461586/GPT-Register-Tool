@@ -86,6 +86,28 @@ namespace SmsWorkbench.ViewModels
             ReloadCountryOptions();
             ReloadProxyConfiguration();
             ReloadExtractServerConfiguration();
+            Results.CollectionChanged += (_, _) => NotifyResultCountsChanged();
+        }
+
+        public string TotalResultsText => Results.Count.ToString(CultureInfo.InvariantCulture);
+
+        public string SuccessResultsText => Results
+            .Count(row => string.Equals(row.TerminalState, "completed", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(row.ResultStatus, "成功", StringComparison.Ordinal)
+                || row.ResultPresent)
+            .ToString(CultureInfo.InvariantCulture);
+
+        public string FailedResultsText => Results
+            .Count(row => string.Equals(row.TerminalState, "failed", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(row.TerminalState, "timeout", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(row.ResultStatus, "失败", StringComparison.Ordinal))
+            .ToString(CultureInfo.InvariantCulture);
+
+        private void NotifyResultCountsChanged()
+        {
+            OnPropertyChanged(nameof(TotalResultsText));
+            OnPropertyChanged(nameof(SuccessResultsText));
+            OnPropertyChanged(nameof(FailedResultsText));
         }
 
         public IReadOnlyList<PaymentMethodOption> PaymentMethodOptions { get; }

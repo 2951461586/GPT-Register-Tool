@@ -100,7 +100,7 @@
                                  Stroke="{DynamicResource AccentIndicator}"/>
                 <TextBlock VerticalAlignment="Center"
                            Style="{StaticResource Text.Caption}"
-                           Text="{Binding Metrics.SummaryText}"/>
+                           local:MotionBehaviors.CountUpText="{Binding Metrics.SummaryText}"/>
                 <TextBlock Margin="10,0,0,0"
                            VerticalAlignment="Center"
                            Style="{StaticResource Text.Caption}"

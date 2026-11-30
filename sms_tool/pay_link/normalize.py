@@ -11,7 +11,7 @@ from .base import PaymentMethodSpec, _as_bool
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_PAY_LINK_NORMALIZE = load_native_module(
-    "pay-link-normalize-rs", "pay_link_normalize_rs", "RUST_ANYTHING_UNIT_PAY_LINK_NORMALIZE"
+    "sms-payment-rs", "sms_payment_rs.pay_link_normalize", "RUST_ANYTHING_UNIT_PAY_LINK_NORMALIZE"
 )
 _NATIVE_NORMALIZED_CONTRACT_VALUE = getattr(_NATIVE_PAY_LINK_NORMALIZE, "_normalized_contract_value", None)
 _NATIVE_CANONICAL_TERMINAL_STATE = getattr(_NATIVE_PAY_LINK_NORMALIZE, "_canonical_terminal_state", None)

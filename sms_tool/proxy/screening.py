@@ -54,7 +54,7 @@ from .entry import _mask_credentials
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_PROXY_SCREENING = load_native_module(
-    "proxy-screening-rs", "proxy_screening_rs", "RUST_ANYTHING_UNIT_PROXY_SCREENING"
+    "sms-kernel-rs", "sms_kernel_rs.proxy_screening", "RUST_ANYTHING_UNIT_PROXY_SCREENING"
 )
 _NATIVE_CLASSIFY_NETWORK_TYPE = getattr(_NATIVE_PROXY_SCREENING, "classify_network_type", None)
 

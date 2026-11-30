@@ -24,7 +24,9 @@ from urllib.parse import quote
 from curl_cffi import requests as curl_requests
 from ..kernel.native_loader import load_native_module
 
-_NATIVE_CFWORKER_HTML = load_native_module("cfworker-html-rs", "cfworker_html_rs", "RUST_ANYTHING_UNIT_CFWORKER_HTML")
+_NATIVE_CFWORKER_HTML = load_native_module(
+    "sms-messaging-rs", "sms_messaging_rs.cfworker_html", "RUST_ANYTHING_UNIT_CFWORKER_HTML"
+)
 _NATIVE_DISPLAY_TEXT = getattr(_NATIVE_CFWORKER_HTML, "_display_text", None)
 _NATIVE_STRIP_LEADING_CSS = getattr(_NATIVE_CFWORKER_HTML, "_strip_leading_css", None)
 _NATIVE_EXTRACT_EMAILS = getattr(_NATIVE_CFWORKER_HTML, "_extract_emails", None)

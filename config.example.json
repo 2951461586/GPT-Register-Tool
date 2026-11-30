@@ -305,6 +305,7 @@
     "stripe_preflight_cache_seconds": 300
   },
   "timeouts": {
+    "connect": 8,
     "request": 20,
     "auth_session": 12,
     "http_retries": 3,

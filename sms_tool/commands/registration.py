@@ -407,6 +407,56 @@ def probe_promotion_now(args, ctx: RegistrationCommandContext, email: str):
         return None
 
 
+class AsyncPromotionQueue:
+    """Low-concurrency background worker pool for post-save promotion checks.
+
+    Decouples the ~24s per-account promotion probe from the registration worker
+    thread so registration throughput is not gated on promotion checks, while
+    still probing each account within seconds of creation (while its AT is fresh)
+    and folding every completed report into the batch summary on ``drain()``.
+    """
+
+    def __init__(self, args: Any, ctx: RegistrationCommandContext, *, max_workers: int = 2) -> None:
+        self._args = args
+        self._ctx = ctx
+        self._max_workers = max(1, min(int(max_workers or 2), 4))
+        self._executor: ThreadPoolExecutor | None = None
+        self._pending: list[tuple[str, dict[str, Any], Any]] = []
+
+    def __enter__(self) -> "AsyncPromotionQueue":
+        if getattr(self._args, "check_promotion_after_registration", False):
+            self._executor = ThreadPoolExecutor(
+                max_workers=self._max_workers,
+                thread_name_prefix="reg-promo",
+            )
+        return self
+
+    def submit(self, email: str, marker: dict[str, Any]) -> bool:
+        if self._executor is None or not email:
+            return False
+        future = self._executor.submit(probe_promotion_now, self._args, self._ctx, email)
+        self._pending.append((email, marker, future))
+        return True
+
+    def drain(self) -> int:
+        completed = 0
+        for _email, marker, future in self._pending:
+            try:
+                report = future.result()
+            except (OSError, RuntimeError, ValueError, TypeError):
+                report = None
+            marker["promotion_report"] = report
+            completed += 1
+        self._pending.clear()
+        if self._executor is not None:
+            self._executor.shutdown(wait=True)
+            self._executor = None
+        return completed
+
+    def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> None:
+        self.drain()
+
+
 _PERSISTENCE_KEY = "_registration_persistence"
 
 
@@ -426,6 +476,7 @@ def persist_registration_result(
     ctx: RegistrationCommandContext,
     *,
     pipeline_timing=None,
+    promotion_queue: AsyncPromotionQueue | None = None,
 ):
     """Persist one completed registration result behind a cross-process durable
     idempotency boundary.
@@ -466,7 +517,14 @@ def persist_registration_result(
         }
 
     try:
-        result = _persist_registration_result_core(args, data, base_dir, ctx, pipeline_timing=pipeline_timing)
+        result = _persist_registration_result_core(
+            args,
+            data,
+            base_dir,
+            ctx,
+            pipeline_timing=pipeline_timing,
+            promotion_queue=promotion_queue,
+        )
     except Exception as exc:
         # A persistence failure (e.g. a temporary DB error) must surface as a
         # retryable terminal journal state, not propagate or leave ``running``
@@ -528,6 +586,7 @@ def _persist_registration_result_core(
     ctx: RegistrationCommandContext,
     *,
     pipeline_timing=None,
+    promotion_queue: AsyncPromotionQueue | None = None,
 ):
     """Persist one completed registration result and make retries idempotent."""
     from ..storage import record_registration_audit
@@ -704,10 +763,7 @@ def _persist_registration_result_core(
             and getattr(args, "check_promotion_after_registration", False)
             and not marker.get("promotion_checked")
         ):
-            # Before the audit write and the session-saved line: the access
-            # token is only minutes old, so this is the time-critical step.
-            marker["promotion_checked"] = True
-            marker["promotion_report"] = probe_promotion_now(args, ctx, str(session_data.get("email") or ""))
+            _dispatch_post_save_promotion(args, ctx, str(session_data.get("email") or ""), marker, promotion_queue)
         if not marker.get("active_audited"):
             record_registration_audit(
                 data,
@@ -887,6 +943,59 @@ def save_registration_results(
     )
 
 
+def _dispatch_post_save_promotion(
+    args: Any,
+    ctx: RegistrationCommandContext,
+    saved_email: str,
+    marker: dict[str, Any],
+    promotion_queue: AsyncPromotionQueue | None,
+) -> None:
+    """Queue post-save promotion probe asynchronously for batches or run inline."""
+    marker["promotion_checked"] = True
+    if promotion_queue is not None and promotion_queue.submit(saved_email, marker):
+        marker["promotion_queued"] = True
+    else:
+        marker["promotion_report"] = probe_promotion_now(args, ctx, saved_email)
+
+
+def _run_at200_round_batch(
+    args: Any,
+    base_dir: Any,
+    ctx: RegistrationCommandContext,
+    mailboxes: list[Any],
+    phone_pool: Any,
+    round_started: float,
+) -> list[Any]:
+    """Run one AT-200 replenishment round with background promotion probing."""
+    with AsyncPromotionQueue(args, ctx, max_workers=2) as promo_queue:
+
+        def persist_completed_result(_index, result):
+            persist_registration_result(
+                args,
+                result,
+                base_dir,
+                ctx,
+                pipeline_timing=registration_pipeline_timing(round_started, 0, round_started),
+                promotion_queue=promo_queue,
+            )
+
+        return ctx.run_batch(
+            count=len(mailboxes),
+            proxy=args.proxy,
+            proxy_pool=ctx.proxy_pool_values(args),
+            mailboxes=mailboxes,
+            workers=args.workers,
+            phone_pool=phone_pool,
+            codex_oauth=False,
+            registration_mode=args.registration_mode,
+            registration_driver=getattr(args, "registration_driver", None),
+            browser_headless=getattr(args, "browser_headless", None),
+            enroll_2fa=not getattr(args, "no_2fa", False),
+            run_email_func=ctx.run_email,
+            on_result=persist_completed_result,
+        )
+
+
 def run_target_at200(args, base_dir, ctx: RegistrationCommandContext):
     """Bounded ReMail replenishment mode for a stable AT-200 target."""
     if not (getattr(args, "buy_remail_mailbox", False) or getattr(args, "remail_service_mode", None)):
@@ -939,35 +1048,7 @@ def run_target_at200(args, base_dir, ctx: RegistrationCommandContext):
                 halted = True
                 break
             round_started = time.time()
-
-            def persist_completed_result(_index, result):
-                persist_registration_result(
-                    args,
-                    result,
-                    base_dir,
-                    ctx,
-                    pipeline_timing=registration_pipeline_timing(
-                        round_started,
-                        0,
-                        round_started,
-                    ),
-                )
-
-            results = ctx.run_batch(
-                count=len(mailboxes),
-                proxy=args.proxy,
-                proxy_pool=ctx.proxy_pool_values(args),
-                mailboxes=mailboxes,
-                workers=args.workers,
-                phone_pool=phone_pool,
-                codex_oauth=False,
-                registration_mode=args.registration_mode,
-                registration_driver=getattr(args, "registration_driver", None),
-                browser_headless=getattr(args, "browser_headless", None),
-                enroll_2fa=not getattr(args, "no_2fa", False),
-                run_email_func=ctx.run_email,
-                on_result=persist_completed_result,
-            )
+            results = _run_at200_round_batch(args, base_dir, ctx, mailboxes, phone_pool, round_started)
             saved = (
                 ctx.save_results(
                     args,

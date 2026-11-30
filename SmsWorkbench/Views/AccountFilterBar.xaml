@@ -7,7 +7,7 @@
        DataContext is inherited from MainWindow so all `Pool.*` bindings remain direct. -->
   <UserControl.Resources>
     <Style x:Key="KpiTileButtonStyle" TargetType="Button">
-      <Setter Property="Height" Value="48"/>
+      <Setter Property="Height" Value="{DynamicResource Size.Kpi.Height}"/>
       <Setter Property="Margin" Value="0"/>
       <Setter Property="Padding" Value="12,0"/>
       <Setter Property="Cursor" Value="Hand"/>
@@ -292,7 +292,7 @@
                     Visibility="{Binding Pool.HasSearchText, Converter={StaticResource BooleanToVisibilityConverter}, FallbackValue=Collapsed}">
               <Button.Template>
                 <ControlTemplate TargetType="Button">
-                  <Border x:Name="ClearBg" Background="Transparent" CornerRadius="{StaticResource Corner.Sm}">
+                  <Border x:Name="ClearBg" Background="Transparent" CornerRadius="{DynamicResource Corner.Sm}">
                     <Path Style="{StaticResource CompactIconPath}"
                           Data="{StaticResource Glyph.Close}"
                           HorizontalAlignment="Center" VerticalAlignment="Center"/>

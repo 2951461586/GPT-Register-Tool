@@ -16,7 +16,7 @@ from ..storage import _looks_codex_refresh_token, upsert_account
 from ..transport import endpoints
 from ..kernel.native_loader import load_native_module
 
-_NATIVE_CODEX_JWT = load_native_module("codex-jwt-rs", "codex_jwt_rs", "RUST_ANYTHING_UNIT_CODEX_JWT")
+_NATIVE_CODEX_JWT = load_native_module("sms-accounts-rs", "sms_accounts_rs.codex_jwt", "RUST_ANYTHING_UNIT_CODEX_JWT")
 _NATIVE_JWT_CLAIMS = getattr(_NATIVE_CODEX_JWT, "_jwt_claims", None)
 
 

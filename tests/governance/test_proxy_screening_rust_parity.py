@@ -8,7 +8,7 @@ from pathlib import Path
 from sms_tool.proxy.screening import DATACENTER_KEYWORDS, MOBILE_KEYWORDS
 
 ROOT = Path(__file__).resolve().parents[2]
-MARKERS_JSON = ROOT / "rust" / "proxy-screening-rs" / "markers.json"
+MARKERS_JSON = ROOT / "rust" / "sms-kernel-rs" / "src" / "units" / "proxy_screening" / "markers.json"
 
 
 def test_proxy_screening_keywords_match_rust_port() -> None:

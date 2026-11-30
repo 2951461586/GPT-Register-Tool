@@ -35,7 +35,7 @@ from ..kernel.native_loader import load_native_module
 DEFAULT_INSPECT_SKEW_SECONDS = 300
 
 _NATIVE_ACCOUNT_INSPECTION = load_native_module(
-    "account-inspection-rs", "account_inspection_rs", "RUST_ANYTHING_UNIT_ACCOUNT_INSPECTION"
+    "sms-accounts-rs", "sms_accounts_rs.account_inspection", "RUST_ANYTHING_UNIT_ACCOUNT_INSPECTION"
 )
 _NATIVE_DECODE_JWT_EXP = getattr(_NATIVE_ACCOUNT_INSPECTION, "decode_jwt_exp", None)
 _NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)

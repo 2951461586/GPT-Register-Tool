@@ -34,7 +34,9 @@ from .fingerprint_profiles import (
     validate_protocol_fingerprint as validate_protocol_fingerprint,
 )
 
-_NATIVE_AUTH_HEADERS = load_native_module("auth-headers-rs", "auth_headers_rs", "RUST_ANYTHING_UNIT_AUTH_HEADERS")
+_NATIVE_AUTH_HEADERS = load_native_module(
+    "sms-kernel-rs", "sms_kernel_rs.auth_headers", "RUST_ANYTHING_UNIT_AUTH_HEADERS"
+)
 _NATIVE_BROWSER_VERSION = getattr(_NATIVE_AUTH_HEADERS, "_browser_version", None)
 _NATIVE_FULL_VERSION_LIST = getattr(_NATIVE_AUTH_HEADERS, "_full_version_list", None)
 _NATIVE_ACCEPT_ENCODING_FOR = getattr(_NATIVE_AUTH_HEADERS, "accept_encoding_for", None)

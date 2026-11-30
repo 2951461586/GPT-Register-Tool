@@ -32,7 +32,7 @@
             Background="{DynamicResource PanelBg}"
             BorderBrush="{DynamicResource Line}"
             BorderThickness="1"
-            CornerRadius="{StaticResource Corner.Lg}"
+            CornerRadius="{DynamicResource Corner.Lg}"
             Padding="12"
             Margin="0,0,0,16">
       <StackPanel>

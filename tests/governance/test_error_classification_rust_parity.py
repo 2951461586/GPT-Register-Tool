@@ -8,7 +8,7 @@ from pathlib import Path
 from sms_tool.kernel.failure_registry import FAILURE_CLASSES, TERMINAL_ERROR_MARKERS
 
 ROOT = Path(__file__).resolve().parents[2]
-MARKERS_JSON = ROOT / "rust" / "error-classification-rs" / "markers.json"
+MARKERS_JSON = ROOT / "rust" / "sms-kernel-rs" / "src" / "units" / "error_classification" / "markers.json"
 
 
 def test_failure_classes_and_terminal_markers_match_rust_port() -> None:

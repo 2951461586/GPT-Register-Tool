@@ -1,6 +1,6 @@
 {
   "threshold": 150,
-  "total": 29,
+  "total": 28,
   "functions": {
     "scripts/batch_enable_2fa.py::main": 288,
     "scripts/batch_enable_2fa.py::run_one": 159,
@@ -19,8 +19,7 @@
     "sms_tool/cli_parsers/core.py::register": 163,
     "sms_tool/commands/one_click.py::one_click_sms": 276,
     "sms_tool/commands/payment.py::extract_payment_link": 208,
-    "sms_tool/commands/registration.py::_persist_registration_result_core": 210,
-    "sms_tool/commands/registration.py::run_target_at200": 155,
+    "sms_tool/commands/registration.py::_persist_registration_result_core": 208,
     "sms_tool/payment/batch.py::_run_one_row": 354,
     "sms_tool/payment/batch.py::run_payment_batch": 216,
     "sms_tool/payment/capability.py::payment_method_capability_probe": 247,

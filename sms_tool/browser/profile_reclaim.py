@@ -44,7 +44,7 @@ from ..kernel.native_loader import load_native_module
 _LOGGER = logging.getLogger(__name__)
 
 _NATIVE_PROFILE_RECLAIM = load_native_module(
-    "profile-reclaim-rs", "profile_reclaim_rs", "RUST_ANYTHING_UNIT_PROFILE_RECLAIM"
+    "sms-registration-rs", "sms_registration_rs.profile_reclaim", "RUST_ANYTHING_UNIT_PROFILE_RECLAIM"
 )
 _NATIVE_REFERENCES_PROFILE = getattr(_NATIVE_PROFILE_RECLAIM, "_references_profile", None)
 

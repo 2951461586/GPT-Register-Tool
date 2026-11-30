@@ -13,7 +13,7 @@ namespace SmsWorkbench.Dialogs
     /// the panel is constructible in <c>dotnet test</c> and the buttons cannot
     /// quietly start doing window work.
     /// </remarks>
-    public partial class AccountDetailDialog : Window
+    public partial class AccountDetailDialog : FluentWindow
     {
         private readonly PoolRow row;
         private readonly AccountDetailView view;
@@ -30,13 +30,24 @@ namespace SmsWorkbench.Dialogs
             Owner = owner;
             DataContext = view;
             Title = Loc.F("账号详情 - {0}", view.Identifier);
+            Loaded += (_, _) =>
+            {
+                if (FindName("ContentSheet") is UIElement sheet)
+                {
+                    MotionBehaviors.PlaySoftEntrance(sheet, offsetY: 5.0, durationMs: 145);
+                }
+            };
         }
 
         private void OpenSourceFile_Click(object sender, RoutedEventArgs e) => actions.OpenSourceFile(row);
 
         private void OpenPayPal_Click(object sender, RoutedEventArgs e) => actions.OpenPayPal(row);
 
-        private void CopyPayPal_Click(object sender, RoutedEventArgs e) => actions.CopyPayPal(row);
+        private void CopyPayPal_Click(object sender, RoutedEventArgs e)
+        {
+            actions.CopyPayPal(row);
+            if (sender is Button btn) MotionBehaviors.TriggerCopyFeedback(btn);
+        }
 
         private void CheckAlive_Click(object sender, RoutedEventArgs e)
         {
@@ -56,6 +67,7 @@ namespace SmsWorkbench.Dialogs
             try
             {
                 Clipboard.SetText(view.AccessToken);
+                MotionBehaviors.TriggerCopyFeedback(CopyAccessTokenButton);
                 CopyAccessTokenButton.Content = Loc.T("已复制");
                 await Task.Delay(1200);
                 CopyAccessTokenButton.Content = Loc.T("一键复制AT");

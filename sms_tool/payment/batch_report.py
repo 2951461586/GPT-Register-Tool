@@ -23,8 +23,8 @@ from .catalog import PAYMENT_CATALOG
 from .contracts import PaymentResult, as_bool, payment_history_metadata, payment_retry_allowed
 
 _NATIVE_BATCH_REPORT_PARSE = load_native_module(
-    "batch-report-parse-rs",
-    "batch_report_parse_rs",
+    "sms-payment-rs",
+    "sms_payment_rs.batch_report_parse",
     "RUST_ANYTHING_UNIT_BATCH_REPORT_PARSE",
 )
 _NATIVE_ACCOUNT_REF = getattr(_NATIVE_BATCH_REPORT_PARSE, "account_ref", None)

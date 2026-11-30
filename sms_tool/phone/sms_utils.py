@@ -16,7 +16,7 @@ import requests as _requests
 from ..desktop.ipc import progress_dots_enabled
 from ..kernel.native_loader import load_native_module
 
-_NATIVE_SMS_CODE = load_native_module("sms-code-rs", "sms_code_rs", "RUST_ANYTHING_UNIT_SMS_CODE")
+_NATIVE_SMS_CODE = load_native_module("sms-messaging-rs", "sms_messaging_rs.sms_code", "RUST_ANYTHING_UNIT_SMS_CODE")
 _NATIVE_EXTRACT_SMS_CODE = getattr(_NATIVE_SMS_CODE, "_extract_sms_code", None)
 
 # ─── SMS code extraction ──────────────────────────────────────────────────────

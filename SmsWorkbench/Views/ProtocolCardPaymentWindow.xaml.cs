@@ -20,5 +20,13 @@ namespace SmsWorkbench.Views
         {
             Close();
         }
+
+        private void CopyResultButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button button)
+            {
+                MotionBehaviors.TriggerCopyFeedback(button);
+            }
+        }
     }
 }

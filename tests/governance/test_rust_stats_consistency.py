@@ -29,10 +29,10 @@ from sms_tool.kernel import native_loader
 ROOT = Path(__file__).resolve().parents[2]
 RUST_DIR = ROOT / "rust"
 
-GATES_PER_CRATE = 12
+GATES_PER_UNIT = 12
 _UNSAFE_RE = re.compile(r"\bunsafe\b")
 _TABLE_ROW_RE = re.compile(
-    r"^\|\s*`rust/([a-z0-9_-]+-rs)/`\s*\|\s*`([^`]+)`\s*\|\s*(.*?)\s*\|\s*\*\*[^*]+\*\*\s*\|\s*([\d,]+)\s*/\s*([\d,]+)\s*\|\s*12/12 PASS\s*\|$"
+    r"^\|\s*`rust/([a-z0-9_-]+-rs)/`\s*\|\s*(\d+)\s*units\s*\|\s*(\d+)\s*functions\s*\|\s*([\d,]+)\s*/\s*([\d,]+)\s*\|\s*0 unsafe\s*\|$"
 )
 
 
@@ -54,16 +54,27 @@ def _collect_rust_facts(rust_dir: Path = RUST_DIR) -> dict[str, dict[str, object
         # inside cases.jsonl can contain Unicode line separators (\u0085/\u2028).
         cases_path = crate / "cases.jsonl"
         case_lines = [line for line in cases_path.read_text(encoding="utf-8").split("\n") if line.strip()]
-        raw_exports = manifest.get("exports") or manifest.get("functions") or []
-        functions = [item["name"] if isinstance(item, dict) else str(item) for item in raw_exports]
-        unit = str(manifest.get("unit") or "")
+        units_field = manifest.get("units")
+        if isinstance(units_field, list):
+            units: list[str] = []
+            functions: list[str] = []
+            for entry in units_field:
+                if not isinstance(entry, dict):
+                    continue
+                units.append(str(entry.get("unit") or ""))
+                raw_exports = entry.get("exports") or entry.get("functions") or []
+                functions.extend(item["name"] if isinstance(item, dict) else str(item) for item in raw_exports)
+        else:
+            raw_exports = manifest.get("exports") or manifest.get("functions") or []
+            functions = [item["name"] if isinstance(item, dict) else str(item) for item in raw_exports]
+            units = [str(manifest.get("unit") or "")]
         unsafe_files = [
             rs.relative_to(crate).as_posix()
-            for rs in sorted((crate / "src").glob("*.rs"))
+            for rs in sorted((crate / "src").rglob("*.rs"))
             if _UNSAFE_RE.search(_strip_rust_comments(rs.read_text(encoding="utf-8")))
         ]
         facts[crate.name] = {
-            "unit": unit,
+            "units": units,
             "functions": functions,
             "cases": len(case_lines),
             "unsafe_files": unsafe_files,
@@ -71,45 +82,46 @@ def _collect_rust_facts(rust_dir: Path = RUST_DIR) -> dict[str, dict[str, object
     return facts
 
 
-def _parse_rust_acceleration_table(text: str) -> dict[str, tuple[str, int]]:
-    """Return ``{crate_dir: (unit_path, case_count)}`` from the Markdown table."""
-    rows: dict[str, tuple[str, int]] = {}
+def _parse_rust_acceleration_table(text: str) -> dict[str, tuple[int, int, int]]:
+    """Return ``{crate_dir: (unit_count, fn_count, case_count)}`` from the Markdown table."""
+    rows: dict[str, tuple[int, int, int]] = {}
     for line in text.splitlines():
         match = _TABLE_ROW_RE.match(line.strip())
         if not match:
             continue
-        crate_name, unit_path, _fns, lhs, rhs = match.groups()
+        crate_name, unit_count, fn_count, lhs, rhs = match.groups()
         assert lhs == rhs, f"{crate_name}: table recorded-case mismatch {lhs} != {rhs}"
-        rows[crate_name] = (unit_path, int(lhs.replace(",", "")))
+        rows[crate_name] = (int(unit_count), int(fn_count), int(lhs.replace(",", "")))
     return rows
 
 
 def _check_doc_totals(doc_texts: dict[str, str], facts: dict[str, dict[str, object]]) -> list[str]:
     """Return human-readable drift messages when docs disagree with ``facts``."""
     crate_count = len(facts)
+    unit_count = sum(len(info["units"]) for info in facts.values())  # type: ignore[arg-type]
     fn_count = sum(len(info["functions"]) for info in facts.values())  # type: ignore[arg-type]
     case_count = sum(int(info["cases"]) for info in facts.values())  # type: ignore[arg-type]
-    gate_count = crate_count * GATES_PER_CRATE
+    gate_count = unit_count * GATES_PER_UNIT
     cases_fmt = f"{case_count:,}"
 
     expected_snippets: dict[str, tuple[str, ...]] = {
         "docs/current/rust-acceleration.md": (
-            f"({crate_count} Crates · {fn_count} Functions)",
-            f"Total across all {crate_count} crates: **{cases_fmt} / {cases_fmt} recorded cases matched",
+            f"({crate_count} Domain Crates · {unit_count} Units · {fn_count} Functions)",
+            f"Total across all {crate_count} domain crates ({unit_count} units): **{cases_fmt} / {cases_fmt} recorded cases matched",
             f"**{gate_count} / {gate_count} `rust-anything gate` checks passing**",
         ),
         "README.md": (
-            f"[{crate_count} 个 PyO3 热点加速扩展]",
-            f"{crate_count} 个 `rust-anything` PyO3 扩展加速 {fn_count} 个热点函数",
-            f"{crate_count} 个由 `rust-anything` 管理的 PyO3 扩展加速 {fn_count} 个热点函数（{cases_fmt} 条录制用例",
+            f"[{crate_count} 个领域 PyO3 扩展（{unit_count} 个热点单元）]",
+            f"{crate_count} 个领域 PyO3 扩展（{unit_count} 个热点单元）加速 {fn_count} 个热点函数",
+            f"{crate_count} 个领域 PyO3 扩展（{unit_count} 个 `rust-anything` 热点单元）加速 {fn_count} 个热点函数（{cases_fmt} 条录制用例",
         ),
         "README_EN.md": (
-            f"[{crate_count} PyO3 hot-path extensions]",
-            f"{crate_count} `rust-anything` PyO3 extensions accelerate {fn_count} hot CPU functions",
-            f"{crate_count} `rust-anything`-managed PyO3 crates under `rust/` accelerate {fn_count} hot functions ({cases_fmt} recorded cases",
+            f"[{crate_count} domain PyO3 extensions ({unit_count} hot-path units)]",
+            f"{crate_count} domain PyO3 extensions ({unit_count} `rust-anything` units) accelerate {fn_count} hot CPU functions",
+            f"{crate_count} consolidated domain PyO3 crates ({unit_count} `rust-anything` units) under `rust/` accelerate {fn_count} hot functions ({cases_fmt} recorded cases",
         ),
-        "docs/README.md": (f"{crate_count} 个 `rust-anything` PyO3 热点扩展",),
-        "docs/current/README.md": (f"{crate_count} 个 `rust-anything` PyO3 热点扩展",),
+        "docs/README.md": (f"{crate_count} 个领域 PyO3 扩展（{unit_count} 个热点单元）",),
+        "docs/current/README.md": (f"{crate_count} 个领域 PyO3 扩展（{unit_count} 个热点单元）",),
         "docs/directory-map.md": tuple(f"`{name}`" for name in sorted(facts)),
     }
 
@@ -131,7 +143,8 @@ def test_every_rust_crate_has_zero_unsafe_and_valid_manifest():
     facts = _collect_rust_facts()
     assert facts, "expected rust/*-rs crates under rust/"
     for name, info in facts.items():
-        assert info["unit"], f"{name}: missing unit in rust-anything.json"
+        units = info["units"]
+        assert isinstance(units, list) and units and all(units), f"{name}: missing unit(s) in rust-anything.json"
         assert info["functions"], f"{name}: no functions listed in rust-anything.json"
         assert int(info["cases"]) > 0, f"{name}: empty cases.jsonl"  # type: ignore[arg-type]
         assert info["unsafe_files"] == [], f"{name}: unexpected unsafe block in {info['unsafe_files']}"
@@ -147,8 +160,9 @@ def test_rust_acceleration_table_matches_crates_on_disk():
         f"only in doc={sorted(set(table) - set(facts))}"
     )
     for name, info in facts.items():
-        doc_unit, doc_cases = table[name]
-        assert doc_unit == info["unit"], f"{name}: doc unit {doc_unit!r} != manifest {info['unit']!r}"
+        doc_units, doc_fns, doc_cases = table[name]
+        assert doc_units == len(info["units"]), f"{name}: doc units {doc_units} != manifest {len(info['units'])}"  # type: ignore[arg-type]
+        assert doc_fns == len(info["functions"]), f"{name}: doc fns {doc_fns} != manifest {len(info['functions'])}"  # type: ignore[arg-type]
         assert doc_cases == info["cases"], f"{name}: doc cases {doc_cases} != cases.jsonl {info['cases']}"
 
 

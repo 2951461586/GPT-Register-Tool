@@ -1,0 +1,706 @@
+{
+  "schema": "rust-anything/domain-bridge@1",
+  "crate_name": "sms-accounts-rs",
+  "package": "sms_accounts_rs",
+  "language": "python",
+  "kind": "pyo3",
+  "units": [
+    {
+      "name": "account-2fa-reauth-rs",
+      "module": "sms_accounts_rs.account_2fa_reauth",
+      "unit": "sms_tool/accounts/account_2fa.py",
+      "cases": 436,
+      "speedup": "2.3×",
+      "exports": [
+        {
+          "name": "_needs_reauth",
+          "file": "sms_tool/accounts/account_2fa.py",
+          "line": 275,
+          "params": [
+            {
+              "name": "err_text",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "account-identity-rs",
+      "module": "sms_accounts_rs.account_identity",
+      "unit": "sms_tool/accounts/account_identity.py",
+      "cases": 251,
+      "speedup": "3.2×",
+      "exports": [
+        {
+          "name": "proxy_egress_key",
+          "file": "sms_tool/accounts/account_identity.py",
+          "line": 139,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "chatgpt_account_id_from_token",
+          "file": "sms_tool/accounts/account_identity.py",
+          "line": 319,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "account-inspection-rs",
+      "module": "sms_accounts_rs.account_inspection",
+      "unit": "sms_tool/accounts/account_inspection.py",
+      "cases": 37,
+      "speedup": "2.1×",
+      "exports": [
+        {
+          "name": "decode_jwt_exp",
+          "file": "sms_tool/accounts/account_inspection.py",
+          "line": 81,
+          "params": [
+            {
+              "name": "token",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "account-lifecycle-rs",
+      "module": "sms_accounts_rs.account_lifecycle",
+      "unit": "sms_tool/accounts/account_lifecycle.py",
+      "cases": 217,
+      "speedup": "2.0×",
+      "exports": [
+        {
+          "name": "_email_core",
+          "file": "sms_tool/accounts/account_lifecycle.py",
+          "line": 195,
+          "params": [
+            {
+              "name": "email",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "account-promotion-url-rs",
+      "module": "sms_accounts_rs.account_promotion_url",
+      "unit": "sms_tool/accounts/account_promotion.py",
+      "cases": 231,
+      "speedup": "4.9×",
+      "exports": [
+        {
+          "name": "coupon_url_for_campaign",
+          "file": "sms_tool/accounts/account_promotion.py",
+          "line": 112,
+          "params": [
+            {
+              "name": "campaign_id",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "account-recovery-rs",
+      "module": "sms_accounts_rs.account_recovery",
+      "unit": "sms_tool/accounts/account_recovery.py",
+      "cases": 53,
+      "speedup": "2.3×",
+      "exports": [
+        {
+          "name": "_redact_recovery_error",
+          "file": "sms_tool/accounts/account_recovery.py",
+          "line": 1196,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_relogin_failure_quota_status",
+          "file": "sms_tool/accounts/account_recovery.py",
+          "line": 1563,
+          "params": [
+            {
+              "name": "relogin",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "account-scan-jwt-rs",
+      "module": "sms_accounts_rs.account_scan_jwt",
+      "unit": "sms_tool/accounts/account_scan.py",
+      "cases": 223,
+      "speedup": "2.3×",
+      "exports": [
+        {
+          "name": "_jwt_plan_type",
+          "file": "sms_tool/accounts/account_scan.py",
+          "line": 668,
+          "params": [
+            {
+              "name": "token",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "account-terminal-rs",
+      "module": "sms_accounts_rs.account_terminal",
+      "unit": "sms_tool/accounts/account_terminal.py",
+      "cases": 436,
+      "speedup": "2.0×",
+      "exports": [
+        {
+          "name": "text_has_account_deactivated",
+          "file": "sms_tool/accounts/account_terminal.py",
+          "line": 63,
+          "params": [
+            {
+              "name": "text",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "agent-identity-jwt-rs",
+      "module": "sms_accounts_rs.agent_identity_jwt",
+      "unit": "sms_tool/importers/agent_identity.py",
+      "cases": 458,
+      "speedup": "2.6×",
+      "exports": [
+        {
+          "name": "_jwt_claims",
+          "file": "sms_tool/importers/agent_identity.py",
+          "line": 612,
+          "params": [
+            {
+              "name": "access_token",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_chatgpt_user_id",
+          "file": "sms_tool/importers/agent_identity.py",
+          "line": 621,
+          "params": [
+            {
+              "name": "access_token",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "codex-jwt-rs",
+      "module": "sms_accounts_rs.codex_jwt",
+      "unit": "sms_tool/codex/export.py",
+      "cases": 233,
+      "speedup": "2.4×",
+      "exports": [
+        {
+          "name": "_jwt_claims",
+          "file": "sms_tool/codex/export.py",
+          "line": 407,
+          "params": [
+            {
+              "name": "token",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "codex-oauth-jwt-rs",
+      "module": "sms_accounts_rs.codex_oauth_jwt",
+      "unit": "sms_tool/codex/oauth.py",
+      "cases": 433,
+      "speedup": "3.8×",
+      "exports": [
+        {
+          "name": "_jwt_segment",
+          "file": "sms_tool/codex/oauth.py",
+          "line": 1688,
+          "params": [
+            {
+              "name": "segment",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_safe_url",
+          "file": "sms_tool/codex/oauth.py",
+          "line": 1696,
+          "params": [
+            {
+              "name": "url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "codex-oauth-stage-rs",
+      "module": "sms_accounts_rs.codex_oauth_stage",
+      "unit": "sms_tool/codex/oauth_helpers.py",
+      "cases": 224,
+      "speedup": "2.3×",
+      "exports": [
+        {
+          "name": "_detect_protocol_stage",
+          "file": "sms_tool/codex/oauth_helpers.py",
+          "line": 124,
+          "params": [
+            {
+              "name": "url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "cpa-classify-rs",
+      "module": "sms_accounts_rs.cpa_classify",
+      "unit": "sms_tool/importers/cpa.py",
+      "cases": 23,
+      "speedup": "1.7×",
+      "exports": [
+        {
+          "name": "classify_cpa_auth_file",
+          "file": "sms_tool/importers/cpa.py",
+          "line": 326,
+          "params": [
+            {
+              "name": "item",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "liveness-parse-rs",
+      "module": "sms_accounts_rs.liveness_parse",
+      "unit": "sms_tool/accounts/account_liveness.py",
+      "cases": 254,
+      "speedup": "2.0×",
+      "exports": [
+        {
+          "name": "_is_token_invalid",
+          "file": "sms_tool/accounts/account_liveness.py",
+          "line": 392,
+          "params": [
+            {
+              "name": "status_code",
+              "ts_type": "number",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "error_text",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "session-builder-rs",
+      "module": "sms_accounts_rs.session_builder",
+      "unit": "sms_tool/session/builder.py",
+      "cases": 221,
+      "speedup": "2.8×",
+      "exports": [
+        {
+          "name": "_session_token_from_cookie_header",
+          "file": "sms_tool/session/builder.py",
+          "line": 24,
+          "params": [
+            {
+              "name": "cookie_header",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "session-converter-rs",
+      "module": "sms_accounts_rs.session_converter",
+      "unit": "sms_tool/session/converter.py",
+      "cases": 135,
+      "speedup": "1.9×",
+      "exports": [
+        {
+          "name": "parse_jwt_payload",
+          "file": "sms_tool/session/converter.py",
+          "line": 56,
+          "params": [
+            {
+              "name": "token",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "collect_session_like_objects",
+          "file": "sms_tool/session/converter.py",
+          "line": 169,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "source_name",
+              "ts_type": "unknown",
+              "optional": true,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "session-refresh-parse-rs",
+      "module": "sms_accounts_rs.session_refresh_parse",
+      "unit": "sms_tool/session/refresh.py",
+      "cases": 244,
+      "speedup": "2.3×",
+      "exports": [
+        {
+          "name": "_has_session_cookie",
+          "file": "sms_tool/session/refresh.py",
+          "line": 342,
+          "params": [
+            {
+              "name": "cookie_header",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "store-normalize-rs",
+      "module": "sms_accounts_rs.store_normalize",
+      "unit": "sms_tool/store/normalize.py",
+      "cases": 192,
+      "speedup": "1.9×",
+      "exports": [
+        {
+          "name": "_normalize_account_email",
+          "file": "sms_tool/store/normalize.py",
+          "line": 58,
+          "params": [
+            {
+              "name": "email",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_looks_codex_refresh_token",
+          "file": "sms_tool/store/normalize.py",
+          "line": 177,
+          "params": [
+            {
+              "name": "token",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_jwt_account_type",
+          "file": "sms_tool/store/normalize.py",
+          "line": 209,
+          "params": [
+            {
+              "name": "access_token",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "sub2api-parse-rs",
+      "module": "sms_accounts_rs.sub2api_parse",
+      "unit": "sms_tool/importers/sub2api.py",
+      "cases": 254,
+      "speedup": "2.7×",
+      "exports": [
+        {
+          "name": "_normalize_sub2api_origin",
+          "file": "sms_tool/importers/sub2api.py",
+          "line": 682,
+          "params": [
+            {
+              "name": "api_url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_parse_int_list",
+          "file": "sms_tool/importers/sub2api.py",
+          "line": 965,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "number[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "wham-usage-rs",
+      "module": "sms_accounts_rs.wham_usage",
+      "unit": "sms_tool/accounts/wham_usage.py",
+      "cases": 183,
+      "speedup": "1.5×",
+      "exports": [
+        {
+          "name": "parse_wham_usage",
+          "file": "sms_tool/accounts/wham_usage.py",
+          "line": 32,
+          "params": [
+            {
+              "name": "body",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "Record<string, unknown> | undefined",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    }
+  ]
+}

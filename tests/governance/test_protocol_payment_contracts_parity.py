@@ -20,7 +20,7 @@ from sms_tool.payment import checkout_contract, protocol_codec, wire
 
 ROOT = Path(__file__).resolve().parents[2]
 CS_MODELS = ROOT / "SmsWorkbench" / "Models" / "ProtocolCardPaymentModels.cs"
-RS_PORT = ROOT / "rust" / "protocol-payment-rs" / "src" / "port.rs"
+RS_PORT = ROOT / "rust" / "sms-payment-rs" / "src" / "units" / "protocol_payment" / "port.rs"
 
 
 def _extract_quoted_codes(block: str) -> set[str]:

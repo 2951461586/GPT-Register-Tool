@@ -73,7 +73,7 @@
       <Border Grid.Row="0" Grid.ColumnSpan="4"
               Margin="0,0,0,10"
               Padding="12,10"
-              CornerRadius="{StaticResource Corner.Lg}"
+              CornerRadius="{DynamicResource Corner.Lg}"
               Background="{DynamicResource Surface.Block}">
         <Grid>
           <Grid.ColumnDefinitions>
@@ -230,8 +230,43 @@
             CornerRadius="{DynamicResource Corner.Xl}"
             Background="{DynamicResource Surface.Card}"
             BorderBrush="{DynamicResource Divider}"
-            BorderThickness="1">
+            BorderThickness="1"
+            ClipToBounds="True">
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0"
+                Padding="12,6"
+                Background="{DynamicResource Surface.Card}"
+                BorderBrush="{DynamicResource Divider}"
+                BorderThickness="0,0,0,1">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Border Style="{StaticResource StatusBadge}" Tag="info" Margin="0,0,8,0">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="{loc:Tr Key='总计'}" Style="{StaticResource StatusBadgeText}" Margin="0,0,4,0"/>
+                <TextBlock local:MotionBehaviors.CountUpText="{Binding TotalResultsText}" Style="{StaticResource StatusBadgeText}" FontWeight="SemiBold"/>
+              </StackPanel>
+            </Border>
+            <Border Style="{StaticResource StatusBadge}" Tag="success" Margin="0,0,8,0">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="{loc:Tr Key='成功'}" Style="{StaticResource StatusBadgeText}" Margin="0,0,4,0"/>
+                <TextBlock local:MotionBehaviors.CountUpText="{Binding SuccessResultsText}" Style="{StaticResource StatusBadgeText}" FontWeight="SemiBold"/>
+              </StackPanel>
+            </Border>
+            <Border Style="{StaticResource StatusBadge}" Tag="danger">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="{loc:Tr Key='失败'}" Style="{StaticResource StatusBadgeText}" Margin="0,0,4,0"/>
+                <TextBlock local:MotionBehaviors.CountUpText="{Binding FailedResultsText}" Style="{StaticResource StatusBadgeText}" FontWeight="SemiBold"/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </Border>
+
         <DataGrid x:Name="ResultsGrid"
+                Grid.Row="1"
                 ItemsSource="{Binding Results}"
                 IsReadOnly="True"
                 AutoGenerateColumns="False"
@@ -278,6 +313,7 @@
                           Margin="8,0,0,0"
                           Command="{Binding DataContext.CopyResultCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
                           CommandParameter="{Binding}"
+                          Click="CopyRowResult_Click"
                           IsEnabled="{Binding HasCopyableResult}"
                           ToolTip="{Binding CopyToolTip}">
                     <Path Style="{StaticResource ToolbarIconPath}" Data="{StaticResource Glyph.Copy}"/>
@@ -289,6 +325,7 @@
           <DataGridTextColumn Header="{loc:Tr Key='重试次数'}" Binding="{Binding Attempts}" Width="72"/>
         </DataGrid.Columns>
       </DataGrid>
+      </Grid>
     </Border>
 
     <Border Grid.Row="2"
