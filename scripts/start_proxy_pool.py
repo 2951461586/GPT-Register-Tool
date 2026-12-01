@@ -119,6 +119,16 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Comma-separated upstream URLs (socks5://, socks5h://, http://, https://)",
     )
+    p.add_argument(
+        "--hop-proxy",
+        default=None,
+        help="Optional first-hop relay URL chained before every upstream (rust engine)",
+    )
+    p.add_argument(
+        "--blocked-hosts",
+        default=None,
+        help="Comma-separated domain/subdomain blocklist rejected with SOCKS5 0x02 (rust engine)",
+    )
     p.add_argument("--health-interval", type=float, default=30.0, help="Health check interval (seconds)")
     p.add_argument(
         "--health-edge-probe",
@@ -197,8 +207,10 @@ def _build_rust_config_payload(
     connect_timeout: float,
     sticky_ttl: float,
     upstreams: list[UpstreamProxy],
+    hop_proxy: UpstreamProxy | None = None,
+    blocked_hosts: list[str] | tuple[str, ...] = (),
 ) -> dict:
-    return {
+    payload: dict = {
         "listen_host": host,
         "listen_port": int(port),
         "stats_host": stats_host,
@@ -207,6 +219,7 @@ def _build_rust_config_payload(
         "health_check_timeout": float(health_timeout),
         "connect_timeout": float(connect_timeout),
         "sticky_session_ttl": float(sticky_ttl),
+        "blocked_hosts": [str(h).strip() for h in blocked_hosts if str(h).strip()],
         "upstreams": [
             {
                 "host": u.host,
@@ -220,6 +233,17 @@ def _build_rust_config_payload(
             for u in upstreams
         ],
     }
+    if hop_proxy is not None:
+        payload["hop_proxy"] = {
+            "host": hop_proxy.host,
+            "port": int(hop_proxy.port),
+            "username": hop_proxy.username,
+            "password": hop_proxy.password,
+            "label": hop_proxy.label,
+            "priority": int(hop_proxy.priority),
+            "scheme": hop_proxy.scheme or "socks5",
+        }
+    return payload
 
 
 def _run_rust_proxy_pool(binary: Path, payload: dict) -> int:
@@ -284,9 +308,16 @@ def main(argv: list[str] | None = None) -> None:
     connect_timeout = args.connect_timeout or 10.0
     sticky_ttl = args.sticky_session_ttl or 0.0
 
+    hop_proxy_raw = str(getattr(args, "hop_proxy", None) or "").strip()
+    hop_proxy = UpstreamProxy.from_url(hop_proxy_raw) if hop_proxy_raw else None
+    blocked_hosts_raw = str(getattr(args, "blocked_hosts", None) or "").strip()
+    blocked_hosts = [part.strip() for part in blocked_hosts_raw.split(",") if part.strip()]
+
     engine = getattr(args, "engine", "auto") or "auto"
     rust_bin = _find_rust_proxy_pool_binary()
     rust_ok, rust_reason = _can_use_rust_engine(args, upstreams, binary=rust_bin)
+    if hop_proxy is not None and (hop_proxy.scheme or "").lower() == "https":
+        rust_ok, rust_reason = False, "https:// TLS-to-proxy hop_proxy is not supported by Rust engine"
     if engine == "rust" and not rust_ok:
         logger.error("Cannot start Rust proxy pool engine: %s", rust_reason)
         sys.exit(1)
@@ -311,11 +342,16 @@ def main(argv: list[str] | None = None) -> None:
             connect_timeout=connect_timeout,
             sticky_ttl=sticky_ttl,
             upstreams=upstreams,
+            hop_proxy=hop_proxy,
+            blocked_hosts=blocked_hosts,
         )
         rc = _run_rust_proxy_pool(rust_bin, payload)
         if rc != 0:
             sys.exit(rc)
         return
+    if hop_proxy is not None or blocked_hosts:
+        logger.error("--hop-proxy and --blocked-hosts require the native Rust proxy pool engine (%s)", rust_reason)
+        sys.exit(1)
     if engine == "auto" and rust_reason:
         logger.info("Using Python proxy pool engine (%s)", rust_reason)
 

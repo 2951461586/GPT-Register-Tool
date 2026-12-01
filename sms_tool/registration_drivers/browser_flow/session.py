@@ -307,8 +307,9 @@ def _safe_proxy_audit(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
     """Keep only non-sensitive proxy-pool audit fields in registration output."""
     _raw_value: object = metadata
     value: Mapping = _raw_value if isinstance(_raw_value, Mapping) else {}
+    _raw_pool_index = value.get("pool_index")
     return {
-        "pool_index": int(value.get("pool_index", -1) or -1),
+        "pool_index": -1 if _raw_pool_index in (None, "") else int(_raw_pool_index),
         "expected_country": str(value.get("expected_country") or "").strip().upper(),
         "actual_country": str(value.get("actual_country") or "").strip().upper(),
         "scheme": str(value.get("scheme") or "").strip().lower(),

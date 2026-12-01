@@ -169,6 +169,8 @@ def _merge_refreshed_session(data, target_email, auth_session, access_token, oau
         refreshed["email"] = target_email
     refreshed["success"] = True
     refreshed["access_token"] = access_token
+    if isinstance(auth_session, dict) and "marketingEligibility" in auth_session:
+        auth_session = {k: v for k, v in auth_session.items() if k != "marketingEligibility"}
     refreshed["auth_session"] = auth_session
     refreshed["cookie_header"] = cookie_header
     refreshed["oauth_refresh_token"] = oauth_refresh_token

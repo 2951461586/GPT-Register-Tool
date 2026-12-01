@@ -767,10 +767,11 @@ def _finalize_browser_registration(
         config=config,
     )
     machine.transition(RegistrationState.FINALIZE)
+    _raw_pool_index = (proxy_metadata or {}).get("pool_index")
     identity_context = dict(
         account_identity.create_registration_identity(
             proxy,
-            pool_index=int((proxy_metadata or {}).get("pool_index", -1) or -1),
+            pool_index=-1 if _raw_pool_index in (None, "") else int(_raw_pool_index),
             device_id=str(device_id),
             account_key=account_key,
             browser_identity=browser_identity,

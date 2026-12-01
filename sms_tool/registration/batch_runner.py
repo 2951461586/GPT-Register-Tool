@@ -35,6 +35,7 @@ from .batch_helpers import (
     _evaluate_batch_attempt_verdict,
     _proxy_endpoint_group,
     _registration_proxy_metadata,
+    _remember_preflight_gateway_geo,
     _resolve_batch_workers_and_breaker,
     _run_batch_sequential as _run_batch_sequential,
     _run_batch_threaded as _run_batch_threaded,
@@ -46,6 +47,7 @@ from .batch_helpers import (
     safe_print,
     sanitize_text,
 )
+from .preflight import touch_preflight_cache
 from .result import safe_proxy_audit
 from .retry_guard import RegistrationRetryGuard, mailbox_registration_status
 
@@ -157,6 +159,12 @@ def _select_static_registration_pool(candidates: list[str]) -> RegistrationProxy
             actual = str(checked.get("country_code") or "").strip().upper()
             if actual:
                 actual_countries[base] = actual
+                _remember_preflight_gateway_geo(
+                    str(checked.get("proxy") or base),
+                    actual,
+                    expected_country=infer_proxy_country(base),
+                    ip=str(checked.get("ip") or ""),
+                )
     ranked = tracker.rank(healthy or candidates)
     selected = _interleave_proxy_endpoints(ranked)
     # Opt-in ASN round-robin (proxy.asn_allocation.enabled, default off). It only
@@ -206,6 +214,8 @@ def _record_attempt_proxy_outcome(
         ok=success,
         error=str(result.get("error") or failure_class or "")[:120],
     )
+    if success:
+        touch_preflight_cache(worker_proxy, cfg=CFG)
     # No-op when no geo probe ever measured this exit (cached_asn_of reads the
     # shared geo cache only).
     record_registration_outcome(worker_proxy, ok=success, config=CFG)
@@ -677,6 +687,11 @@ def ensure_batch_sentinel_readiness(config, registration_driver: str) -> str:
     return _ensure_batch_sentinel_readiness_impl(config, registration_driver, readiness_fn=check_node_runner_readiness)
 
 
+def _cfg_dict(key: str) -> dict[str, Any]:
+    raw = CFG.get(key)
+    return raw if isinstance(raw, dict) else {}
+
+
 def run_batch_impl(
     count=1,
     proxy=None,
@@ -695,6 +710,7 @@ def run_batch_impl(
     registration_driver: str | None = None,
     cancel_event=None,
     target_success: int | None = None,
+    batch_id: str | None = None,
 ):
     if run_email_func is None:
         raise ValueError("run_email_func is required")
@@ -702,8 +718,7 @@ def run_batch_impl(
 
     explicit_registration_driver = registration_driver is not None
     registration_driver = normalize_registration_driver(registration_driver, CFG)
-    _raw_email_cfg: object = CFG.get("email_registration")
-    email_cfg: dict = _raw_email_cfg if isinstance(_raw_email_cfg, dict) else {}
+    email_cfg = _cfg_dict("email_registration")
     backend = ensure_batch_sentinel_readiness(CFG, registration_driver)
     mailboxes = _unique_mailboxes(mailboxes)
     mailboxes, skipped_registered, skipped_dead = _drop_already_registered(mailboxes)
@@ -717,7 +732,7 @@ def run_batch_impl(
             "Add fresh mailboxes, or set registration.skip_registered_mailboxes=false to attempt them anyway."
         )
         return []
-    batch_id = uuid.uuid4().hex
+    batch_id = str(batch_id or "").strip() or uuid.uuid4().hex
     proxy_pool, proxy, preflight_actual_countries, pool_indices, emit_event = _prepare_batch_proxy_pool_and_start_event(
         proxy_pool, proxy, batch_id=batch_id, count=count
     )
@@ -731,8 +746,7 @@ def run_batch_impl(
     target_goal = max(0, int(target_success or 0))
     target_event = threading.Event()
     retry_guard = RegistrationRetryGuard(CFG)
-    _raw_registration_cfg: object = CFG.get("registration")
-    registration_cfg: dict = _raw_registration_cfg if isinstance(_raw_registration_cfg, dict) else {}
+    registration_cfg = _cfg_dict("registration")
     workers, breaker = _resolve_batch_workers_and_breaker(
         registration_cfg,
         registration_driver=registration_driver,

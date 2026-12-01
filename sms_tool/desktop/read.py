@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import tempfile
 import threading
 from collections import OrderedDict
@@ -23,7 +24,7 @@ from ..mailbox.parsers import parse_mailbox_pool_line
 from ..kernel.paths import PROJECT_ROOT, config_dir, resolve_config_file
 from ..payment.promotion_states import promotion_marker_is_stale
 from ..registration.retry_guard import RegistrationRetryGuard, mailbox_registration_status
-from ..kernel.sanitizer import sanitize
+from ..kernel.sanitizer import load_native_module, sanitize
 from ..storage import (
     _account_type,
     _looks_codex_refresh_token,
@@ -173,9 +174,20 @@ def _paypal_amount(session: Any) -> str:
     return f"{text} {currency}".strip()
 
 
-def _record_payload(record: dict[str, Any], *, include_session: bool = True) -> dict[str, Any]:
+def _record_payload(
+    record: dict[str, Any],
+    *,
+    include_session: bool = True,
+    _file_states: Mapping[str, dict[str, Any]] | None = None,
+    _raw_digest: bytes | None = None,
+) -> dict[str, Any]:
     result = {key: record.get(key) for key in _PUBLIC_COLUMNS}
-    file_state = _session_file_state(record)
+    if _file_states is not None:
+        path_text = str(record.get("json_path") or "").strip()
+        cached_state = _file_states.get(str(Path(path_text))) if path_text else None
+        file_state = dict(cached_state) if cached_state is not None else _empty_session_state()
+    else:
+        file_state = _session_file_state(record)
     has_access = bool(str(record.get("access_token") or "").strip()) or file_state["has_access_token"]
     stored_oauth_refresh = str(record.get("oauth_refresh_token") or "").strip()
     stored_legacy_refresh = str(record.get("refresh_token") or "").strip()
@@ -207,7 +219,8 @@ def _record_payload(record: dict[str, Any], *, include_session: bool = True) -> 
     raw_json = record.get("raw_json")
     if isinstance(raw_json, str) and raw_json.strip():
         try:
-            session = _parsed_session(raw_json)
+            digest = _raw_digest if _raw_digest is not None else _session_cache_key(raw_json)
+            session = _parsed_session(raw_json, _key=digest)
             result["at_probe_status_code"] = result["at_probe_status_code"] or _access_token_probe_status_code(session)
             promotion_status, promotion_state = _promotion_presentation(session)
             # A promotion probe that recorded an auth failure predates a later
@@ -239,7 +252,7 @@ def _record_payload(record: dict[str, Any], *, include_session: bool = True) -> 
             result["paypal_amount"] = _paypal_amount(session)
             result["identity"] = _identity_payload(record, session)
             if include_session:
-                public_session = _sanitized_session(raw_json, session)
+                public_session = _sanitized_session(raw_json, session, _key=digest)
                 if isinstance(public_session, dict):
                     public_session.pop("quota", None)
                     public_session.pop("quota_status", None)
@@ -393,8 +406,8 @@ def _cache_store(cache, lock, key, value) -> None:
             cache.popitem(last=False)
 
 
-def _parsed_session(raw_json: str) -> Any:
-    key = _session_cache_key(raw_json)
+def _parsed_session(raw_json: str, *, _key: bytes | None = None) -> Any:
+    key = _key if _key is not None else _session_cache_key(raw_json)
     cached = _cache_lookup(_SESSION_PARSE_CACHE, _SESSION_PARSE_LOCK, key)
     if cached is _MISS:
         # Tolerated locally rather than left to the caller's ``except``: the
@@ -410,11 +423,33 @@ def _parsed_session(raw_json: str) -> Any:
     return cached
 
 
-def _sanitized_session(raw_json: str, session: Any) -> Any:
-    key = _session_cache_key(raw_json)
+_DEFAULT_SANITIZE = sanitize
+_NATIVE_DESKTOP_READ_BATCH = load_native_module(
+    "sms-accounts-rs", "sms_accounts_rs.desktop_read_batch", "RUST_ANYTHING_UNIT_DESKTOP_READ_BATCH"
+)
+
+
+def _sanitize_raw_json_batch(raw_jsons: list[str]) -> list[Any]:
+    if _NATIVE_DESKTOP_READ_BATCH is not None and sanitize is _DEFAULT_SANITIZE:
+        return _NATIVE_DESKTOP_READ_BATCH._sanitize_raw_json_batch(raw_jsons)
+    out: list[Any] = []
+    for raw_json in raw_jsons:
+        try:
+            parsed = json.loads(raw_json)
+        except (TypeError, ValueError):
+            parsed = {}
+        out.append(sanitize(parsed))
+    return out
+
+
+def _sanitized_session(raw_json: str, session: Any, *, _key: bytes | None = None) -> Any:
+    key = _key if _key is not None else _session_cache_key(raw_json)
     cached = _cache_lookup(_SESSION_SANITIZE_CACHE, _SESSION_SANITIZE_LOCK, key)
     if cached is _MISS:
-        cached = sanitize(session)
+        if _NATIVE_DESKTOP_READ_BATCH is not None and sanitize is _DEFAULT_SANITIZE:
+            cached = _NATIVE_DESKTOP_READ_BATCH._sanitize_raw_json_batch([raw_json])[0]
+        else:
+            cached = sanitize(session)
         _cache_store(_SESSION_SANITIZE_CACHE, _SESSION_SANITIZE_LOCK, key, cached)
     return dict(cached) if isinstance(cached, dict) else cached
 
@@ -428,35 +463,7 @@ def _empty_session_state() -> dict[str, Any]:
     }
 
 
-# (mtime, size) keyed cache for parsed session-file states. A several-hundred
-# account pool refresh reparses every session JSON on each call; unchanged
-# files hit the cache, which the resident desktop channel relies on. The bound
-# matches the row caches above: the resident channel is long-lived, so a pool
-# that grows (or a sessions directory an operator prunes by hand) must not grow
-# this dict without limit. Clearing wholesale is the same trade the parse and
-# sanitize caches take -- a miss costs one file read.
-_SESSION_STATE_CACHE: "OrderedDict[str, tuple[float, int, dict[str, Any]]]" = OrderedDict()
-_SESSION_STATE_CACHE_LIMIT = 4096
-_SESSION_STATE_LOCK = threading.Lock()
-
-
-def _session_file_state(record: dict[str, Any]) -> dict[str, Any]:
-    """Recover non-secret presence metadata when SQLite lags the session file."""
-    path_text = str(record.get("json_path") or "").strip()
-    path = Path(path_text)
-    if not path_text or not path.is_file():
-        return _empty_session_state()
-    try:
-        stat = path.stat()
-        with _SESSION_STATE_LOCK:
-            cached = _SESSION_STATE_CACHE.get(str(path))
-        if cached and cached[0] == stat.st_mtime and cached[1] == stat.st_size:
-            return dict(cached[2])
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, TypeError, ValueError):
-        return _empty_session_state()
-    if not isinstance(data, dict):
-        return _empty_session_state()
+def _state_from_session_dict(data: dict[str, Any]) -> dict[str, Any]:
     state = _empty_session_state()
     state["has_access_token"] = bool(str(data.get("access_token") or "").strip())
     oauth_refresh = str(data.get("oauth_refresh_token") or "").strip()
@@ -470,17 +477,168 @@ def _session_file_state(record: dict[str, Any]) -> dict[str, Any]:
     _raw_workspace: object = data.get("workspace_scan")
     workspace: dict = _raw_workspace if isinstance(_raw_workspace, dict) else {}
     state["account_type"] = _account_type(data, auth_session, workspace, data.get("access_token"))
+    return state
+
+
+# (mtime_ns, size) keyed cache for parsed session-file states. A several-hundred
+# account pool refresh reparses every session JSON on each call; unchanged
+# files hit the cache, which the resident desktop channel relies on. The bound
+# matches the row caches above: the resident channel is long-lived, so a pool
+# that grows (or a sessions directory an operator prunes by hand) must not grow
+# this dict without limit. Clearing wholesale is the same trade the parse and
+# sanitize caches take -- a miss costs one file read.
+_SESSION_STATE_CACHE: "OrderedDict[str, tuple[int, int, dict[str, Any]]]" = OrderedDict()
+_SESSION_STATE_CACHE_LIMIT = 4096
+_SESSION_STATE_LOCK = threading.Lock()
+
+
+def _batch_read_session_file_states(paths: list[str]) -> list[tuple[bool, bool, str, str] | None]:
+    if _NATIVE_DESKTOP_READ_BATCH is not None:
+        return _NATIVE_DESKTOP_READ_BATCH._batch_read_session_file_states(paths)
+    out: list[tuple[bool, bool, str, str] | None] = []
+    for path_text in paths:
+        trimmed = str(path_text or "").strip()
+        if not trimmed:
+            out.append(None)
+            continue
+        try:
+            data = json.loads(Path(trimmed).read_text(encoding="utf-8-sig"))
+        except (OSError, TypeError, ValueError):
+            out.append(None)
+            continue
+        if not isinstance(data, dict):
+            out.append(None)
+            continue
+        state = _state_from_session_dict(data)
+        out.append(
+            (
+                state["has_access_token"],
+                state["has_refresh_token"],
+                state["account_type"],
+                state["at_probe_status_code"],
+            )
+        )
+    return out
+
+
+def _warm_desktop_read_caches(
+    records: list[dict[str, Any]],
+    *,
+    include_session: bool,
+) -> tuple[dict[str, dict[str, Any]], list[bytes | None]]:
+    preloaded_states: dict[str, dict[str, Any]] = {}
+    unique_paths: list[str] = []
+    seen_paths: set[str] = set()
+    for record in records:
+        path_text = str(record.get("json_path") or "").strip()
+        if not path_text:
+            continue
+        key = str(Path(path_text))
+        if key not in seen_paths:
+            seen_paths.add(key)
+            unique_paths.append(key)
+
+    if unique_paths:
+        with _SESSION_STATE_LOCK:
+            cached_map = {key: _SESSION_STATE_CACHE.get(key) for key in unique_paths}
+        miss_entries: list[tuple[str, int, int]] = []
+        for key in unique_paths:
+            try:
+                st = os.stat(key)
+            except OSError:
+                preloaded_states[key] = _empty_session_state()
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                preloaded_states[key] = _empty_session_state()
+                continue
+            cached = cached_map[key]
+            if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+                preloaded_states[key] = dict(cached[2])
+            else:
+                miss_entries.append((key, st.st_mtime_ns, st.st_size))
+        if miss_entries:
+            outcomes = _batch_read_session_file_states([key for key, _, _ in miss_entries])
+            fresh_updates: list[tuple[str, int, int, dict[str, Any]]] = []
+            for (key, mtime_ns, size), outcome in zip(miss_entries, outcomes, strict=True):
+                if isinstance(outcome, tuple) and len(outcome) == 4:
+                    has_at, has_rt, acc_type, probe_code = outcome
+                    state = {
+                        "has_access_token": bool(has_at),
+                        "has_refresh_token": bool(has_rt),
+                        "account_type": str(acc_type),
+                        "at_probe_status_code": str(probe_code),
+                    }
+                    preloaded_states[key] = state
+                    fresh_updates.append((key, mtime_ns, size, state))
+                else:
+                    preloaded_states[key] = _empty_session_state()
+            if fresh_updates:
+                with _SESSION_STATE_LOCK:
+                    for key, mtime_ns, size, state in fresh_updates:
+                        while len(_SESSION_STATE_CACHE) >= _SESSION_STATE_CACHE_LIMIT:
+                            _SESSION_STATE_CACHE.popitem(last=False)
+                        _SESSION_STATE_CACHE[key] = (mtime_ns, size, state)
+
+    raw_digests: list[bytes | None] = [
+        _session_cache_key(raw_json) if isinstance(raw_json, str) and raw_json.strip() else None
+        for raw_json in (record.get("raw_json") for record in records)
+    ]
+    if include_session and _NATIVE_DESKTOP_READ_BATCH is not None and sanitize is _DEFAULT_SANITIZE:
+        missing: list[tuple[bytes, str]] = []
+        seen_digests: set[bytes] = set()
+        with _SESSION_SANITIZE_LOCK:
+            for record, digest in zip(records, raw_digests, strict=True):
+                if digest is None or digest in seen_digests:
+                    continue
+                seen_digests.add(digest)
+                if digest in _SESSION_SANITIZE_CACHE:
+                    _SESSION_SANITIZE_CACHE.move_to_end(digest)
+                else:
+                    missing.append((digest, record["raw_json"]))
+        if missing:
+            sanitized_values = _sanitize_raw_json_batch([raw for _, raw in missing])
+            with _SESSION_SANITIZE_LOCK:
+                for (digest, _), sanitized in zip(missing, sanitized_values, strict=True):
+                    _SESSION_SANITIZE_CACHE[digest] = sanitized
+                    _SESSION_SANITIZE_CACHE.move_to_end(digest)
+                    while len(_SESSION_SANITIZE_CACHE) > _SESSION_CACHE_LIMIT:
+                        _SESSION_SANITIZE_CACHE.popitem(last=False)
+
+    return preloaded_states, raw_digests
+
+
+def _session_file_state(record: dict[str, Any]) -> dict[str, Any]:
+    """Recover non-secret presence metadata when SQLite lags the session file."""
+    path_text = str(record.get("json_path") or "").strip()
+    path = Path(path_text)
+    if not path_text or not path.is_file():
+        return _empty_session_state()
+    try:
+        stat = path.stat()
+        with _SESSION_STATE_LOCK:
+            cached = _SESSION_STATE_CACHE.get(str(path))
+        if cached and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+            return dict(cached[2])
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, TypeError, ValueError):
+        return _empty_session_state()
+    if not isinstance(data, dict):
+        return _empty_session_state()
+    state = _state_from_session_dict(data)
     with _SESSION_STATE_LOCK:
         while len(_SESSION_STATE_CACHE) >= _SESSION_STATE_CACHE_LIMIT:
             _SESSION_STATE_CACHE.popitem(last=False)
-        _SESSION_STATE_CACHE[str(path)] = (stat.st_mtime, stat.st_size, state)
+        _SESSION_STATE_CACHE[str(path)] = (stat.st_mtime_ns, stat.st_size, state)
     return dict(state)
 
 
 def read_accounts(runtime_config: ConfigInput = None, *, include_session: bool = True) -> list[dict[str, Any]]:
     config = resolve_runtime_config(runtime_config, workflow="storage")
+    records = list_account_records(runtime_config=config)
+    file_states, raw_digests = _warm_desktop_read_caches(records, include_session=include_session)
     return [
-        _record_payload(row, include_session=include_session) for row in list_account_records(runtime_config=config)
+        _record_payload(row, include_session=include_session, _file_states=file_states, _raw_digest=digest)
+        for row, digest in zip(records, raw_digests, strict=True)
     ]
 
 
@@ -525,8 +683,12 @@ def read_accounts_delta(
     changed = (
         records if since is None else [record for record in records if _as_epoch(record.get("updated_at")) > since]
     )
+    file_states, raw_digests = _warm_desktop_read_caches(changed, include_session=include_session)
     return {
-        "accounts": [_record_payload(record, include_session=include_session) for record in changed],
+        "accounts": [
+            _record_payload(record, include_session=include_session, _file_states=file_states, _raw_digest=digest)
+            for record, digest in zip(changed, raw_digests, strict=True)
+        ],
         "ids": ids,
         "cursor": cursor,
         "full": since is None,

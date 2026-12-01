@@ -430,6 +430,51 @@
       ]
     },
     {
+      "name": "desktop-read-batch-rs",
+      "module": "sms_accounts_rs.desktop_read_batch",
+      "unit": "sms_tool/desktop/read.py",
+      "cases": 24,
+      "speedup": "4.9×",
+      "exports": [
+        {
+          "name": "_sanitize_raw_json_batch",
+          "file": "sms_tool/desktop/read.py",
+          "line": 430,
+          "params": [
+            {
+              "name": "raw_jsons",
+              "ts_type": "string[]",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_batch_read_session_file_states",
+          "file": "sms_tool/desktop/read.py",
+          "line": 495,
+          "params": [
+            {
+              "name": "paths",
+              "ts_type": "string[]",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
       "name": "liveness-parse-rs",
       "module": "sms_accounts_rs.liveness_parse",
       "unit": "sms_tool/accounts/account_liveness.py",

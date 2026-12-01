@@ -401,11 +401,29 @@ def _success_value(data, access_token):
     return bool(access_token)
 
 
+def _compact_session_payload(data):
+    """Drop unused heavy payload blobs (``marketingEligibility`` / nested ``raw_json``)."""
+    if not isinstance(data, dict):
+        return data
+    changed = "raw_json" in data
+    auth_session = data.get("auth_session")
+    strip_marketing = isinstance(auth_session, dict) and "marketingEligibility" in auth_session
+    if not changed and not strip_marketing:
+        return data
+    compacted = {k: v for k, v in data.items() if k != "raw_json"}
+    if isinstance(auth_session, dict) and "marketingEligibility" in auth_session:
+        compacted["auth_session"] = {k: v for k, v in auth_session.items() if k != "marketingEligibility"}
+    return compacted
+
+
 def _update_session_json(path, data):
     try:
         target = Path(path)
         if target.exists():
-            target.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            target.write_text(
+                json.dumps(_compact_session_payload(data), ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
     except Exception as e:
         print(f"[!] Failed to update session JSON {path}: {e}")
 

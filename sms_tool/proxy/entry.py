@@ -367,9 +367,10 @@ def proxy_to_url(entry: ProxyEntry) -> str:
 _REGION_TAG = r"(?P<tag>region|geo|country)"
 _USER_REGION_RE = re.compile(rf"(^|[-_]){_REGION_TAG}(?P<sep>[-_])[A-Za-z]{{2}}(?=[-_]|$)")
 _USER_SID_RE = re.compile(
-    r"(?:(?<=-sid-)|(?<=_sid_)|(?<=-sessid-)|(?<=_sessid_)|(?<=-session-)|(?<=_session_))[A-Za-z0-9]+(?=[_-]|$)",
+    r"(?:(?<=-sid-)|(?<=_sid_)|(?<=-sess-)|(?<=_sess_)|(?<=-sessid-)|(?<=_sessid_)|(?<=-session-)|(?<=_session_))[A-Za-z0-9]+(?=[_-]|$)",
     re.IGNORECASE,
 )
+USER_SID_RE = _USER_SID_RE
 # rola puts its sticky session id between the final ``_`` and the region tag
 # (``SYNTHACCT7tbr_1-country-vn``).  Probed 2026-09-12 against the live gateway:
 # the provider accepts an *arbitrary* token there -- a random 4-char id
@@ -382,7 +383,7 @@ _PW_REGION_RE = re.compile(
     r"(?P<prefix>(?:^|[-_])(?:country|region|geo)[-_])(?P<cc>[A-Za-z]{2})(?=[-_]|$)", re.IGNORECASE
 )
 _PW_SID_RE = re.compile(
-    r"(?:(?<=-sid-)|(?<=_sid_)|(?<=-sessid-)|(?<=_sessid_)|(?<=-session-)|(?<=_session_)|(?<=_session-))[A-Za-z0-9]+(?=[_-]|$)",
+    r"(?:(?<=-sid-)|(?<=_sid_)|(?<=-sess-)|(?<=_sess_)|(?<=-sessid-)|(?<=_sessid_)|(?<=-session-)|(?<=_session_)|(?<=_session-))[A-Za-z0-9]+(?=[_-]|$)",
     re.IGNORECASE,
 )
 # NOTE: the tag group must stay *non-capturing* here — ``infer_region`` reads

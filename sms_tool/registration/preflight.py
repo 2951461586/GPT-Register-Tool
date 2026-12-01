@@ -1,6 +1,8 @@
 """Registration network preflight: proxy scheme detection and auth-edge checks."""
 
 import logging
+import threading
+import time
 from dataclasses import replace
 from typing import Mapping
 
@@ -154,6 +156,96 @@ def _resolve_proxy_scheme(proxy, *, cfg=None):
     return candidate
 
 
+_PREFLIGHT_CACHE_DEFAULT_TTL = 300.0
+_PREFLIGHT_CACHE_LOCK = threading.Lock()
+_PREFLIGHT_CACHE: dict[tuple[str, str, str, str], tuple[float, dict]] = {}
+_PREFLIGHT_INFLIGHT: dict[tuple[str, str, str, str], threading.Event] = {}
+
+
+def _preflight_cache_ttl(cfg=None) -> float:
+    """Short per-exit TTL for successful preflight probes (0 disables)."""
+    source = cfg if isinstance(cfg, Mapping) else CFG
+    _raw_registration: object = source.get("registration")
+    registration = _raw_registration if isinstance(_raw_registration, Mapping) else {}
+    raw = registration.get("preflight_cache_ttl_seconds")
+    if raw is None:
+        return _PREFLIGHT_CACHE_DEFAULT_TTL
+    try:
+        return max(0.0, min(float(raw), 600.0))
+    except (TypeError, ValueError):
+        return _PREFLIGHT_CACHE_DEFAULT_TTL
+
+
+def clear_preflight_cache() -> None:
+    """Clear all cached preflight verdicts (primarily for tests)."""
+    with _PREFLIGHT_CACHE_LOCK:
+        _PREFLIGHT_CACHE.clear()
+
+
+def invalidate_preflight_cache(proxy: str | None = None) -> None:
+    """Evict cached preflight entries for ``proxy`` (or all when omitted)."""
+    gateway_key = normalize_proxy_url(proxy or "", strip_session=True) if proxy else ""
+    with _PREFLIGHT_CACHE_LOCK:
+        if not gateway_key:
+            _PREFLIGHT_CACHE.clear()
+            return
+        for key in [k for k in _PREFLIGHT_CACHE if k[0] == gateway_key]:
+            _PREFLIGHT_CACHE.pop(key, None)
+
+
+def touch_preflight_cache(proxy: str | None, *, cfg=None) -> None:
+    """Extend cached gateway preflight TTL after a healthy registration."""
+    gateway_key = normalize_proxy_url(proxy or "", strip_session=True) if proxy else ""
+    ttl = _preflight_cache_ttl(cfg)
+    if not gateway_key or ttl <= 0.0:
+        return
+    expiry = time.monotonic() + ttl
+    with _PREFLIGHT_CACHE_LOCK:
+        for key, (_old_expiry, verdict) in list(_PREFLIGHT_CACHE.items()):
+            if key[0] == gateway_key:
+                _PREFLIGHT_CACHE[key] = (expiry, verdict)
+
+
+def _preflight_cache_acquire(
+    cache_key: tuple[str, str, str, str],
+) -> tuple[dict | None, threading.Event | None]:
+    """Return a cached verdict or claim the singleflight slot for ``cache_key``."""
+    wait_event: threading.Event | None = None
+    own_event: threading.Event | None = None
+    now = time.monotonic()
+    with _PREFLIGHT_CACHE_LOCK:
+        cached = _PREFLIGHT_CACHE.get(cache_key)
+        if cached is not None and cached[0] > now:
+            return dict(cached[1]), None
+        if cached is not None:
+            _PREFLIGHT_CACHE.pop(cache_key, None)
+        wait_event = _PREFLIGHT_INFLIGHT.get(cache_key)
+        if wait_event is None:
+            own_event = threading.Event()
+            _PREFLIGHT_INFLIGHT[cache_key] = own_event
+    if wait_event is not None:
+        wait_event.wait(timeout=45.0)
+        now = time.monotonic()
+        with _PREFLIGHT_CACHE_LOCK:
+            cached = _PREFLIGHT_CACHE.get(cache_key)
+            if cached is not None and cached[0] > now:
+                return dict(cached[1]), None
+    return None, own_event
+
+
+def _preflight_cache_release(
+    cache_key: tuple[str, str, str, str],
+    own_event: threading.Event | None,
+) -> None:
+    """Wake any followers waiting on ``cache_key``."""
+    if own_event is None:
+        return
+    with _PREFLIGHT_CACHE_LOCK:
+        if _PREFLIGHT_INFLIGHT.get(cache_key) is own_event:
+            _PREFLIGHT_INFLIGHT.pop(cache_key, None)
+    own_event.set()
+
+
 def _proxy_attempts_bounded(value, default=1, ceiling=3):
     """Clamp the probe attempt count without trusting the config type."""
     try:
@@ -163,7 +255,11 @@ def _proxy_attempts_bounded(value, default=1, ceiling=3):
     return max(1, min(attempts, ceiling))
 
 
-def registration_network_preflight(proxy=None, *, proxy_attempts: int = 2):
+_ORIG_TRANSPORT_SESSION = _transport_session
+_ORIG_REQUEST_WITH_RETRY = request_with_retry
+
+
+def registration_network_preflight(proxy=None, *, proxy_attempts: int = 2, use_cache: bool | None = None):
     """Validate the auth edge nodes before claiming a mailbox.
 
     Probes the browser entry page, the Sentinel frame and the ChatGPT backend.
@@ -185,7 +281,8 @@ def registration_network_preflight(proxy=None, *, proxy_attempts: int = 2):
     chat_base = str((CFG.get("chatgpt") or {}).get("chat_base_url") or endpoints.CHATGPT_BASE).rstrip("/")
     auth_base = str((CFG.get("chatgpt") or {}).get("auth_base_url") or endpoints.AUTH_BASE).rstrip("/")
     sentinel_url = "https://sentinel.openai.com/backend-api/sentinel/frame.html?sv=" + _sentinel_frame_version()
-    if _preflight_login_page() == "legacy":
+    login_page = _preflight_login_page()
+    if login_page == "legacy":
         login_url = f"{auth_base}/log-in"
         login_referer = f"{chat_base}/login"
     else:
@@ -203,70 +300,103 @@ def registration_network_preflight(proxy=None, *, proxy_attempts: int = 2):
         ("chatgpt-backend", CODEX_USAGE_URL, f"{chat_base}/", True),
     )
     candidate = normalize_proxy_url(proxy or "") or None
+    cache_ttl = _preflight_cache_ttl()
+    cache_enabled = (
+        bool(candidate)
+        and cache_ttl > 0.0
+        and (
+            use_cache is True
+            or (
+                use_cache is None
+                and _transport_session is _ORIG_TRANSPORT_SESSION
+                and request_with_retry is _ORIG_REQUEST_WITH_RETRY
+            )
+        )
+    )
+    cache_proxy_key = normalize_proxy_url(candidate, strip_session=True) if candidate else ""
+    cache_key = (cache_proxy_key, chat_base, auth_base, login_page)
+    own_event: threading.Event | None = None
+    if cache_enabled:
+        cached_verdict, own_event = _preflight_cache_acquire(cache_key)
+        if cached_verdict is not None:
+            return cached_verdict
     last_error = None
-    for attempt in range(_proxy_attempts_bounded(proxy_attempts)):
-        session = _transport_session()
-        # The preflight is the first thing the auth edge sees; it must present the
-        # same ClientHello as the run that follows, otherwise a pass here means
-        # nothing about the account's own session.
-        _apply_tls_fingerprint(session, CFG)
-        try:
-            session.trust_env = False
-        except Exception:  # broad-except: compat
-            pass
-        session.proxies = {"http": candidate, "https": candidate} if candidate else {"http": "", "https": ""}
-        try:
-            for label, url, referer, allow_http_error in checks:
-                headers = openai_auth_headers(
-                    referer=referer,
-                    origin=url.split("/", 3)[0] + "//" + url.split("/", 3)[2],
-                    accept="text/html,application/xhtml+xml",
-                    include_trace=True,
-                    extra={
-                        "Sec-Fetch-Dest": "document",
-                        "Sec-Fetch-Mode": "navigate",
-                        "Sec-Fetch-Site": "same-site",
-                        "Upgrade-Insecure-Requests": "1",
-                    },
-                )
-                response = request_with_retry(
-                    session,
-                    "get",
-                    url,
-                    headers=headers,
-                    timeout=15,
-                    attempts=1,
-                    impersonate=auth_impersonate(),
-                    label=f"preflight {label}",
-                )
-                status = int(getattr(response, "status_code", 0) or 0)
-                if not allow_http_error and status >= 400:
-                    # An edge refusal and an ordinary 4xx are different failures:
-                    # the first is the exit, the second may be the request.  Name
-                    # the Cloudflare case so the caller can drop the whole host
-                    # instead of burning the rest of its candidates on it.
-                    body = str(getattr(response, "text", "") or "")
-                    if classify_edge_response(status, body, getattr(response, "headers", None)) == BLOCKED:
-                        logger.warning(
-                            "registration preflight %s: exit challenged by Cloudflare (http_%s)",
-                            label,
-                            status,
-                        )
-                        raise RuntimeError(f"registration_preflight_failed:{label}:{CLOUDFLARE_CHALLENGE_MARKER}")
-                    raise RuntimeError(f"registration_preflight_failed:{label}:http_{status}")
-            result = {"ok": True, "profile": current_auth_fingerprint()["impersonate"]}
-            original = normalize_proxy_url(proxy or "") or ""
-            if candidate and candidate != original:
-                result["proxy"] = candidate
-            return result
-        except Exception as exc:  # broad-except: compat
-            last_error = exc
-            if attempt + 1 >= _proxy_attempts_bounded(proxy_attempts) or not candidate:
-                break
-            candidate = refresh_proxy_sid(candidate)
-        finally:
+    try:
+        for attempt in range(_proxy_attempts_bounded(proxy_attempts)):
+            session = _transport_session()
+            # The preflight is the first thing the auth edge sees; it must present the
+            # same ClientHello as the run that follows, otherwise a pass here means
+            # nothing about the account's own session.
+            _apply_tls_fingerprint(session, CFG)
             try:
-                session.close()
+                session.trust_env = False
             except Exception:  # broad-except: compat
                 pass
+            session.proxies = {"http": candidate, "https": candidate} if candidate else {"http": "", "https": ""}
+            try:
+                for label, url, referer, allow_http_error in checks:
+                    headers = openai_auth_headers(
+                        referer=referer,
+                        origin=url.split("/", 3)[0] + "//" + url.split("/", 3)[2],
+                        accept="text/html,application/xhtml+xml",
+                        include_trace=True,
+                        extra={
+                            "Sec-Fetch-Dest": "document",
+                            "Sec-Fetch-Mode": "navigate",
+                            "Sec-Fetch-Site": "same-site",
+                            "Upgrade-Insecure-Requests": "1",
+                        },
+                    )
+                    response = request_with_retry(
+                        session,
+                        "get",
+                        url,
+                        headers=headers,
+                        timeout=15,
+                        attempts=1,
+                        impersonate=auth_impersonate(),
+                        label=f"preflight {label}",
+                    )
+                    status = int(getattr(response, "status_code", 0) or 0)
+                    if not allow_http_error and status >= 400:
+                        # An edge refusal and an ordinary 4xx are different failures:
+                        # the first is the exit, the second may be the request.  Name
+                        # the Cloudflare case so the caller can drop the whole host
+                        # instead of burning the rest of its candidates on it.
+                        body = str(getattr(response, "text", "") or "")
+                        if classify_edge_response(status, body, getattr(response, "headers", None)) == BLOCKED:
+                            logger.warning(
+                                "registration preflight %s: exit challenged by Cloudflare (http_%s)",
+                                label,
+                                status,
+                            )
+                            raise RuntimeError(f"registration_preflight_failed:{label}:{CLOUDFLARE_CHALLENGE_MARKER}")
+                        raise RuntimeError(f"registration_preflight_failed:{label}:http_{status}")
+                result = {"ok": True, "profile": current_auth_fingerprint()["impersonate"]}
+                original = normalize_proxy_url(proxy or "") or ""
+                if candidate and candidate != original:
+                    result["proxy"] = candidate
+                if cache_enabled and candidate:
+                    store_proxy_key = normalize_proxy_url(candidate, strip_session=True) or candidate
+                    store_key = (store_proxy_key, chat_base, auth_base, login_page)
+                    # Cache the gateway verdict without another account's rotated proxy URL
+                    # so subsequent accounts keep their own sticky session id.
+                    cached_verdict = {"ok": True, "profile": result["profile"]}
+                    with _PREFLIGHT_CACHE_LOCK:
+                        _PREFLIGHT_CACHE[store_key] = (time.monotonic() + cache_ttl, cached_verdict)
+                return result
+            except Exception as exc:  # broad-except: compat
+                last_error = exc
+                if candidate:
+                    invalidate_preflight_cache(candidate)
+                if attempt + 1 >= _proxy_attempts_bounded(proxy_attempts) or not candidate:
+                    break
+                candidate = refresh_proxy_sid(candidate)
+            finally:
+                try:
+                    session.close()
+                except Exception:  # broad-except: compat
+                    pass
+    finally:
+        _preflight_cache_release(cache_key, own_event)
     raise RuntimeError(str(last_error or "registration_preflight_failed"))

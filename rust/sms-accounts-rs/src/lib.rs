@@ -26,6 +26,7 @@ fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     units::codex_oauth_jwt::register(m)?;
     units::codex_oauth_stage::register(m)?;
     units::cpa_classify::register(m)?;
+    units::desktop_read_batch::register(m)?;
     units::liveness_parse::register(m)?;
     units::session_builder::register(m)?;
     units::session_converter::register(m)?;

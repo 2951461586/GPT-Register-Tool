@@ -13,7 +13,7 @@ from http.cookiejar import Cookie, CookieJar
 import threading
 import time
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import Mock, patch
 
 from sms_tool.commands import registration as reg_cmd
@@ -220,3 +220,694 @@ def test_async_promotion_queue_runs_non_blocking_and_populates_markers():
 
     assert marker["promotion_report"]["total"] == 1
     assert marker["promotion_report"]["trial_eligible"] == 1
+
+
+def test_ipoasis_sess_strip_and_rotate_match_python_and_rust(monkeypatch):
+    from sms_tool.phone.phone_proxy import refresh_proxy_sid
+    from sms_tool.proxy import entry as proxy_entry
+
+    sample = "http://user-demo_9061-region-us-sess-755229-sessTime-10:secret@gate-us.ipoasis.com:8668"
+    expected_stripped = "http://user-demo_9061-region-us-sess-SESSION-sessTime-10:secret@gate-us.ipoasis.com:8668"
+
+    rust_stripped = proxy_entry.strip_session_id(sample)
+    assert rust_stripped == expected_stripped
+    monkeypatch.setattr(proxy_entry, "_NATIVE_PROXY_ENTRY", None)
+    assert proxy_entry.strip_session_id(sample) == expected_stripped
+
+    refreshed = refresh_proxy_sid(sample)
+    assert refreshed != sample
+    assert "-region-us-sess-" in refreshed
+    assert "-sessTime-10:" in refreshed
+    assert proxy_entry.strip_session_id(refreshed) == expected_stripped
+
+
+def test_access_token_probe_rotates_ipoasis_session_on_transport_retry():
+    from sms_tool.registration import outcome
+
+    seen_proxies: list[str] = []
+
+    def fake_probe(_account, *, proxy=None, timeout=30):
+        seen_proxies.append(str(proxy or ""))
+        if len(seen_proxies) == 1:
+            return {"status_code": 0, "error": "curl: (56) Proxy CONNECT aborted"}
+        return {"status_code": 200}
+
+    sample = "http://user-demo_9061-region-us-sess-755229-sessTime-10:secret@gate-us.ipoasis.com:8668"
+    res = outcome._probe_registration_access_token(
+        "at-1",
+        {},
+        proxy=sample,
+        cfg={"registration": {"at_stability_probe_count": 1}},
+        probe_fn=fake_probe,
+        stage_fn=lambda _s: None,
+        sleep_fn=lambda _s: None,
+    )
+    assert res["status_code"] == 200
+    assert len(seen_proxies) == 2
+    assert seen_proxies[0] == sample
+    assert seen_proxies[1] != sample
+    assert "-region-us-sess-" in seen_proxies[1]
+
+
+def test_preflight_cache_reuses_recent_success_and_evicts_on_failure():
+    from sms_tool.registration import preflight as rp
+
+    rp.clear_preflight_cache()
+    calls = {"n": 0}
+
+    class FakeSession:
+        def __init__(self):
+            self.proxies = {}
+
+        def close(self):
+            pass
+
+    def fake_req(_session, _method, _url, **_kwargs):
+        calls["n"] += 1
+        return SimpleNamespace(status_code=200, text="", headers={})
+
+    with (
+        patch.object(rp, "_transport_session", lambda: FakeSession()),
+        patch.object(rp, "request_with_retry", side_effect=fake_req),
+        patch.object(
+            rp,
+            "auth_fingerprint_capabilities",
+            return_value={"configured": ["chrome146"], "available": ["chrome146"], "missing": []},
+        ),
+        patch.object(rp, "_sentinel_frame_version", return_value="sv-test"),
+        patch.object(rp, "auth_impersonate", return_value="chrome146"),
+        patch.object(rp, "current_auth_fingerprint", return_value={"impersonate": "chrome146"}),
+    ):
+        r1 = rp.registration_network_preflight("http://cache.proxy.test:8080", proxy_attempts=1, use_cache=True)
+        r2 = rp.registration_network_preflight("http://cache.proxy.test:8080", proxy_attempts=1, use_cache=True)
+        assert r1["ok"] is True and r2["ok"] is True
+        assert calls["n"] == 3  # second call hit cache
+
+        rp.invalidate_preflight_cache("http://cache.proxy.test:8080")
+        rp.registration_network_preflight("http://cache.proxy.test:8080", proxy_attempts=1, use_cache=True)
+        assert calls["n"] == 6
+    rp.clear_preflight_cache()
+
+
+def test_remail_default_otp_timeout_is_tightened_to_120s():
+    from sms_tool.registration.handlers import RegistrationEmailWorkflow
+
+    wf = RegistrationEmailWorkflow.__new__(RegistrationEmailWorkflow)
+    wf.config = {}
+    wf.runtime = RegistrationRuntimeState(
+        email_cfg={},
+        mailbox=SimpleNamespace(provider="remail"),
+    )
+    assert wf._otp_poll_timeout() == 120
+
+    wf.runtime.mailbox = SimpleNamespace(provider="icloud_url")
+    assert wf._otp_poll_timeout() == 300
+
+    wf.runtime.mailbox = SimpleNamespace(provider="remail")
+    wf.runtime.otp.email_cfg = {"otp_timeout": 240}
+    assert wf._otp_poll_timeout() == 240
+
+
+def test_post_registration_skips_duplicate_deep_liveness_when_at_probe_200(tmp_path):
+    from sms_tool.config import current_config_data
+
+    cfg = {
+        **dict(current_config_data()),
+        "storage": {"sqlite_path": str(tmp_path / "a.sqlite3")},
+        "account_health": {"post_registration_enabled": True},
+    }
+    args = SimpleNamespace(
+        registration_batch_id="dedup-test",
+        check_promotion_after_registration=False,
+        import_cpa=False,
+        workers=1,
+        proxy=None,
+        refresh_timeout=20,
+    )
+    ctx = reg_cmd.RegistrationCommandContext(
+        proxy_pool_values=lambda _a: [],
+        load_mailbox_pool=lambda _a: [],
+        run_batch=lambda **_k: [],
+        run_email=lambda **_k: {},
+        build_session_file=lambda d: {"email": d["email"], "success": True, "access_token": d["access_token"]},
+        save_results=lambda *_a, **_k: {},
+        check_registered_promotions=lambda *_a, **_k: {},
+        import_registered_accounts=lambda *_a, **_k: None,
+        registration_phone_pool=lambda _a: None,
+        upsert_account=lambda _d, *, json_path=None: True,
+        database_path=lambda: tmp_path / "a.sqlite3",
+        runtime_file=lambda name: tmp_path / name,
+        runtime_config=cfg,
+    )
+    data = {"success": True, "email": "fresh@example.test", "access_token": "at-1", "at_probe": {"status_code": 200}}
+    with patch(
+        "sms_tool.accounts.account_health_queue.enqueue_post_registration_checks",
+        return_value=[],
+    ) as enqueue:
+        reg_cmd.persist_registration_result(args, data, tmp_path, ctx)
+    assert enqueue.call_args.kwargs["include_deep_liveness"] is False
+
+
+def test_preflight_cache_shares_gateway_verdict_across_rotated_sticky_sessions():
+    from sms_tool.registration import preflight as rp
+
+    rp.clear_preflight_cache()
+    calls = {"n": 0}
+
+    class FakeSession:
+        def __init__(self):
+            self.proxies = {}
+
+        def close(self):
+            pass
+
+    def fake_req(_session, _method, _url, **_kwargs):
+        calls["n"] += 1
+        return SimpleNamespace(status_code=200, text="", headers={})
+
+    p1 = "socks5://user-demo-region-us-sess-111111-sessTime-10:pw@gate-us.example:8668"
+    p2 = "socks5://user-demo-region-us-sess-222222-sessTime-10:pw@gate-us.example:8668"
+    with (
+        patch.object(rp, "_transport_session", lambda: FakeSession()),
+        patch.object(rp, "request_with_retry", side_effect=fake_req),
+        patch.object(
+            rp,
+            "auth_fingerprint_capabilities",
+            return_value={"configured": ["chrome146"], "available": ["chrome146"], "missing": []},
+        ),
+        patch.object(rp, "_sentinel_frame_version", return_value="sv-test"),
+        patch.object(rp, "auth_impersonate", return_value="chrome146"),
+        patch.object(rp, "current_auth_fingerprint", return_value={"impersonate": "chrome146"}),
+    ):
+        r1 = rp.registration_network_preflight(p1, proxy_attempts=1, use_cache=True)
+        r2 = rp.registration_network_preflight(p2, proxy_attempts=1, use_cache=True)
+        assert r1["ok"] is True and r2["ok"] is True
+        assert "proxy" not in r2  # must not overwrite p2 with p1's rotated session
+        assert calls["n"] == 3
+
+        rp.invalidate_preflight_cache(p2)
+        rp.registration_network_preflight(p1, proxy_attempts=1, use_cache=True)
+        assert calls["n"] == 6
+    rp.clear_preflight_cache()
+
+
+def test_geo_resolver_gateway_verify_cache_reuses_confirmed_region_and_rejects_mismatch():
+    from sms_tool.geo.resolver import GeoResolver, ProxyGeo
+
+    probed: list[str] = []
+
+    def matching_probe(key, **_kwargs):
+        probed.append(key)
+        return ProxyGeo(ip="1.2.3.4", country="US", source="probe")
+
+    resolver = GeoResolver(probe=matching_probe)
+    p1 = "socks5://user-demo-region-us-sess-111111-sessTime-10:pw@gate-us.example:8668"
+    p2 = "socks5://user-demo-region-us-sess-222222-sessTime-10:pw@gate-us.example:8668"
+    g1 = resolver.resolve(p1, hint="US", verify_hint=True, need_timezone=False)
+    g2 = resolver.resolve(p2, hint="US", verify_hint=True, need_timezone=False)
+    assert g1.country == "US" and g2.country == "US"
+    assert g2.source == "cache"
+    assert len(probed) == 1
+
+    # When measured country disagrees with hint, gateway cache must NOT suppress probes.
+    mismatch_probed: list[str] = []
+
+    def mismatch_probe(key, **_kwargs):
+        mismatch_probed.append(key)
+        return ProxyGeo(ip="5.6.7.8", country="DE", source="probe")
+
+    mismatch_resolver = GeoResolver(probe=mismatch_probe)
+    m1 = mismatch_resolver.resolve(p1, hint="US", verify_hint=True, need_timezone=False)
+    m2 = mismatch_resolver.resolve(p2, hint="US", verify_hint=True, need_timezone=False)
+    assert m1.country == "DE" and m2.country == "DE"
+    assert len(mismatch_probed) == 2
+
+
+def test_session_builder_and_store_strip_marketing_eligibility_and_nested_raw_json():
+    from sms_tool.session.builder import build_session_file
+    from sms_tool.session.refresh import _merge_refreshed_session
+    from sms_tool.store.normalize import _compact_session_payload
+
+    heavy_auth = {
+        "accessToken": "at_1",
+        "account": {"planType": "free"},
+        "marketingEligibility": {"blob": "x" * 40000},
+    }
+    built = build_session_file({"email": "u@example.test", "access_token": "at_1", "auth_session": heavy_auth})
+    assert "marketingEligibility" not in built["auth_session"]
+    assert built["auth_session"]["account"] == {"planType": "free"}
+
+    refreshed = _merge_refreshed_session({}, "u@example.test", heavy_auth, "at_2", "", "c=1")
+    assert "marketingEligibility" not in refreshed["auth_session"]
+
+    compacted = _compact_session_payload({"email": "u@example.test", "raw_json": "{}", "auth_session": heavy_auth})
+    assert "raw_json" not in compacted
+    assert "marketingEligibility" not in compacted["auth_session"]
+
+
+def test_auth_flow_rotates_sticky_proxy_once_on_pre_auth_transport_drop():
+    from sms_tool.registration import auth_stages
+
+    p0 = "socks5://user-demo-region-us-sess-111111-sessTime-10:pw@gate-us.example:8668"
+    seen_proxies: list[str] = []
+
+    class FakeSession:
+        def __init__(self):
+            self.proxies = {"http": p0, "https": p0}
+
+    def fake_request(session, _method, url, **_kwargs):
+        seen_proxies.append(session.proxies["https"])
+        if len(seen_proxies) == 1:
+            raise ConnectionError("curl: (56) Proxy CONNECT aborted")
+        return SimpleNamespace(status_code=200, text='{"csrfToken":"tok"}')
+
+    runtime = RegistrationRuntimeState(
+        proxy=p0,
+        session=FakeSession(),
+        chat_base="https://chatgpt.com",
+        auth_base="https://auth.openai.com",
+        registration_mode="passwordless",
+        device_id="did-1",
+        session_logging_id="log-1",
+        flow_invocation_id="flow-1",
+    )
+    ops = SimpleNamespace(
+        request_with_retry=fake_request,
+        chatgpt_headers=lambda *a, **k: {},
+        nextauth_headers=lambda *a, **k: {},
+        auth_impersonate=lambda: "chrome146",
+    )
+    wf = SimpleNamespace(r=ops, runtime=runtime, _reference_lane_active=lambda: False)
+    resp = auth_stages._prime_and_fetch_csrf(wf)
+    assert resp.status_code == 200
+    assert runtime.proxy != p0
+    assert "-region-us-sess-" in runtime.proxy
+    assert seen_proxies[0] == p0
+    assert seen_proxies[1] == runtime.proxy
+
+
+def test_recover_created_account_session_retries_once_when_cookie_present_but_at_empty():
+    from sms_tool.registration import account_stages
+
+    fetch_calls = {"n": 0}
+
+    def fake_fetch(_session, _chat_base, _headers):
+        fetch_calls["n"] += 1
+        return {"body": {"accessToken": "recovered_at"}}
+
+    runtime = RegistrationRuntimeState(
+        create_ok=True,
+        existing_account=False,
+        access_token="",
+        session=SimpleNamespace(),
+        chat_base="https://chatgpt.com",
+        base_headers={},
+    )
+    ops = SimpleNamespace(
+        _fetch_auth_session=fake_fetch,
+        _auth_session_access_token=lambda body: str((body or {}).get("accessToken") or ""),
+    )
+    wf: Any = SimpleNamespace(r=ops, runtime=runtime)
+    with (
+        patch.object(account_stages.registration_checkpoint, "has_nextauth_session_cookie", return_value=True),
+        patch.object(account_stages, "cancellable_sleep", lambda _s: None),
+    ):
+        account_stages._recover_created_account_session(wf)
+        # Second call must not retry again (bounded to once)
+        runtime.access_token = ""
+        account_stages._recover_created_account_session(wf)
+    assert fetch_calls["n"] == 1
+
+
+def test_account_pipeline_timing_and_router_remail_default_timeout():
+    from sms_tool.mailbox import router as mailbox_router
+
+    per_acct = reg_cmd._account_pipeline_timing(
+        {"timing": {"total_seconds": 64.25}},
+        {"mailbox_load_seconds": 1.5, "registration_batch_seconds": 1800.0, "total_seconds": 1801.5},
+    )
+    assert per_acct == {"mailbox_load_seconds": 1.5, "registration_batch_seconds": 64.25, "total_seconds": 65.75}
+
+    seen_timeouts: list[int] = []
+
+    def fake_poller(_mailbox, **kwargs):
+        seen_timeouts.append(kwargs["timeout"])
+        return "123456"
+
+    with (
+        patch.object(mailbox_router.mailbox_strategies, "resolve_otp_poller", return_value=fake_poller),
+        patch.object(mailbox_router, "mailbox_proxy_candidates", return_value=[]),
+        patch.object(mailbox_router, "resolve_mailbox_proxy", return_value=None),
+    ):
+        mailbox_router.poll_email_otp(SimpleNamespace(provider="remail"))
+        mailbox_router.poll_email_otp(SimpleNamespace(provider="icloud_url"))
+        mailbox_router.poll_email_otp(SimpleNamespace(provider="remail"), timeout=0)
+    assert seen_timeouts == [120, 300, 0]
+
+
+def test_persist_registration_result_skips_deep_liveness_for_response_access_token_probe(tmp_path):
+    from sms_tool.config import current_config_data
+
+    cfg = {
+        **dict(current_config_data()),
+        "storage": {"sqlite_path": str(tmp_path / "a.sqlite3")},
+        "account_health": {"post_registration_enabled": True},
+    }
+    args = SimpleNamespace(
+        registration_batch_id="dedup-response-shape",
+        check_promotion_after_registration=False,
+        import_cpa=False,
+        workers=1,
+        proxy=None,
+        refresh_timeout=20,
+    )
+    ctx = reg_cmd.RegistrationCommandContext(
+        proxy_pool_values=lambda _a: [],
+        load_mailbox_pool=lambda _a: [],
+        run_batch=lambda **_k: [],
+        run_email=lambda **_k: {},
+        build_session_file=lambda d: {"email": d["email"], "success": True, "access_token": d["access_token"]},
+        save_results=lambda *_a, **_k: {},
+        check_registered_promotions=lambda *_a, **_k: {},
+        import_registered_accounts=lambda *_a, **_k: None,
+        registration_phone_pool=lambda _a: None,
+        upsert_account=lambda _d, *, json_path=None: True,
+        database_path=lambda: tmp_path / "a.sqlite3",
+        runtime_file=lambda name: tmp_path / name,
+        runtime_config=cfg,
+    )
+    # Real finalize.py shape has response.access_token_probe (not top-level at_probe).
+    data_resp = {
+        "success": True,
+        "email": "resp-probe@example.test",
+        "access_token": "at-resp",
+        "response": {"access_token_probe": {"status_code": 200}},
+    }
+    data_quota = {
+        "success": True,
+        "email": "quota-probe@example.test",
+        "access_token": "at-quota",
+        "quota": {"last_result": {"status_code": 200}},
+    }
+    with patch(
+        "sms_tool.accounts.account_health_queue.enqueue_post_registration_checks",
+        return_value=[],
+    ) as enqueue:
+        reg_cmd.persist_registration_result(args, data_resp, tmp_path, ctx)
+        assert enqueue.call_args.kwargs["include_deep_liveness"] is False
+        reg_cmd.persist_registration_result(args, data_quota, tmp_path, ctx)
+        assert enqueue.call_args.kwargs["include_deep_liveness"] is False
+
+
+def test_account_identity_parses_and_restores_ipoasis_sess_python_and_rust():
+    from sms_tool.accounts import account_identity as ai
+
+    p1 = "http://user-region-us-sess-abc12345-sessTime-10:pw@gate-us.example:8668"
+    p2 = "http://user-region-us-sess-xyz98765-sessTime-10:pw@gate-us.example:8668"
+    # Native Rust and Python fallback must agree on IPOasis -sess- egress keys.
+    assert ai.proxy_egress_key(p1) == "http://gate-us.example:8668|sid=abc12345"
+    assert ai.proxy_egress_key(p2) == "http://gate-us.example:8668|sid=xyz98765"
+    with patch.object(ai, "_NATIVE_PROXY_EGRESS_KEY", None):
+        assert ai.proxy_egress_key(p1) == "http://gate-us.example:8668|sid=abc12345"
+
+    ident = ai.create_registration_identity(p1, pool_index=0, fingerprint_key="chrome131")
+    affinity = ident["proxy_affinity"]
+    assert affinity["pool_index"] == 0
+    assert affinity["session_kind"] == "username_sid"
+    assert affinity["session_id"] == "abc12345"
+    restored = ai.resolve_account_proxy(
+        {"identity_context": ident},
+        config={"proxy": {"pool": [p2]}},
+    )
+    assert restored == p1
+
+
+def test_pool_index_zero_preserved_in_finalize_and_browser_audit():
+    from sms_tool.registration import finalize as reg_finalize
+    from sms_tool.registration_drivers.browser_flow import session as bf_session
+
+    assert bf_session._safe_proxy_audit({"pool_index": 0})["pool_index"] == 0
+    assert bf_session._safe_proxy_audit({})["pool_index"] == -1
+
+    s = RegistrationRuntimeState(
+        success=True,
+        username="zero@example.test",
+        proxy="http://user-region-us-sess-abc123-sessTime-10:pw@gate-us.example:8668",
+        access_token="at-0",
+        auth_body={},
+        auth_session={"cookie_header": ""},
+        at_probe={"status_code": 200},
+        device_id="did-0",
+        session_logging_id="log-0",
+        twofa_result={"ok": False},
+    )
+    ops = SimpleNamespace(
+        _oauth_result_summary=lambda _v: {},
+        _mailbox_snapshot=lambda _v: {},
+        _timing_summary=lambda: {"total_seconds": 1.0, "steps": {}},
+        _retain_registration_checkpoint=lambda *_a: False,
+    )
+    wf: Any = SimpleNamespace(
+        r=ops,
+        runtime=s,
+        config={},
+        proxy_metadata={"pool_index": 0, "expected_country": "US", "actual_country": "US", "scheme": "http"},
+        device_identity={},
+        post_process_result=None,
+        persistence=SimpleNamespace(clear_checkpoint=lambda *_a, **_k: None),
+        machine=SimpleNamespace(transition=lambda *_a: None, snapshot=lambda: {}),
+        _fingerprint_geo_metadata=lambda: {},
+        _persist_checkpoint=lambda *_a: None,
+    )
+    result = reg_finalize.finalize(wf)
+    assert result["identity_context"]["proxy_affinity"]["pool_index"] == 0
+    assert result["identity_context"]["proxy_affinity"]["session_id"] == "abc123"
+
+
+def test_preflight_singleflight_coalesces_concurrent_misses_and_touch_extends_ttl():
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    import time as _time
+    from sms_tool.registration import preflight as rp
+
+    rp.clear_preflight_cache()
+    barrier = threading.Barrier(3)
+    calls = {"n": 0}
+    lock = threading.Lock()
+
+    class FakeSession:
+        def __init__(self):
+            self.proxies = {}
+
+        def close(self):
+            pass
+
+    def fake_req(_session, _method, _url, **_kwargs):
+        with lock:
+            calls["n"] += 1
+        _time.sleep(0.03)
+        return SimpleNamespace(status_code=200, text="", headers={})
+
+    proxies = [f"http://user-region-us-sess-{i:06d}-sessTime-10:pw@gate-us.example:8668" for i in range(3)]
+
+    def worker(p: str) -> dict:
+        barrier.wait(timeout=5.0)
+        return rp.registration_network_preflight(p, proxy_attempts=1, use_cache=True)
+
+    with (
+        patch.object(rp, "_transport_session", lambda: FakeSession()),
+        patch.object(rp, "request_with_retry", side_effect=fake_req),
+        patch.object(rp, "auth_fingerprint_capabilities", lambda: {"missing": []}),
+        patch.object(rp, "curl_cffi_capabilities", lambda: {"version_ok": True}),
+    ):
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            results = list(pool.map(worker, proxies))
+    assert all(r["ok"] for r in results)
+    # Singleflight: 1 preflight (3 checks) instead of 3 concurrent preflights (9 checks).
+    assert calls["n"] == 3
+    with rp._PREFLIGHT_CACHE_LOCK:
+        before = next(iter(rp._PREFLIGHT_CACHE.values()))[0]
+    _time.sleep(0.02)
+    rp.touch_preflight_cache(proxies[1])
+    with rp._PREFLIGHT_CACHE_LOCK:
+        after = next(iter(rp._PREFLIGHT_CACHE.values()))[0]
+    assert after > before
+    rp.clear_preflight_cache()
+
+
+def test_geo_resolver_and_phone_proxy_singleflight_coalesce_gateway_probes(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    import time as _time
+    from sms_tool.geo.resolver import GeoResolver, ProxyGeo
+    from sms_tool.phone import phone_proxy
+
+    # 1. GeoResolver gateway verify singleflight
+    geo_calls = {"n": 0}
+    geo_lock = threading.Lock()
+    geo_barrier = threading.Barrier(3)
+
+    def slow_geo(_proxy, **_kwargs):
+        with geo_lock:
+            geo_calls["n"] += 1
+        _time.sleep(0.04)
+        return ProxyGeo(ip="1.2.3.4", country="US", source="probe")
+
+    resolver = GeoResolver(verify_hint=True, probe=slow_geo)
+    proxies = [f"http://user-region-us-sess-g{i:05d}-sessTime-10:pw@gate-us.example:8668" for i in range(3)]
+
+    def run_geo(p: str) -> ProxyGeo:
+        geo_barrier.wait(timeout=5.0)
+        return resolver.resolve(p, hint="US")
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        geos = list(pool.map(run_geo, proxies))
+    assert [g.country for g in geos] == ["US", "US", "US"]
+    assert geo_calls["n"] == 1
+
+    # 2. phone_proxy.probe_proxy gateway cache + singleflight
+    probe_calls = {"n": 0}
+    probe_lock = threading.Lock()
+    probe_barrier = threading.Barrier(3)
+
+    def slow_live(_proxy, expected_country=""):
+        with probe_lock:
+            probe_calls["n"] += 1
+        _time.sleep(0.04)
+        return {"ok": True, "ip": "1.2.3.4", "country_code": expected_country or "US", "country": "United States"}
+
+    cache_file = tmp_path / "phone_proxy_probe_cache.json"
+    with (
+        patch.object(phone_proxy, "_cache_path", return_value=cache_file),
+        patch.object(phone_proxy, "_TRANSIENT_CACHE", {}),
+        patch.object(phone_proxy, "_probe_proxy_live", side_effect=slow_live),
+    ):
+
+        def run_probe(p: str) -> dict:
+            probe_barrier.wait(timeout=5.0)
+            return phone_proxy.probe_proxy(p, "US", use_cache=True)
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            probes = list(pool.map(run_probe, proxies))
+    assert all(p["ok"] for p in probes)
+    assert [p["proxy"] for p in probes] == proxies
+    assert probe_calls["n"] == 1
+
+
+def test_bootstrap_closes_before_sentinel_so_total_does_not_double_count():
+    from dataclasses import replace
+    import time as _time
+    from sms_tool.registration import bootstrap_stages, orchestrator as reg_orch
+    from sms_tool.registration.handlers import RegistrationEmailWorkflow
+    from sms_tool.registration.state import RegistrationStateMachine
+
+    proxy = "http://user-region-us-sess-111111-sessTime-10:pw@gate-us.example:8668"
+    ops = replace(
+        reg_orch._email_registration_operations(),
+        validate_config=lambda *_a, **_k: None,
+        _resolve_proxy_scheme=lambda p, **_k: p,
+        registration_network_preflight=lambda **_k: {"ok": True, "proxy": proxy},
+        ensure_mailbox_account=lambda m: m,
+        set_fingerprint_geo=lambda *_a: None,
+        snapshot_mailbox_message=lambda *_a, **_k: None,
+    )
+    wf = RegistrationEmailWorkflow(
+        RegistrationStateMachine(lambda *_: None),
+        operations=ops,
+    )
+    wf.r._tl().clear()
+    wf.config = {"chatgpt": {"auth_base_url": "https://auth.openai.com", "chat_base_url": "https://chatgpt.com"}}
+    wf.input_mailbox = SimpleNamespace(email="boot@example.test", provider="remail")
+    wf.input_proxy = proxy
+
+    def slow_sentinel() -> None:
+        _time.sleep(0.06)
+
+    def slow_identity() -> None:
+        _time.sleep(0.06)
+
+    wf.extract_sentinel = slow_sentinel
+    wf.prepare_identity = slow_identity
+    with (
+        patch.object(bootstrap_stages.registration_checkpoint, "load_resumable_checkpoint", return_value=None),
+        patch.object(wf, "_persist_checkpoint", lambda *_a: None),
+    ):
+        bootstrap_stages.run_bootstrap(wf)
+
+    timings = dict(wf.r._tl())
+    assert set(timings.keys()) == {
+        "0-Bootstrap",
+        "0-Extract sentinel token",
+        "1-Prepare registration identity",
+    }
+    assert timings["0-Extract sentinel token"] >= 0.05
+    assert timings["1-Prepare registration identity"] >= 0.05
+    # 0-Bootstrap must NOT include sentinel + identity (>= 0.12s).
+    assert timings["0-Bootstrap"] < 0.05
+
+
+def test_batch_runner_forwards_explicit_batch_id_to_environment_lease():
+    from sms_tool.registration import batch_runner
+
+    seen_batch_ids: list[str] = []
+
+    def fake_hold(_proxy, *, account_ref, batch_id):
+        seen_batch_ids.append(batch_id)
+        return {}
+
+    mb = SimpleNamespace(email="bid@example.test", provider="remail")
+    with (
+        patch.object(batch_runner, "ensure_batch_sentinel_readiness", return_value="local"),
+        patch.object(batch_runner, "_drop_already_registered", side_effect=lambda items: (items, [], [])),
+        patch.object(batch_runner, "_hold_environment_lease", side_effect=fake_hold),
+        patch.object(batch_runner, "_release_environment_lease", lambda *_a: None),
+        patch.object(batch_runner, "select_registration_proxy_pool", lambda pool, fallback=None: list(pool or [])),
+    ):
+        batch_runner.run_batch_impl(
+            count=1,
+            proxy="http://user:pw@gw.example:8000",
+            proxy_pool=["http://user:pw@gw.example:8000"],
+            mailboxes=[mb],
+            workers=1,
+            batch_id="target_at200_explicit_123",
+            run_email_func=lambda **_k: {"success": True, "email": "bid@example.test"},
+        )
+    assert seen_batch_ids == ["target_at200_explicit_123"]
+
+
+def test_select_static_pool_publishes_verified_gateway_geo_to_shared_resolver():
+    from sms_tool.geo import reset_shared_geo_resolver, shared_geo_resolver
+    from sms_tool.registration import batch_runner
+
+    reset_shared_geo_resolver()
+    p1 = "http://user-region-us-sess-111111-sessTime-10:pw@gate-us.example:8668"
+    p2 = "http://user-region-us-sess-222222-sessTime-10:pw@gate-us.example:8668"
+    p3 = "http://user-region-us-sess-333333-sessTime-10:pw@gate-us.example:8668"
+    with (
+        patch.object(
+            batch_runner,
+            "probe_proxy_with_scheme_detection",
+            side_effect=lambda proxy, expected, use_cache=True: {
+                "ok": True,
+                "proxy": proxy,
+                "country_code": "US",
+                "ip": "1.2.3.4",
+            },
+        ),
+        patch.object(batch_runner, "ProxyHealthTracker") as tracker_cls,
+    ):
+        tracker = tracker_cls.return_value
+        tracker.rank.side_effect = lambda items: list(items)
+        batch_runner._select_static_registration_pool([p1, p2])
+
+    geo_probe_calls = {"n": 0}
+
+    def fail_if_probed(*_a, **_k):
+        geo_probe_calls["n"] += 1
+        raise AssertionError("should have hit gateway geo cache seeded by startup pool probe")
+
+    resolved = shared_geo_resolver().resolve(p3, hint="US", verify_hint=True, probe=fail_if_probed)
+    assert resolved.country == "US"
+    assert resolved.source == "cache"
+    assert geo_probe_calls["n"] == 0
+    reset_shared_geo_resolver()

@@ -3,25 +3,25 @@
 This repository uses Rust in three complementary ways to eliminate external runtime dependencies, handle high-concurrency network I/O cleanly, and accelerate hot CPU-bound Python paths while preserving 100% behavioral parity and pure-Python fallbacks:
 
 1. **In-process Sentinel VM (`native/sentinel_vm/`)** — a compiled pure-Rust `cdylib` (`sms_tool/sentinel/runtime/sentinel_vm.dll`, loaded via `sms_tool/sentinel/native_ffi.py` and `sms_tool/sentinel/runner.py`) that executes OpenAI Sentinel PoW, Turnstile `dx`, and Session Observer `so` challenges in-process with **zero Node.js runtime dependency**. Binary integrity is pinned by SHA-256 in `sms_tool/sentinel/bundle.py` (`NATIVE_LIB_SHA256`) and checked by `scripts/sentinel_asset_guard.py`.
-2. **Async Tokio SOCKS5 Proxy Pool (`native/proxy_pool_rs/`)** — a standalone `tokio` SOCKS5 listener and upstream relay binary (`proxy-pool-rs.exe`, `0 unsafe`) supporting SOCKS5 / HTTP-CONNECT upstreams, sliding-TTL sticky sessions, hysteresis health probing, and the `/stats` + `/health` HTTP JSON endpoints matching `sms_tool/proxy/pool.py`, selectable via `scripts/start_proxy_pool.py --engine auto|rust|python`.
-3. **Consolidated Domain PyO3 Extensions (`rust/*-rs/`)** — five consolidated domain Python extension crates (`sms-accounts-rs`, `sms-kernel-rs`, `sms-messaging-rs`, `sms-payment-rs`, `sms-registration-rs`) organizing 78 `rust-anything`-verified hot-path units and 139 functions under PyO3 `abi3-py39` (`0 unsafe`, static CRT with zero MinGW runtime DLL dependencies). Consolidating 78 single-unit micro-crates into 5 domain `.pyd` binaries cuts compiled extension size from **223.9 MB to 18.3 MB (-91.8%)** and loads 5 shared libraries instead of 78 while preserving per-unit `RUST_ANYTHING_UNIT_*` toggles.
+2. **Async Tokio SOCKS5 Proxy Pool & Local Bridge (`native/proxy_pool_rs/`)** — a standalone `tokio` SOCKS5 listener and upstream relay binary (`proxy-pool-rs.exe`, `0 unsafe`, `~0.88 MB`) supporting SOCKS5 / HTTP-CONNECT upstreams, two-hop `hop_proxy -> upstream` chaining across all HTTP/SOCKS5 combinations, `blocked_hosts` domain/subdomain rejection (SOCKS5 `0x02 REP_NOT_ALLOWED`), sliding-TTL sticky sessions, hysteresis health probing, and the `/stats` + `/health` + `/traffic` HTTP JSON endpoints matching `sms_tool/proxy/pool.py` and `sms_tool/proxy/bridge.py`, selectable via `scripts/start_proxy_pool.py --engine auto|rust|python` and `LocalProxyBridge(engine=...)` / `GPT_PROXY_BRIDGE_ENGINE=auto|rust|python`.
+3. **Consolidated Domain PyO3 Extensions (`rust/*-rs/`)** — five consolidated domain Python extension crates (`sms-accounts-rs`, `sms-kernel-rs`, `sms-messaging-rs`, `sms-payment-rs`, `sms-registration-rs`) organizing 79 `rust-anything`-verified hot-path units and 141 functions under PyO3 `abi3-py39` (`0 unsafe`, static CRT with zero MinGW runtime DLL dependencies). Consolidating single-unit micro-crates into 5 domain `.pyd` binaries cuts compiled extension size from **223.9 MB to ~18.6 MB (-91.7%)** and loads 5 shared libraries instead of 79 while preserving per-unit `RUST_ANYTHING_UNIT_*` toggles.
 
-## Consolidated `rust-anything` PyO3 Crates (5 Domain Crates · 78 Units · 139 Functions)
+## Consolidated `rust-anything` PyO3 Crates (5 Domain Crates · 79 Units · 141 Functions)
 
 | Crate | Units | Functions | Recorded Cases | Safety |
 | --- | ---: | ---: | ---: | --- |
-| `rust/sms-accounts-rs/` | 20 units | 28 functions | 4,738 / 4,738 | 0 unsafe |
+| `rust/sms-accounts-rs/` | 21 units | 30 functions | 4,762 / 4,762 | 0 unsafe |
 | `rust/sms-kernel-rs/` | 15 units | 30 functions | 7,004 / 7,004 | 0 unsafe |
 | `rust/sms-messaging-rs/` | 8 units | 19 functions | 2,617 / 2,617 | 0 unsafe |
 | `rust/sms-payment-rs/` | 17 units | 34 functions | 6,237 / 6,237 | 0 unsafe |
 | `rust/sms-registration-rs/` | 18 units | 28 functions | 5,712 / 5,712 | 0 unsafe |
 
-Total across all 5 domain crates (78 units): **26,308 / 26,308 recorded cases matched (0.0% fallback)**, **936 / 936 `rust-anything gate` checks passing**, **0 `unsafe` blocks**, and **0 external MinGW runtime DLL dependencies**.
+Total across all 5 domain crates (79 units): **26,332 / 26,332 recorded cases matched (0.0% fallback)**, **948 / 948 `rust-anything gate` checks passing**, **0 `unsafe` blocks**, and **0 external MinGW runtime DLL dependencies**.
 
 ### Domain Coverage Breakdown
 
 - **`rust/sms-kernel-rs/`** (`sms_kernel_rs`): `env_loader`, `error_classification`, `sanitize_text`, `operation_journal`, `token_telemetry`, `auth_headers`, `auth_wire`, `http_client_parse`, `http_utils`, `tls_fingerprint`, `normalize_proxy_url`, `proxy_bridge_parse`, `proxy_edge_probe`, `proxy_screening`, `stage_proxy_key` (15 units · 30 functions).
-- **`rust/sms-accounts-rs/`** (`sms_accounts_rs`): `account_2fa_reauth`, `account_identity`, `account_inspection`, `account_lifecycle`, `account_promotion_url`, `account_recovery`, `account_scan_jwt`, `account_terminal`, `liveness_parse`, `wham_usage`, `session_builder`, `session_converter`, `session_refresh_parse`, `store_normalize`, `agent_identity_jwt`, `cpa_classify`, `sub2api_parse`, `codex_jwt`, `codex_oauth_jwt`, `codex_oauth_stage` (20 units · 28 functions).
+- **`rust/sms-accounts-rs/`** (`sms_accounts_rs`): `account_2fa_reauth`, `account_identity`, `account_inspection`, `account_lifecycle`, `account_promotion_url`, `account_recovery`, `account_scan_jwt`, `account_terminal`, `desktop_read_batch`, `liveness_parse`, `wham_usage`, `session_builder`, `session_converter`, `session_refresh_parse`, `store_normalize`, `agent_identity_jwt`, `cpa_classify`, `sub2api_parse`, `codex_jwt`, `codex_oauth_jwt`, `codex_oauth_stage` (21 units · 30 functions).
 - **`rust/sms-registration-rs/`** (`sms_registration_rs`): `account_stages_url`, `batch_proxy`, `registration_device_seed`, `registration_quality`, `sentinel_device_check`, `sentinel_tokens`, `sentinel_client_digest`, `sentinel_runner_parse`, `auth_flow_steps`, `auth_password_step`, `browser_flow_decisions`, `browser_flow_dom`, `browser_flow_recovery`, `browser_flow_session`, `data_saver`, `playwright_proxy`, `captcha_config`, `profile_reclaim` (18 units · 28 functions).
 - **`rust/sms-payment-rs/`** (`sms_payment_rs`): `batch_report_parse`, `capability_browser_parse`, `payment_capability_parse`, `payment_wire`, `pp_link_helpers`, `protocol_payment`, `qualification_batch_parse`, `qualification_parse`, `qualification_states`, `extract_server_parse`, `pay_link_normalize`, `team_trial`, `paypal_auth_queue`, `paypal_config_picker`, `paypal_dom`, `paypal_proxy_parse`, `paypal_reverse_html` (17 units · 34 functions).
 - **`rust/sms-messaging-rs/`** (`sms_messaging_rs`): `cfworker_html`, `gmail_html`, `icloud_html`, `mail_otp`, `nexsms_phone`, `phone_proxy`, `sms_code`, `smsbower_phone` (8 units · 19 functions).
@@ -34,7 +34,7 @@ WPF / C# desktop frontend (`SmsWorkbench/` & `SmsWorkbench.Contracts/`) intentio
 
 Every accelerated Python module loads its unit submodule from its domain extension at import time and falls back cleanly to the pure-Python implementation if the compiled `_native.pyd` is absent (for example in a pure-Python CI checkout without a Rust build):
 
-- `RUST_ANYTHING_MODE=old` (or `original`): force all 78 units onto their pure-Python implementations (used for differential testing and re-recording).
+- `RUST_ANYTHING_MODE=old` (or `original`): force all 79 units onto their pure-Python implementations (used for differential testing and re-recording).
 - `RUST_ANYTHING_MODE=new` (or `rust`): require native extensions to load and raise immediately on import error.
 - Per-unit override: `RUST_ANYTHING_UNIT_<UNIT>=old|new` (for example `RUST_ANYTHING_UNIT_PROTOCOL_PAYMENT=old`, `RUST_ANYTHING_UNIT_REGISTRATION_DEVICE_SEED=old`, `RUST_ANYTHING_UNIT_REGISTRATION_QUALITY=old`, `RUST_ANYTHING_UNIT_SENTINEL_DEVICE_CHECK=old`, `RUST_ANYTHING_UNIT_NORMALIZE_PROXY_URL=old`, `RUST_ANYTHING_UNIT_SANITIZE_TEXT=old`).
 

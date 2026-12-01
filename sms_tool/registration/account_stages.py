@@ -469,6 +469,25 @@ def _recover_created_account_session(workflow: RegistrationWorkflow) -> None:
     if s.access_token or s.existing_account or not s.create_ok:
         return
     if registration_checkpoint.has_nextauth_session_cookie(s.session):
+        if not getattr(s, "_session_cookie_retry_tried", False):
+            setattr(s, "_session_cookie_retry_tried", True)
+            _emit(_LOGGER, "  NextAuth cookie present but accessToken empty; retrying auth session once...")
+            cancellable_sleep(1.5)
+            try:
+                s.auth_session = r._fetch_auth_session(s.session, s.chat_base, s.base_headers)
+                s.auth_body = s.auth_session.get("body") or {}
+                s.access_token = r._auth_session_access_token(s.auth_body)
+                if s.access_token:
+                    _emit(_LOGGER, "  Recovered ChatGPT session on auth-session retry")
+            except (
+                curl_requests.errors.RequestsError,
+                OSError,
+                TimeoutError,
+                RuntimeError,
+                ValueError,
+                TypeError,
+            ) as exc:
+                _emit(_LOGGER, "  Auth-session retry warning: %s", describe_exception(exc))
         return
 
     continue_url = str(r._create_account_continue_url(s.create_data) or "").strip()

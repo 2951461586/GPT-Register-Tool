@@ -18,7 +18,7 @@ fn is_py_space(c: char) -> bool {
 }
 
 #[inline]
-fn trim_py_whitespace(s: &str) -> &str {
+pub(crate) fn trim_py_whitespace(s: &str) -> &str {
     s.trim_matches(is_py_space)
 }
 
@@ -92,7 +92,7 @@ fn py_repr_val(v: &Value) -> String {
     }
 }
 
-fn py_str_or_empty(v: &Value) -> String {
+pub(crate) fn py_str_or_empty(v: &Value) -> String {
     if !is_py_truthy(v) {
         return String::new();
     }
@@ -164,7 +164,7 @@ pub fn _looks_codex_refresh_token(token: serde_json::Value) -> Result<bool, Stri
     Ok(ok)
 }
 
-fn normalize_account_type_str(raw: &str) -> &'static str {
+pub(crate) fn normalize_account_type_str(raw: &str) -> &'static str {
     let text = trim_py_whitespace(raw).to_lowercase();
     if text.contains("team") || text.contains("business") || text.contains("enterprise") {
         "team"

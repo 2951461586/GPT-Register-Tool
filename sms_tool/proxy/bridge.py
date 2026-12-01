@@ -30,13 +30,17 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
 import os
 import socket
 import ssl
+import subprocess
 import threading
 import time
+import urllib.request
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from .entry import ProxyEntry, _SOCKS_DEFAULT_PORT, _normalize_scheme, load_native_module, parse_proxy
@@ -66,8 +70,11 @@ _HTTP_DEFAULT_PORT = 8080
 #: RFC 1928 reply code: connection not allowed by ruleset.
 _REP_NOT_ALLOWED = 0x02
 _HOP_ENV_KEYS = ("GPT_PROXY_CHAIN_HOP", "PROXY_CHAIN_HOP")
+_BRIDGE_ENGINE_ENV_KEYS = ("GPT_PROXY_BRIDGE_ENGINE", "PROXY_BRIDGE_ENGINE")
 _MAX_DEST_STATS = 512
 _DEAD_IP_TTL_SECONDS = 60.0
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_DIRECT_HTTP_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 _NATIVE_PROXY_BRIDGE_PARSE = load_native_module(
     "sms-kernel-rs",
@@ -102,6 +109,40 @@ def _addr_type(host: str) -> int:
 
 def _default_port_for_scheme(scheme: str) -> int:
     return _HTTP_DEFAULT_PORT if scheme in _HTTP_SCHEMES else _SOCKS_DEFAULT_PORT
+
+
+def _find_rust_bridge_binary(repo_root: Path = _REPO_ROOT) -> Path | None:
+    """Return the compiled native Tokio ``proxy-pool-rs`` binary when present."""
+    names = ("proxy-pool-rs.exe", "proxy-pool-rs") if os.name == "nt" else ("proxy-pool-rs", "proxy-pool-rs.exe")
+    release_dir = repo_root / "native" / "proxy_pool_rs" / "target" / "release"
+    for name in names:
+        candidate = release_dir / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _upstream_spec_dict(entry: ProxyEntry) -> dict[str, Any]:
+    scheme = _normalize_scheme(entry.scheme) or "http"
+    return {
+        "host": entry.host,
+        "port": int(entry.port or _default_port_for_scheme(scheme)),
+        "username": entry.username,
+        "password": entry.password,
+        "label": entry.masked,
+        "priority": 0,
+        "scheme": scheme,
+    }
+
+
+def _parse_addr_port(addr_text: str) -> int:
+    text = addr_text.strip()
+    if not text or text == "none" or ":" not in text:
+        return 0
+    try:
+        return int(text.rsplit(":", 1)[1])
+    except ValueError:
+        return 0
 
 
 def _as_upstream_proxy(entry: ProxyEntry) -> UpstreamProxy:
@@ -217,11 +258,15 @@ class LocalProxyBridge:
     pipe_buf_size: int = 65536
     blocked_hosts: tuple[str, ...] = ()
     connect_retries: int = 0
+    engine: str = ""
 
     _server: asyncio.Server | None = field(default=None, init=False, repr=False)
     _port: int = field(default=0, init=False, repr=False)
     _loop: asyncio.AbstractEventLoop | None = field(default=None, init=False, repr=False)
     _thread: threading.Thread | None = field(default=None, init=False, repr=False)
+    _native_proc: subprocess.Popen[bytes] | None = field(default=None, init=False, repr=False)
+    _native_stats_port: int = field(default=0, init=False, repr=False)
+    _final_traffic: dict[str, Any] | None = field(default=None, init=False, repr=False)
     _stats_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _dest_stats: dict[str, _DestinationStats] = field(default_factory=dict, init=False, repr=False)
     _active_tasks: dict[int, asyncio.Task[Any]] = field(default_factory=dict, init=False, repr=False)
@@ -230,12 +275,157 @@ class LocalProxyBridge:
     def __post_init__(self) -> None:
         self.blocked_hosts = _normalize_blocked_hosts(self.blocked_hosts)
         self.connect_retries = max(0, min(int(self.connect_retries or 0), 3))
+        raw_engine = str(self.engine or "").strip().lower()
+        if not raw_engine:
+            for key in _BRIDGE_ENGINE_ENV_KEYS:
+                candidate = str(os.environ.get(key) or "").strip().lower()
+                if candidate:
+                    raw_engine = candidate
+                    break
+        if raw_engine not in {"auto", "rust", "python"}:
+            raw_engine = "auto"
+        self.engine = raw_engine
         if isinstance(self.upstream, str):
             parsed_upstream = parse_proxy(self.upstream)
             if parsed_upstream is None:
                 raise ValueError("proxy_bridge: invalid upstream proxy")
             self.upstream = parsed_upstream
         self.hop_proxy = _resolve_hop_proxy(self.hop_proxy, allow_env=False)
+
+    def _select_native_binary(self) -> Path | None:
+        if self.engine == "python":
+            return None
+        entries = [self.upstream]
+        if isinstance(self.hop_proxy, ProxyEntry):
+            entries.append(self.hop_proxy)
+        for entry in entries:
+            if isinstance(entry, ProxyEntry) and (_normalize_scheme(entry.scheme) or "http") == "https":
+                if self.engine == "rust":
+                    raise RuntimeError("proxy_bridge: rust engine does not support https:// TLS-to-proxy upstreams")
+                return None
+        binary = _find_rust_bridge_binary()
+        if binary is None:
+            if self.engine == "rust":
+                raise RuntimeError("proxy_bridge: native/proxy_pool_rs binary not built")
+            return None
+        return binary
+
+    def _build_native_payload(self) -> dict[str, Any]:
+        assert isinstance(self.upstream, ProxyEntry)
+        payload: dict[str, Any] = {
+            "listen_host": self.listen_host,
+            "listen_port": int(self.listen_port),
+            "stats_host": "127.0.0.1",
+            "stats_port": 0,
+            "enable_stats": True,
+            "health_check_interval": 0.0,
+            "connect_timeout": float(self.connect_timeout),
+            "connect_retries": int(self.connect_retries),
+            "blocked_hosts": list(self.blocked_hosts),
+            "print_ready": True,
+            "upstreams": [_upstream_spec_dict(self.upstream)],
+        }
+        if isinstance(self.hop_proxy, ProxyEntry):
+            payload["hop_proxy"] = _upstream_spec_dict(self.hop_proxy)
+        return payload
+
+    def _fetch_native_traffic(self) -> dict[str, Any] | None:
+        if self._native_stats_port <= 0:
+            return None
+        try:
+            with _DIRECT_HTTP_OPENER.open(
+                f"http://127.0.0.1:{self._native_stats_port}/traffic",
+                timeout=1.5,
+            ) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                return data if isinstance(data, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def _start_native(self, binary: Path, mode_label: str) -> int:
+        payload = self._build_native_payload()
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        proc = subprocess.Popen(
+            [str(binary), "--config-stdin", "--print-ready"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            creationflags=creationflags,
+        )
+        assert proc.stdin is not None and proc.stdout is not None
+        try:
+            proc.stdin.write(json.dumps(payload).encode("utf-8"))
+            proc.stdin.close()
+        except OSError:
+            proc.kill()
+            proc.wait(timeout=3)
+            raise
+
+        ready_line: list[bytes] = []
+
+        def _read_ready() -> None:
+            assert proc.stdout is not None
+            try:
+                ready_line.append(proc.stdout.readline())
+            except OSError:
+                pass
+
+        reader_thread = threading.Thread(target=_read_ready, daemon=True)
+        reader_thread.start()
+        reader_thread.join(timeout=10.0)
+        try:
+            proc.stdout.close()
+        except OSError:
+            pass
+        line = ready_line[0].decode("utf-8", errors="replace").strip() if ready_line else ""
+        parts = line.split()
+        if len(parts) < 2 or parts[0] != "READY":
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            raise RuntimeError(f"proxy_bridge: native rust binary did not report READY ({line!r})")
+        port = _parse_addr_port(parts[1])
+        if port <= 0:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            raise RuntimeError("proxy_bridge: native rust binary bound invalid port")
+        self._native_proc = proc
+        self._port = port
+        self._native_stats_port = _parse_addr_port(parts[2]) if len(parts) >= 3 else 0
+        self._final_traffic = None
+        logger.info(
+            "proxy_bridge listening on %s:%s -> %s (%s, rust-tokio)",
+            self.listen_host,
+            self._port,
+            self._route_label(),
+            mode_label,
+        )
+        return self._port
+
+    def _stop_native(self) -> None:
+        proc = self._native_proc
+        if proc is None:
+            return
+        snapshot = self._fetch_native_traffic()
+        if snapshot is not None:
+            self._final_traffic = snapshot
+        try:
+            proc.terminate()
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=3)
+        except OSError:
+            pass
+        self._native_proc = None
+        self._native_stats_port = 0
+        self._port = 0
+        logger.info("proxy_bridge stopped (rust-tokio)")
 
     def _route_label(self) -> str:
         upstream = self.upstream
@@ -256,6 +446,12 @@ class LocalProxyBridge:
 
     def traffic_snapshot(self) -> dict[str, Any]:
         """Credential-free per-destination transport bytes and block/retry counters."""
+        if self._native_proc is not None:
+            live = self._fetch_native_traffic()
+            if live is not None:
+                return live
+        if self._final_traffic is not None:
+            return dict(self._final_traffic)
         with self._stats_lock:
             items = [
                 {
@@ -290,10 +486,13 @@ class LocalProxyBridge:
 
     async def async_start(self) -> int:
         """Start the local server on the *current running* loop.  Returns port."""
-        if self._server is not None:
+        if self._native_proc is not None or self._server is not None:
             return self._port
         if self.upstream is None:
             raise RuntimeError("proxy_bridge: no upstream proxy configured")
+        native_bin = self._select_native_binary()
+        if native_bin is not None:
+            return await asyncio.to_thread(self._start_native, native_bin, "async")
         self._loop = asyncio.get_running_loop()
         self._server = await asyncio.start_server(self._on_client, self.listen_host, self.listen_port)
         socket_name = self._server.sockets[0].getsockname()
@@ -308,6 +507,9 @@ class LocalProxyBridge:
 
     async def async_stop(self) -> None:
         """Stop the local server and cancel active relays (keeps the caller's loop intact)."""
+        if self._native_proc is not None:
+            await asyncio.to_thread(self._stop_native)
+            return
         if self._server is not None:
             try:
                 self._server.close()
@@ -347,10 +549,13 @@ class LocalProxyBridge:
         leaves the ``start_server`` coroutine un-awaited, so the resulting
         RuntimeWarning points at an unrelated frame and hides the real cause.
         """
-        if self._server is not None:
+        if self._native_proc is not None or self._server is not None:
             return self._port
         if self.upstream is None:
             raise RuntimeError("proxy_bridge: no upstream proxy configured")
+        native_bin = self._select_native_binary()
+        if native_bin is not None:
+            return self._start_native(native_bin, "sync")
         route_label = self._route_label()
 
         ready = threading.Event()
@@ -403,6 +608,9 @@ class LocalProxyBridge:
 
     def stop(self) -> None:
         """Stop the local server and its background thread/loop."""
+        if self._native_proc is not None:
+            self._stop_native()
+            return
         loop = self._loop
         server = self._server
         if server is not None and loop is not None and loop.is_running():

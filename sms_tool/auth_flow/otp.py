@@ -195,6 +195,10 @@ def _send_existing_login_otp(
     return False, None
 
 
+def _default_otp_timeout(mailbox) -> int:
+    return 120 if str(getattr(mailbox, "provider", "") or "").strip().lower() == "remail" else 300
+
+
 def _existing_login_otp(
     session,
     mailbox,
@@ -246,7 +250,7 @@ def _existing_login_otp(
         return ({"ok": False, "error": f"existing_login_otp_send_failed:{status}"}, None)
 
     email_cfg = deps.current_config_data().get("email_registration", {})
-    poll_timeout = _safe_int(otp_timeout or email_cfg.get("otp_timeout", 300), 300)
+    poll_timeout = _safe_int(otp_timeout or email_cfg.get("otp_timeout"), _default_otp_timeout(mailbox))
     code = deps.poll_email_otp(
         mailbox,
         subject_keyword=steps.LOGIN_EMAIL_OTP_SUBJECT_KEYWORD,

@@ -218,10 +218,12 @@ def finalize(workflow: RegistrationWorkflow) -> dict[str, Any]:
     token_telemetry = _token_telemetry.access_token_telemetry(s.access_token)
     from ..accounts.account_identity import create_registration_identity, complete_registration_identity
 
+    _raw_pool_index = workflow.proxy_metadata.get("pool_index")
+    pool_index = -1 if _raw_pool_index in (None, "") else int(_raw_pool_index)
     identity_context = complete_registration_identity(
         create_registration_identity(
             s.proxy,
-            pool_index=int(workflow.proxy_metadata.get("pool_index", -1) or -1),
+            pool_index=pool_index,
             fingerprint_key=str(fingerprint.get("impersonate") or ""),
             device_id=s.device_id,
             auth_session_logging_id=s.session_logging_id,

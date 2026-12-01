@@ -22,6 +22,7 @@ from ..kernel.failure_registry import PASSWORD_CLAIMED_MARKER
 from ..observability.operator_output import emit as _emit
 from . import concurrency as _registration_concurrency
 from . import reference_lane as _reference_lane
+from .preflight import TRANSPORT_ERRORS, refresh_proxy_sid
 from .protocol_helpers import _safe_float, _safe_int
 from .state import RegistrationState
 
@@ -83,52 +84,76 @@ def password_lane_active(workflow) -> bool:
     )
 
 
+def _prime_and_fetch_csrf(workflow):
+    """Run the stateless pre-auth prime + CSRF GETs, rotating sticky proxy once on transport drop."""
+    r = workflow.r
+    s = workflow.runtime
+    for attempt in range(2):
+        try:
+            if s.registration_mode == "passwordless":
+                r.request_with_retry(
+                    s.session,
+                    "get",
+                    f"{s.chat_base}/",
+                    label="ChatGPT prime",
+                    headers={
+                        **r.chatgpt_headers(
+                            s.device_id,
+                            session_id=s.session_logging_id,
+                            flow_invocation_id=s.flow_invocation_id,
+                            accept="text/html,application/xhtml+xml",
+                            referer=f"{s.chat_base}/",
+                        )
+                    },
+                    impersonate=r.auth_impersonate(),
+                    attempts=1,
+                )
+            elif workflow._reference_lane_active():
+                _reference_lane.pre_signin(workflow)
+            else:
+                r.request_with_retry(
+                    s.session,
+                    "get",
+                    f"{s.auth_base}/create-account",
+                    label="Auth prime",
+                    headers={**s.base_headers, "Accept": "text/html,application/xhtml+xml"},
+                    impersonate=r.auth_impersonate(),
+                )
+            return r.request_with_retry(
+                s.session,
+                "get",
+                f"{s.chat_base}/api/auth/csrf",
+                label="Auth csrf",
+                headers=r.nextauth_headers(
+                    s.device_id,
+                    session_id=s.session_logging_id,
+                    referer=_reference_lane.LOGIN_PAGE_REFERER
+                    if workflow._reference_lane_active()
+                    else f"{s.chat_base}/",
+                    origin=s.chat_base,
+                ),
+                impersonate=r.auth_impersonate(),
+            )
+        except TRANSPORT_ERRORS:
+            if attempt > 0 or not s.proxy:
+                raise
+            rotated = refresh_proxy_sid(str(s.proxy))
+            if not rotated or rotated == s.proxy:
+                raise
+            try:
+                s.session.proxies = {"http": rotated, "https": rotated}
+            except (AttributeError, TypeError, ValueError):
+                raise
+            s.proxy = rotated
+            _emit(_LOGGER, "  [Auth] Pre-auth transport dropped; rotated sticky proxy session and retrying once")
+    raise RuntimeError("auth_flow_pre_auth_unreachable")
+
+
 def auth_flow(workflow) -> None:
     r = workflow.r
     s = workflow.runtime
     s.auth_flow_started = _safe_int(time.time())
-    if s.registration_mode == "passwordless":
-        r.request_with_retry(
-            s.session,
-            "get",
-            f"{s.chat_base}/",
-            label="ChatGPT prime",
-            headers={
-                **r.chatgpt_headers(
-                    s.device_id,
-                    session_id=s.session_logging_id,
-                    flow_invocation_id=s.flow_invocation_id,
-                    accept="text/html,application/xhtml+xml",
-                    referer=f"{s.chat_base}/",
-                )
-            },
-            impersonate=r.auth_impersonate(),
-            attempts=1,
-        )
-    elif workflow._reference_lane_active():
-        _reference_lane.pre_signin(workflow)
-    else:
-        r.request_with_retry(
-            s.session,
-            "get",
-            f"{s.auth_base}/create-account",
-            label="Auth prime",
-            headers={**s.base_headers, "Accept": "text/html,application/xhtml+xml"},
-            impersonate=r.auth_impersonate(),
-        )
-    csrf_resp = r.request_with_retry(
-        s.session,
-        "get",
-        f"{s.chat_base}/api/auth/csrf",
-        label="Auth csrf",
-        headers=r.nextauth_headers(
-            s.device_id,
-            session_id=s.session_logging_id,
-            referer=_reference_lane.LOGIN_PAGE_REFERER if workflow._reference_lane_active() else f"{s.chat_base}/",
-            origin=s.chat_base,
-        ),
-        impersonate=r.auth_impersonate(),
-    )
+    csrf_resp = _prime_and_fetch_csrf(workflow)
     s.csrf_token = (r._json_or_raw(csrf_resp).get("csrfToken") or "").strip()
     s.signup_state = r._prepare_signup_auth_state(
         s.session,

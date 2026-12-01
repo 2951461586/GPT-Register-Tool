@@ -575,5 +575,63 @@ class TestTwoHopProxyChaining(unittest.TestCase):
             self.assertTrue(asyncio.run(_check_async()).startswith("socks5h://127.0.0.1:"))
 
 
+class TestRustBridgeEngineParity(unittest.TestCase):
+    def test_rust_and_python_engines_match_on_two_hop_blocking_and_post_stop_snapshot(self):
+        from sms_tool.proxy.bridge import _find_rust_bridge_binary
+
+        if _find_rust_bridge_binary() is None:
+            self.skipTest("native/proxy_pool_rs binary not built in this environment")
+
+        async def _run_engine(engine: str):
+            echo_srv, echo_port = await _start_echo_server()
+            hop_srv, hop_port, hop_seen = await _start_mock_http_proxy(expected_auth=("h1", "p1"))
+            up_srv, up_port, up_seen = await _start_mock_socks5_proxy(expected_auth=("u2", "p2"))
+            hop_entry = parse_proxy(f"http://h1:p1@127.0.0.1:{hop_port}")
+            up_entry = parse_proxy(f"socks5://u2:p2@127.0.0.1:{up_port}")
+            try:
+                async with LocalProxyBridge(
+                    upstream=up_entry,
+                    hop_proxy=hop_entry,
+                    blocked_hosts=("blocked.example",),
+                    connect_timeout=3.0,
+                    engine=engine,
+                ) as bridge:
+                    code_ok, reply = await _socks5_client_exchange(bridge._port, "127.0.0.1", echo_port, b"parity-msg")
+                    code_blk, reply_blk = await _socks5_client_exchange(bridge._port, "sub.blocked.example", 443, b"x")
+                    live_snap = bridge.traffic_snapshot()
+                post_snap = bridge.traffic_snapshot()
+                return code_ok, reply, code_blk, reply_blk, hop_seen, up_seen, live_snap, post_snap
+            finally:
+                for srv in (echo_srv, hop_srv, up_srv):
+                    srv.close()
+                    await srv.wait_closed()
+
+        rust_res = asyncio.run(_run_engine("rust"))
+        py_res = asyncio.run(_run_engine("python"))
+
+        self.assertEqual(rust_res[0], 0)
+        self.assertEqual(rust_res[1], b"ECHO:parity-msg")
+        self.assertEqual(rust_res[2], 0x02)
+        self.assertEqual(rust_res[3], b"")
+        self.assertEqual(rust_res[:4], py_res[:4])
+        self.assertEqual(len(rust_res[4]), 1)
+        self.assertEqual(len(rust_res[5]), 1)
+        for snap in (rust_res[6], rust_res[7]):
+            self.assertEqual(snap["blocked_connections"], 1)
+            self.assertEqual(snap["connections"], 1)
+            self.assertEqual(snap["upload_bytes"], len(b"parity-msg"))
+            self.assertEqual(snap["download_bytes"], len(b"ECHO:parity-msg"))
+
+    def test_https_upstream_auto_falls_back_to_python_and_rejects_forced_rust(self):
+        https_entry = parse_proxy("https://user:pass@127.0.0.1:8443")
+        assert https_entry is not None
+        auto_bridge = LocalProxyBridge(upstream=https_entry, engine="auto")
+        self.assertIsNone(auto_bridge._select_native_binary())
+
+        forced_bridge = LocalProxyBridge(upstream=https_entry, engine="rust")
+        with self.assertRaises(RuntimeError):
+            forced_bridge._select_native_binary()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,7 @@ from ..payment.promotion_states import PROMOTION_STATE_AUTH_INVALID
 
 from .connection import _connect, init_database
 from .normalize import (
+    _compact_session_payload,
     _find_existing_account_email,
     _looks_account_deactivated,
     _probe_is_token_invalid,
@@ -111,6 +112,7 @@ def mark_quota_status(email, quota_status="", quota_result=None, *, runtime_conf
         invalid_at = (
             not verified_active and not _looks_account_deactivated(stored, {}) and _probe_is_token_invalid(quota_result)
         )
+        data = _compact_session_payload(data)
         raw_json = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         conn.execute(
             """
@@ -202,6 +204,7 @@ def mark_account_health_result(
         if terminal:
             data["status"] = "account_deactivated"
             data["error"] = "account_deactivated"
+        data = _compact_session_payload(data)
         raw_json = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         conn.execute(
             """
@@ -306,6 +309,7 @@ def mark_promotion_status(
             }:
                 promotion_code = "401"
         promotion["status_code"] = promotion_code
+        data = _compact_session_payload(data)
         raw_json = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         conn.execute(
             "UPDATE accounts SET updated_at=?, raw_json=? WHERE email=?",
@@ -411,6 +415,7 @@ def mark_payment_qualification_status(
                 }
             }
         data["payment_qualification"] = qualification
+        data = _compact_session_payload(data)
         raw_json = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         conn.execute(
             "UPDATE accounts SET updated_at=?, raw_json=? WHERE email=?",
@@ -485,6 +490,7 @@ def clear_stale_promotion_at_marker(email, *, verified_at: int | None = None, ru
         if not changed:
             return False
         data["promotion_updated_at"] = now
+        data = _compact_session_payload(data)
         raw_json = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         conn.execute(
             "UPDATE accounts SET updated_at=?, raw_json=? WHERE email=?",

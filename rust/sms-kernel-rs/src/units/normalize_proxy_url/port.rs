@@ -12,6 +12,8 @@ const HEX: &[u8; 16] = b"0123456789ABCDEF";
 const USER_SID_PREFIXES: &[&str] = &[
     "-sid-",
     "_sid_",
+    "-sess-",
+    "_sess_",
     "-sessid-",
     "_sessid_",
     "-session-",
@@ -20,6 +22,8 @@ const USER_SID_PREFIXES: &[&str] = &[
 const PW_SID_PREFIXES: &[&str] = &[
     "-sid-",
     "_sid_",
+    "-sess-",
+    "_sess_",
     "-sessid-",
     "_sessid_",
     "-session-",

@@ -159,5 +159,8 @@ def bootstrap(workflow: RegistrationWorkflow) -> None:
     _emit(_LOGGER, "[*] Snapshotting mailbox (pre-OTP baseline)")
     r.snapshot_mailbox_message(s.mailbox, proxy=s.proxy)
     _emit(_LOGGER, "[*] ChatGPT Email Registration Started")
+    # Close 0-Bootstrap before the nested sentinel and identity stages so its
+    # duration and timing.total_seconds do not double-count those two stages.
+    tock_named(r._tl(), "0-Bootstrap")
     workflow._run_stage(RegistrationState.SENTINEL, "0-Extract sentinel token", workflow.extract_sentinel)
     workflow._run_stage(RegistrationState.IDENTITY_READY, "1-Prepare registration identity", workflow.prepare_identity)

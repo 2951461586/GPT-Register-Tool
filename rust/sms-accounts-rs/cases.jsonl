@@ -4736,3 +4736,27 @@
 {"fn": "parse_wham_usage", "args": [{"5h": {"used": "bad", "limit": "10"}}], "ok": {"5h": {"used": 0, "limit": 10, "remaining": 0, "percent": {"$float": "0.0"}}}}
 {"fn": "parse_wham_usage", "args": [{"5h": {"used": true, "limit": 2}}], "ok": {"5h": {"used": 1, "limit": 2, "remaining": 1, "percent": {"$float": "50.0"}}}}
 {"fn": "parse_wham_usage", "args": [{"rate_limits": {"5h": {"used": 1, "limit": 3, "reset_time": 12345}}}], "ok": {"5h": {"used": 1, "limit": 3, "remaining": 2, "percent": 33.3, "reset_at": "12345"}}}
+{"fn": "_sanitize_raw_json_batch", "args": [[]], "ok": []}
+{"fn": "_sanitize_raw_json_batch", "args": [["{}"]], "ok": [{}]}
+{"fn": "_sanitize_raw_json_batch", "args": [["{bad json"]], "ok": [{}]}
+{"fn": "_sanitize_raw_json_batch", "args": [["null", "123", "\"plain\"", "[1, true, null]"]], "ok": [null, 123, "plain", [1, true, null]]}
+{"fn": "_sanitize_raw_json_batch", "args": [["{\"access_token\": \"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig1234\", \"email\": \"u@example.com\"}"]], "ok": [{"access_token": "[REDACTED]", "email": "u@example.com"}]}
+{"fn": "_sanitize_raw_json_batch", "args": [["{\"access_token\": \"\", \"refresh_token\": null, \"token_count\": 5}"]], "ok": [{"access_token": "", "refresh_token": null, "token_count": 5}]}
+{"fn": "_sanitize_raw_json_batch", "args": [["{\"proxy_affinity\": {\"session_id\": \"sid-keep-1\"}, \"other\": {\"session_id\": \"sid-drop-2\"}}"]], "ok": [{"proxy_affinity": {"session_id": "sid-keep-1"}, "other": {"session_id": "[REDACTED]"}}]}
+{"fn": "_sanitize_raw_json_batch", "args": [["{\"identity_context\": {\"proxy_affinity\": {\"session_id\": \"abc999\", \"host\": \"1.2.3.4\"}}}"]], "ok": [{"identity_context": {"proxy_affinity": {"session_id": "abc999", "host": "1.2.3.4"}}}]}
+{"fn": "_sanitize_raw_json_batch", "args": [["{\"note\": \"Bearer tok_12345 and http://user:pass@1.2.3.4:8080\"}"]], "ok": [{"note": "Bearer [REDACTED] and http://[REDACTED]@1.2.3.4:8080"}]}
+{"fn": "_sanitize_raw_json_batch", "args": [["{\"msg\": \"socks5h://u:p@h.example:1080 rt_abc123456 BA-998877 sk_live_secret123\"}"]], "ok": [{"msg": "socks5h://[REDACTED]@h.example:1080 [REDACTED] [REDACTED] [REDACTED]"}]}
+{"fn": "_sanitize_raw_json_batch", "args": [["{\"bare\": \"user1:pass1@proxy.local:8668\", \"kv\": \"password=secret123, api_key: abcdef\"}"]], "ok": [{"bare": "[REDACTED]@proxy.local:8668", "kv": "password=[REDACTED], api_key: [REDACTED]"}]}
+{"fn": "_sanitize_raw_json_batch", "args": [["{\"nested\": [{\"cookie_header\": \"a=b\", \"cookie_status\": \"ok\"}, {\"password\": \"pw\"}]}"]], "ok": [{"nested": [{"cookie_header": "[REDACTED]", "cookie_status": "ok"}, {"password": "[REDACTED]"}]}]}
+{"fn": "_sanitize_raw_json_batch", "args": [["{\"unicode\": \"\\u72b6\\u6001\\u6b63\\u5e38\", \"note\": \"\\u4e2d\\u6587 Bearer mytoken999 \\u7ed3\\u675f\"}"]], "ok": [{"unicode": "状态正常", "note": "中文 Bearer [REDACTED] 结束"}]}
+{"fn": "_sanitize_raw_json_batch", "args": [["{\"floats\": [0.0, 1.5, -3.25], \"ints\": [0, 1, -42, 9007199254740993]}"]], "ok": [{"floats": [0.0, 1.5, -3.25], "ints": [0, 1, -42, 9007199254740993]}]}
+{"fn": "_sanitize_raw_json_batch", "args": [["{\"card_last4\": \"4242\", \"pan\": \"4111\", \"cvv\": \"123\", \"totp_enrolled\": true}"]], "ok": [{"card_last4": "[REDACTED]", "pan": "[REDACTED]", "cvv": "[REDACTED]", "totp_enrolled": true}]}
+{"fn": "_sanitize_raw_json_batch", "args": [["{\"authorization\": \"Basic xyz\", \"client_secret\": \"cs_1\", \"access_token_present\": true}"]], "ok": [{"authorization": "[REDACTED]", "client_secret": "[REDACTED]", "access_token_present": true}]}
+{"fn": "_sanitize_raw_json_batch", "args": [["{\"metadata\": {\"version\": 2}, \"tags\": [\"a\", \"b\"]}", "{\"empty\": {}}"]], "ok": [{"metadata": {"version": 2}, "tags": ["a", "b"]}, {"empty": {}}]}
+{"fn": "_sanitize_raw_json_batch", "args": [["{\"a\": 1}", "{broken", "{\"secret\": \"top\"}"]], "ok": [{"a": 1}, {}, {"secret": "[REDACTED]"}]}
+{"fn": "_batch_read_session_file_states", "args": [[]], "ok": []}
+{"fn": "_batch_read_session_file_states", "args": [[""]], "ok": [null]}
+{"fn": "_batch_read_session_file_states", "args": [["   "]], "ok": [null]}
+{"fn": "_batch_read_session_file_states", "args": [["__nonexistent_desktop_read_batch_case_1__.json"]], "ok": [null]}
+{"fn": "_batch_read_session_file_states", "args": [["", "__nonexistent_desktop_read_batch_case_2__.json"]], "ok": [null, null]}
+{"fn": "_batch_read_session_file_states", "args": [["."]], "ok": [null]}

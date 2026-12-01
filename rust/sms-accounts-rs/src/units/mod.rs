@@ -11,6 +11,7 @@ pub mod codex_jwt;
 pub mod codex_oauth_jwt;
 pub mod codex_oauth_stage;
 pub mod cpa_classify;
+pub mod desktop_read_batch;
 pub mod liveness_parse;
 pub mod session_builder;
 pub mod session_converter;

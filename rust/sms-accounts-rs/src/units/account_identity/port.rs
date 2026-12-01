@@ -17,7 +17,10 @@ struct IdentityRegexes {
 fn rx() -> &'static IdentityRegexes {
     static CACHE: OnceLock<IdentityRegexes> = OnceLock::new();
     CACHE.get_or_init(|| IdentityRegexes {
-        user_sid: Regex::new(r"-sid-([A-Za-z0-9]+)(-t-|-|$)").expect("valid regex"),
+        user_sid: Regex::new(
+            r"(?i)(?:-sid-|_sid_|-sess-|_sess_|-sessid-|_sessid_|-session-|_session_)([A-Za-z0-9]+)(?:[_-]|$)",
+        )
+        .expect("valid regex"),
         kookeey_pw: Regex::new(
             r"^(?P<base>.+?)-(?P<cc>[A-Za-z]{2})-(?P<sid>[A-Za-z0-9]+)-(?P<ttl>\d+[smhd])$",
         )
@@ -654,6 +657,17 @@ mod tests {
             ))
             .unwrap(),
             "http://gw.example:8000|sid=abc123"
+        );
+    }
+
+    #[test]
+    fn builds_egress_key_for_ipoasis_sess() {
+        assert_eq!(
+            proxy_egress_key(json!(
+                "http://user-region-us-sess-abc987-sessTime-10:pw@gate-us.example:8668"
+            ))
+            .unwrap(),
+            "http://gate-us.example:8668|sid=abc987"
         );
     }
 

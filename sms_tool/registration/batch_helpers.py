@@ -14,7 +14,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed
 from typing import Any
 from urllib.parse import urlsplit
 
-from ..geo import shared_geo_resolver
+from ..geo import ProxyGeo, shared_geo_resolver
 from ..kernel.circuit_breaker import BatchCircuitBreaker
 from ..kernel.error_classification import classify_error
 from ..kernel.failure_registry import BATCH_DROPPED_CLASSES as BATCH_DROPPED_CLASSES
@@ -75,6 +75,27 @@ def _cached_exit_ip(proxy: str | None) -> str:
     except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
         return ""
     return str(getattr(geo, "ip", "") or "") if geo else ""
+
+
+def _remember_preflight_gateway_geo(
+    proxy: str | None,
+    country: str,
+    *,
+    expected_country: str = "",
+    ip: str = "",
+) -> None:
+    """Share startup pool country probe with the process-wide gateway geo cache."""
+    code = str(country or "").strip().upper()
+    if not proxy or len(code) != 2 or not code.isalpha():
+        return
+    try:
+        shared_geo_resolver().remember(
+            proxy,
+            ProxyGeo(ip=str(ip or "").strip(), country=code, source="probe"),
+            gateway_hint=str(expected_country or "").strip().upper(),
+        )
+    except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
+        pass
 
 
 def _unique_mailboxes(mailboxes):

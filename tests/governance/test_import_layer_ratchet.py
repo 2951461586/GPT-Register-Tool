@@ -540,7 +540,9 @@ def test_summary_facts_are_pinned():
         # replay protection on card confirmation; Wave-17's four crates reused
         # existing same-dir/existing `load_native_module` imports for 0 net edges;
         # ordered_pairs=133, mutual_pairs=13, minority_edges=25 unchanged).
-        "total_module_edges": 539,
+        # 2026-12-02: 539 -> 538 (-1) after merging two `from ..proxy.entry`
+        # statements in `accounts/account_identity.py` into one.
+        "total_module_edges": 538,
         "ordered_pairs": 133,
         "mutual_pairs": 13,
         "minority_edges": 25,

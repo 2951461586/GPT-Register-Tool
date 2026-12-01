@@ -545,6 +545,7 @@ def run_batch(
     registration_driver=None,
     cancel_event=None,
     target_success=None,
+    batch_id=None,
 ):
     """Compatibility entry point for callers importing ``registration.run_batch``."""
     from .batch_runner import run_batch_impl
@@ -566,6 +567,7 @@ def run_batch(
         registration_driver=registration_driver,
         cancel_event=cancel_event,
         target_success=target_success,
+        batch_id=batch_id,
         run_email_func=run_email,
     )
 

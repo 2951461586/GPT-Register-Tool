@@ -15,8 +15,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from ..transport.fingerprint_pool import shared_fingerprint_pool
-from ..proxy.entry import normalize_proxy_url
-from ..proxy.entry import infer_region, rebuild_proxy_credentials
+from ..proxy.entry import USER_SID_RE, infer_region, normalize_proxy_url, rebuild_proxy_credentials
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_ACCOUNT_IDENTITY = load_native_module(
@@ -28,7 +27,7 @@ _NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
 
 
 IDENTITY_VERSION = 1
-_USER_SID_RE = re.compile(r"(?<=-sid-)[A-Za-z0-9]+(?=-t-|-|$)")
+_USER_SID_RE = USER_SID_RE
 _KOOKEEY_PASSWORD_RE = re.compile(r"^(?P<base>.+?)-(?P<cc>[A-Za-z]{2})-(?P<sid>[A-Za-z0-9]+)-(?P<ttl>\d+[smhd])$")
 
 

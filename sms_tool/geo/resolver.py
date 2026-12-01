@@ -416,8 +416,46 @@ class GeoResolver:
     #: repo are in the hundreds, so this bound is comfortably above a healthy
     #: working set and still finite.
     max_entries: int = MAX_CACHE_ENTRIES
+    #: Reuse a verified country hint across rotated sticky sessions on the same
+    #: gateway+region when the gateway has already confirmed it honors its hint.
+    gateway_verify_cache: bool = True
     _cache: dict[str, _CacheEntry] = field(default_factory=dict, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _inflight: dict[str, threading.Event] = field(default_factory=dict, repr=False)
+
+    def _acquire_gateway_verify_slot(
+        self, gw_key: str, code: str, wait_timeout: float
+    ) -> tuple[ProxyGeo | None, threading.Event | None]:
+        """Return cached gateway geo or claim the in-flight probe slot."""
+        wait_event: threading.Event | None = None
+        own_event: threading.Event | None = None
+        now = time.time()
+        with self._lock:
+            entry = self._cache.get(gw_key)
+            if entry is not None:
+                if entry.expires > now:
+                    if entry.geo.known and entry.geo.country == code:
+                        return entry.geo, None
+                else:
+                    self._cache.pop(gw_key, None)
+            wait_event = self._inflight.get(gw_key)
+            if wait_event is None:
+                own_event = threading.Event()
+                self._inflight[gw_key] = own_event
+        if wait_event is not None:
+            wait_event.wait(timeout=wait_timeout)
+            gw_cached = self._read(gw_key)
+            if gw_cached is not None and gw_cached.known and gw_cached.country == code:
+                return gw_cached, None
+        return None, own_event
+
+    def _release_gateway_verify_slot(self, gw_key: str, own_event: threading.Event | None) -> None:
+        if own_event is None:
+            return
+        with self._lock:
+            if self._inflight.get(gw_key) is own_event:
+                self._inflight.pop(gw_key, None)
+        own_event.set()
 
     def resolve(
         self,
@@ -450,46 +488,65 @@ class GeoResolver:
         if cached is not None and (cached.timezone or not need_timezone):
             return cached.with_source("cache")
 
-        geo = _EMPTY
-        if want_verify or not code or need_timezone:
-            geo = self._probe(key, timeout, probe, need_timezone)
-            if geo.known and code and geo.country and geo.country != code:
-                logger.warning(
-                    "proxy exit %s: template hint %s disagrees with measured %s (measured wins)",
-                    key,
-                    code,
-                    geo.country,
+        gw_key = ""
+        gw_event: threading.Event | None = None
+        if self.gateway_verify_cache and want_verify and code and not need_timezone:
+            gw_key = self._cache_key(proxy, gateway=True)
+            if gw_key and gw_key != key:
+                wait_s = max(1.0, (self.timeout if timeout is None else float(timeout)) * 3.0)
+                gw_cached, gw_event = self._acquire_gateway_verify_slot(gw_key, code, wait_s)
+                if gw_cached is not None:
+                    return gw_cached.with_source("cache")
+
+        try:
+            geo = _EMPTY
+            if want_verify or not code or need_timezone:
+                geo = self._probe(key, timeout, probe, need_timezone)
+                if geo.known and code and geo.country and geo.country != code:
+                    logger.warning(
+                        "proxy exit %s: template hint %s disagrees with measured %s (measured wins)",
+                        key,
+                        code,
+                        geo.country,
+                    )
+            if not geo.known and cached is not None and cached.known:
+                # A fresh miss must not erase an answer we already had.
+                geo = cached
+            if not geo.known and code:
+                geo = ProxyGeo(country=code, source="hint")
+            if cached is not None and cached.known:
+                # Re-probing to find a timezone must not drop fields the previous
+                # answer supplied; merge field-by-field.  The intelligence fields
+                # follow the same rule: a country-only re-probe must not erase the
+                # ASN that the first (richer) answer measured.
+                geo = ProxyGeo(
+                    ip=geo.ip or cached.ip,
+                    country=geo.country or cached.country,
+                    region=geo.region or cached.region,
+                    city=geo.city or cached.city,
+                    timezone=geo.timezone or cached.timezone,
+                    org=geo.org or cached.org,
+                    source=geo.source,
+                    asn=geo.asn or cached.asn,
+                    isp=geo.isp or cached.isp,
+                    reverse_dns=geo.reverse_dns or cached.reverse_dns,
+                    network_type=(geo.network_type if geo.network_type != "unknown" else cached.network_type),
+                    is_proxy=geo.is_proxy or cached.is_proxy,
+                    is_vpn=geo.is_vpn or cached.is_vpn,
+                    is_hosting=geo.is_hosting or cached.is_hosting,
+                    intel_sources=max(geo.intel_sources, cached.intel_sources),
+                    intel_conflict=geo.intel_conflict or cached.intel_conflict,
                 )
-        if not geo.known and cached is not None and cached.known:
-            # A fresh miss must not erase an answer we already had.
-            geo = cached
-        if not geo.known and code:
-            geo = ProxyGeo(country=code, source="hint")
-        if cached is not None and cached.known:
-            # Re-probing to find a timezone must not drop fields the previous
-            # answer supplied; merge field-by-field.  The intelligence fields
-            # follow the same rule: a country-only re-probe must not erase the
-            # ASN that the first (richer) answer measured.
-            geo = ProxyGeo(
-                ip=geo.ip or cached.ip,
-                country=geo.country or cached.country,
-                region=geo.region or cached.region,
-                city=geo.city or cached.city,
-                timezone=geo.timezone or cached.timezone,
-                org=geo.org or cached.org,
-                source=geo.source,
-                asn=geo.asn or cached.asn,
-                isp=geo.isp or cached.isp,
-                reverse_dns=geo.reverse_dns or cached.reverse_dns,
-                network_type=(geo.network_type if geo.network_type != "unknown" else cached.network_type),
-                is_proxy=geo.is_proxy or cached.is_proxy,
-                is_vpn=geo.is_vpn or cached.is_vpn,
-                is_hosting=geo.is_hosting or cached.is_hosting,
-                intel_sources=max(geo.intel_sources, cached.intel_sources),
-                intel_conflict=geo.intel_conflict or cached.intel_conflict,
-            )
-        self._write(key, geo)
-        return geo
+            self._write(key, geo)
+            if gw_key and gw_key != key and geo.known and geo.country == code:
+                # Gateway confirmed its advertised region token; cache country-only
+                # under the session-stripped gateway key so rotated sticky sessions
+                # skip redundant cdn-cgi/trace probes without conflating exit IPs.
+                self._write(gw_key, ProxyGeo(country=geo.country, source="probe"))
+            return geo
+        finally:
+            if gw_key:
+                self._release_gateway_verify_slot(gw_key, gw_event)
 
     def _probe(
         self,
@@ -527,7 +584,7 @@ class GeoResolver:
             return None
         return self._read(self._cache_key(proxy))
 
-    def remember(self, proxy: str | None, geo: "ProxyGeo") -> None:
+    def remember(self, proxy: str | None, geo: "ProxyGeo", *, gateway_hint: str = "") -> None:
         """Store an externally measured geo in the shared cache.
 
         This is the fix for the discarded measurement: the payment preflight
@@ -537,7 +594,10 @@ class GeoResolver:
         it through the shared cache is what makes the two agree.
 
         Merges field-by-field so a later, thinner measurement (country-only)
-        never blanks a richer one (country + timezone + org).
+        never blanks a richer one (country + timezone + org). When
+        ``gateway_hint`` matches the measured country, also populates the
+        country-only gateway verification cache so rotated sticky sessions on
+        the same gateway skip redundant ``cdn-cgi/trace`` probes.
         """
         if not proxy or not isinstance(geo, ProxyGeo) or not geo.known:
             return
@@ -567,8 +627,13 @@ class GeoResolver:
             intel_conflict=bool((current.intel_conflict if current else False) or geo.intel_conflict),
         )
         self._write(key, merged)
+        hint_code = str(gateway_hint or "").strip().upper()
+        if self.gateway_verify_cache and hint_code and merged.country == hint_code:
+            gw_key = self._cache_key(proxy, gateway=True)
+            if gw_key and gw_key != key:
+                self._write(gw_key, ProxyGeo(country=merged.country, source="probe"))
 
-    def _cache_key(self, proxy: str) -> str:
+    def _cache_key(self, proxy: str, *, gateway: bool = False) -> str:
         """Normalize to the canonical URL so all proxy spellings share a cache.
 
         The old callers cached on the *normalized* URL too, but each kept its
@@ -579,7 +644,7 @@ class GeoResolver:
             from ..phone.phone_proxy import normalize_proxy_url
         except Exception:
             return str(proxy or "")
-        return normalize_proxy_url(proxy) or str(proxy or "")
+        return normalize_proxy_url(proxy, strip_session=gateway) or str(proxy or "")
 
     def _read(self, key: str) -> ProxyGeo | None:
         with self._lock:
@@ -622,6 +687,7 @@ class GeoResolver:
                 self._cache.clear()
             else:
                 self._cache.pop(self._cache_key(proxy), None)
+                self._cache.pop(self._cache_key(proxy, gateway=True), None)
 
 
 _SHARED: GeoResolver | None = None

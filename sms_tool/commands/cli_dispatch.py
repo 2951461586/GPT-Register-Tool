@@ -267,6 +267,9 @@ def run_email_registration_batch(
             }
             if target_success > 0:
                 batch_kwargs["target_success"] = target_success
+            reg_batch_id = str(getattr(args, "registration_batch_id", "") or "").strip()
+            if reg_batch_id:
+                batch_kwargs["batch_id"] = reg_batch_id
             return run_batch_fn(**batch_kwargs)
 
         if promo_queue_cls is not None and getattr(args, "check_promotion_after_registration", False):

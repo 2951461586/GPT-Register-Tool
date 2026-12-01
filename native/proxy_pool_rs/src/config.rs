@@ -67,6 +67,9 @@ pub struct PoolConfig {
     pub stats_host: String,
     #[serde(default = "default_stats_port")]
     pub stats_port: u16,
+    /// When `Some(true)`, bind the stats HTTP listener even when `stats_port == 0` (ephemeral port).
+    #[serde(default)]
+    pub enable_stats: Option<bool>,
     #[serde(default = "default_health_interval")]
     pub health_check_interval: f64,
     #[serde(default = "default_health_timeout")]
@@ -83,6 +86,18 @@ pub struct PoolConfig {
     pub sticky_session_ttl: f64,
     #[serde(default)]
     pub upstreams: Vec<UpstreamSpec>,
+    /// Optional first-hop proxy relay chained before dialing each upstream.
+    #[serde(default)]
+    pub hop_proxy: Option<UpstreamSpec>,
+    /// Domain/subdomain blocklist rejected with SOCKS5 REP_NOT_ALLOWED (0x02).
+    #[serde(default)]
+    pub blocked_hosts: Vec<String>,
+    /// Bounded connect retries (0..=3) before returning failure on a single upstream.
+    #[serde(default)]
+    pub connect_retries: u32,
+    /// Emit `READY <socks_addr> <stats_addr_or_none>` on stdout once bound.
+    #[serde(default)]
+    pub print_ready: bool,
 }
 
 impl Default for PoolConfig {
@@ -92,6 +107,7 @@ impl Default for PoolConfig {
             listen_port: default_port(),
             stats_host: default_host(),
             stats_port: default_stats_port(),
+            enable_stats: None,
             health_check_interval: default_health_interval(),
             health_check_timeout: default_health_timeout(),
             connect_timeout: default_connect_timeout(),
@@ -100,7 +116,17 @@ impl Default for PoolConfig {
             health_check_fail_threshold: default_fail_threshold(),
             sticky_session_ttl: 0.0,
             upstreams: Vec::new(),
+            hop_proxy: None,
+            blocked_hosts: Vec::new(),
+            connect_retries: 0,
+            print_ready: false,
         }
+    }
+}
+
+impl PoolConfig {
+    pub fn should_bind_stats(&self) -> bool {
+        self.enable_stats.unwrap_or(self.stats_port > 0)
     }
 }
 
@@ -126,6 +152,34 @@ pub fn redact_label(raw: &str) -> String {
         }
     }
     trimmed.to_string()
+}
+
+/// Normalize blocked-host rules (lowercase, strip leading/trailing dots, deduplicate).
+pub fn normalize_blocked_hosts(hosts: Vec<String>) -> Vec<String> {
+    let mut cleaned = Vec::with_capacity(hosts.len());
+    for raw in hosts {
+        let host = raw.trim().to_ascii_lowercase();
+        let trimmed = host.trim_matches('.');
+        if !trimmed.is_empty() && !cleaned.iter().any(|x| x == trimmed) {
+            cleaned.push(trimmed.to_string());
+        }
+    }
+    cleaned
+}
+
+/// Exact domain or subdomain-boundary match (never partial label prefix).
+pub fn host_matches_blocked(host: &str, rules: &[String]) -> bool {
+    let candidate = host.trim().to_ascii_lowercase();
+    let candidate = candidate.trim_end_matches('.');
+    if candidate.is_empty() || rules.is_empty() {
+        return false;
+    }
+    rules.iter().any(|rule| {
+        candidate == rule
+            || (candidate.len() > rule.len()
+                && candidate.ends_with(rule.as_str())
+                && candidate.as_bytes()[candidate.len() - rule.len() - 1] == b'.')
+    })
 }
 
 /// Parse a standalone proxy URL (`scheme://[user:pass@]host:port` or `host:port:user:pass`).
@@ -205,14 +259,30 @@ pub fn parse_upstream_url(raw: &str) -> Result<UpstreamSpec, String> {
     })
 }
 
+fn normalize_upstream(u: &mut UpstreamSpec) {
+    u.scheme = u.scheme.trim().to_ascii_lowercase();
+    if u.scheme.is_empty() {
+        u.scheme = "socks5".to_string();
+    }
+    if u.label.trim().is_empty() {
+        u.label = format!("{}://{}:{}", u.scheme, u.host, u.port);
+    }
+    u.label = redact_label(&u.label);
+}
+
 pub fn parse_cli_args<I: IntoIterator<Item = String>>(args: I) -> Result<PoolConfig, String> {
     let mut iter = args.into_iter().skip(1);
     let mut cfg = PoolConfig::default();
     let mut read_stdin = false;
+    let mut cli_print_ready = false;
 
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--config-stdin" => read_stdin = true,
+            "--print-ready" => {
+                cli_print_ready = true;
+                cfg.print_ready = true;
+            }
             "--host" => cfg.listen_host = iter.next().ok_or("missing value for --host")?,
             "--port" => {
                 cfg.listen_port = iter
@@ -234,6 +304,28 @@ pub fn parse_cli_args<I: IntoIterator<Item = String>>(args: I) -> Result<PoolCon
                 for part in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                     cfg.upstreams.push(parse_upstream_url(part)?);
                 }
+            }
+            "--hop-proxy" => {
+                let raw = iter.next().ok_or("missing value for --hop-proxy")?;
+                let trimmed = raw.trim();
+                cfg.hop_proxy = if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(parse_upstream_url(trimmed)?)
+                };
+            }
+            "--blocked-hosts" => {
+                let raw = iter.next().ok_or("missing value for --blocked-hosts")?;
+                for part in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    cfg.blocked_hosts.push(part.to_string());
+                }
+            }
+            "--connect-retries" => {
+                cfg.connect_retries = iter
+                    .next()
+                    .ok_or("missing value for --connect-retries")?
+                    .parse()
+                    .map_err(|_| "invalid --connect-retries")?;
             }
             "--health-interval" => {
                 cfg.health_check_interval = iter
@@ -284,7 +376,7 @@ pub fn parse_cli_args<I: IntoIterator<Item = String>>(args: I) -> Result<PoolCon
             }
             "--help" | "-h" => {
                 return Err(
-                    "Usage: proxy-pool-rs [--config-stdin | --host H --port P --stats-host SH --stats-port SP --upstreams URL,...]"
+                    "Usage: proxy-pool-rs [--config-stdin] [--print-ready] [--host H --port P --stats-host SH --stats-port SP --upstreams URL,... --hop-proxy URL --blocked-hosts H,...]"
                         .to_string(),
                 );
             }
@@ -298,6 +390,9 @@ pub fn parse_cli_args<I: IntoIterator<Item = String>>(args: I) -> Result<PoolCon
             .read_to_string(&mut buf)
             .map_err(|e| format!("failed reading --config-stdin: {e}"))?;
         cfg = serde_json::from_str(&buf).map_err(|e| format!("invalid --config-stdin JSON: {e}"))?;
+        if cli_print_ready {
+            cfg.print_ready = true;
+        }
     }
 
     if cfg.health_check_fail_threshold == 0 {
@@ -309,15 +404,13 @@ pub fn parse_cli_args<I: IntoIterator<Item = String>>(args: I) -> Result<PoolCon
     if cfg.stats_host.trim().is_empty() {
         cfg.stats_host = "127.0.0.1".to_string();
     }
+    cfg.connect_retries = cfg.connect_retries.min(3);
+    cfg.blocked_hosts = normalize_blocked_hosts(cfg.blocked_hosts);
     for u in &mut cfg.upstreams {
-        u.scheme = u.scheme.trim().to_ascii_lowercase();
-        if u.scheme.is_empty() {
-            u.scheme = "socks5".to_string();
-        }
-        if u.label.trim().is_empty() {
-            u.label = format!("{}://{}:{}", u.scheme, u.host, u.port);
-        }
-        u.label = redact_label(&u.label);
+        normalize_upstream(u);
+    }
+    if let Some(hop) = cfg.hop_proxy.as_mut() {
+        normalize_upstream(hop);
     }
 
     Ok(cfg)

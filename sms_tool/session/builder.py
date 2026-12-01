@@ -51,6 +51,18 @@ def _session_token_from_cookie_header(cookie_header):
     return "".join(chunks[index] for index in sorted(chunks))
 
 
+_UNUSED_AUTH_SESSION_KEYS = ("marketingEligibility",)
+
+
+def compact_auth_session(auth_session):
+    """Return ``auth_session`` without large unused OpenAI payload blobs."""
+    if not isinstance(auth_session, dict):
+        return auth_session
+    if not any(key in auth_session for key in _UNUSED_AUTH_SESSION_KEYS):
+        return auth_session
+    return {k: v for k, v in auth_session.items() if k not in _UNUSED_AUTH_SESSION_KEYS}
+
+
 def build_session_file(data):
     """Build the canonical session-file dict from a registration result.
 
@@ -150,7 +162,7 @@ def build_session_file(data):
         "identity_context": data.get("identity_context") or {},
         "auth_session_logging_id": data.get("auth_session_logging_id") or "",
         "cookie_header": data.get("cookie_header") or response.get("cookie_header") or "",
-        "auth_session": auth_session,
+        "auth_session": compact_auth_session(auth_session),
         "paypal": paypal,
         "payment_method": payment_method,
         "paypal_status": paypal_status,

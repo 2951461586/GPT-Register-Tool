@@ -469,6 +469,20 @@ def registration_pipeline_timing(pipeline_started, mailbox_seconds, register_sta
     }
 
 
+def _account_pipeline_timing(result: Any, fallback: Mapping[str, Any]) -> dict[str, Any]:
+    """Prefer per-account registration timing so batch rows do not accumulate round wall-clock."""
+    timing = result.get("timing") if isinstance(result, Mapping) else None
+    account_seconds = _safe_float(timing.get("total_seconds"), 0.0) if isinstance(timing, Mapping) else 0.0
+    if account_seconds > 0.0:
+        mailbox_load = round(_safe_float(fallback.get("mailbox_load_seconds"), 0.0), 2)
+        return {
+            "mailbox_load_seconds": mailbox_load,
+            "registration_batch_seconds": round(account_seconds, 2),
+            "total_seconds": round(mailbox_load + account_seconds, 2),
+        }
+    return dict(fallback)
+
+
 def persist_registration_result(
     args,
     data,
@@ -577,6 +591,18 @@ def persist_registration_result(
             }
         )
     return result
+
+
+def _result_at_probe_ok(data: Mapping[str, Any]) -> bool:
+    """Return True when the registration result already proved AT HTTP 200."""
+    response = data.get("response")
+    quota = data.get("quota")
+    candidates = (
+        data.get("at_probe"),
+        response.get("access_token_probe") if isinstance(response, Mapping) else None,
+        quota.get("last_result") if isinstance(quota, Mapping) else None,
+    )
+    return any(isinstance(probe, Mapping) and _safe_int(probe.get("status_code"), 0) == 200 for probe in candidates)
 
 
 def _persist_registration_result_core(
@@ -744,14 +770,14 @@ def _persist_registration_result_core(
             try:
                 from ..accounts.account_health_queue import enqueue_post_registration_checks
 
+                # Skip duplicate plan/deep_liveness probes when already run in this registration.
+                at_probe_ok = _result_at_probe_ok(data)
                 health_jobs = enqueue_post_registration_checks(
                     session_data,
                     source="registration",
                     config=ctx.runtime_config,
-                    # An explicit post-registration promotion check runs once
-                    # for the whole batch below. Do not enqueue the same plan
-                    # probe per account a second time.
                     include_plan=not bool(getattr(args, "check_promotion_after_registration", False)),
+                    include_deep_liveness=False if at_probe_ok else None,
                 )
                 marker["account_health_jobs"] = [str(item.get("id") or "") for item in health_jobs if item.get("id")]
                 marker["account_health_enqueued"] = True
@@ -862,7 +888,8 @@ def save_registration_results(
         "total_seconds": round(pipeline_seconds, 2),
     }
     for data in filter(None, results):
-        data["pipeline_timing"] = pipeline_timing
+        row_timing = _account_pipeline_timing(data, pipeline_timing)
+        data["pipeline_timing"] = row_timing
 
     saved_count = 0
     db_saved_count = 0
@@ -875,7 +902,7 @@ def save_registration_results(
             data,
             base_dir,
             ctx,
-            pipeline_timing=pipeline_timing,
+            pipeline_timing=data.get("pipeline_timing") or pipeline_timing,
         )
         saved_count += _safe_int(outcome.get("session_saved"), 0)
         db_saved_count += _safe_int(outcome.get("db_saved"), 0)
@@ -970,12 +997,13 @@ def _run_at200_round_batch(
     with AsyncPromotionQueue(args, ctx, max_workers=2) as promo_queue:
 
         def persist_completed_result(_index, result):
+            fallback_timing = registration_pipeline_timing(round_started, 0, round_started)
             persist_registration_result(
                 args,
                 result,
                 base_dir,
                 ctx,
-                pipeline_timing=registration_pipeline_timing(round_started, 0, round_started),
+                pipeline_timing=_account_pipeline_timing(result, fallback_timing),
                 promotion_queue=promo_queue,
             )
 
@@ -993,6 +1021,7 @@ def _run_at200_round_batch(
             enroll_2fa=not getattr(args, "no_2fa", False),
             run_email_func=ctx.run_email,
             on_result=persist_completed_result,
+            batch_id=str(getattr(args, "registration_batch_id", "") or "") or None,
         )
 
 

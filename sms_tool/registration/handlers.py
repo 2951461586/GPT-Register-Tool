@@ -378,7 +378,14 @@ class RegistrationEmailWorkflow:
         stage that can legitimately block for minutes hands the smaller of the
         two limits to the poll that actually blocks.
         """
-        timeout = _safe_int(self.runtime.otp.email_cfg.get("otp_timeout", 300) or 300, 300)
+        raw_configured = self.runtime.otp.email_cfg.get("otp_timeout")
+        if raw_configured is not None and str(raw_configured).strip() != "":
+            timeout = _safe_int(raw_configured, 300)
+        else:
+            provider = str(getattr(self.runtime.mailbox, "provider", "") or "").strip().lower()
+            # ReMail p90 delivery is ~13s with resend at 30s; cap default wait at 120s
+            # so a single silent mailbox does not stall a worker for 5 full minutes.
+            timeout = 120 if provider == "remail" else 300
         budget = self._stage_timeout(RegistrationState.EMAIL_OTP_WAIT)
         if budget is None:
             return timeout

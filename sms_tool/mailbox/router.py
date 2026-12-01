@@ -824,7 +824,7 @@ def fetch_mailbox_messages(
 def poll_email_otp(
     mailbox,
     subject_keyword="",
-    timeout=300,
+    timeout=None,
     issued_after_unix=0,
     proxy=None,
     excluded_otps=None,
@@ -834,6 +834,8 @@ def poll_email_otp(
 ):
     cfg = mailbox_email_config(runtime_config)
     provider = str(getattr(mailbox, "provider", "") or "")
+    if timeout is None:
+        timeout = 120 if provider.strip().lower() == "remail" else 300
 
     issued_after_unix = provider_otp_issued_after(mailbox, issued_after_unix, runtime_config)
     proxy_candidates = mailbox_proxy_candidates(proxy, runtime_config)

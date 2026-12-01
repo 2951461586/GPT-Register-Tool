@@ -2,6 +2,7 @@
 
 use proxy_pool_rs::config::parse_cli_args;
 use proxy_pool_rs::server::ProxyPoolServer;
+use std::io::Write;
 use std::process::ExitCode;
 use tokio::sync::watch;
 
@@ -22,6 +23,7 @@ async fn main() -> ExitCode {
 
     let upstream_count = config.upstreams.len();
     let sticky_ttl = config.sticky_session_ttl;
+    let print_ready = config.print_ready;
     let server = match ProxyPoolServer::bind(config).await {
         Ok(srv) => srv,
         Err(err) => {
@@ -30,11 +32,24 @@ async fn main() -> ExitCode {
         }
     };
 
-    if let Ok(addr) = server.socks_local_addr() {
-        eprintln!("[proxy_pool_rs] SOCKS5 proxy pool listening on {addr} (upstreams={upstream_count}, sticky_ttl={sticky_ttl}s)");
+    let socks_addr = server.socks_local_addr().ok();
+    let stats_addr = server.stats_local_addr().ok().flatten();
+    if let Some(addr) = socks_addr {
+        eprintln!(
+            "[proxy_pool_rs] SOCKS5 proxy pool listening on {addr} (upstreams={upstream_count}, sticky_ttl={sticky_ttl}s)"
+        );
     }
-    if let Ok(Some(stats_addr)) = server.stats_local_addr() {
-        eprintln!("[proxy_pool_rs] Stats endpoint on {stats_addr}");
+    if let Some(addr) = stats_addr {
+        eprintln!("[proxy_pool_rs] Stats endpoint on {addr}");
+    }
+    if print_ready {
+        if let Some(addr) = socks_addr {
+            let stats_str = stats_addr
+                .map(|a| a.to_string())
+                .unwrap_or_else(|| "none".to_string());
+            println!("READY {addr} {stats_str}");
+            let _ = std::io::stdout().flush();
+        }
     }
 
     let (tx, rx) = watch::channel(false);

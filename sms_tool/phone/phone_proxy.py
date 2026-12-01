@@ -82,6 +82,7 @@ _TRANSIENT_CACHE: dict[str, dict[str, Any]] = {}
 # registration probes proxies from several worker threads concurrently, so the
 # in-memory dict and the file write must be serialized.
 _CACHE_LOCK = threading.RLock()
+_PROBE_INFLIGHT: dict[str, threading.Event] = {}
 
 
 def phone_proxy_cfg() -> dict:
@@ -109,11 +110,12 @@ def phone_proxy_cfg() -> dict:
     return merged
 
 
-def normalize_proxy_url(proxy: str | None, default_scheme: str = "http") -> str:
+def normalize_proxy_url(proxy: str | None, default_scheme: str = "http", *, strip_session: bool = False) -> str:
     """Delegate to ``proxy/entry.py`` (single authority since 2026-11-20)."""
-    from ..proxy.entry import normalize_proxy_url as _normalize
+    from ..proxy.entry import normalize_proxy_url as _normalize, strip_session_id as _strip_session_id
 
-    return _normalize(proxy, default_scheme=default_scheme)
+    normalized = _normalize(proxy, default_scheme=default_scheme)
+    return _strip_session_id(normalized) if strip_session and normalized else normalized
 
 
 def redact_proxy_url(proxy: str | None, empty_placeholder: str = "DIRECT") -> str:
@@ -340,45 +342,87 @@ def _probe_proxy_live(proxy: str, expected_country: str = "") -> dict:
 
 
 def _probe_cache_key(proxy: str, expected_country: str) -> str:
-    raw = json.dumps({"proxy": proxy, "expected": str(expected_country or "").upper()}, sort_keys=True)
+    gateway = normalize_proxy_url(proxy, strip_session=True) or proxy
+    raw = json.dumps({"proxy": gateway, "expected": str(expected_country or "").upper()}, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def probe_proxy(proxy: str, expected_country: str = "", *, use_cache: bool = True) -> dict:
-    proxy = normalize_proxy_url(proxy)
-    if not proxy:
-        return {"ok": True, "proxy": "", "scheme": "direct", "cache": False}
-    key = _probe_cache_key(proxy, expected_country)
-    redacted = redact_proxy_url(proxy)
+def _probe_cache_acquire(key: str, proxy: str, ttl: int) -> tuple[dict | None, threading.Event | None]:
+    """Return a cached probe verdict or claim the in-flight slot for ``key``."""
+    wait_event: threading.Event | None = None
+    own_event: threading.Event | None = None
     now = time.time()
-    ttl = _cache_ttl_seconds()
-    if use_cache and ttl > 0:
+    with _CACHE_LOCK:
         cache = _load_probe_cache()
         cached = cache.get(key)
         if isinstance(cached, dict) and now - float(cached.get("ts") or 0) <= ttl:
             result = dict(cached.get("result") or {})
             result["proxy"] = proxy
             result["cache"] = True
-            return result
-    try:
-        live = _probe_proxy_live(proxy, expected_country)
-        result = {**live, "proxy": proxy, "scheme": urlsplit(proxy).scheme, "cache": False}
-    except Exception as exc:
-        safe_error = redact_proxy_text(f"{type(exc).__name__}: {str(exc)[:240]}")
-        result = {
-            "ok": False,
-            "proxy": proxy,
-            "scheme": urlsplit(proxy).scheme,
-            "error": safe_error,
-            "cache": False,
-        }
-    if ttl > 0:
-        persisted = dict(result)
-        persisted["proxy"] = redacted
+            return result, None
+        wait_event = _PROBE_INFLIGHT.get(key)
+        if wait_event is None:
+            own_event = threading.Event()
+            _PROBE_INFLIGHT[key] = own_event
+    if wait_event is not None:
+        wait_event.wait(timeout=max(5.0, float(_probe_timeout_seconds()) + 5.0))
+        now = time.time()
         with _CACHE_LOCK:
-            _TRANSIENT_CACHE[key] = {"ts": now, "result": persisted}
-            _save_probe_cache()
-    return result
+            cached = _TRANSIENT_CACHE.get(key)
+            if isinstance(cached, dict) and now - float(cached.get("ts") or 0) <= ttl:
+                result = dict(cached.get("result") or {})
+                result["proxy"] = proxy
+                result["cache"] = True
+                return result, None
+    return None, own_event
+
+
+def _probe_cache_release(key: str, own_event: threading.Event | None) -> None:
+    if own_event is None:
+        return
+    with _CACHE_LOCK:
+        if _PROBE_INFLIGHT.get(key) is own_event:
+            _PROBE_INFLIGHT.pop(key, None)
+    own_event.set()
+
+
+def probe_proxy(proxy: str, expected_country: str = "", *, use_cache: bool = True) -> dict:
+    proxy = normalize_proxy_url(proxy)
+    if not proxy:
+        return {"ok": True, "proxy": "", "scheme": "direct", "cache": False}
+    gateway = normalize_proxy_url(proxy, strip_session=True) or proxy
+    key = _probe_cache_key(gateway, expected_country)
+    redacted = redact_proxy_url(proxy)
+    ttl = _cache_ttl_seconds()
+    own_event: threading.Event | None = None
+    if use_cache and ttl > 0:
+        cached_result, own_event = _probe_cache_acquire(key, proxy, ttl)
+        if cached_result is not None:
+            return cached_result
+    try:
+        try:
+            live = _probe_proxy_live(proxy, expected_country)
+            result = {**live, "proxy": proxy, "scheme": urlsplit(proxy).scheme, "cache": False}
+        except Exception as exc:
+            safe_error = redact_proxy_text(f"{type(exc).__name__}: {str(exc)[:240]}")
+            result = {
+                "ok": False,
+                "proxy": proxy,
+                "scheme": urlsplit(proxy).scheme,
+                "error": safe_error,
+                "cache": False,
+            }
+        # Only cache failures on static proxies; a single transient sticky-session
+        # error must not poison the shared gateway key for other sessions.
+        if ttl > 0 and (result.get("ok") or gateway == proxy):
+            persisted = dict(result)
+            persisted["proxy"] = redacted
+            with _CACHE_LOCK:
+                _TRANSIENT_CACHE[key] = {"ts": time.time(), "result": persisted}
+                _save_probe_cache()
+        return result
+    finally:
+        _probe_cache_release(key, own_event)
 
 
 def _best_proxy_probe_error(attempts: list[dict]) -> str:
@@ -467,10 +511,7 @@ def select_phone_proxy(
     if not base:
         return {"ok": True, "proxy": "", "base_proxy": "", "country_iso": country_iso, "attempts": [], "direct": True}
     match_region = bool(pcfg.get("proxy_match_phone_country", True))
-    dynamic_session = bool(
-        re.search(r"-sid-[A-Za-z0-9]+(?=-t-|-|:|@|$)", base)
-        or re.search(r"-[A-Za-z]{2}-[A-Za-z0-9]+-(?:\d+m|\d+h)(?=[:@/]|$)", base)
-    )
+    dynamic_session = normalize_proxy_url(base, strip_session=True) != base
     random_sid = refresh_sid and (bool(pcfg.get("proxy_random_sid", True)) or dynamic_session)
     attempts = []
     for region in _region_candidates(country_iso, base):

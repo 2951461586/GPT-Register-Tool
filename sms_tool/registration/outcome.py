@@ -18,6 +18,7 @@ from typing import Any
 from ..accounts.account_liveness import probe_account_liveness
 from ..config import CFG
 from .policy import registration_retry_decision
+from .preflight import refresh_proxy_sid
 from .progress import registration_stage
 from .result import build_registration_failure_result
 from ..kernel.sanitizer import sanitize as _sanitize, sanitize_text as _sanitize_text
@@ -124,11 +125,17 @@ def _probe_registration_access_token(
             # One bounded retry for transient proxy/socket drops (e.g. curl (56)
             # Proxy CONNECT aborted) so a freshly created account keeps its live
             # session and completes 2FA enrollment without a full batch retry.
+            # Refresh sticky proxy session id (e.g. IPOasis -sess-) when present.
             transport_retried = True
+            retry_proxy = proxy
+            if proxy:
+                rotated = refresh_proxy_sid(str(proxy))
+                if rotated:
+                    retry_proxy = rotated
             sleep_fn(min(1.5, delay) if delay > 0 else 1.5)
             probe = probe_fn(
                 {"access_token": access_token, "auth_session": auth_session or {}},
-                proxy=proxy,
+                proxy=retry_proxy,
                 timeout=timeout,
             )
         probes.append(probe)

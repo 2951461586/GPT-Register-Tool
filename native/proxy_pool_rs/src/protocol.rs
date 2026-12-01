@@ -2,7 +2,7 @@ use base64::Engine;
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
@@ -23,6 +23,8 @@ pub const ATYP_IPV6: u8 = 0x04;
 
 pub const REP_SUCCEEDED: u8 = 0x00;
 pub const REP_GENERAL_FAILURE: u8 = 0x01;
+pub const REP_NOT_ALLOWED: u8 = 0x02;
+pub const REP_CONN_REFUSED: u8 = 0x05;
 pub const REP_CMD_NOT_SUPPORTED: u8 = 0x07;
 pub const REP_ADDR_NOT_SUPPORTED: u8 = 0x08;
 
@@ -34,6 +36,17 @@ pub enum TargetAddr {
 }
 
 impl TargetAddr {
+    pub fn from_host(host: &str) -> Self {
+        let trimmed = host.trim().trim_start_matches('[').trim_end_matches(']');
+        if let Ok(ip) = trimmed.parse::<Ipv4Addr>() {
+            return TargetAddr::Ipv4(ip);
+        }
+        if let Ok(ip) = trimmed.parse::<Ipv6Addr>() {
+            return TargetAddr::Ipv6(ip);
+        }
+        TargetAddr::Domain(trimmed.to_string())
+    }
+
     pub fn host_string(&self) -> String {
         match self {
             TargetAddr::Ipv4(ip) => ip.to_string(),
@@ -244,8 +257,28 @@ pub async fn socks5_upstream_handshake<S: AsyncRead + AsyncWrite + Unpin>(
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "upstream SOCKS5 handshake timeout"))?
 }
 
-pub async fn http_connect_upstream_handshake(
-    stream: &mut TcpStream,
+/// Read one `\n`-terminated HTTP header line without buffering past the newline.
+async fn read_http_line_unbuffered<R: AsyncRead + Unpin>(
+    stream: &mut R,
+    max_len: usize,
+) -> io::Result<String> {
+    let mut buf = Vec::with_capacity(128);
+    let mut byte = [0u8; 1];
+    while buf.len() < max_len {
+        let n = stream.read(&mut byte).await?;
+        if n == 0 {
+            break;
+        }
+        buf.push(byte[0]);
+        if byte[0] == b'\n' {
+            break;
+        }
+    }
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+pub async fn http_connect_upstream_handshake<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
     upstream: &UpstreamSpec,
     target: &TargetAddr,
     dest_port: u16,
@@ -259,14 +292,12 @@ pub async fn http_connect_upstream_handshake(
             let token = base64::engine::general_purpose::STANDARD.encode(creds.as_bytes());
             req.push_str(&format!("Proxy-Authorization: Basic {token}\r\n"));
         }
-        req.push_str("\r\n");
+        req.push_str("Proxy-Connection: keep-alive\r\n\r\n");
         stream.write_all(req.as_bytes()).await?;
         stream.flush().await?;
 
-        let mut reader = BufReader::new(stream);
-        let mut status_line = String::new();
-        let n = reader.read_line(&mut status_line).await?;
-        if n == 0 {
+        let status_line = read_http_line_unbuffered(stream, 4096).await?;
+        if status_line.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "upstream closed during CONNECT",
@@ -283,11 +314,9 @@ pub async fn http_connect_upstream_handshake(
                 )
             })?;
 
-        let mut line = String::new();
-        loop {
-            line.clear();
-            let read_n = reader.read_line(&mut line).await?;
-            if read_n == 0 || line == "\r\n" || line == "\n" {
+        for _ in 0..128 {
+            let line = read_http_line_unbuffered(stream, 8192).await?;
+            if line.is_empty() || line == "\r\n" || line == "\n" {
                 break;
             }
         }
@@ -306,36 +335,59 @@ pub async fn http_connect_upstream_handshake(
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "upstream HTTP CONNECT timeout"))?
 }
 
+pub async fn tunnel_on_stream<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    upstream: &UpstreamSpec,
+    target: &TargetAddr,
+    dest_port: u16,
+    connect_timeout: Duration,
+) -> io::Result<()> {
+    match upstream.scheme.as_str() {
+        "http" => {
+            http_connect_upstream_handshake(stream, upstream, target, dest_port, connect_timeout)
+                .await
+        }
+        "socks5" | "socks5h" => {
+            socks5_upstream_handshake(stream, upstream, target, dest_port, connect_timeout).await
+        }
+        other => Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("unsupported upstream scheme in rust engine: {other}"),
+        )),
+    }
+}
+
 pub async fn connect_through_upstream(
     upstream: &UpstreamSpec,
     target: &TargetAddr,
     dest_port: u16,
     connect_timeout: Duration,
 ) -> io::Result<TcpStream> {
+    connect_through_chain(None, upstream, target, dest_port, connect_timeout).await
+}
+
+/// Dial `target:dest_port` directly through `upstream`, or chained through `hop -> upstream`.
+pub async fn connect_through_chain(
+    hop: Option<&UpstreamSpec>,
+    upstream: &UpstreamSpec,
+    target: &TargetAddr,
+    dest_port: u16,
+    connect_timeout: Duration,
+) -> io::Result<TcpStream> {
+    let first = hop.unwrap_or(upstream);
     let mut stream = timeout(
         connect_timeout,
-        TcpStream::connect((upstream.host.as_str(), upstream.port)),
+        TcpStream::connect((first.host.as_str(), first.port)),
     )
     .await
     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "upstream TCP connect timeout"))??;
     let _ = stream.set_nodelay(true);
 
-    match upstream.scheme.as_str() {
-        "http" => {
-            http_connect_upstream_handshake(&mut stream, upstream, target, dest_port, connect_timeout)
-                .await?;
-        }
-        "socks5" | "socks5h" => {
-            socks5_upstream_handshake(&mut stream, upstream, target, dest_port, connect_timeout)
-                .await?;
-        }
-        other => {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!("unsupported upstream scheme in rust engine: {other}"),
-            ));
-        }
+    if let Some(hop_spec) = hop {
+        let up_target = TargetAddr::from_host(&upstream.host);
+        tunnel_on_stream(&mut stream, hop_spec, &up_target, upstream.port, connect_timeout).await?;
     }
+    tunnel_on_stream(&mut stream, upstream, target, dest_port, connect_timeout).await?;
     Ok(stream)
 }
 

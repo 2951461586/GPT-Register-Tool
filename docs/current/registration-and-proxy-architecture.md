@@ -132,16 +132,16 @@ Sentinel 不是纯 Python PoW，而是调用**真实 Node SDK**：
 - **单一模型**：`ProxyEntry` frozen dataclass（`proxy/entry.py:100`）—— 全项目的规范代理表示。
 - **六形式解析**：`parse_proxy()`（`proxy/entry.py:161`）处理 6 种代理 URL 写法。
 - **重建 / 重定 / 轮换**：
-  - `rebuild_proxy_credentials()`（`proxy/entry.py:550`）
-  - `retarget_region()`（`proxy/entry.py:571`）—— 重定出口地区
-  - `rotate_session()`（`proxy/entry.py:619`）—— 刷新 sticky session id
+  - `rebuild_proxy_credentials()`（`proxy/entry.py:551`）
+  - `retarget_region()`（`proxy/entry.py:572`）—— 重定出口地区
+  - `rotate_session()`（`proxy/entry.py:620`）—— 刷新 sticky session id
 - **供应商模板**：
   - **Cliproxy**：username `region-XX` + `-sid-<id>-t-<n>`
   - **9http / 9proxy**：username `geo-XX` + `-sid-<id>-ttl-<n>`。地区标签是 `geo` 而非 `region`，`_INFER_USER_REGION_RE` / `_USER_REGION_RE` 同时接受两种拼写；**重定地区时保留原标签**，否则 `geo-VN` 会被改写成供应商不认的 `region-US`。
   - **IPWO**：`custom_zone_XX`
   - **rola**：username `..._<sid>-country-XX`。地区标签是 `country`，`_REGION_TAG` 必须包含它，否则重定与会话轮换对它**静默 no-op**；`_ROLA_SID_RE` 用 lookbehind 取 `_` 与 `-country-XX` 之间的 sid。国家码**大小写不敏感**（实测 `country-US` 拿到 US 出口），重定后会被规范成大写。
   - **Kookeey**：password `BASE-CC-SESSION-TTL`，TTL 单位 `\d+[smhd]` 超集
-- **选池**：`load_proxy_pool()`（`proxy/entry.py:776`）/ `choose_proxy_entry()`（`proxy/entry.py:842`）。
+- **选池**：`load_proxy_pool()`（`proxy/entry.py:777`）/ `choose_proxy_entry()`（`proxy/entry.py:843`）。
 - **脱敏**：`masked` 去除凭据，日志/报告只显示脱敏串。
 - **池形态约束（以 `proxy.json` 为准）**：
   🔴 **2026-09-22 现状：单地区 VN、lajiao 10 条。** `proxy.registration` /
@@ -239,8 +239,8 @@ Sentinel 不是纯 Python PoW，而是调用**真实 Node SDK**：
 
 注册真正开始前，先跑网络边界预检（在认领邮箱之前）：
 
-- `registration_network_preflight()`（`registration/preflight.py:166`）探测 chatgpt / auth / sentinel 边界，使用 `impersonate` 模拟。
-- `_resolve_proxy_scheme()`（`registration/preflight.py:123`）纠正被标错的 socks5↔http；并可用 `proxy_scheme_fallback=off` **钉死** scheme，避免运行时被自动回退到错误协议。
+- `registration_network_preflight()`（`registration/preflight.py:262`）探测 chatgpt / auth / sentinel 边界，使用 `impersonate` 模拟。
+- `_resolve_proxy_scheme()`（`registration/preflight.py:125`）纠正被标错的 socks5↔http；并可用 `proxy_scheme_fallback=off` **钉死** scheme，避免运行时被自动回退到错误协议。
 
 ---
 
@@ -277,12 +277,12 @@ WPF 桌面端（`SmsWorkbench/`）通过 `PythonBackendClient` 启动 `python -m
 | `select_operation_proxy` | `proxy/routing.py:275` | 从统一候选序列选择操作代理 |
 | `ProxyEntry` | `proxy/entry.py:100` | 规范代理模型 |
 | `parse_proxy` | `proxy/entry.py:161` | 6 形式解析 |
-| `rebuild_proxy_credentials` | `proxy/entry.py:550` | 凭据重建 |
-| `retarget_region` | `proxy/entry.py:571` | 地区重定 |
-| `rotate_session` | `proxy/entry.py:619` | 会话轮换 |
-| `load_proxy_pool` / `choose_proxy_entry` | `proxy/entry.py:776` / `:842` | 选池 |
-| `registration_network_preflight` | `registration/preflight.py:166` | 边界探活 |
-| `_resolve_proxy_scheme` | `registration/preflight.py:123` | socks5↔http 纠错 |
+| `rebuild_proxy_credentials` | `proxy/entry.py:551` | 凭据重建 |
+| `retarget_region` | `proxy/entry.py:572` | 地区重定 |
+| `rotate_session` | `proxy/entry.py:620` | 会话轮换 |
+| `load_proxy_pool` / `choose_proxy_entry` | `proxy/entry.py:777` / `:843` | 选池 |
+| `registration_network_preflight` | `registration/preflight.py:262` | 边界探活 |
+| `_resolve_proxy_scheme` | `registration/preflight.py:125` | socks5↔http 纠错 |
 | `shared_fingerprint_pool` | `transport/fingerprint_pool.py:390` | 协议路径指纹池单例 |
 | `FingerprintPool` / `ProtocolEnvironmentProfile` | `transport/fingerprint_pool.py:121` / `:39` | 协议路径 TLS/UA 档案 |
 | `shared_browser_profile_pool` | `browser/fingerprint_pool.py:296` | 浏览器路径内置指纹池单例 |

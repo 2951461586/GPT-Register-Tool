@@ -1232,9 +1232,13 @@ class TestRustProxyPoolIntegration(unittest.TestCase):
             connect_timeout=10.0,
             sticky_ttl=900.0,
             upstreams=[u],
+            hop_proxy=UpstreamProxy.from_url("socks5://hopu:hopsecret@127.0.0.1:7890"),
+            blocked_hosts=("dl.google.com", "gvt1.com"),
         )
         self.assertEqual(payload["sticky_session_ttl"], 900.0)
         self.assertNotIn("topsecret", payload["upstreams"][0]["label"])
+        self.assertEqual(payload["blocked_hosts"], ["dl.google.com", "gvt1.com"])
+        self.assertNotIn("hopsecret", payload["hop_proxy"]["label"])
 
     def test_live_rust_binary_serves_stats_and_health_when_built(self):
         import json
