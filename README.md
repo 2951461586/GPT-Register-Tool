@@ -46,6 +46,11 @@
 适合「账号 ↔ 代理槽绑定」：用户名后加会话名和城市，最长 72 小时同一个住宅 IP，换 IP 也留在同一城市。<br>
 中文界面，支持 USDT 付款，首次购买使用优惠码 GPTREG30 享 7 折。
 
+<img width="1024" height="120" alt="IPOasis 全球代理" src="./docs/sponsors/ipoasis.png" />
+
+[IPOasis](https://www.ipoasis.com/) 覆盖全球 195+ 个国家和地区，拥有 8000 万+ IP 资源，提供动态住宅、静态住宅、移动及数据中心代理。<br>
+支持灵活的地区定位与购买规格选择，提供稳定可靠的代理连接，满足账号管理、网页自动化和数据采集等多种需求。[立即免费试用 IPOasis](https://www.ipoasis.com/s/i4fguq04k3)，解锁灵活可靠的全球代理资源。
+
 [![Buy me AI tokens](https://buymeatokens.com/api/badge/2951461586)](https://buymeatokens.com/2951461586?ref=badge)
 
 ## 界面概览

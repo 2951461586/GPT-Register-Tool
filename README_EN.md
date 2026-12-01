@@ -45,6 +45,11 @@ Dynamic and static IP resources are available with free testing through the [IPW
 Built for account ↔ proxy-slot binding: append a session name and city to the username to keep the same residential IP for up to 72 hours, and stay in the same city even when the IP rotates.<br>
 Chinese interface, USDT payments supported, and 30% off your first purchase with code GPTREG30.
 
+<img width="1024" height="120" alt="IPOasis global proxy" src="./docs/sponsors/ipoasis.png" />
+
+[IPOasis](https://www.ipoasis.com/) covers 195+ countries and regions with 80M+ IPs across rotating residential, static residential, mobile, and datacenter proxies.<br>
+With flexible geo-targeting, customizable plans, and stable connections for account management, web automation, and data collection, [start your free IPOasis trial](https://www.ipoasis.com/s/i4fguq04k3) to unlock reliable global proxy resources.
+
 [![Buy me AI tokens](https://buymeatokens.com/api/badge/2951461586)](https://buymeatokens.com/2951461586?ref=badge)
 
 ## Interface Overview
