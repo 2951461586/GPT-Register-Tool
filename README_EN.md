@@ -29,7 +29,7 @@
 - **Account & Payment Workflows**: Liveness probing, layered 401 recovery, offline JWT inspection, Plus & GPT Team 5-seat trial detection, native Team hosted checkout extraction, protocol card payment, unified external paylink-server integration, and Codex / CPA / SUB2API import-export.
 - **Native Performance & Local-First Data**: In-process Rust Sentinel VM (zero Node.js dependency) paired with [5 domain PyO3 extensions (82 hot-path units)](docs/current/rust-acceleration.md); sharded configs, sessions, and runtime state stay local and Git-ignored.
 
-Current release notes: [v2026.11.28](./docs/releases/release-v2026.11.28.md)
+Current release notes: [v2026.12.02](./docs/releases/release-v2026.12.02.md)
 
 ## Sponsor
 
@@ -47,7 +47,7 @@ Chinese interface, USDT payments supported, and 30% off your first purchase with
 
 <img width="1024" height="120" alt="IPOasis global proxy" src="./docs/sponsors/ipoasis.png" />
 
-[IPOasis](https://www.ipoasis.com/) covers 195+ countries and regions with 80M+ IPs across rotating residential, static residential, mobile, and datacenter proxies.<br>
+[IPOasis](https://www.ipoasis.com/s/i4fguq04k3) covers 195+ countries and regions with 80M+ IPs across rotating residential, static residential, mobile, and datacenter proxies.<br>
 With flexible geo-targeting, customizable plans, and stable connections for account management, web automation, and data collection, [start your free IPOasis trial](https://www.ipoasis.com/s/i4fguq04k3) to unlock reliable global proxy resources.
 
 [![Buy me AI tokens](https://buymeatokens.com/api/badge/2951461586)](https://buymeatokens.com/2951461586?ref=badge)
