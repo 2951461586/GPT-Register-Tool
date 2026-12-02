@@ -146,6 +146,7 @@ GENERATED_SEGMENTS = frozenset(
         "bin",
         "obj",
         "dist",
+        "target",
         "node_modules",
         "__pycache__",
         ".venv",

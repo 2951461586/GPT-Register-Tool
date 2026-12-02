@@ -476,12 +476,15 @@ def test_adr_bodies_are_exempt_from_the_path_tier(tmp_path, monkeypatch):
 
 
 def test_generated_build_output_is_not_reported(tmp_path, monkeypatch):
-    """`directory-map.md` classifies `bin/`+`obj/` as generated, never committed.
+    """`directory-map.md` classifies `bin/`+`obj/`+Cargo `target/` as generated, never committed.
 
     Those trees are absent from a clean checkout by definition, so the doc's
     mention is a statement about generated state -- not a missing file.
     """
-    body = "| `SmsWorkbench/bin/`, `SmsWorkbench/obj/` | .NET build intermediates | Rebuild from source. |\n"
+    body = (
+        "| `SmsWorkbench/bin/`, `SmsWorkbench/obj/` | .NET build intermediates | Rebuild from source. |\n"
+        "Build artefacts under `rust/target/` stay git-ignored.\n"
+    )
     assert _scan_path_doc(tmp_path, monkeypatch, body) == []
 
     # A *file* named bin.py is not a build segment.
