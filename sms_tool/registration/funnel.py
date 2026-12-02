@@ -8,7 +8,7 @@ from typing import Any
 
 from ..kernel.error_classification import classify_error
 from ..kernel.failure_registry import FAILURE_CLASSES
-from .batch_helpers import load_native_module
+from ..kernel.native_loader import load_native_module
 from .state import RegistrationState
 
 _NATIVE_REGISTRATION_FUNNEL = load_native_module(

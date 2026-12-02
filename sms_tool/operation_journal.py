@@ -35,9 +35,10 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .kernel.cross_process_gate import CrossProcessSemaphore, GateTimeoutError
+from .kernel.native_loader import load_native_module
 from .kernel.paths import runtime_file
-from .payment.contracts import PaymentResult
-from .kernel.sanitizer import load_native_module, sanitize_text
+from .kernel.payment_contract import PaymentResult
+from .kernel.sanitizer import sanitize_text
 
 _NATIVE_OPERATION_JOURNAL = load_native_module(
     "sms-kernel-rs",

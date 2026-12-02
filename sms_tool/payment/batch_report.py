@@ -17,8 +17,9 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from ..kernel.native_loader import load_native_module
 from ..kernel.paths import runtime_file
-from ..kernel.sanitizer import load_native_module, sanitize as _canonical_sanitize, sanitize_text as sanitize_text
+from ..kernel.sanitizer import sanitize as _canonical_sanitize, sanitize_text as sanitize_text
 from .catalog import PAYMENT_CATALOG
 from .contracts import PaymentResult, as_bool, payment_history_metadata, payment_retry_allowed
 

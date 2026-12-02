@@ -17,6 +17,7 @@ from .protocol_codec import billing_address_for, normalize_card
 HOSTED_API_VERSION = "2020-08-27;custom_checkout_beta=v1"
 HOSTED_ELEMENTS_VERSION = "2026-03-25.dahlia"
 HOSTED_PAYMENT_UA = "stripe.js/2bae21f786; stripe-js-v3/2bae21f786; checkout"
+CUSTOM_PAYMENT_UA = "stripe.js/2bae21f786; stripe-js-v3/2bae21f786; payment-element"
 
 _OPENAI_PAY_HOST = urlsplit(OPENAI_PAY_BASE).hostname or ""
 _STRIPE_JS_HOST = urlsplit(STRIPE_JS_ORIGIN).hostname or ""
@@ -157,6 +158,8 @@ def _custom_outcome(
     currency: str = "",
     status_override: str = "",
     ok_override: bool | None = None,
+    passive_captcha_present: bool | None = None,
+    elements_session_id: str = "",
 ) -> dict[str, Any]:
     ok = ok_override if ok_override is not None else (state == "paid")
     status = status_override or ("completed" if state == "paid" else ("unknown" if state == "unknown" else "failed"))
@@ -182,6 +185,10 @@ def _custom_outcome(
         result["currency"] = str(currency).upper()
     if next_action:
         result["next_action"] = next_action
+    if passive_captcha_present is not None:
+        result["passive_captcha_present"] = bool(passive_captcha_present)
+    if elements_session_id:
+        result["elements_session_id"] = str(elements_session_id)
     if state == "unknown":
         result["requires_reconciliation"] = True
         result["side_effect_started"] = True

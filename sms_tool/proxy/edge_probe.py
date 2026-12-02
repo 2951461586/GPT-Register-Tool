@@ -43,20 +43,24 @@ from typing import Any, Mapping, Sequence
 
 from .entry import normalize_proxy_url, redact_proxy_url
 from ..transport import endpoints
-from ..kernel.account_terminal import text_has_account_deactivated
-from ..kernel.native_loader import load_native_module
-
-_NATIVE_PROXY_EDGE_PROBE = load_native_module(
-    "sms-kernel-rs", "sms_kernel_rs.proxy_edge_probe", "RUST_ANYTHING_UNIT_PROXY_EDGE_PROBE"
+from ..kernel.error_classification import (
+    BLOCKED as BLOCKED,
+    CLEAN as CLEAN,
+    DEAD as DEAD,
+    DEGRADED as DEGRADED,
+    EDGE_CHALLENGE as EDGE_CHALLENGE,
+    EDGE_CHALLENGE_VERDICTS as EDGE_CHALLENGE_VERDICTS,
+    EDGE_NOT_CHALLENGE as EDGE_NOT_CHALLENGE,
+    EDGE_UNKNOWN as EDGE_UNKNOWN,
+    STATUSES as STATUSES,
+    _BODY_LIMIT as _BODY_LIMIT,
+    _CHALLENGE_MARKERS as _CHALLENGE_MARKERS,
+    _NATIVE_CLASSIFY_EDGE_RESPONSE as _NATIVE_CLASSIFY_EDGE_RESPONSE,
+    _NATIVE_PROXY_EDGE_PROBE as _NATIVE_PROXY_EDGE_PROBE,
+    _as_int,
+    classify_edge_response as _kernel_classify_edge_response,
+    edge_challenge_verdict as edge_challenge_verdict,
 )
-_NATIVE_CLASSIFY_EDGE_RESPONSE = getattr(_NATIVE_PROXY_EDGE_PROBE, "classify_edge_response", None)
-
-CLEAN = "clean"
-BLOCKED = "blocked"
-DEGRADED = "degraded"
-DEAD = "dead"
-
-STATUSES = (CLEAN, BLOCKED, DEGRADED, DEAD)
 
 #: The registration entry page.  It is Cloudflare-fronted, so an exit that can
 #: reach it is a plausible registration exit; a CF block shows up as 403/challenge
@@ -69,21 +73,6 @@ CHATGPT_CHECKOUT_PATH = "/backend-api/payments/checkout"
 DEFAULT_CHAT_BASE = endpoints.CHATGPT_BASE
 DEFAULT_TIMEOUT = 15.0
 PROBE_IMPERSONATE = "chrome146"
-
-#: Markers of a Cloudflare interstitial.  Lower-cased; matched against a bounded
-#: slice of the body and the response headers.
-_CHALLENGE_MARKERS = (
-    "cf-chl",
-    "cf_chl",
-    "cf-mitigated",
-    "challenge-platform",
-    "just a moment",
-    "attention required",
-    "enable javascript and cookies to continue",
-)
-
-#: Only this many body bytes are inspected; a CF challenge is in the <head>.
-_BODY_LIMIT = 65536
 
 
 @dataclass(frozen=True)
@@ -116,157 +105,18 @@ class EdgeVerdict:
         }
 
 
-def _as_int(value: Any, default: int = 0) -> int:
-    """Coerce to int, falling back on anything malformed.
-
-    Keeps :func:`classify_edge_response` total and keeps a non-int
-    ``response.status_code`` (a mock, or an unusual transport) from turning a
-    probe into a crash.
-    """
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
-
-
-def _header_text(headers: Mapping[str, Any] | Sequence[tuple[str, str]] | None) -> str:
-    if not headers:
-        return ""
-    items = headers.items() if isinstance(headers, Mapping) else headers
-    try:
-        return " ".join(f"{name}:{value}" for name, value in items).lower()
-    except (AttributeError, TypeError, ValueError):
-        return ""
-
-
 def classify_edge_response(
     status_code: int,
     body: str = "",
     headers: Mapping[str, Any] | Sequence[tuple[str, str]] | None = None,
 ) -> str:
-    """Map an HTTP reply from the ChatGPT edge to a verdict status.
-
-    Pure and total: any integer status maps to exactly one of
-    :data:`STATUSES`.  The only statuses that mean "usable for registration" are
-    :data:`CLEAN`.
-    """
-    if (
-        _NATIVE_CLASSIFY_EDGE_RESPONSE is not None
-        and (status_code is None or isinstance(status_code, (int, float, str, bool)))
-        and (body is None or isinstance(body, str))
-        and (headers is None or type(headers) in (dict, list, tuple))
-    ):
-        return _NATIVE_CLASSIFY_EDGE_RESPONSE(status_code, body, headers)
-    code = _as_int(status_code)
-    if code <= 0:
-        return DEAD
-    text = str(body or "")[:_BODY_LIMIT].lower()
-    headers_text = _header_text(headers)
-    challenge = any(marker in text for marker in _CHALLENGE_MARKERS) or any(
-        marker in headers_text for marker in _CHALLENGE_MARKERS
+    """Map an HTTP reply from the ChatGPT edge to a verdict status."""
+    return _kernel_classify_edge_response(
+        status_code,
+        body,
+        headers,
+        _native_fn=_NATIVE_CLASSIFY_EDGE_RESPONSE,
     )
-    if code == 403:
-        # Any 403 at the login edge is a refusal; an HTML/challenge body is the
-        # Cloudflare interstitial, a bare 403 is still the edge declining this exit.
-        return BLOCKED
-    if challenge and code >= 400:
-        return BLOCKED
-    if 200 <= code < 400:
-        return CLEAN
-    if code in (401, 429):
-        # Reached the origin: an anonymous request has no token (401) and the
-        # origin can rate-limit (429).  Both mean the exit is not CF-blocked.
-        return CLEAN
-    if 500 <= code < 600:
-        return DEGRADED
-    if 400 <= code < 500:
-        return DEGRADED
-    return DEGRADED
-
-
-#: In-flow (post-preflight) challenge judgement vocabulary.  Deliberately
-#: three-valued, per ``plan-2026-10-05-inflow-challenge-handoff.md`` §3.2: the
-#: cost asymmetry this exists for -- a false negative burns a mailbox slot and
-#: its OTP forever, a false positive costs one extra request -- is only
-#: expressible if "we could not tell" stays a value instead of collapsing into
-#: a guess.
-EDGE_CHALLENGE = "challenge"
-EDGE_NOT_CHALLENGE = "not_challenge"
-EDGE_UNKNOWN = "unknown"
-EDGE_CHALLENGE_VERDICTS = (EDGE_CHALLENGE, EDGE_NOT_CHALLENGE, EDGE_UNKNOWN)
-
-
-def _response_status_code(response: Any) -> int:
-    try:
-        return _as_int(getattr(response, "status_code", 0))
-    except Exception:
-        return 0
-
-
-def _response_body_text(response: Any, limit: int) -> str:
-    """Bounded body text; never raises and never consumes a stream twice.
-
-    ``content`` (bytes) is preferred over ``text`` so a large HTML interstitial
-    is truncated *before* it is decoded, not after.  A response object that
-    carries neither (a mock, or an adapter that already dropped the body) reads
-    as empty rather than raising -- the verdict must stay total.
-    """
-    content = getattr(response, "content", None)
-    if isinstance(content, (bytes, bytearray)):
-        return bytes(content[:limit]).decode("utf-8", "replace")
-    text = getattr(response, "text", None)
-    if isinstance(text, str):
-        return text[:limit]
-    return ""
-
-
-def _response_headers(response: Any):
-    headers = getattr(response, "headers", None)
-    return headers if isinstance(headers, (Mapping, list, tuple)) else None
-
-
-def edge_challenge_verdict(response: Any, *, body_limit: int = 4096) -> str:
-    """Decide whether an in-flow ``403``/``429`` is an exit-level CF challenge.
-
-    Returns one of :data:`EDGE_CHALLENGE` / :data:`EDGE_NOT_CHALLENGE` /
-    :data:`EDGE_UNKNOWN`.  Pure and total: it reads the response, never raises,
-    and never touches session or circuit state.
-
-    Three rules, all from ``plan-2026-10-05-inflow-challenge-handoff.md`` §3.2:
-
-    1. **Only 403/429 get a yes/no answer.**  Any other status is
-       :data:`EDGE_UNKNOWN`: the body of a successful OTP reply legitimately
-       contains the word "challenge" (``auth_flow/otp.py``'s
-       ``login_challenge`` transaction arm), so a text match on a 2xx would
-       manufacture an exit-level verdict out of an unrelated OTP concept.
-    2. **The judgement is** :func:`classify_edge_response`'s, not a second set
-       of host/header matchers.  A reply the probe calls :data:`BLOCKED` -- "the
-       edge refused this exit, reachable but useless for registration" -- is
-       exactly the rotate-the-exit trigger.  Note the probe's own contract
-       reads *any* 403 at this edge as :data:`BLOCKED`; the two ways a 403
-       reads :data:`EDGE_NOT_CHALLENGE` here are an account-deactivated body
-       (rule 3) and nothing else, which is honest about what a bare 403 can
-       tell us.
-    3. **An already-dead account is not a challenge.**  Rotating the egress
-       cannot change an ``account_deactivated`` answer, so that vocabulary is
-       excluded first -- the same order SunnyRegister's
-       ``_is_challenge_response`` uses (``protocol_auth.py:609``).
-
-    ``429`` needs no special case: a plain rate-limit reply classifies
-    :data:`CLEAN` (the origin answered), so it reads :data:`EDGE_NOT_CHALLENGE`
-    and stays with the ``rate_limit`` handler; a 429 that *does* carry CF
-    challenge markers reads :data:`EDGE_CHALLENGE`, which is observation only --
-    §3.5 forbids the control flow from rotating on a ``rate_limit`` class.
-    """
-    status = _response_status_code(response)
-    if status not in (403, 429):
-        return EDGE_UNKNOWN
-    body = _response_body_text(response, max(0, int(body_limit or 0)))
-    if text_has_account_deactivated(body):
-        return EDGE_NOT_CHALLENGE
-    if classify_edge_response(status, body, _response_headers(response)) == BLOCKED:
-        return EDGE_CHALLENGE
-    return EDGE_NOT_CHALLENGE
 
 
 def probe_openai_edge(

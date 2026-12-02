@@ -38,14 +38,17 @@ import requests
 
 from ..transport.auth_headers import AUTH_FINGERPRINT_PROFILES
 
-from ..kernel.timeouts import CHATGPT_TIMEOUT
 from ..kernel.native_loader import load_native_module
+from ..kernel.payment_contract import MARKET_CURRENCY_MAP
+from ..kernel.timeouts import CHATGPT_TIMEOUT
 
 # curl_cffi functional API (preferred for checkout to avoid Session cookie conflicts)
 try:
     from curl_cffi import requests as curl_requests
+    from curl_cffi.requests.impersonate import BrowserType as _CurlBrowserType
 except ImportError:
     curl_requests = None
+    _CurlBrowserType = None
 
 _NATIVE_PAYMENT_WIRE = load_native_module(
     "sms-payment-rs", "sms_payment_rs.payment_wire", "RUST_ANYTHING_UNIT_PAYMENT_WIRE"
@@ -206,69 +209,79 @@ class PaymentOutcomeUnknownError(Exception):
 # Provider-stage order; every entry owns a ``<stage>_proxy`` attribute.
 _PROVIDER_STAGES = ("provider", "stripe_init", "payment_method", "confirm")
 
-CURRENCY_MAP = {
-    "US": "USD",
-    "GB": "GBP",
-    "DE": "EUR",
-    "FR": "EUR",
-    "JP": "JPY",
-    "AU": "AUD",
-    "CA": "CAD",
-    "SG": "SGD",
-    "NZ": "NZD",
-    "IE": "EUR",
-    "TH": "THB",
-    "ID": "IDR",
-    "IN": "INR",
-    "BR": "BRL",
-    "KR": "KRW",
-    "TR": "TRY",
-    # Country-agnostic qualification probes (direct_card) need the exit country's
-    # currency, not the catalogue's home-country default. These six are the
-    # catalog markets that were missing and are also valid PayPal/UPI billing
-    # currencies.
-    "PH": "PHP",
-    "VN": "VND",
-    "CH": "CHF",
-    "ES": "EUR",
-    "NL": "EUR",
-    "PL": "PLN",
-}
+#: Canonical country -> currency map derived from ``kernel.payment_contract.MARKET_CURRENCY_MAP``
+#: (single source covering all 25 ``BILLING_REGIONS`` plus the 5 extra Stripe markets).
+CURRENCY_MAP: dict[str, str] = dict(MARKET_CURRENCY_MAP)
 
 # ─── Session 工厂 ─────────────────────────────────────────────────────────────
 
+_PREFERRED_CHECKOUT_PROFILES = ("chrome146", "chrome136", "chrome124")
+
+
+def _select_checkout_fingerprint() -> dict[str, str]:
+    """Choose the newest Windows Chrome profile supported by the installed ``curl_cffi``."""
+    supported: set[str] | None = None
+    if _CurlBrowserType is not None:
+        supported = {browser.value for browser in _CurlBrowserType}
+    for name in _PREFERRED_CHECKOUT_PROFILES:
+        profile = AUTH_FINGERPRINT_PROFILES.get(name)
+        if not profile:
+            continue
+        if supported is None or profile.get("impersonate") in supported:
+            return dict(profile)
+    return dict(AUTH_FINGERPRINT_PROFILES["chrome124"])
+
+
+_CHECKOUT_FINGERPRINT = _select_checkout_fingerprint()
+
+
+def _browser_fingerprint_headers(profile: dict[str, str] | None = None) -> dict[str, str]:
+    fp = profile or _CHECKOUT_FINGERPRINT
+    headers = {"User-Agent": fp["user_agent"]}
+    if fp.get("sec_ch_ua"):
+        headers["Sec-CH-UA"] = fp["sec_ch_ua"]
+        headers["Sec-CH-UA-Mobile"] = fp.get("sec_ch_ua_mobile") or "?0"
+        if fp.get("sec_ch_ua_platform"):
+            headers["Sec-CH-UA-Platform"] = fp["sec_ch_ua_platform"]
+    return headers
+
 
 def _new_session(proxy: str = ""):
-    """Create a requests Session for non-checkout stages (Stripe, approve, etc.).
-    The checkout stage uses ``_checkout_post`` instead to avoid Cloudflare
-    session-cookie conflicts."""
-    s = requests.Session()
-    s.headers.update(
-        {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36",
-        }
-    )
+    """Create a browser-impersonated Session for non-checkout stages (Stripe, approve, etc.).
+
+    Uses the exact same ``curl_cffi`` Windows Chrome profile as ``_checkout_post``
+    / ``_checkout_get`` so a single checkout run never mixes Python/OpenSSL TLS
+    with Chrome impersonation or mismatched User-Agent versions. Falls back to
+    ``requests.Session`` with matching headers only when ``curl_cffi`` is absent.
+    """
+    fp = _CHECKOUT_FINGERPRINT
+    if curl_requests is not None:
+        try:
+            s: Any = curl_requests.Session(impersonate=fp["impersonate"])
+        except (TypeError, ValueError, RuntimeError):
+            s = requests.Session()
+    else:
+        s = requests.Session()
+    s.headers.update(_browser_fingerprint_headers(fp))
     if proxy:
         s.proxies = {"http": proxy, "https": proxy}
     return s
 
 
-_CHECKOUT_FINGERPRINT = AUTH_FINGERPRINT_PROFILES["chrome124"]
-
-
 def _checkout_headers(access_token, cookie_header="", extra_headers=None):
+    fp_headers = _browser_fingerprint_headers(_CHECKOUT_FINGERPRINT)
     headers = {
         "Authorization": f"Bearer {access_token}",
         "Accept": "application/json",
         "Referer": endpoints.CHATGPT_ORIGIN,
-        "User-Agent": _CHECKOUT_FINGERPRINT["user_agent"],
+        **fp_headers,
     }
     if cookie_header:
         headers["Cookie"] = cookie_header
     if extra_headers:
         headers.update(extra_headers)
     # Endpoint-specific headers must not change the TLS/browser pairing.
-    headers["User-Agent"] = _CHECKOUT_FINGERPRINT["user_agent"]
+    headers.update(fp_headers)
     return headers
 
 

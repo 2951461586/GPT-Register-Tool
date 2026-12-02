@@ -21,7 +21,8 @@ from ..transport.auth_headers import (
     sentinel_fingerprint,
 )
 from ..transport.http_client import request_with_retry
-from ..proxy.entry import load_native_module, normalize_proxy_url, redact_proxy_text
+from ..kernel.native_loader import load_native_module
+from ..proxy.entry import normalize_proxy_url, redact_proxy_text
 from .bundle import sentinel_version
 from .runner import SentinelRunnerError, run_sentinel_sdk
 from .surface import random_probes

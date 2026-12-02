@@ -22,6 +22,7 @@ from .protocol_codec import (
     stripe_checkout_id,
 )
 from .protocol_pay_common import (
+    CUSTOM_PAYMENT_UA as CUSTOM_PAYMENT_UA,
     HOSTED_API_VERSION as HOSTED_API_VERSION,
     HOSTED_ELEMENTS_VERSION as HOSTED_ELEMENTS_VERSION,
     HOSTED_PAYMENT_UA as HOSTED_PAYMENT_UA,
@@ -373,6 +374,7 @@ def execute_protocol_card_payment(
 
 
 __all__ = [
+    "CUSTOM_PAYMENT_UA",
     "CustomCheckoutProtocolClient",
     "HOSTED_API_VERSION",
     "HOSTED_ELEMENTS_VERSION",

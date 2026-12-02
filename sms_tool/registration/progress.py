@@ -20,7 +20,7 @@ from .concurrency import (
 from ..kernel.cross_process_gate import cross_process_write_lock
 from ..kernel.sanitizer import sanitize as _sanitize, sanitize_text as _sanitize_text
 from ..kernel.sanitizer import account_reference
-from .batch_helpers import load_native_module
+from ..kernel.native_loader import load_native_module
 from .policy import registration_retry_decision
 from ..observability.telemetry import correlation_fields, current_run_id
 

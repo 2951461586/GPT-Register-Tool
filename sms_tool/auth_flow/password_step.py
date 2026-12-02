@@ -6,9 +6,10 @@ import re
 from urllib.parse import urlparse
 
 from . import deps, steps, totp
+from ..kernel.native_loader import load_native_module
 from ..kernel.transport import TRANSPORT_ERRORS
 
-_NATIVE_AUTH_PASSWORD_STEP = steps.load_native_module(
+_NATIVE_AUTH_PASSWORD_STEP = load_native_module(
     "sms-registration-rs",
     "sms_registration_rs.auth_password_step",
     "RUST_ANYTHING_UNIT_AUTH_PASSWORD_STEP",

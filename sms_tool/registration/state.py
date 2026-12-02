@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping, Protocol
 
 from ..config import current_config_data
 from ..kernel.sanitizer import sanitize_text
-from .batch_helpers import load_native_module
+from ..kernel.native_loader import load_native_module
 
 _NATIVE_DEVICE_SEED = load_native_module(
     "sms-registration-rs",

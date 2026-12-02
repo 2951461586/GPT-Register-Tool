@@ -47,8 +47,8 @@ from .qualification_states import (
     QUALIFICATION_INELIGIBLE,
     QUALIFICATION_PROBE_FAILED,
     QUALIFICATION_UNKNOWN,
-    load_native_module,
 )
+from ..kernel.native_loader import load_native_module
 
 _NATIVE_QUALIFICATION_BATCH_PARSE = load_native_module(
     "sms-payment-rs",

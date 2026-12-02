@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from ...kernel.sanitizer import load_native_module, sanitize_text
+from ...kernel.native_loader import load_native_module
+from ...kernel.sanitizer import sanitize_text
 from ..base import BrowserRegistrationError
 from collections.abc import Mapping
 from typing import Any

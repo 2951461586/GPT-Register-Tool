@@ -21,7 +21,8 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any, Callable
 
-from ..kernel.sanitizer import load_native_module, sanitize_text
+from ..kernel.native_loader import load_native_module
+from ..kernel.sanitizer import sanitize_text
 from ..mailbox.router import (
     MailboxAccount,
     MailboxTokenExpiredError as MailboxTokenExpiredError,

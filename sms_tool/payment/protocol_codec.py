@@ -3,7 +3,7 @@
 Migrated from TeamGo's pure protocol helpers (``hosted_timing``, ``money``,
 ``billing``, ``countries``, ``tokenize``, ``chatgpt``, ``stripe_protocol``) with
 zero network I/O, zero CAPTCHA solving, and an optional ``rust-anything`` PyO3
-accelerator (``rust/protocol-payment-rs``).
+accelerator (``rust/sms-payment-rs``).
 """
 
 from __future__ import annotations
@@ -20,7 +20,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import quote, unquote
 
-from .qualification_states import load_native_module
+from ..kernel.native_loader import load_native_module
+from ..kernel.payment_contract import BILLING_REGIONS as BILLING_REGIONS
 
 _NATIVE_PROTOCOL_PAYMENT = load_native_module(
     "sms-payment-rs", "sms_payment_rs.protocol_payment", "RUST_ANYTHING_UNIT_PROTOCOL_PAYMENT"
@@ -585,35 +586,7 @@ def scrub_card_secrets(message: Any, card: Mapping[str, Any] | None = None) -> s
     return text[:400]
 
 
-# ─── 25-region billing catalog (countries + addresses + timezone/locale) ────
-
-BILLING_REGIONS: tuple[tuple[str, str, str, str, str], ...] = (
-    ("US", "美国", "USD", "en-US", "America/New_York"),
-    ("PH", "菲律宾", "PHP", "en-PH", "Asia/Manila"),
-    ("CL", "智利", "CLP", "es-CL", "America/Santiago"),
-    ("EG", "埃及", "EGP", "ar-EG", "Africa/Cairo"),
-    ("JP", "日本", "JPY", "ja-JP", "Asia/Tokyo"),
-    ("GB", "英国", "GBP", "en-GB", "Europe/London"),
-    ("TR", "土耳其", "TRY", "tr-TR", "Europe/Istanbul"),
-    ("BR", "巴西", "BRL", "pt-BR", "America/Sao_Paulo"),
-    ("MX", "墨西哥", "MXN", "es-MX", "America/Mexico_City"),
-    ("IN", "印度", "INR", "en-IN", "Asia/Kolkata"),
-    ("ID", "印尼", "IDR", "id-ID", "Asia/Jakarta"),
-    ("VN", "越南", "VND", "vi-VN", "Asia/Ho_Chi_Minh"),
-    ("TH", "泰国", "THB", "th-TH", "Asia/Bangkok"),
-    ("MY", "马来西亚", "MYR", "en-MY", "Asia/Kuala_Lumpur"),
-    ("SG", "新加坡", "SGD", "en-SG", "Asia/Singapore"),
-    ("KR", "韩国", "KRW", "ko-KR", "Asia/Seoul"),
-    ("AU", "澳大利亚", "AUD", "en-AU", "Australia/Sydney"),
-    ("CA", "加拿大", "CAD", "en-CA", "America/Toronto"),
-    ("DE", "德国", "EUR", "de-DE", "Europe/Berlin"),
-    ("NL", "荷兰", "EUR", "nl-NL", "Europe/Amsterdam"),
-    ("PL", "波兰", "PLN", "pl-PL", "Europe/Warsaw"),
-    ("AR", "阿根廷", "ARS", "es-AR", "America/Argentina/Buenos_Aires"),
-    ("SA", "沙特", "SAR", "ar-SA", "Asia/Riyadh"),
-    ("AE", "阿联酋", "AED", "en-AE", "Asia/Dubai"),
-    ("ZA", "南非", "ZAR", "en-ZA", "Africa/Johannesburg"),
-)
+# ─── 25-region billing catalog (canonical tuple in kernel.payment_contract) ─
 
 _REGION_BY_CODE = {row[0]: row for row in BILLING_REGIONS}
 
@@ -738,6 +711,8 @@ def stripe_billing_details(address: Mapping[str, str]) -> dict[str, Any]:
 
 _CS_ID_RE = re.compile(r"cs_(?:live|test)_[A-Za-z0-9_]+")
 _OAICS_ID_RE = re.compile(r"oaics_[A-Za-z0-9_]+")
+_ELEMENTS_EXPERIMENT_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_STORAGE_STRATEGY_RE = re.compile(r"^[a-z0-9_-]+$")
 _CONFIRM_BLOCKED = frozenset({"blocked", "failed", "rejected", "not_approved", "declined"})
 _FAILURE_KEYS = ("decline_code", "code", "message", "reason", "failure_reason", "failure_code", "type")
 
@@ -1024,6 +999,90 @@ def classify_stripe_outcome(confirm: Any, poll: Any = None) -> dict[str, Any]:
     return out
 
 
+def _string_list(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [part for part in value.split() if part]
+    if isinstance(value, (list, tuple)):
+        out: list[str] = []
+        for item in value:
+            text = str(item or "").strip()
+            if text:
+                out.append(text)
+        return out
+    return []
+
+
+def project_elements_context(payload: Any) -> dict[str, Any]:
+    """Project a Stripe ``/v1/elements/sessions`` JSON response into a sanitized context.
+
+    Pure and total: never raises on partial payloads and never exposes raw
+    ``passive_captcha.rqdata`` (only its boolean presence).
+    """
+    data = payload if isinstance(payload, Mapping) else {}
+    session_id = str(data.get("session_id") or "").strip()
+    config_id = str(data.get("config_id") or "").strip()
+    raw_customer = data.get("customer")
+    customer_id = ""
+    if isinstance(raw_customer, str) and raw_customer.strip().startswith("cus_"):
+        customer_id = raw_customer.strip()
+    elif isinstance(raw_customer, Mapping):
+        candidate = str(raw_customer.get("id") or "").strip()
+        if candidate.startswith("cus_"):
+            customer_id = candidate
+
+    assignments: dict[str, str] = {}
+    experiments = data.get("experiments_data")
+    if isinstance(experiments, Mapping):
+        raw_assignments = experiments.get("experiment_assignments")
+        if isinstance(raw_assignments, Mapping):
+            for key, val in raw_assignments.items():
+                name = str(key or "").strip()
+                if isinstance(val, str) and _ELEMENTS_EXPERIMENT_KEY_RE.fullmatch(name):
+                    assignments[name] = val.strip()
+
+    methods = _string_list(data.get("ordered_payment_method_types_and_wallets"))
+    if not methods:
+        specs = data.get("payment_method_specs")
+        if isinstance(specs, list):
+            for item in specs:
+                if isinstance(item, Mapping):
+                    mtype = str(item.get("type") or "").strip()
+                    if mtype:
+                        methods.append(mtype)
+    methods = list(dict.fromkeys(methods))
+
+    raw_strategies = data.get("browser_storage_strategies")
+    if raw_strategies is None and isinstance(data.get("link_settings"), Mapping):
+        raw_strategies = data["link_settings"].get("browser_storage_strategies")
+    storage_strategies = list(
+        dict.fromkeys(s for s in _string_list(raw_strategies) if _STORAGE_STRATEGY_RE.fullmatch(s))
+    )
+
+    passive = data.get("passive_captcha")
+    passive_map = passive if isinstance(passive, Mapping) else {}
+    site_key = str(passive_map.get("site_key") or passive_map.get("sitekey") or "").strip()
+    rqdata_present = bool(str(passive_map.get("rqdata") or "").strip())
+
+    return {
+        "session_id": session_id,
+        "config_id": config_id,
+        "customer_id": customer_id,
+        "object_id": str(data.get("id") or session_id).strip(),
+        "object_kind": str(data.get("object") or "elements_session").strip(),
+        "object_type": str(data.get("type") or "").strip(),
+        "livemode": bool(data.get("livemode")),
+        "merchant_id": str(data.get("merchant_id") or "").strip(),
+        "merchant_country": str(data.get("merchant_country") or "").strip().upper(),
+        "merchant_currency": str(data.get("merchant_currency") or "").strip().lower(),
+        "experiment_assignments": assignments,
+        "payment_method_types": methods,
+        "browser_storage_strategies": storage_strategies,
+        "passive_captcha_present": bool(site_key or rqdata_present),
+        "passive_captcha_site_key": site_key,
+        "passive_captcha_rqdata_present": rqdata_present,
+    }
+
+
 __all__ = [
     "BILLING_REGIONS",
     "RVBuildFields",
@@ -1048,6 +1107,7 @@ __all__ = [
     "payment_intent_from_confirm",
     "payment_page_settled",
     "processor_from_checkout_url",
+    "project_elements_context",
     "public_checkout_id",
     "quote_from_payload",
     "rv_timestamp_from_script",

@@ -158,7 +158,7 @@
       "silent": 0
     },
     "sms_tool/geo/resolver.py": {
-      "broad": 5,
+      "broad": 4,
       "silent": 0
     },
     "sms_tool/importers/agent_identity.py": {
@@ -390,7 +390,7 @@
       "silent": 1
     },
     "sms_tool/proxy/edge_probe.py": {
-      "broad": 6,
+      "broad": 5,
       "silent": 1
     },
     "sms_tool/proxy/entry.py": {
@@ -402,10 +402,6 @@
       "silent": 4
     },
     "sms_tool/proxy/registry.py": {
-      "broad": 2,
-      "silent": 0
-    },
-    "sms_tool/proxy/routing.py": {
       "broad": 1,
       "silent": 0
     },
@@ -616,11 +612,11 @@
         "reason": "The protocol lane is where a swallowed exception is indistinguishable from a protocol failure: it lands in the funnel as 'unknown' while the batch keeps spending mailboxes. Silent handlers are 0 here and the broad count may only shrink."
       }
     },
-    "max_broad": 665,
+    "max_broad": 661,
     "max_silent": 69
   },
   "totals": {
-    "broad": 665,
+    "broad": 661,
     "silent": 69
   },
   "whitelist": {

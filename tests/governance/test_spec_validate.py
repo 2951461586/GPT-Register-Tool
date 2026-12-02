@@ -96,6 +96,12 @@ def test_a_clean_synthetic_tree_passes(tree):
     assert sv.validate() == []
 
 
+def test_readme_index_under_specs_is_skipped(tree):
+    tree("01-transport")
+    (sv.SPECS / "README.md").write_text("# Specs Index\n", encoding="utf-8")
+    assert sv.validate() == []
+
+
 def test_dangling_rule_reference_is_reported(tree):
     tree("01-transport", rule="rule-99")
     problems = sv.validate()

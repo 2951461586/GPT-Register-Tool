@@ -29,7 +29,7 @@ Directory layout (since 2026-09-06):
 - [Boundary Rules](rules/) - one file per numbered rule (`rule-NN-*.md`): the
   forbidden dependency, the check that proves it, and its source section. The
   numbering is referenced from tests and scripts, so it is append-only.
-- [Boundary Specs](specs/) - one file per boundary (`spec-NN-*.md`), with
+- [Boundary Specs](specs/README.md) - one file per boundary (`spec-NN-*.md`), with
   frontmatter that resolves to the rule it implements and the ADR that shaped
   it. `scripts/spec_validate.py` fails on a dangling reference or a cycle.
 - [Project Context](CONTEXT.md) - 领域术语与模块归属规则。

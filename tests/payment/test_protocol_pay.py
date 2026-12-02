@@ -10,12 +10,14 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs
 
 import pytest
+import requests
 
 from sms_tool import cli
 from sms_tool.pay_link.team_trial import currency_for_country
-from sms_tool.payment import link_manager
+from sms_tool.payment import link_manager, wire
 from sms_tool.payment.protocol_codec import (
     BILLING_REGIONS,
     RVBuildFields,
@@ -40,6 +42,7 @@ from sms_tool.payment.protocol_codec import (
     payment_intent_from_confirm,
     payment_page_settled,
     processor_from_checkout_url,
+    project_elements_context,
     public_checkout_id,
     quote_from_payload,
     rv_timestamp_from_script,
@@ -50,6 +53,7 @@ from sms_tool.payment.protocol_codec import (
     submission_state,
 )
 from sms_tool.payment.protocol_pay import (
+    CUSTOM_PAYMENT_UA,
     CustomCheckoutProtocolClient,
     HostedCheckoutProtocolClient,
     ProtocolPaymentError,
@@ -781,3 +785,324 @@ def test_execute_protocol_card_payment_uses_operation_journal_replay_guard(tmp_p
     assert blocked2["ok"] is False
     assert blocked2["state"] == "unknown"
     assert blocked2["requires_reconciliation"] is True
+
+
+# ─── Track B P0: unified fingerprint, ElementsContext, oaics_ alignment ──────
+
+
+def test_wire_new_session_unifies_curl_cffi_profile_and_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    created: list[dict[str, Any]] = []
+
+    class _FakeCurlSession:
+        def __init__(self, *, impersonate: str) -> None:
+            self.impersonate = impersonate
+            self.headers: dict[str, str] = {}
+            self.proxies: dict[str, str] = {}
+            created.append({"impersonate": impersonate, "session": self})
+
+    fake_curl = MagicMock()
+    fake_curl.Session.side_effect = lambda **kw: _FakeCurlSession(impersonate=kw["impersonate"])
+    monkeypatch.setattr(wire, "curl_requests", fake_curl)
+
+    checkout_hdrs = wire._checkout_headers("at_test")
+    sess = wire._new_session("http://127.0.0.1:8080")
+
+    assert len(created) == 1
+    assert created[0]["impersonate"] == wire._CHECKOUT_FINGERPRINT["impersonate"]
+    for key in ("User-Agent", "Sec-CH-UA", "Sec-CH-UA-Mobile", "Sec-CH-UA-Platform"):
+        assert sess.headers[key] == checkout_hdrs[key]
+    assert sess.proxies == {"http": "http://127.0.0.1:8080", "https": "http://127.0.0.1:8080"}
+
+    # Fallback when curl_cffi is absent keeps the exact same browser headers
+    monkeypatch.setattr(wire, "curl_requests", None)
+    fallback = wire._new_session()
+    assert isinstance(fallback, requests.Session)
+    assert fallback.headers["User-Agent"] == checkout_hdrs["User-Agent"]
+    assert fallback.headers["Sec-CH-UA"] == checkout_hdrs["Sec-CH-UA"]
+
+
+def test_project_elements_context_extracts_metadata_and_redacts_rqdata() -> None:
+    raw_rqdata = "secret-rqdata-token-must-never-leak"
+    ctx = project_elements_context(
+        {
+            "session_id": "elements_session_01",
+            "config_id": "cfg_elements_01",
+            "customer": {"id": "cus_nested_01"},
+            "object": "elements_session",
+            "livemode": True,
+            "merchant_id": "acct_123",
+            "merchant_country": "us",
+            "merchant_currency": "USD",
+            "experiments_data": {
+                "experiment_assignments": {
+                    "exp_valid_1": "treatment",
+                    "bad key!": "ignored",
+                    "exp_non_str": 123,
+                }
+            },
+            "ordered_payment_method_types_and_wallets": ["card", "link", "card"],
+            "browser_storage_strategies": ["local_storage", "INVALID SPACE"],
+            "passive_captcha": {
+                "site_key": "hcap_site_key_1",
+                "rqdata": raw_rqdata,
+            },
+        }
+    )
+    assert ctx["session_id"] == "elements_session_01"
+    assert ctx["config_id"] == "cfg_elements_01"
+    assert ctx["customer_id"] == "cus_nested_01"
+    assert ctx["livemode"] is True
+    assert ctx["merchant_country"] == "US"
+    assert ctx["merchant_currency"] == "usd"
+    assert ctx["experiment_assignments"] == {"exp_valid_1": "treatment"}
+    assert ctx["payment_method_types"] == ["card", "link"]
+    assert ctx["browser_storage_strategies"] == ["local_storage"]
+    assert ctx["passive_captcha_present"] is True
+    assert ctx["passive_captcha_site_key"] == "hcap_site_key_1"
+    assert ctx["passive_captcha_rqdata_present"] is True
+    assert raw_rqdata not in json.dumps(ctx)
+
+    # Fallback branches: string customer, payment_method_specs, link_settings storage
+    fallback = project_elements_context(
+        {
+            "customer": "cus_direct_02",
+            "payment_method_specs": [{"type": "card"}, {"type": "sepa_debit"}],
+            "link_settings": {"browser_storage_strategies": ["cookie_v1"]},
+        }
+    )
+    assert fallback["customer_id"] == "cus_direct_02"
+    assert fallback["payment_method_types"] == ["card", "sepa_debit"]
+    assert fallback["browser_storage_strategies"] == ["cookie_v1"]
+    assert fallback["passive_captcha_present"] is False
+    assert fallback["passive_captcha_rqdata_present"] is False
+    assert project_elements_context(None)["passive_captcha_present"] is False
+
+
+def test_hosted_prepare_and_pay_surface_elements_context_and_passive_captcha() -> None:
+    session = MagicMock()
+    session.headers = {}
+    session.get.side_effect = [
+        _FakeResp(
+            200,
+            {
+                "session_id": "elements_hosted_01",
+                "config_id": "cfg_from_elements",
+                "passive_captcha": {"site_key": "hcap_hosted_key", "rqdata": "top_secret_rq"},
+            },
+        ),
+        _FakeResp(200, text=""),
+    ]
+    session.post.side_effect = [
+        _FakeResp(200, {"eid": "eid_1", "currency": "usd", "total_summary": {"due": 2500}}),
+        _FakeResp(200, {"total_summary": {"due": 2500}}),
+        _FakeResp(200, {"total_summary": {"due": 2500}}),
+        _FakeResp(200, {"total_summary": {"due": 2500}}),
+        _FakeResp(200, {"total_summary": {"due": 2500}}),
+        _FakeResp(200, {"status": "succeeded", "completed": True, "payment_status": "paid"}),
+    ]
+    client = HostedCheckoutProtocolClient(session=session, sleep_fn=lambda _: None)
+    res = client.pay(
+        f"https://pay.openai.com/c/pay/{SYNTHETIC_CS}",
+        publishable_key=SYNTHETIC_PK,
+        payment_method_id="pm_hosted_1",
+        country="US",
+    )
+    assert res["ok"] is True
+    assert res["state"] == "paid"
+    assert res["passive_captcha_present"] is True
+    assert res["elements_session_id"] == "elements_hosted_01"
+    assert "top_secret_rq" not in json.dumps(res)
+
+
+def test_custom_checkout_sends_oaics_protocol_fields_and_consumes_confirm_response() -> None:
+    open_us = {
+        "checkout_session_id": SYNTHETIC_OAICS,
+        "publishable_key": SYNTHETIC_PK,
+        "status": "open",
+        "payment_status": "unpaid",
+        "currency": "usd",
+        "checkout_state": {"currency": "usd", "total": {"total": {"minorUnitsAmount": 2000}}},
+    }
+    spec = {
+        "checkout_url": f"https://chatgpt.com/checkout/openai_llc/{SYNTHETIC_OAICS}",
+        "checkout_id": SYNTHETIC_OAICS,
+        "publishable_key": SYNTHETIC_PK,
+        "currency": "USD",
+        "country": "US",
+        "amount_minor": 2000,
+    }
+
+    def _run_case(confirm_resp: Any) -> tuple[dict[str, Any], MagicMock]:
+        stripe_http = MagicMock()
+        stripe_http.headers = {}
+        stripe_http.get.side_effect = [
+            _FakeResp(
+                200,
+                {
+                    "session_id": "elements_custom_1",
+                    "config_id": "cfg_custom_1",
+                    "customer": {"id": "cus_custom_1"},
+                    "passive_captcha": {"site_key": "hcap_custom_1"},
+                },
+            ),
+            _FakeResp(200, {"id": "pi_custom_1", "status": "requires_confirmation", "amount": 2000, "currency": "usd"}),
+        ]
+        stripe_http.post.side_effect = [
+            _FakeResp(200, {"id": "ctoken_custom_1", "payment_method_preview": {"id": "pm_custom_1"}}),
+            confirm_resp,
+        ]
+        get_seq = [_FakeResp(200, open_us), _FakeResp(200, open_us)]
+        post_seq = [
+            _FakeResp(200, {"checkout_session": open_us}),
+            _FakeResp(200, {"ok": True}),
+            _FakeResp(
+                200,
+                {
+                    "payment_intent": {"id": "pi_custom_1", "client_secret": "pi_custom_1_secret_xyz"},
+                    "confirm_return_url": "https://chatgpt.com/checkout/verify",
+                },
+            ),
+        ]
+        client = CustomCheckoutProtocolClient(
+            access_token="at_test",
+            checkout_get_fn=lambda *_a: get_seq.pop(0),
+            checkout_post_fn=lambda *_a: post_seq.pop(0),
+            stripe_session=stripe_http,
+            sleep_fn=lambda _: None,
+            max_poll_tries=2,
+        )
+        assert stripe_http.headers["Origin"] == "https://js.stripe.com"
+        assert stripe_http.headers["Referer"] == "https://js.stripe.com/"
+        return client.run({}, spec, card=SYNTHETIC_CARD, billing=billing_address_for("US")), stripe_http
+
+    # Case A: HTTP 402 card_declined consumed directly without extra GET polling
+    declined, stripe_a = _run_case(
+        _FakeResp(
+            402,
+            {"error": {"code": "card_declined", "decline_code": "insufficient_funds", "message": "Declined"}},
+        )
+    )
+    assert declined["state"] == "card_declined"
+    assert declined["decline_code"] == "insufficient_funds"
+    assert declined["passive_captcha_present"] is True
+    assert declined["elements_session_id"] == "elements_custom_1"
+    assert stripe_a.get.call_count == 2  # elements/sessions + single pre-confirm retrieve only
+
+    elements_params = stripe_a.get.call_args_list[0].kwargs["params"]
+    assert elements_params["referrer_host"] == "chatgpt.com"
+    assert elements_params["elements_init_source"] == "stripe.elements"
+    assert elements_params["client_betas[0]"] == "disable_deferred_intent_client_validation_beta_1"
+    assert elements_params["stripe_js_id"]
+    assert elements_params["locale"] == "en-US"
+    assert elements_params["browser_timezone"]
+
+    ctoken_form = parse_qs(stripe_a.post.call_args_list[0].kwargs["data"])
+    assert ctoken_form["payment_user_agent"] == [CUSTOM_PAYMENT_UA]
+    assert ctoken_form["elements_session_id"] == ["elements_custom_1"]
+    assert ctoken_form["client_attribution_metadata[elements_session_config_id]"] == ["cfg_custom_1"]
+    assert ctoken_form["payment_method_data[client_attribution_metadata][elements_session_config_id]"] == [
+        "cfg_custom_1"
+    ]
+    assert ctoken_form["guid"][0] and ctoken_form["muid"][0] and ctoken_form["sid"][0]
+
+    confirm_form = parse_qs(stripe_a.post.call_args_list[1].kwargs["data"])
+    assert confirm_form["payment_user_agent"] == [CUSTOM_PAYMENT_UA]
+    assert confirm_form["client_attribution_metadata[elements_session_config_id]"] == ["cfg_custom_1"]
+    assert confirm_form["guid"] == ctoken_form["guid"]
+    assert confirm_form["muid"] == ctoken_form["muid"]
+    assert confirm_form["sid"] == ctoken_form["sid"]
+
+    # Case B: HTTP 200 requires_action consumed immediately as challenge_required
+    challenge, stripe_b = _run_case(
+        _FakeResp(
+            200,
+            {"id": "pi_custom_1", "status": "requires_action", "next_action": {"type": "use_stripe_sdk"}},
+        )
+    )
+    assert challenge["state"] == "challenge_required"
+    assert challenge["next_action"] == {"type": "use_stripe_sdk"}
+    assert stripe_b.get.call_count == 2
+
+    # Case C: HTTP 402 with embedded error.payment_intent classified directly
+    embedded, stripe_c = _run_case(
+        _FakeResp(
+            402,
+            {
+                "error": {
+                    "code": "card_declined",
+                    "payment_intent": {
+                        "id": "pi_custom_1",
+                        "status": "requires_payment_method",
+                        "last_payment_error": {"code": "card_declined", "decline_code": "do_not_honor"},
+                    },
+                }
+            },
+        )
+    )
+    assert embedded["state"] == "card_declined"
+    assert embedded["decline_code"] == "do_not_honor"
+    assert stripe_c.get.call_count == 2
+
+
+def test_custom_checkout_confirm_transport_error_falls_through_to_reconcile_without_retry() -> None:
+    open_us = {
+        "checkout_session_id": SYNTHETIC_OAICS,
+        "publishable_key": SYNTHETIC_PK,
+        "status": "open",
+        "payment_status": "unpaid",
+        "currency": "usd",
+        "checkout_state": {"currency": "usd", "total": {"total": {"minorUnitsAmount": 2000}}},
+    }
+    complete_us = {**open_us, "status": "complete", "payment_status": "paid"}
+    stripe_http = MagicMock()
+    stripe_http.headers = {}
+    stripe_http.get.side_effect = [
+        _FakeResp(200, {"session_id": "elements_err_1", "config_id": "cfg_err_1"}),
+        _FakeResp(200, {"id": "pi_err_1", "status": "requires_confirmation", "amount": 2000, "currency": "usd"}),
+    ]
+    stripe_http.post.side_effect = [
+        _FakeResp(200, {"id": "ctoken_err_1"}),
+        OSError("socket reset mid-confirm"),
+    ]
+    get_seq = [
+        _FakeResp(200, open_us),
+        _FakeResp(200, open_us),
+        _FakeResp(200, complete_us),
+        _FakeResp(200, {"plan_type": "plus", "is_active": True}),
+    ]
+    post_seq = [
+        _FakeResp(200, {"checkout_session": open_us}),
+        _FakeResp(200, {"ok": True}),
+        _FakeResp(
+            200,
+            {
+                "payment_intent": {"id": "pi_err_1", "client_secret": "pi_err_1_secret_abc"},
+                "confirm_return_url": "https://chatgpt.com/checkout/verify",
+            },
+        ),
+        _FakeResp(200, {"success": True}),
+    ]
+    client = CustomCheckoutProtocolClient(
+        access_token="at_test",
+        checkout_get_fn=lambda *_a: get_seq.pop(0),
+        checkout_post_fn=lambda *_a: post_seq.pop(0),
+        stripe_session=stripe_http,
+        sleep_fn=lambda _: None,
+        max_poll_tries=2,
+    )
+    res = client.run(
+        {},
+        {
+            "checkout_url": f"https://chatgpt.com/checkout/openai_llc/{SYNTHETIC_OAICS}",
+            "checkout_id": SYNTHETIC_OAICS,
+            "publishable_key": SYNTHETIC_PK,
+            "currency": "USD",
+            "country": "US",
+            "amount_minor": 2000,
+        },
+        card=SYNTHETIC_CARD,
+        billing=billing_address_for("US"),
+    )
+    assert res["ok"] is True
+    assert res["state"] == "paid"
+    assert stripe_http.post.call_count == 2  # confirmation_tokens + single confirm (never retried!)

@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any, Mapping
 
-from ..transport.http_client import load_native_module
+from ..kernel.native_loader import load_native_module
 from .bundle import SentinelBundleError, sentinel_version, validate_runtime_bundle
 from .native_ffi import SentinelNativeError, native_version, solve_challenge
 

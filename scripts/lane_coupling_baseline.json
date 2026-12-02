@@ -8,8 +8,7 @@
     "sms_tool.cli_parsers.payment",
     "sms_tool.commands.helpers",
     "sms_tool.commands.payment",
-    "sms_tool.commands.payment_links",
-    "sms_tool.operation_journal"
+    "sms_tool.commands.payment_links"
   ],
   "root_to_adapter_layers": [
     [

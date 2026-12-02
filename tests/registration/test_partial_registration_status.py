@@ -4,6 +4,7 @@ from typing import Any, cast
 from unittest.mock import Mock
 
 from sms_tool.desktop import read as desktop_read
+from sms_tool.kernel import account_terminal
 from sms_tool.registration import retry_guard as registration_retry_guard
 from sms_tool.registration.handlers import RegistrationEmailWorkflow
 from sms_tool.registration.retry_guard import RegistrationRetryGuard
@@ -22,6 +23,7 @@ def test_partial_verdict_survives_failed_recovery(tmp_path):
 
 def test_desktop_pool_reads_legacy_and_new_partial_verdicts(tmp_path, monkeypatch):
     monkeypatch.setattr(registration_retry_guard, "runtime_file", lambda cfg, name: tmp_path / name)
+    monkeypatch.setattr(account_terminal, "runtime_file", lambda cfg, name: tmp_path / name)
     path = tmp_path / "mailbox_tokens.txt"
     path.write_text("remail://half@example.test---fixture\nremail://fresh@example.test---fixture\n")
     guard = RegistrationRetryGuard({})

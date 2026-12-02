@@ -44,10 +44,10 @@ from .batch_helpers import (
     check_node_runner_readiness as check_node_runner_readiness,
     classify_error,
     ensure_batch_sentinel_readiness as _ensure_batch_sentinel_readiness_impl,
-    load_native_module,
     safe_print,
     sanitize_text,
 )
+from ..kernel.native_loader import load_native_module
 from .preflight import touch_preflight_cache
 from .result import safe_proxy_audit
 from .retry_guard import RegistrationRetryGuard, mailbox_registration_status

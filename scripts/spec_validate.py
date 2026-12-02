@@ -135,6 +135,8 @@ def collect() -> tuple[dict[str, dict[str, object]], list[str]]:
     by_id: dict[str, dict[str, object]] = {}
     problems: list[str] = []
     for path in sorted(SPECS.glob("*.md")):
+        if path.name == "README.md":
+            continue
         rel = path.relative_to(ROOT).as_posix()
         data, error = parse_frontmatter(path.read_text(encoding="utf-8"))
         if error:

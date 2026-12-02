@@ -488,3 +488,26 @@ def test_generated_build_output_is_not_reported(tmp_path, monkeypatch):
     failures = _scan_path_doc(tmp_path, monkeypatch, "See `sms_tool/bin.py`.\n")
     assert len(failures) == 1
     assert "sms_tool/bin.py" in failures[0]
+
+
+def test_rust_and_native_repository_paths_are_policed(tmp_path, monkeypatch):
+    """`rust/` and `native/` (including `.rs` files) are policed just like `sms_tool/`."""
+    assert (
+        _scan_path_doc(
+            tmp_path,
+            monkeypatch,
+            "Port: `rust/sms-payment-rs/src/port.rs` and `native/sentinel_vm/src/vm.rs`.\n",
+            ("rust/sms-payment-rs/src/port.rs", "native/sentinel_vm/src/vm.rs"),
+        )
+        == []
+    )
+
+    failures = _scan_path_doc(
+        tmp_path,
+        monkeypatch,
+        "Stale: `rust/protocol-payment-rs/src/port.rs` and `native/gone/src/lib.rs`.\n",
+        ("rust/sms-payment-rs/src/port.rs",),
+    )
+    assert len(failures) == 2
+    assert any("rust/protocol-payment-rs/src/port.rs" in item for item in failures)
+    assert any("native/gone/src/lib.rs" in item for item in failures)

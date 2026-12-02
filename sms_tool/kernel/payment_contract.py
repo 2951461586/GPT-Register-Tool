@@ -11,12 +11,12 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, TypedDict
 
 
 CATALOG_SCHEMA = "payment_methods.v1"
@@ -288,16 +288,270 @@ def method_payment_config(config: Mapping[str, Any], payment_method: Any) -> dic
     return merged
 
 
+# ─── Canonical market & currency catalog (single source of truth) ───────────
+
+BILLING_REGIONS: tuple[tuple[str, str, str, str, str], ...] = (
+    ("US", "美国", "USD", "en-US", "America/New_York"),
+    ("PH", "菲律宾", "PHP", "en-PH", "Asia/Manila"),
+    ("CL", "智利", "CLP", "es-CL", "America/Santiago"),
+    ("EG", "埃及", "EGP", "ar-EG", "Africa/Cairo"),
+    ("JP", "日本", "JPY", "ja-JP", "Asia/Tokyo"),
+    ("GB", "英国", "GBP", "en-GB", "Europe/London"),
+    ("TR", "土耳其", "TRY", "tr-TR", "Europe/Istanbul"),
+    ("BR", "巴西", "BRL", "pt-BR", "America/Sao_Paulo"),
+    ("MX", "墨西哥", "MXN", "es-MX", "America/Mexico_City"),
+    ("IN", "印度", "INR", "en-IN", "Asia/Kolkata"),
+    ("ID", "印尼", "IDR", "id-ID", "Asia/Jakarta"),
+    ("VN", "越南", "VND", "vi-VN", "Asia/Ho_Chi_Minh"),
+    ("TH", "泰国", "THB", "th-TH", "Asia/Bangkok"),
+    ("MY", "马来西亚", "MYR", "en-MY", "Asia/Kuala_Lumpur"),
+    ("SG", "新加坡", "SGD", "en-SG", "Asia/Singapore"),
+    ("KR", "韩国", "KRW", "ko-KR", "Asia/Seoul"),
+    ("AU", "澳大利亚", "AUD", "en-AU", "Australia/Sydney"),
+    ("CA", "加拿大", "CAD", "en-CA", "America/Toronto"),
+    ("DE", "德国", "EUR", "de-DE", "Europe/Berlin"),
+    ("NL", "荷兰", "EUR", "nl-NL", "Europe/Amsterdam"),
+    ("PL", "波兰", "PLN", "pl-PL", "Europe/Warsaw"),
+    ("AR", "阿根廷", "ARS", "es-AR", "America/Argentina/Buenos_Aires"),
+    ("SA", "沙特", "SAR", "ar-SA", "Asia/Riyadh"),
+    ("AE", "阿联酋", "AED", "en-AE", "Asia/Dubai"),
+    ("ZA", "南非", "ZAR", "en-ZA", "Africa/Johannesburg"),
+)
+
+#: Five additional Stripe/checkout markets outside the 25-region card-billing
+#: catalog.  Tuple shape: ``(country, currency, browser_locale, browser_timezone)``.
+EXTRA_MARKET_PROFILES: tuple[tuple[str, str, str, str], ...] = (
+    ("IE", "EUR", "en-IE", "Europe/Dublin"),
+    ("FR", "EUR", "fr-FR", "Europe/Paris"),
+    ("CH", "CHF", "de-CH", "Europe/Zurich"),
+    ("ES", "EUR", "es-ES", "Europe/Madrid"),
+    ("NZ", "NZD", "en-NZ", "Pacific/Auckland"),
+)
+
+#: Canonical 30-country billing currency table derived from ``BILLING_REGIONS``
+#: plus ``EXTRA_MARKET_PROFILES`` so ``payment.wire.CURRENCY_MAP``,
+#: ``payment.protocol_codec.BILLING_REGIONS``, and
+#: ``payment.checkout_contract.COUNTRY_BROWSER_PROFILES`` share one owner.
+MARKET_CURRENCY_MAP: Mapping[str, str] = MappingProxyType(
+    {
+        **{code: currency for code, _name, currency, _locale, _tz in BILLING_REGIONS},
+        **{code: currency for code, currency, _locale, _tz in EXTRA_MARKET_PROFILES},
+    }
+)
+
+
+# ─── Shared payment result contracts (consumed by operation_journal & payment)
+
+
+class PaymentTerminalState(str, Enum):
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    UNKNOWN = "unknown"
+    TIMED_OUT = "timed_out"
+
+
+class PaymentResultDict(TypedDict, total=False):
+    ok: bool
+    status: str
+    payment_method: str
+    operation: str
+    error: str
+    error_code: str
+    error_stage: str
+    retryable: bool
+    side_effect_started: bool
+    requires_reconciliation: bool
+    url: str
+    operation_id: str
+    idempotency_key_hash: str
+
+
+@dataclass(frozen=True)
+class PaymentError:
+    code: str = ""
+    stage: str = ""
+    message: str = ""
+    retryable: bool = False
+
+
+@dataclass(frozen=True)
+class StageOutcome:
+    status: str
+    side_effect_started: bool = False
+    requires_reconciliation: bool = False
+
+
+_SIDE_EFFECT_STAGES = {
+    "approve",
+    "approval",
+    "confirm",
+    "confirmation",
+    "payment_confirm",
+    "payment_submit",
+    "provider_redirect",
+    "redirect",
+    "redirect_follow",
+    "follow_redirect",
+    "poll",
+    "blik_submit",
+    "blik_confirm",
+}
+_IN_FLIGHT_STATUSES = {
+    "submitted",
+    "processing",
+    "requires_action",
+    "awaiting_confirmation",
+}
+
+
+def as_bool(value: Any) -> bool | None:
+    """Tolerant boolean parse for config / CLI / adapter values."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in {0, 1}:
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "y"}:
+            return True
+        if normalized in {"0", "false", "no", "n"}:
+            return False
+    return None
+
+
+_as_bool = as_bool
+
+
+def _normalized(value: Any) -> str:
+    return str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+
+
+@dataclass(frozen=True)
+class PaymentResult:
+    ok: bool
+    status: str
+    payment_method: str
+    operation: str
+    error: PaymentError
+    outcome: StageOutcome
+    url: str = ""
+    extra: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+
+    @classmethod
+    def from_mapping(
+        cls,
+        value: Mapping[str, Any] | None,
+        *,
+        payment_method: str = "",
+        operation: str = "extract_link",
+        terminal_state: str = "",
+    ) -> "PaymentResult":
+        raw = dict(value or {})
+        ok = _as_bool(raw.get("ok")) is True
+        status = _normalized(raw.get("status") or terminal_state)
+        if not status:
+            status = PaymentTerminalState.COMPLETED.value if ok else PaymentTerminalState.FAILED.value
+
+        method = str(raw.get("payment_method") or payment_method or "").strip()
+        operation_name = str(raw.get("operation") or operation or "extract_link").strip()
+        error_stage = _normalized(raw.get("error_stage") or raw.get("stage") or raw.get("failed_step"))
+        reconciliation = _as_bool(raw.get("requires_reconciliation")) is True or status == "unknown"
+
+        explicit_side_effect = _as_bool(raw.get("side_effect_started"))
+        inferred_side_effect = error_stage in _SIDE_EFFECT_STAGES or (
+            operation_name == "execute_payment" and (ok or status in _IN_FLIGHT_STATUSES)
+        )
+        side_effect_started = bool(explicit_side_effect) if explicit_side_effect is not None else inferred_side_effect
+        side_effect_started = side_effect_started or reconciliation
+
+        retryable = _as_bool(raw.get("retryable")) is True
+        if ok or side_effect_started or reconciliation or status in {"unknown", "cancelled", "completed"}:
+            retryable = False
+
+        default_error_code = {
+            "cancelled": "payment_link_cancelled",
+            "unknown": "payment_outcome_unknown",
+            "timed_out": "payment_link_timed_out",
+        }.get(status, "payment_link_extraction_failed")
+        if not raw and not ok:
+            default_error_code = "invalid_adapter_result"
+        default_stage = "adapter_contract" if not raw and not ok else (error_stage or "adapter")
+        error = PaymentError(
+            code=str(raw.get("error_code") or ("" if ok else default_error_code)).strip(),
+            stage="" if ok else default_stage,
+            message=str(raw.get("error") or ("" if ok else "payment-link extraction failed")).strip(),
+            retryable=retryable,
+        )
+        outcome = StageOutcome(
+            status=status,
+            side_effect_started=side_effect_started,
+            requires_reconciliation=reconciliation,
+        )
+        known = {
+            "ok",
+            "status",
+            "payment_method",
+            "operation",
+            "error",
+            "error_code",
+            "error_stage",
+            "retryable",
+            "side_effect_started",
+            "requires_reconciliation",
+            "url",
+        }
+        extras = MappingProxyType({key: item for key, item in raw.items() if key not in known})
+        return cls(
+            ok=ok,
+            status=status,
+            payment_method=method,
+            operation=operation_name,
+            error=error,
+            outcome=outcome,
+            url=str(raw.get("url") or "").strip(),
+            extra=extras,
+        )
+
+    def to_dict(self) -> PaymentResultDict:
+        result: dict[str, Any] = dict(self.extra)
+        result.update(
+            {
+                "ok": self.ok,
+                "status": self.outcome.status,
+                "payment_method": self.payment_method,
+                "operation": self.operation,
+                "error": self.error.message,
+                "error_code": self.error.code,
+                "error_stage": self.error.stage,
+                "retryable": self.error.retryable,
+                "side_effect_started": self.outcome.side_effect_started,
+                "requires_reconciliation": self.outcome.requires_reconciliation,
+                "url": self.url,
+            }
+        )
+        return result  # type: ignore[return-value]
+
+
 __all__ = [
+    "BILLING_REGIONS",
     "CATALOG_SCHEMA",
+    "EXTRA_MARKET_PROFILES",
+    "MARKET_CURRENCY_MAP",
     "PAYMENT_CATALOG",
     "PAYMENT_LEGACY_POOL_KEYS",
     "PAYMENT_METHODS",
+    "PaymentError",
     "PaymentMethodCatalog",
     "PaymentMethodDefinition",
+    "PaymentResult",
+    "PaymentResultDict",
     "PaymentStage",
+    "PaymentTerminalState",
     "STAGE_ALIASES",
     "STAGE_ORDER",
+    "StageOutcome",
+    "as_bool",
     "catalog_path",
     "load_payment_catalog",
     "method_payment_config",

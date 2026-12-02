@@ -348,7 +348,7 @@ def _contract_currency(method: str, country: str) -> str:
     through :data:`payment.wire.CURRENCY_MAP`. That map covers the catalog
     markets, not every country a residential pool can leave from, and the old
     code silently billed the catalogue default (``PHP`` for ``direct_card``)
-    against, say, a ``MX`` billing country -- a guaranteed rejection reported as
+    against, say, an unmapped ``NG`` billing country -- a guaranteed rejection reported as
     a generic probe failure. Callers skip (``currency_unknown``) instead.
     """
     spec = PAYMENT_METHODS[method]

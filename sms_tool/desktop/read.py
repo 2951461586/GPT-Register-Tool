@@ -21,10 +21,11 @@ from typing import Any
 from ..phone import sms_providers
 from ..config import CFG, ConfigInput, RuntimeConfig, resolve_runtime_config
 from ..mailbox.parsers import parse_mailbox_pool_line
+from ..kernel.account_terminal import mailbox_registration_status, read_retry_guard_dead_end_emails
+from ..kernel.native_loader import load_native_module
 from ..kernel.paths import PROJECT_ROOT, config_dir, resolve_config_file
 from ..kernel.promotion_states import promotion_marker_is_stale
-from ..registration.retry_guard import RegistrationRetryGuard, mailbox_registration_status
-from ..kernel.sanitizer import load_native_module, sanitize
+from ..kernel.sanitizer import sanitize
 from ..storage import (
     _account_type,
     _looks_codex_refresh_token,
@@ -787,7 +788,7 @@ def read_mailbox_pool(
     """
     config = resolve_runtime_config(runtime_config, workflow="mailbox")
     root = Path(root_dir) if root_dir is not None else PROJECT_ROOT
-    partial = RegistrationRetryGuard(config.data).dead_end_emails()
+    partial = read_retry_guard_dead_end_emails(config.data)
     files = []
     for path in _known_mailbox_pool_files(config, extra_files, root, include_config_dir=root_dir is None):
         files.append(

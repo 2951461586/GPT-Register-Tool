@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
-import threading
 import time
 from collections.abc import Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
+from ..kernel.account_terminal import (
+    PARTIAL_REGISTERED as PARTIAL_REGISTERED,
+    _RETRY_GUARD_LOCK as _LOCK,
+    mailbox_registration_status as mailbox_registration_status,
+)
 from ..kernel.failure_registry import PASSWORD_CLAIMED_MARKER
 from ..kernel.paths import runtime_file
 from ..kernel.cross_process_gate import cross_process_write_lock
@@ -17,8 +21,6 @@ from ..kernel.sanitizer import sanitize_text
 from typing import Any, cast
 
 
-_LOCK = threading.Lock()
-PARTIAL_REGISTERED = "partial_registered"
 #: Expired non-dead-end rows older than 7 days are pruned on write so the guard
 #: file stays bounded without ever discarding permanent dead-end verdicts or
 #: active cooldown/quarantine windows.
@@ -39,16 +41,6 @@ def _as_float(value: object) -> float:
 def _as_int(value: object) -> int:
     """``int(value or 0)`` with the same object-to-scalar narrowing as ``_as_float``."""
     return int(cast("float | int | str", value or 0))
-
-
-def mailbox_registration_status(record: Mapping | None, *, known_partial: bool = False) -> str:
-    record = record or {}
-    status = str(record.get("status") or "").strip().casefold()
-    if status == "registered":
-        return "registered"
-    if known_partial or status == PARTIAL_REGISTERED or record.get("registration_state") == PARTIAL_REGISTERED:
-        return PARTIAL_REGISTERED
-    return "unknown"
 
 
 #: Marker for "``login_or_signup`` routed this signup to the login page".

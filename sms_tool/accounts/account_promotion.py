@@ -24,8 +24,8 @@ from .account_identity import (
     account_chatgpt_id,
     bind_account_identity,
     chatgpt_account_id_from_token,
-    load_native_module,
 )
+from ..kernel.native_loader import load_native_module
 from ..transport.auth_headers import auth_impersonate, chatgpt_headers
 from ..transport import endpoints
 from ..config import CFG

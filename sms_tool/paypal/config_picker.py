@@ -21,7 +21,7 @@ from typing import Any
 
 from ..config import CFG
 from ..storage import upsert_account
-from .proxy import load_native_module
+from ..kernel.native_loader import load_native_module
 
 _NATIVE_PAYPAL_CONFIG_PICKER = load_native_module(
     "sms-payment-rs",

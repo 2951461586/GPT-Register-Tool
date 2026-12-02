@@ -563,10 +563,19 @@ def test_summary_facts_are_pinned():
         # 551 -> 552 (+1 strictly inward Layer 4 -> Layer 5 leaf edge
         # `paypal/proxy -> kernel.payment_contract`, eliminating delayed
         # `paypal/proxy -> payment.method_config`; delayed_cross_dir_edges 303 -> 302).
-        "total_module_edges": 552,
-        "ordered_pairs": 128,
-        "mutual_pairs": 10,
-        "minority_edges": 22,
+        # 2026-12-02 (Transitive load_native_module cleanup, 3 mutual-pair breaks,
+        # and CURRENCY_MAP single-source unification):
+        # 552 -> 579 (+27 net: +31 strictly inward -> kernel leaf edges replacing
+        # 27 transitive/attribute load_native_module piggybacks and 4 kernel downshifts,
+        # offset by -4 removed lateral/back edges: `sms_tool -> payment`, `desktop ->
+        # registration`, `transport -> proxy`, and `sentinel -> transport`);
+        # ordered_pairs 128 -> 126 (-2), mutual_pairs 10 -> 7 (-3, breaking
+        # `sms_tool <-> payment`, `proxy <-> transport`, `desktop <-> registration`),
+        # minority_edges 22 -> 19 (-3), delayed_cross_dir_edges=302 unchanged.
+        "total_module_edges": 579,
+        "ordered_pairs": 126,
+        "mutual_pairs": 7,
+        "minority_edges": 19,
         # 2026-10-21: 188 -> 190 when the provider ports seam (providers/ports.py)
         # took over the mailbox_pool_writer and desktop_ipc imports as delayed
         # ones. Before that, 190 -> 188 when store/connection.py stopped

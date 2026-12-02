@@ -9,7 +9,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
+from typing import Any
 
+from .account_terminal import text_has_account_deactivated
 from .failure_registry import FAILURE_CLASSES, TERMINAL_ERROR_MARKERS as _TERMINAL_MARKERS
 from .native_loader import load_native_module
 
@@ -19,6 +22,12 @@ _NATIVE_ERROR_CLASSIFICATION = load_native_module(
 _NATIVE_CLASSIFY_ERROR = getattr(_NATIVE_ERROR_CLASSIFICATION, "classify_error", None)
 _NATIVE_IS_TERMINAL = getattr(_NATIVE_ERROR_CLASSIFICATION, "is_terminal_registration_error", None)
 _NATIVE_INPUT_TYPES = (str, dict, type(None), bool, int, float, list)
+
+_NATIVE_PROXY_EDGE_PROBE = load_native_module(
+    "sms-kernel-rs", "sms_kernel_rs.proxy_edge_probe", "RUST_ANYTHING_UNIT_PROXY_EDGE_PROBE"
+)
+_NATIVE_CLASSIFY_EDGE_RESPONSE = getattr(_NATIVE_PROXY_EDGE_PROBE, "classify_edge_response", None)
+_UNSET = object()
 
 # 注册表顺序即匹配优先序（cancelled 最先）。以下公共元组名被多个模块与测试
 # 直接引用，作为兼容视图保留。
@@ -189,3 +198,128 @@ def is_terminal_registration_error(value) -> bool:
         except TypeError:
             pass
     return any(marker in error_text(value) for marker in TERMINAL_ERROR_MARKERS)
+
+
+# ─── Pure ChatGPT/Cloudflare edge response & challenge classification ───────
+
+CLEAN = "clean"
+BLOCKED = "blocked"
+DEGRADED = "degraded"
+DEAD = "dead"
+STATUSES = (CLEAN, BLOCKED, DEGRADED, DEAD)
+
+_CHALLENGE_MARKERS = (
+    "cf-chl",
+    "cf_chl",
+    "cf-mitigated",
+    "challenge-platform",
+    "just a moment",
+    "attention required",
+    "enable javascript and cookies to continue",
+)
+_BODY_LIMIT = 65536
+
+EDGE_CHALLENGE = "challenge"
+EDGE_NOT_CHALLENGE = "not_challenge"
+EDGE_UNKNOWN = "unknown"
+EDGE_CHALLENGE_VERDICTS = (EDGE_CHALLENGE, EDGE_NOT_CHALLENGE, EDGE_UNKNOWN)
+
+
+def _as_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _header_text(headers: Mapping[str, Any] | Sequence[tuple[str, str]] | None) -> str:
+    if not headers:
+        return ""
+    items = headers.items() if isinstance(headers, Mapping) else headers
+    try:
+        return " ".join(f"{name}:{value}" for name, value in items).lower()
+    except (AttributeError, TypeError, ValueError):
+        return ""
+
+
+def classify_edge_response(
+    status_code: int,
+    body: str = "",
+    headers: Mapping[str, Any] | Sequence[tuple[str, str]] | None = None,
+    *,
+    _native_fn: Any = _UNSET,
+) -> str:
+    """Map an HTTP reply from the ChatGPT edge to a verdict status (pure/total)."""
+    native_fn = _NATIVE_CLASSIFY_EDGE_RESPONSE if _native_fn is _UNSET else _native_fn
+    if (
+        native_fn is not None
+        and (status_code is None or isinstance(status_code, (int, float, str, bool)))
+        and (body is None or isinstance(body, str))
+        and (headers is None or type(headers) in (dict, list, tuple))
+    ):
+        return native_fn(status_code, body, headers)
+    code = _as_int(status_code)
+    if code <= 0:
+        return DEAD
+    text = str(body or "")[:_BODY_LIMIT].lower()
+    headers_text = _header_text(headers)
+    challenge = any(marker in text for marker in _CHALLENGE_MARKERS) or any(
+        marker in headers_text for marker in _CHALLENGE_MARKERS
+    )
+    if code == 403:
+        return BLOCKED
+    if challenge and code >= 400:
+        return BLOCKED
+    if 200 <= code < 400:
+        return CLEAN
+    if code in (401, 429):
+        return CLEAN
+    if 500 <= code < 600:
+        return DEGRADED
+    if 400 <= code < 500:
+        return DEGRADED
+    return DEGRADED
+
+
+def _response_status_code(response: Any) -> int:
+    try:
+        return _as_int(getattr(response, "status_code", 0))
+    except (AttributeError, RuntimeError, TypeError, ValueError, OSError):
+        return 0
+
+
+def _response_body_text(response: Any, limit: int) -> str:
+    try:
+        content = getattr(response, "content", None)
+    except (AttributeError, RuntimeError, TypeError, ValueError, OSError):
+        content = None
+    if isinstance(content, (bytes, bytearray)):
+        return bytes(content[:limit]).decode("utf-8", "replace")
+    try:
+        text = getattr(response, "text", None)
+    except (AttributeError, RuntimeError, TypeError, ValueError, OSError):
+        text = None
+    if isinstance(text, str):
+        return text[:limit]
+    return ""
+
+
+def _response_headers(response: Any):
+    try:
+        headers = getattr(response, "headers", None)
+    except (AttributeError, RuntimeError, TypeError, ValueError, OSError):
+        return None
+    return headers if isinstance(headers, (Mapping, list, tuple)) else None
+
+
+def edge_challenge_verdict(response: Any, *, body_limit: int = 4096) -> str:
+    """Decide whether an in-flow ``403``/``429`` is an exit-level CF challenge."""
+    status = _response_status_code(response)
+    if status not in (403, 429):
+        return EDGE_UNKNOWN
+    body = _response_body_text(response, max(0, int(body_limit or 0)))
+    if text_has_account_deactivated(body):
+        return EDGE_NOT_CHALLENGE
+    if classify_edge_response(status, body, _response_headers(response)) == BLOCKED:
+        return EDGE_CHALLENGE
+    return EDGE_NOT_CHALLENGE

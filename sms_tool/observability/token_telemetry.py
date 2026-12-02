@@ -8,7 +8,7 @@ import json
 import time
 from typing import Any
 
-from .diagnostics import load_native_module
+from ..kernel.native_loader import load_native_module
 
 _NATIVE_TOKEN_TELEMETRY = load_native_module(
     "sms-kernel-rs",

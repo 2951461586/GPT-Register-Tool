@@ -10,6 +10,7 @@ import time
 from . import dom_fields
 
 from ...accounts.account_liveness import CODEX_USAGE_URL, account_chatgpt_id, quota_result_from_payload
+from ...kernel.native_loader import load_native_module
 from ..base import BrowserRegistrationError
 from ..browser_session import PlaywrightBrowserSession
 from collections.abc import Mapping
@@ -19,7 +20,7 @@ from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
-_NATIVE_BROWSER_FLOW_SESSION = dom_fields.load_native_module(
+_NATIVE_BROWSER_FLOW_SESSION = load_native_module(
     "sms-registration-rs",
     "sms_registration_rs.browser_flow_session",
     "RUST_ANYTHING_UNIT_BROWSER_FLOW_SESSION",

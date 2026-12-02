@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from typing import Any, Iterable
 
 from .catalog import PAYMENT_METHODS as CATALOG_PAYMENT_METHODS
+from ..kernel.payment_contract import BILLING_REGIONS, EXTRA_MARKET_PROFILES
 from ..kernel.promotion_states import TEAM_TRIAL_CAMPAIGN_ID as TEAM_TRIAL_CAMPAIGN_ID
-from .protocol_codec import BILLING_REGIONS, billing_currency_for as billing_currency_for
+from .protocol_codec import billing_currency_for as billing_currency_for
 from ..transport import endpoints
 
 
@@ -72,18 +73,11 @@ class BrowserProfile:
 # Egress country -> browser locale/timezone presented to Stripe.  A checkout
 # created from a JP exit must not advertise an unrelated timezone, so callers
 # that pick a country at runtime resolve the pair here instead of hardcoding one.
-# Shared markets come straight from ``protocol_codec.BILLING_REGIONS`` (single
-# source of truth); only the five non-billing-catalog markets live below.
-_EXTRA_COUNTRY_BROWSER_PROFILES: dict[str, BrowserProfile] = {
-    "IE": BrowserProfile("en-IE", "Europe/Dublin"),
-    "FR": BrowserProfile("fr-FR", "Europe/Paris"),
-    "CH": BrowserProfile("de-CH", "Europe/Zurich"),
-    "ES": BrowserProfile("es-ES", "Europe/Madrid"),
-    "NZ": BrowserProfile("en-NZ", "Pacific/Auckland"),
-}
+# Derived straight from ``kernel.payment_contract`` (single source of truth
+# shared with ``protocol_codec.BILLING_REGIONS`` and ``wire.CURRENCY_MAP``).
 COUNTRY_BROWSER_PROFILES: dict[str, BrowserProfile] = {
     **{code: BrowserProfile(locale, tz) for code, _label, _cur, locale, tz in BILLING_REGIONS},
-    **_EXTRA_COUNTRY_BROWSER_PROFILES,
+    **{code: BrowserProfile(locale, tz) for code, _cur, locale, tz in EXTRA_MARKET_PROFILES},
 }
 DEFAULT_BROWSER_PROFILE = BrowserProfile("en-US", "America/New_York")
 

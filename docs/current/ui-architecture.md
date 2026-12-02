@@ -169,7 +169,7 @@ Wpf.Ui.xaml -> Wpf.Ui Theme/Light.xaml -> Themes/Tokens.xaml -> Themes/Glyphs.xa
   `sensitive_policy.json` 的 `sensitive_options`，所以任务日志里的参数展示也是脱敏的。
   详见 `PROXY_GUIDE.md` 的 *Desktop transport*。
 
-## 3.1 侧栏顶部 Logo 的版本号与更新检查
+### 侧栏顶部 Logo 的版本号与更新检查
 
 标题栏（`Views/TitleBar.xaml`，高 38px）坐落于右侧悬浮画布上方，只保留拖拽区、批次运行中动态浮现的脉冲状态胶囊与右侧三个尺寸与动效完全统一的窗口按钮（最小化 / 最大化还原 / 关闭，46×38、10×10 字形、`Icon.Stroke.Chrome=1.15` 描边）。版本号与更新入口收纳在通顶左侧栏顶部 `SidebarBrandLogoButton`：有新版本时 Logo 右上角显示小圆点，点击品牌区域弹出 `VersionPopup`，展示当前版本号、`检查更新` 按钮及有更新时的 `发现新版本` 下载按钮。
 
@@ -255,7 +255,7 @@ Wpf.Ui.xaml -> Wpf.Ui Theme/Light.xaml -> Themes/Tokens.xaml -> Themes/Glyphs.xa
 这与 §4.1 的方向一致：判定读机器态，展示文案只是展示。守卫在
 `tests/SmsWorkbench.Tests/AccountGridPresentationTests.cs`。
 
-## 4.1 状态判定与展示的分界
+### 4.1 状态判定与展示的分界
 
 账号行的文字是**展示**：`Loc.T` 在英文界面返回英文标签。因此：
 
@@ -393,7 +393,7 @@ Wpf.Ui.xaml -> Wpf.Ui Theme/Light.xaml -> Themes/Tokens.xaml -> Themes/Glyphs.xa
 | 行状态判定（已注册 / 需注册 / 需关注 / 可导出 / 徽章色） | `SmsWorkbench/Models/AccountMachineState.cs`（机器态优先，遗留行回退到 `Loc.DisplayContains`） |
 | C# 构建告警基线 | `scripts/dotnet_warning_ratchet.py` |
 
-## 6. 外壳能力：主题三态 / 托盘 / 仪表盘 / 工作区
+## 9. 外壳能力：主题三态 / 托盘 / 仪表盘 / 工作区
 
 这一层是「窗口的外面」——它不属于任何业务面板，但决定长跑批次能不能活着。
 

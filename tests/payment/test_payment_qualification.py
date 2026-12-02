@@ -1036,7 +1036,7 @@ def test_paypal_and_gcash_never_share_each_others_checkout():
 def test_an_unmapped_exit_currency_is_reported_instead_of_billed_in_php():
     fake, calls = _probe_map({})
     result = pq.check_payment_qualification(
-        {"access_token": "AT", "registration_country": "MX"},
+        {"access_token": "AT", "registration_country": "NG"},
         method="direct_card",
         probe=fake,
     )

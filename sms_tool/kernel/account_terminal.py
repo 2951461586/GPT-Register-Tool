@@ -1,15 +1,24 @@
-"""Terminal account-state vocabulary (Layer-5 single owner).
+"""Terminal account-state vocabulary and retry-guard dead-end reader (Layer-5 single owner).
 
-Lives in ``sms_tool/kernel/`` so both ``accounts/`` and Layer-5 ``proxy/``
-(``edge_probe``) can inspect deactivation markers without a downward/lateral
-import from ``proxy`` into ``accounts``.
+Lives in ``sms_tool/kernel/`` so ``accounts/``, ``desktop/read``, and Layer-5
+``proxy/`` (``edge_probe``) can inspect terminal/partial registration states
+without lateral or upward imports across ``accounts`` or ``registration``.
 """
 
 from __future__ import annotations
 
+import json
+import threading
+from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
+from .cross_process_gate import cross_process_write_lock
 from .native_loader import load_native_module
+from .paths import runtime_file
+
+_RETRY_GUARD_LOCK = threading.Lock()
+PARTIAL_REGISTERED = "partial_registered"
 
 _NATIVE_ACCOUNT_TERMINAL = load_native_module(
     "sms-accounts-rs", "sms_accounts_rs.account_terminal", "RUST_ANYTHING_UNIT_ACCOUNT_TERMINAL"
@@ -53,9 +62,40 @@ def text_has_account_deactivated(text: Any, *, _native_fn: Any = _UNSET) -> bool
     return any(marker in lowered for marker in ACCOUNT_DEACTIVATED_MARKERS)
 
 
+def mailbox_registration_status(record: Mapping[str, Any] | None, *, known_partial: bool = False) -> str:
+    """Classify a mailbox pool row's registration status without importing ``registration/``."""
+    row = record or {}
+    status = str(row.get("status") or "").strip().casefold()
+    if status == "registered":
+        return "registered"
+    if known_partial or status == PARTIAL_REGISTERED or row.get("registration_state") == PARTIAL_REGISTERED:
+        return PARTIAL_REGISTERED
+    return "unknown"
+
+
+def read_retry_guard_dead_end_emails(
+    config: Mapping[str, Any] | None = None,
+    *,
+    path: Path | None = None,
+) -> set[str]:
+    """Read permanent dead-end addresses from ``registration_retry_guard.json`` in one locked pass."""
+    guard_path = path or runtime_file(config or {}, "registration_retry_guard.json")
+    with _RETRY_GUARD_LOCK, cross_process_write_lock(guard_path.with_suffix(".lock"), timeout=10):
+        try:
+            raw = json.loads(guard_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return set()
+    if not isinstance(raw, dict):
+        return set()
+    return {str(key).strip().casefold() for key, row in raw.items() if isinstance(row, Mapping) and row.get("dead_end")}
+
+
 __all__ = [
     "ACCOUNT_DEACTIVATED_MARKERS",
+    "PARTIAL_REGISTERED",
     "TERMINAL_ACCOUNT_STATUSES",
     "is_terminal_account_status",
+    "mailbox_registration_status",
+    "read_retry_guard_dead_end_emails",
     "text_has_account_deactivated",
 ]

@@ -26,6 +26,7 @@ from .protocol_codec import (
     expected_amount_minor,
     normalize_card,
     payment_page_settled,
+    project_elements_context,
     rv_timestamp_from_script,
     scrub_card_secrets,
     stripe_checkout_id,
@@ -294,6 +295,7 @@ class HostedCheckoutProtocolClient:
                 "_stripe_version": HOSTED_ELEMENTS_VERSION,
             },
         )
+        elements_ctx = project_elements_context(elements)
         if billing.get("country"):
             refresh: dict[str, str] = {"key": publishable_key, "eid": eid}
             for field in ("country", "state", "postal_code", "line1", "city"):
@@ -317,8 +319,12 @@ class HostedCheckoutProtocolClient:
             "eid": eid,
             "amount_minor": amount,
             "currency": code,
-            "checkout_config_id": quoted["checkout_config_id"],
-            "elements_session_id": str(elements.get("session_id") or ""),
+            "checkout_config_id": quoted["checkout_config_id"] or elements_ctx["config_id"],
+            "elements_session_id": elements_ctx["session_id"],
+            "elements_config_id": elements_ctx["config_id"],
+            "elements_context": elements_ctx,
+            "passive_captcha_present": elements_ctx["passive_captcha_present"],
+            "passive_captcha_site_key": elements_ctx["passive_captcha_site_key"],
             "client_session_id": device["client_session_id"],
             "guid": device["guid"],
             "muid": device["muid"],
@@ -454,7 +460,7 @@ class HostedCheckoutProtocolClient:
             "client_attribution_metadata[payment_method_selection_flow]": "merchant_specified",
             "client_attribution_metadata[checkout_config_id]": str(context.get("checkout_config_id") or ""),
             "link_brand": "link",
-            "passive_captcha_ekey": "",
+            "passive_captcha_ekey": str(context.get("passive_captcha_ekey") or ""),
         }
         timing = str(context.get("rv_timestamp") or rv_timestamp or "")
         if timing:
@@ -629,7 +635,10 @@ class HostedCheckoutProtocolClient:
             "message": message,
             "failure_detail": failure_detail,
             "rv_timestamp_present": bool(ctx.get("rv_timestamp")),
+            "passive_captcha_present": bool(ctx.get("passive_captcha_present")),
         }
+        if ctx.get("elements_session_id"):
+            result["elements_session_id"] = str(ctx["elements_session_id"])
         if state == "unknown":
             result["requires_reconciliation"] = True
             result["side_effect_started"] = True

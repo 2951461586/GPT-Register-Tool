@@ -5,9 +5,14 @@ from typing import Mapping
 
 from ..config import CFG
 from .backoff import bounded_cooldown, transport_backoff
-from ..kernel.error_classification import is_terminal_registration_error
-from ..proxy.edge_probe import EDGE_CHALLENGE, EDGE_UNKNOWN, edge_challenge_verdict
-from ..kernel.sanitizer import load_native_module, sanitize_text
+from ..kernel.error_classification import (
+    EDGE_CHALLENGE,
+    EDGE_UNKNOWN,
+    edge_challenge_verdict,
+    is_terminal_registration_error,
+)
+from ..kernel.native_loader import load_native_module
+from ..kernel.sanitizer import sanitize_text
 
 _NATIVE_HTTP_CLIENT_PARSE = load_native_module(
     "sms-kernel-rs",

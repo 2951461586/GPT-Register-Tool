@@ -9,7 +9,8 @@ from ..config import CFG
 from ..kernel.paths import output_dir
 from ..storage import get_account_record, list_paypal_accounts, upsert_account
 from ..transport.http_client import _retry_after_seconds
-from ..transport.http_utils import load_native_module, minimal_chatgpt_cookie_header
+from ..kernel.native_loader import load_native_module
+from ..transport.http_utils import minimal_chatgpt_cookie_header
 from ..transport import endpoints
 
 _NATIVE_SESSION_REFRESH_PARSE = load_native_module(

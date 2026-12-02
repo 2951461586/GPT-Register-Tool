@@ -29,7 +29,7 @@ from .capability import (
     CapabilityProbeError,
     ChatGPTStripeCapabilityTransport,
 )
-from .qualification_states import load_native_module
+from ..kernel.native_loader import load_native_module
 
 _NATIVE_CAPABILITY_BROWSER_PARSE = load_native_module(
     "sms-payment-rs",

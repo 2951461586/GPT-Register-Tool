@@ -43,7 +43,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .entry import ProxyEntry, _SOCKS_DEFAULT_PORT, _normalize_scheme, load_native_module, parse_proxy
+from ..kernel.native_loader import load_native_module
+from .entry import ProxyEntry, _SOCKS_DEFAULT_PORT, _normalize_scheme, parse_proxy
 from .pool import (
     _ATYP_DOMAIN,
     _ATYP_IPV4,

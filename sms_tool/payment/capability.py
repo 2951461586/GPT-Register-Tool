@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping, Protocol
 
-from .qualification_states import load_native_module
+from ..kernel.native_loader import load_native_module
 from ..transport import endpoints
 
 _NATIVE_PAYMENT_CAPABILITY_PARSE = load_native_module(

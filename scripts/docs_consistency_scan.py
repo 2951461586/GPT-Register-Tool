@@ -16,8 +16,8 @@ Four tiers, because the docs mix very different kinds of pointer:
   desktop file left prose no gate could see; see
   :func:`check_csharp_file_refs` for the measured instance that added this tier.
 * **Weak (repository paths, canonical docs).** A backticked, root-anchored path
-  (``sms_tool/...``, ``services/...``, ``scripts/...``, ``tests/...``,
-  ``docs/...``, ``SmsWorkbench/...``) must exist. The first two tiers only see
+  (``sms_tool/...``, ``rust/...``, ``native/...``, ``scripts/...``,
+  ``tests/...``, ``docs/...``, ``SmsWorkbench/...``) must exist. The first two tiers only see
   ``path.py:NNN`` pointers, so a pointer whose suffix is a *call*
   (``sms_tool/paths.py:config_dir()``) or that carries no line number at all
   slipped through every tier; see :func:`check_path_refs` for the measured
@@ -93,7 +93,8 @@ PATH_REF = re.compile(r"`([A-Za-z0-9_.\-/]+)(?::[^`\s]*)?`")
 #: ``%LOCALAPPDATA%``, an upstream repository) is not a claim about this tree.
 PATH_ROOTS = (
     "sms_tool/",
-    "services/",
+    "rust/",
+    "native/",
     "scripts/",
     "tests/",
     "docs/",
@@ -104,6 +105,7 @@ PATH_ROOTS = (
 #: when it is written with a trailing slash -- ``tests/payment`` is prose.
 PATH_SUFFIXES = (
     ".py",
+    ".rs",
     ".md",
     ".json",
     ".cs",

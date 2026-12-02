@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from ...transport.http_client import is_transient_transport_error, load_native_module
+from ...kernel.native_loader import load_native_module
+from ...transport.http_client import is_transient_transport_error
 
 _NATIVE_BROWSER_FLOW_RECOVERY = load_native_module(
     "sms-registration-rs",

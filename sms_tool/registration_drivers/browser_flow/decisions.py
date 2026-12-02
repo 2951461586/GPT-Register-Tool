@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
-from ..data_saver import load_native_module
+from ...kernel.native_loader import load_native_module
 
 _NATIVE_BROWSER_FLOW_DECISIONS = load_native_module(
     "sms-registration-rs",
