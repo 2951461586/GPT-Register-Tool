@@ -166,12 +166,17 @@ def create_account(workflow: RegistrationWorkflow) -> None:
     response = workflow._post_create_account_with_backoff()
     workflow._record_create_account_response(response)
     try:
+        continue_kwargs: dict[str, Any] = {
+            "referer": f"{s.auth_base}/about-you",
+            "label": "Create account continue",
+        }
+        if getattr(r._follow_continue_url, "_supports_stop_on_chat_session", False) is True:
+            continue_kwargs["stop_on_chat_session"] = True
         r._follow_continue_url(
             s.session,
             r._create_account_continue_url(s.create_data),
             s.base_headers,
-            referer=f"{s.auth_base}/about-you",
-            label="Create account continue",
+            **continue_kwargs,
         )
         # Refresh the post-create checkpoint *after* the callback hop lands so
         # the stored cookie jar captures ``__Secure-next-auth.session-token``

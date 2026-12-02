@@ -152,4 +152,5 @@ def _poll_cfworker_otp(
         settle_seconds=_cfworker_otp_settle_seconds(email_cfg or {}),
         log_prefix="mailbox poll",
         is_newer=_is_newer,
+        progressive=True,
     )

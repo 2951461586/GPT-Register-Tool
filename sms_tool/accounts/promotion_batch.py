@@ -23,6 +23,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
@@ -80,6 +81,32 @@ def _load_promotion_accounts(
     return accounts
 
 
+def _run_promotion_preflight(
+    proxy: str | None,
+    proxy_pool: str | list[str] | None,
+    *,
+    total: int,
+    emit_fn: Callable[..., None],
+    on_preflight_done: Callable[[], None] | None,
+) -> dict[str, Any] | None:
+    preflight = _preflight_egress(
+        _promotion_egress_candidates(proxy, proxy_pool),
+        timeout=PROMOTION_PREFLIGHT_TIMEOUT_SECONDS,
+        sample=PROMOTION_PREFLIGHT_SAMPLE,
+    )
+    if not preflight["ok"]:
+        emit_fn(
+            "batch_aborted",
+            "failed",
+            total=total,
+            detail=f"出口池预检失败：{preflight['checked']} 个候选均无响应，已中止以免整批空转",
+        )
+        return _preflight_failure_result(total, preflight)
+    if on_preflight_done is not None:
+        on_preflight_done()
+    return None
+
+
 def refresh_promotion_statuses(
     emails: list[str] | None = None,
     workers: int = 4,
@@ -89,6 +116,7 @@ def refresh_promotion_statuses(
     *,
     emit_batch_events: bool = True,
     skip_preflight: bool = False,
+    on_preflight_done: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Probe plan/promotion for saved accounts and persist ``promotion_status``."""
     from ..storage import get_account_record, list_paypal_accounts, mark_promotion_status
@@ -118,19 +146,15 @@ def refresh_promotion_statuses(
 
     breaker = _promotion_batch_breaker()
     if not skip_preflight:
-        preflight = _preflight_egress(
-            _promotion_egress_candidates(proxy, proxy_pool),
-            timeout=PROMOTION_PREFLIGHT_TIMEOUT_SECONDS,
-            sample=PROMOTION_PREFLIGHT_SAMPLE,
+        aborted = _run_promotion_preflight(
+            proxy,
+            proxy_pool,
+            total=len(accounts),
+            emit_fn=_emit_if_enabled,
+            on_preflight_done=on_preflight_done,
         )
-        if not preflight["ok"]:
-            _emit_if_enabled(
-                "batch_aborted",
-                "failed",
-                total=len(accounts),
-                detail=f"出口池预检失败：{preflight['checked']} 个候选均无响应，已中止以免整批空转",
-            )
-            return _preflight_failure_result(len(accounts), preflight)
+        if aborted is not None:
+            return aborted
 
     def run(account: dict[str, Any]) -> dict[str, Any]:
         email = str(account.get("email") or "").strip().lower()

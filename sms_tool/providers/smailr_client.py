@@ -415,4 +415,5 @@ def poll_otp(
         excluded_otps=excluded,
         log_prefix=log_prefix,
         is_newer=_is_newer,
+        progressive=True,
     )

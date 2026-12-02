@@ -343,12 +343,24 @@ def mark_promotion_status(
                 "token_invalidated",
             }:
                 promotion_code = "401"
+        plan_type = ""
+        if isinstance(promotion_result, dict):
+            raw_plan = str(promotion_result.get("current_plan_type") or "").strip().lower()
+            if raw_plan and raw_plan != "unknown":
+                plan_type = raw_plan
+                data["plan_type"] = plan_type
         promotion["status_code"] = promotion_code
         data = _compact_session_payload(data)
         raw_json = json.dumps(_strip_raw_json_credentials(data), ensure_ascii=False, separators=(",", ":"))
         conn.execute(
-            "UPDATE accounts SET updated_at=?, raw_json=? WHERE email=?",
-            (now, raw_json, lookup_email),
+            """
+            UPDATE accounts
+            SET plan_type=CASE WHEN ? <> '' THEN ? ELSE plan_type END,
+                updated_at=?,
+                raw_json=?
+            WHERE email=?
+            """,
+            (plan_type, plan_type, now, raw_json, lookup_email),
         )
         conn.commit()
     finally:

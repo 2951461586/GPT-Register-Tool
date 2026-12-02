@@ -322,7 +322,77 @@ def _resolve_auth_callback_stops(
     return current_resp
 
 
-def follow_continue_url(session, url, base_headers, referer="", label="continue"):
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+
+
+def _redirect_location(response) -> str:
+    headers = getattr(response, "headers", None)
+    if not headers or not hasattr(headers, "items"):
+        return ""
+    for key, value in headers.items():
+        if str(key).strip().lower() == "location":
+            return str(value or "").strip()
+    return ""
+
+
+def _is_chat_homepage_url(url: str, chat_base: str) -> bool:
+    chat_host = (urlparse(chat_base).hostname or "").lower()
+    parsed = urlparse(url)
+    return bool(chat_host) and (parsed.hostname or "").lower() == chat_host and parsed.path in ("", "/")
+
+
+def _follow_continue_until_chat_session(
+    session,
+    full_url: str,
+    headers: dict,
+    *,
+    chat_base: str,
+    label: str,
+    max_redirects: int = 10,
+):
+    """Step callback redirects manually so we skip downloading the heavy chatgpt.com homepage HTML
+    once ``/api/auth/callback/openai`` has already issued ``__Secure-next-auth.session-token``.
+    """
+    current_url = full_url
+    hop_headers = dict(headers)
+    response = None
+    for _ in range(max_redirects):
+        response = request_with_retry(
+            session,
+            "get",
+            current_url,
+            label=label,
+            headers=hop_headers,
+            impersonate=auth_impersonate(),
+            allow_redirects=False,
+        )
+        if getattr(response, "status_code", 0) not in _REDIRECT_STATUSES:
+            emit(_LOGGER, "  %s: %s %s", label, response.status_code, response.url)
+            return response
+        location = _redirect_location(response)
+        if not location:
+            emit(_LOGGER, "  %s: %s %s", label, response.status_code, response.url)
+            return response
+        next_url = urljoin(current_url, location)
+        if _is_chat_homepage_url(next_url, chat_base) and cookie_presence(session).get("nextauth_session"):
+            emit(_LOGGER, "  %s: %s %s (session ready, skipped homepage)", label, response.status_code, next_url)
+            return response
+        hop_headers = {**headers, "Referer": current_url}
+        current_url = next_url
+    if response is not None:
+        emit(_LOGGER, "  %s: %s %s", label, response.status_code, response.url)
+    return response
+
+
+def follow_continue_url(
+    session,
+    url,
+    base_headers,
+    referer="",
+    label="continue",
+    *,
+    stop_on_chat_session: bool = False,
+):
     """GET a continue URL (resolved against auth_base) with impersonation."""
     if not url:
         return None
@@ -333,19 +403,28 @@ def follow_continue_url(session, url, base_headers, referer="", label="continue"
     headers = {**base_headers, "Accept": "text/html,application/xhtml+xml"}
     if referer:
         headers["Referer"] = referer
-    response = request_with_retry(
-        session,
-        "get",
-        full_url,
-        label=label,
-        headers=headers,
-        impersonate=auth_impersonate(),
-    )
-    # ``emit``, not ``print``: this line is a registered A/B mechanism marker
-    # (P1-6 ``About you page prime``), and a bare ``print`` only reaches the
-    # stdout mirror (``backend_stdout.jsonl``) while the runbook's ``collect``
-    # reads ``sms_tool.log``.  ``emit`` feeds both channels from one call.
-    emit(_LOGGER, "  %s: %s %s", label, response.status_code, response.url)
+    if stop_on_chat_session:
+        response = _follow_continue_until_chat_session(
+            session,
+            full_url,
+            headers,
+            chat_base=chat_base,
+            label=label,
+        )
+    else:
+        response = request_with_retry(
+            session,
+            "get",
+            full_url,
+            label=label,
+            headers=headers,
+            impersonate=auth_impersonate(),
+        )
+        # ``emit``, not ``print``: this line is a registered A/B mechanism marker
+        # (P1-6 ``About you page prime``), and a bare ``print`` only reaches the
+        # stdout mirror (``backend_stdout.jsonl``) while the runbook's ``collect``
+        # reads ``sms_tool.log``.  ``emit`` feeds both channels from one call.
+        emit(_LOGGER, "  %s: %s %s", label, response.status_code, response.url)
     return _resolve_auth_callback_stops(
         session,
         response,
@@ -356,6 +435,7 @@ def follow_continue_url(session, url, base_headers, referer="", label="continue"
     )
 
 
+setattr(follow_continue_url, "_supports_stop_on_chat_session", True)
 _follow_continue_url = follow_continue_url
 
 

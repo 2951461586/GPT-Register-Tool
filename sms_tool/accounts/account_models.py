@@ -130,6 +130,12 @@ class AccountSessionModel:
             has_paypal=bool(payment.get("has_paypal")),
             error=_text(payment.get("error")),
         )
+        raw_plan_type = _text(value.get("plan_type")).lower()
+        resolved_plan_type = (
+            raw_plan_type
+            if raw_plan_type and raw_plan_type != "unknown"
+            else (_text(value.get("account_type")).lower() or "unknown")
+        )
         return cls(
             email=_text(value.get("email") or mailbox_model.email),
             success=bool(success) if success is not None else None,
@@ -138,7 +144,7 @@ class AccountSessionModel:
             source=_text(value.get("source") or value.get("account_source")),
             register_method=_text(value.get("register_method") or "unknown").lower(),
             session_type=_text(value.get("session_type") or "unknown").lower(),
-            plan_type=_text(value.get("plan_type") or value.get("account_type") or "unknown").lower(),
+            plan_type=resolved_plan_type,
             password=_text(value.get("password")),
             device_id=_text(value.get("device_id")),
             credentials=credentials,

@@ -291,6 +291,7 @@ def check_registered_promotions(
     *,
     emit_batch_events: bool = True,
     skip_preflight: bool = False,
+    on_preflight_done: Callable[[], None] | None = None,
 ):
     """Probe plan/promotion for saved accounts.
 
@@ -328,6 +329,7 @@ def check_registered_promotions(
             timeout=max(5, _safe_int(timeout or 20, 20)),
             emit_batch_events=emit_batch_events,
             skip_preflight=skip_preflight,
+            on_preflight_done=on_preflight_done,
         )
     except Exception as exc:
         report = {
@@ -417,6 +419,7 @@ def probe_promotion_now(
     email: str,
     *,
     skip_preflight: bool = False,
+    on_preflight_done: Callable[[], None] | None = None,
 ):
     """Probe one account's promotion right after it was saved.
 
@@ -425,10 +428,10 @@ def probe_promotion_now(
     reports the early accounts as ``AT失效`` instead of their real status.
     Returns the per-account report, or ``None`` when the probe itself raised.
     """
-    extra = _promotion_callable_kwargs(
-        ctx.check_registered_promotions,
-        {"emit_batch_events": False, "skip_preflight": skip_preflight},
-    )
+    extra_candidates: dict[str, Any] = {"emit_batch_events": False, "skip_preflight": skip_preflight}
+    if on_preflight_done is not None:
+        extra_candidates["on_preflight_done"] = on_preflight_done
+    extra = _promotion_callable_kwargs(ctx.check_registered_promotions, extra_candidates)
     try:
         return ctx.check_registered_promotions(
             [email],
@@ -465,6 +468,7 @@ class AsyncPromotionQueue:
         self._pending: list[tuple[str, dict[str, Any], Any]] = []
         self._preflight_verified = threading.Event()
         self._preflight_lock = threading.Lock()
+        self._preflight_waiters: threading.Event | None = None
 
     def __enter__(self) -> "AsyncPromotionQueue":
         if getattr(self._args, "check_promotion_after_registration", False):
@@ -475,13 +479,42 @@ class AsyncPromotionQueue:
         return self
 
     def _run_probe(self, email: str) -> Any:
-        if not self._preflight_verified.is_set():
+        while not self._preflight_verified.is_set():
+            waiter: threading.Event | None = None
+            is_leader = False
             with self._preflight_lock:
-                if not self._preflight_verified.is_set():
-                    report = probe_promotion_now(self._args, self._ctx, email, skip_preflight=False)
-                    if isinstance(report, Mapping) and report.get("error_code") != "egress_pool_unavailable":
-                        self._preflight_verified.set()
-                    return report
+                if self._preflight_verified.is_set():
+                    break
+                if self._preflight_waiters is None:
+                    self._preflight_waiters = threading.Event()
+                    waiter = self._preflight_waiters
+                    is_leader = True
+                else:
+                    waiter = self._preflight_waiters
+            if not is_leader:
+                waiter.wait()
+                continue
+
+            def _release_after_preflight() -> None:
+                self._preflight_verified.set()
+                waiter.set()
+
+            try:
+                report = probe_promotion_now(
+                    self._args,
+                    self._ctx,
+                    email,
+                    skip_preflight=False,
+                    on_preflight_done=_release_after_preflight,
+                )
+                if isinstance(report, Mapping) and report.get("error_code") != "egress_pool_unavailable":
+                    self._preflight_verified.set()
+                return report
+            finally:
+                with self._preflight_lock:
+                    if self._preflight_waiters is waiter:
+                        self._preflight_waiters = None
+                waiter.set()
         return probe_promotion_now(self._args, self._ctx, email, skip_preflight=True)
 
     def submit(self, email: str, marker: dict[str, Any]) -> bool:

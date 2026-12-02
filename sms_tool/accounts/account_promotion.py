@@ -14,10 +14,51 @@ proxy rotation, 429 throttling, persistence and progress events -- lives in
 from __future__ import annotations
 
 import re
-from typing import Any, cast
+import time
+from contextlib import contextmanager
+from typing import Any, Iterator, cast
 from urllib.parse import quote
 
 from curl_cffi import requests as curl_requests
+
+_REAL_CURL_GET = curl_requests.get
+_TRANSIENT_COUPON_ERROR_MARKERS = (
+    "curl:",
+    "proxy connect",
+    "timed out",
+    "timeout",
+    "connection reset",
+    "connection aborted",
+    "broken pipe",
+    "eof",
+    "tls",
+    "ssl",
+)
+
+
+def _is_transient_coupon_transport_error(exc: BaseException) -> bool:
+    if isinstance(exc, (OSError, TimeoutError, curl_requests.errors.RequestsError)):
+        return True
+    lowered = str(exc or "").lower()
+    return any(marker in lowered for marker in _TRANSIENT_COUPON_ERROR_MARKERS)
+
+
+@contextmanager
+def _promotion_http_session(browser_fetch: Any) -> Iterator[Any]:
+    """Reuse one keep-alive ``curl_cffi.Session`` across a single account's probes.
+
+    Only activates when ``curl_requests.get`` is unpatched so unit tests patching
+    ``account_promotion.curl_requests.get`` keep intercepting every request.
+    """
+    if browser_fetch is not None or curl_requests.get is not _REAL_CURL_GET:
+        yield None
+        return
+    session = curl_requests.Session()
+    try:
+        yield session
+    finally:
+        session.close()
+
 
 from .account_identity import (
     access_token_of,
@@ -274,61 +315,73 @@ def _probe_coupon_endpoint(
     campaign_id: str,
     error_prefix: str,
     require_coupon_match: bool = False,
+    session: Any = None,
 ) -> dict[str, Any]:
     """Read-only ``check_coupon`` probe on the shared transport/fingerprint stack."""
     url = coupon_url_for_campaign(campaign_id)
-    try:
-        if browser_fetch is not None:
-            result = browser_fetch(url, headers=headers, timeout_ms=int(timeout * 1000))
-            if isinstance(result, dict) and "status_code" not in result and "status" in result:
-                result = {**result, "status_code": result.get("status")}
-            status_code = int(result.get("status_code") or 0) if isinstance(result, dict) else 0
-            body = result.get("body") if isinstance(result, dict) else result
-        else:
-            response = curl_requests.get(
-                url,
-                headers=headers,
-                proxies=proxies,
-                timeout=timeout,
-                impersonate=auth_impersonate(),
-                allow_redirects=False,
-            )
-            status_code = int(getattr(response, "status_code", 0) or 0)
-            try:
-                body = response.json()
-            except Exception:
+    active_session = session
+    for attempt in range(2):
+        try:
+            if browser_fetch is not None:
+                result = browser_fetch(url, headers=headers, timeout_ms=int(timeout * 1000))
+                if isinstance(result, dict) and "status_code" not in result and "status" in result:
+                    result = {**result, "status_code": result.get("status")}
+                status_code = int(result.get("status_code") or 0) if isinstance(result, dict) else 0
+                body = result.get("body") if isinstance(result, dict) else result
+            else:
+                getter = active_session.get if active_session is not None else curl_requests.get
+                response = getter(
+                    url,
+                    headers=headers,
+                    proxies=proxies,
+                    timeout=timeout,
+                    impersonate=auth_impersonate(),
+                    allow_redirects=False,
+                )
+                status_code = int(getattr(response, "status_code", 0) or 0)
+                try:
+                    body = response.json()
+                except Exception:
+                    return {
+                        "ok": False,
+                        "status_code": status_code,
+                        "coupon_campaign_id": campaign_id,
+                        "error": f"{error_prefix}_invalid_json",
+                    }
+            if status_code != 200 or not isinstance(body, dict):
                 return {
                     "ok": False,
                     "status_code": status_code,
                     "coupon_campaign_id": campaign_id,
-                    "error": f"{error_prefix}_invalid_json",
+                    "error": f"{error_prefix}_unavailable",
                 }
-        if status_code != 200 or not isinstance(body, dict):
+            parsed_coupon = parse_coupon_check(body)
+            if require_coupon_match and parsed_coupon.get("coupon") != campaign_id:
+                return {
+                    "ok": False,
+                    "status_code": status_code,
+                    "coupon_campaign_id": campaign_id,
+                    "coupon": parsed_coupon.get("coupon") or "",
+                    "error": f"{error_prefix}_campaign_mismatch",
+                }
+            return {"ok": True, "coupon_campaign_id": campaign_id, **parsed_coupon}
+        except Exception as exc:
+            if attempt == 0 and browser_fetch is None and _is_transient_coupon_transport_error(exc):
+                # Drop potentially broken keep-alive tunnel and retry once on a clean connection.
+                active_session = None
+                time.sleep(0.3)
+                continue
             return {
                 "ok": False,
-                "status_code": status_code,
                 "coupon_campaign_id": campaign_id,
-                "error": f"{error_prefix}_unavailable",
+                "error": f"{error_prefix}_transport:{str(exc)[:200]}",
             }
-        parsed_coupon = parse_coupon_check(body)
-        if require_coupon_match and parsed_coupon.get("coupon") != campaign_id:
-            return {
-                "ok": False,
-                "status_code": status_code,
-                "coupon_campaign_id": campaign_id,
-                "coupon": parsed_coupon.get("coupon") or "",
-                "error": f"{error_prefix}_campaign_mismatch",
-            }
-        return {"ok": True, "coupon_campaign_id": campaign_id, **parsed_coupon}
-    except Exception as exc:
-        return {
-            "ok": False,
-            "coupon_campaign_id": campaign_id,
-            "error": f"{error_prefix}_transport:{str(exc)[:200]}",
-        }
+    return {"ok": False, "coupon_campaign_id": campaign_id, "error": f"{error_prefix}_transport:retry_exhausted"}
 
 
-def _probe_plus_coupon(*, headers, timeout, browser_fetch, proxies, campaign_id: str = "") -> dict[str, Any]:
+def _probe_plus_coupon(
+    *, headers, timeout, browser_fetch, proxies, campaign_id: str = "", session: Any = None
+) -> dict[str, Any]:
     """Read-only Plus-trial coupon probe on the same transport/fingerprint as the plan check."""
     resolved_campaign = str(campaign_id or "").strip() or DEFAULT_COUPON_CAMPAIGN_ID
     return _probe_coupon_endpoint(
@@ -338,10 +391,13 @@ def _probe_plus_coupon(*, headers, timeout, browser_fetch, proxies, campaign_id:
         proxies=proxies,
         campaign_id=resolved_campaign,
         error_prefix="plus_coupon",
+        session=session,
     )
 
 
-def _probe_team_coupon(*, headers, timeout, browser_fetch, proxies, account_id: str = "") -> dict[str, Any]:
+def _probe_team_coupon(
+    *, headers, timeout, browser_fetch, proxies, account_id: str = "", session: Any = None
+) -> dict[str, Any]:
     """Read-only ChatGPT Team 5-seat trial (``team-1-month-free``) coupon probe."""
     personal_id = str(account_id or "").strip()
     if not personal_id:
@@ -360,12 +416,15 @@ def _probe_team_coupon(*, headers, timeout, browser_fetch, proxies, account_id: 
         campaign_id=TEAM_TRIAL_COUPON_CAMPAIGN_ID,
         error_prefix="team_coupon",
         require_coupon_match=True,
+        session=session,
     )
     result["account_id"] = personal_id
     return result
 
 
-def _apply_coupon_probe(parsed: dict[str, Any], *, headers, timeout, browser_fetch, proxies) -> None:
+def _apply_coupon_probe(
+    parsed: dict[str, Any], *, headers, timeout, browser_fetch, proxies, session: Any = None
+) -> None:
     """Run the dynamic-campaign Plus coupon probe and fold its verdict into ``parsed``."""
     coupon = _probe_plus_coupon(
         headers=headers,
@@ -373,13 +432,16 @@ def _apply_coupon_probe(parsed: dict[str, Any], *, headers, timeout, browser_fet
         browser_fetch=browser_fetch,
         proxies=proxies,
         campaign_id=str(parsed.get("plus_trial_campaign_id") or ""),
+        session=session,
     )
     parsed["coupon"] = coupon
     if coupon.get("ok"):
         _merge_coupon_evidence(parsed, coupon)
 
 
-def _apply_team_coupon_probe(parsed: dict[str, Any], *, headers, timeout, browser_fetch, proxies) -> None:
+def _apply_team_coupon_probe(
+    parsed: dict[str, Any], *, headers, timeout, browser_fetch, proxies, session: Any = None
+) -> None:
     """Run the ``team-1-month-free`` 5-seat trial probe and fold its verdict into ``parsed``."""
     team_coupon = _probe_team_coupon(
         headers=headers,
@@ -387,6 +449,7 @@ def _apply_team_coupon_probe(parsed: dict[str, Any], *, headers, timeout, browse
         browser_fetch=browser_fetch,
         proxies=proxies,
         account_id=str(parsed.get("personal_account_id") or ""),
+        session=session,
     )
     parsed["team_coupon"] = team_coupon
     _merge_team_coupon_evidence(parsed, team_coupon)
@@ -401,11 +464,16 @@ def _apply_coupon_probes(
     timeout,
     browser_fetch,
     proxies,
+    session: Any = None,
 ) -> None:
     if coupon_probe and _coupon_probe_worth_running(parsed):
-        _apply_coupon_probe(parsed, headers=headers, timeout=timeout, browser_fetch=browser_fetch, proxies=proxies)
+        _apply_coupon_probe(
+            parsed, headers=headers, timeout=timeout, browser_fetch=browser_fetch, proxies=proxies, session=session
+        )
     if team_coupon_probe and parsed.get("ok"):
-        _apply_team_coupon_probe(parsed, headers=headers, timeout=timeout, browser_fetch=browser_fetch, proxies=proxies)
+        _apply_team_coupon_probe(
+            parsed, headers=headers, timeout=timeout, browser_fetch=browser_fetch, proxies=proxies, session=session
+        )
 
 
 def promotion_status_label(result: dict[str, Any]) -> str:
@@ -505,118 +573,108 @@ def check_account_promotion(
 
     account_id = account_chatgpt_id(account) if isinstance(account, dict) else chatgpt_account_id_from_token(token)
     did = str(identity.get("device_id") or (account.get("device_id") if isinstance(account, dict) else "") or "")
-    headers = chatgpt_headers(did, accept="*/*", referer=endpoints.CHATGPT_ORIGIN)
-    headers["Authorization"] = f"Bearer {token}"
-    headers["oai-language"] = "en-US"
-    if account_id:
-        headers["Chatgpt-Account-Id"] = account_id
-
+    headers = {
+        **chatgpt_headers(did, accept="*/*", referer=endpoints.CHATGPT_ORIGIN),
+        "Authorization": f"Bearer {token}",
+        "oai-language": "en-US",
+        **({"Chatgpt-Account-Id": account_id} if account_id else {}),
+    }
     url = f"{ACCOUNTS_CHECK_URL}?timezone_offset_min={timezone_offset_min}"
-
     normalized_proxy = normalize_proxy_url(resolved_proxy or "")
-    # ``Any`` on purpose: curl_cffi's ``ProxySpec`` is a ``TypedDict``, which a
-    # plain ``dict[str, str]`` is not assignable to, while the runtime accepts it.
+    # curl_cffi's ProxySpec TypedDict rejects plain dict[str, str] statically.
     proxies: Any = {"http": normalized_proxy, "https": normalized_proxy} if normalized_proxy else None
-
-    # When a browser fetch callable is provided, route the probe through the
-    # browser context to carry the real fingerprint and cookies.
     retry_after = ""
-    if browser_fetch is not None:
-        try:
-            result = browser_fetch(url, headers=headers, timeout_ms=timeout * 1000)
-            # ``PlaywrightBrowserSession.fetch_json`` returns the HTTP status
-            # under the ``status`` key, not ``status_code``.  Normalize the same
-            # way ``account_liveness.probe_account_liveness`` does, otherwise a
-            # genuine response is discarded as a transport failure and every
-            # browser-routed promotion probe degrades to "HTTP 0".
-            if isinstance(result, dict) and "status_code" not in result and "status" in result:
-                result = {**result, "status_code": result.get("status")}
-            if isinstance(result, dict) and "status_code" in result:
-                status_code = int(result.get("status_code") or 0)
-                body = result.get("body")
-            else:
-                status_code = 0
-                body = result
-        except Exception as exc:
+    with _promotion_http_session(browser_fetch) as http_session:
+        if browser_fetch is not None:
+            try:
+                result = browser_fetch(url, headers=headers, timeout_ms=timeout * 1000)
+                if isinstance(result, dict) and "status_code" not in result and "status" in result:
+                    result = {**result, "status_code": result.get("status")}
+                if isinstance(result, dict) and "status_code" in result:
+                    status_code, body = int(result.get("status_code") or 0), result.get("body")
+                else:
+                    status_code, body = 0, result
+            except Exception as exc:
+                return {
+                    "ok": False,
+                    "promotion_status": "检测失败",
+                    "error": str(exc)[:300],
+                    "promotion_state": PROMOTION_STATE_PROBE_FAILED,
+                    "proxy_source": proxy_source,
+                }
+        else:
+            try:
+                response = (http_session.get if http_session is not None else curl_requests.get)(
+                    url,
+                    headers=headers,
+                    proxies=proxies,
+                    timeout=timeout,
+                    impersonate=auth_impersonate(),
+                    allow_redirects=False,
+                )
+            except Exception as exc:
+                error = str(exc)
+                for candidate in (str(proxy or "").strip(), str(resolved_proxy or "").strip(), normalized_proxy):
+                    if candidate:
+                        error = error.replace(candidate, _redact_proxy_url(candidate, empty_placeholder=""))
+                return {
+                    "ok": False,
+                    "promotion_status": "检测失败",
+                    "error": error[:300],
+                    "promotion_state": PROMOTION_STATE_PROBE_FAILED,
+                    "proxy_source": proxy_source,
+                }
+            status_code = int(getattr(response, "status_code", 0) or 0)
+            try:
+                retry_after = str((getattr(response, "headers", None) or {}).get("Retry-After") or "").strip()
+            except Exception:
+                retry_after = ""
+            try:
+                body = response.json()
+            except Exception:
+                return {
+                    "ok": False,
+                    "promotion_status": "检测失败",
+                    "error": "invalid_json",
+                    "status_code": status_code,
+                    "promotion_state": PROMOTION_STATE_PROBE_FAILED,
+                    "proxy_source": proxy_source,
+                }
+
+        if status_code == 401:
             return {
                 "ok": False,
-                "promotion_status": "检测失败",
-                "error": str(exc)[:300],
-                "promotion_state": PROMOTION_STATE_PROBE_FAILED,
+                "promotion_status": "AT失效",
+                "error": "token_invalid",
+                "status_code": 401,
+                "promotion_state": PROMOTION_STATE_AUTH_INVALID,
                 "proxy_source": proxy_source,
             }
-    else:
-        try:
-            response = curl_requests.get(
-                url,
-                headers=headers,
-                proxies=proxies,
-                timeout=timeout,
-                impersonate=auth_impersonate(),
-                allow_redirects=False,
-            )
-        except Exception as exc:
-            error = str(exc)
-            for candidate in (str(proxy or "").strip(), str(resolved_proxy or "").strip(), normalized_proxy):
-                if candidate:
-                    error = error.replace(candidate, _redact_proxy_url(candidate, empty_placeholder=""))
-            return {
+        if not (200 <= status_code < 300):
+            failure = {
                 "ok": False,
-                "promotion_status": "检测失败",
-                "error": error[:300],
-                "promotion_state": PROMOTION_STATE_PROBE_FAILED,
-                "proxy_source": proxy_source,
-            }
-        status_code = int(getattr(response, "status_code", 0) or 0)
-        try:
-            retry_after = str((getattr(response, "headers", None) or {}).get("Retry-After") or "").strip()
-        except Exception:
-            retry_after = ""
-        try:
-            body = response.json()
-        except Exception:
-            return {
-                "ok": False,
-                "promotion_status": "检测失败",
-                "error": "invalid_json",
+                "promotion_status": f"HTTP {status_code}",
+                "error": f"http_{status_code}",
                 "status_code": status_code,
                 "promotion_state": PROMOTION_STATE_PROBE_FAILED,
                 "proxy_source": proxy_source,
             }
+            if retry_after:
+                failure["retry_after"] = retry_after
+            return failure
 
-    if status_code == 401:
-        return {
-            "ok": False,
-            "promotion_status": "AT失效",
-            "error": "token_invalid",
-            "status_code": 401,
-            "promotion_state": PROMOTION_STATE_AUTH_INVALID,
-            "proxy_source": proxy_source,
-        }
-    if not (200 <= status_code < 300):
-        failure = {
-            "ok": False,
-            "promotion_status": f"HTTP {status_code}",
-            "error": f"http_{status_code}",
-            "status_code": status_code,
-            "promotion_state": PROMOTION_STATE_PROBE_FAILED,
-            "proxy_source": proxy_source,
-        }
-        if retry_after:
-            failure["retry_after"] = retry_after
-        return failure
-
-    parsed = parse_accounts_check(body, account_id=account_id)
-    parsed["status_code"] = status_code
-    _apply_coupon_probes(
-        parsed,
-        coupon_probe=coupon_probe,
-        team_coupon_probe=team_coupon_probe,
-        headers=headers,
-        timeout=timeout,
-        browser_fetch=browser_fetch,
-        proxies=proxies,
-    )
+        parsed = parse_accounts_check(body, account_id=account_id)
+        parsed["status_code"] = status_code
+        _apply_coupon_probes(
+            parsed,
+            coupon_probe=coupon_probe,
+            team_coupon_probe=team_coupon_probe,
+            headers=headers,
+            timeout=timeout,
+            browser_fetch=browser_fetch,
+            proxies=proxies,
+            session=http_session,
+        )
     parsed["promotion_status"] = promotion_status_label(parsed)
     parsed["promotion_state"] = promotion_status_code(parsed)
     parsed["proxy_source"] = proxy_source

@@ -92,7 +92,7 @@ class ProxyHealthTracker:
             for key, row in data.items()
             if isinstance(row, Mapping)
             and float(row.get("cooldown_until") or 0) <= now
-            and 0 < float(row.get("updated_at") or 0) <= cutoff
+            and float(row.get("updated_at") or 0) <= cutoff
         ]
         for key in stale:
             data.pop(key, None)

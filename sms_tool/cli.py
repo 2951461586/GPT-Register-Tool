@@ -802,13 +802,26 @@ def _emit_registration_error(args, error: str, *, exit_code: int) -> dict:
     )
 
 
-def _check_registered_promotions(emails, workers=4, proxy=None, timeout=20, proxy_pool=None):
+def _check_registered_promotions(
+    emails,
+    workers=4,
+    proxy=None,
+    timeout=20,
+    proxy_pool=None,
+    *,
+    emit_batch_events: bool = True,
+    skip_preflight: bool = False,
+    on_preflight_done=None,
+):
     return registration_commands.check_registered_promotions(
         emails,
         workers=workers,
         proxy=proxy,
         timeout=timeout,
         proxy_pool=proxy_pool,
+        emit_batch_events=emit_batch_events,
+        skip_preflight=skip_preflight,
+        on_preflight_done=on_preflight_done,
     )
 
 

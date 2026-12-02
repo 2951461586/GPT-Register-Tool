@@ -31,6 +31,7 @@ def _poll_otp_with_settle(
     log_prefix: str = "poll",
     is_newer: Callable[[Optional[dict], Optional[dict]], bool] | None = None,
     reraise: tuple[type[Exception], ...] | None = None,
+    progressive: bool = False,
 ) -> Optional[str]:
     """Poll for an OTP with settle-stability detection.
 
@@ -68,6 +69,10 @@ def _poll_otp_with_settle(
     # Resolved once: the loop runs for the whole poll window and the answer
     # cannot change mid-flight, but os.environ lookups per tick add up.
     dots = progress_dots_enabled()
+    # Progressive initial ramp cuts average quantization wait on 2s+ poll intervals
+    # without altering fast intervals (<= 1.2s) or hammering providers long-term.
+    ramp = (0.8, 1.2)
+    poll_round = 0
 
     while time.time() < deadline:
         try:
@@ -90,6 +95,15 @@ def _poll_otp_with_settle(
             print(f"[{log_prefix} error: {e}]")
         if dots:
             print(".", end="", flush=True)
-        time.sleep(interval)
+        step_delay = (
+            min(interval, ramp[poll_round]) if progressive and poll_round < len(ramp) and interval > 1.2 else interval
+        )
+        poll_round += 1
+        if progressive:
+            remaining = deadline - time.time()
+            if remaining > 0:
+                time.sleep(min(step_delay, remaining))
+        else:
+            time.sleep(step_delay)
     print(" timeout")
     return None

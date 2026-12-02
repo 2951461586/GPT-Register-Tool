@@ -92,6 +92,7 @@ def _terminal_state_from(status: str, error: str, raw_json: str) -> str:
 # Nothing wants that -- the column only ever moves with ``totp_secret``, which
 # has its own guard.
 _COALESCE_IF_BLANK = {
+    "plan_type": "excluded.plan_type NOT IN ('', 'unknown')",
     "password": "excluded.password <> ''",
     "totp_secret": "excluded.totp_secret <> ''",
     "twofa_enrolled_at": "excluded.twofa_enrolled_at <> 0",
@@ -135,7 +136,13 @@ def upsert_account(
     workspace = _nested(data, "workspace_scan")
     has_refresh_token = refresh_token_status in {"oauth_present", "legacy_present"}
     status = _status(data, paypal, access_token, has_refresh_token=has_refresh_token)
+    account_type = _account_type(data, auth_session, workspace, access_token)
+    resolved_plan_type = (
+        model.plan_type if model.plan_type and model.plan_type != "unknown" else (account_type or "unknown")
+    )
     safe_snapshot = model.safe_snapshot()
+    if resolved_plan_type != "unknown":
+        safe_snapshot["plan_type"] = resolved_plan_type
     if has_refresh_token and status not in {"at_invalid", "account_deactivated"}:
         safe_snapshot["error"] = ""
     raw_json = json.dumps(safe_snapshot, ensure_ascii=False, separators=(",", ":"))
@@ -147,7 +154,7 @@ def upsert_account(
         "source": model.source,
         "register_method": model.register_method,
         "session_type": model.session_type,
-        "plan_type": model.plan_type,
+        "plan_type": resolved_plan_type,
         "password": model.password,
         "success": _as_bool(_success_value(data, access_token)),
         "status": status,
@@ -187,7 +194,7 @@ def upsert_account(
             _get(data, "workspace_switch_result") or _get(workspace, "switch_status") or _get(workspace, "switch_error")
         ),
         "workspace_updated_at": _as_int(_get(data, "workspace_updated_at")) or _as_int(_get(workspace, "updated_at")),
-        "account_type": _account_type(data, auth_session, workspace, access_token),
+        "account_type": account_type,
         "quota_status": str(_get(data, "quota_status") or quota.get("status", "")),
         "batch_id": str(_get(data, "batch_id")),
         "registration_state": str(

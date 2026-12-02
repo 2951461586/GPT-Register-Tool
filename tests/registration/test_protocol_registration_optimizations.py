@@ -1210,3 +1210,287 @@ def test_protocol_finalize_and_persist_populate_registration_driver(tmp_path):
         reg_cmd.persist_registration_result(args, data, tmp_path, ctx)
     assert data["registration_driver"] == "protocol"
     assert saved_payloads and saved_payloads[0]["registration_driver"] == "protocol"
+
+
+def test_plan_type_resolves_from_account_type_and_mark_promotion_status(tmp_path):
+    import base64
+    import json
+
+    from sms_tool.store import accounts as store_accounts
+    from sms_tool.store import markers as store_markers
+
+    cfg = {
+        "chatgpt": {},
+        "storage": {"sqlite_path": str(tmp_path / "plan.sqlite3")},
+        "runtime": {"directory": str(tmp_path)},
+    }
+    payload_b64 = (
+        base64.urlsafe_b64encode(json.dumps({"https://api.openai.com/auth": {"chatgpt_plan_type": "free"}}).encode())
+        .decode()
+        .rstrip("=")
+    )
+    jwt_token = f"hdr.{payload_b64}.sig"
+
+    # 1. Registration payload carries hardcoded plan_type="unknown" while JWT gives "free"
+    assert store_accounts.upsert_account(
+        {
+            "email": "plan-test@example.test",
+            "success": True,
+            "status": "registered",
+            "plan_type": "unknown",
+            "access_token": jwt_token,
+        },
+        runtime_config=cfg,
+    )
+    row = store_accounts.get_account_record("plan-test@example.test", runtime_config=cfg)
+    assert row is not None
+    assert row["account_type"] == "free"
+    assert row["plan_type"] == "free"
+
+    # 2. A later partial upsert with plan_type="unknown" does not clobber the known plan
+    assert store_accounts.upsert_account(
+        {"email": "plan-test@example.test", "success": True, "plan_type": "unknown"},
+        runtime_config=cfg,
+    )
+    row2 = store_accounts.get_account_record("plan-test@example.test", runtime_config=cfg)
+    assert row2 is not None and row2["plan_type"] == "free"
+
+    # 3. mark_promotion_status syncs current_plan_type into accounts.plan_type
+    assert store_markers.mark_promotion_status(
+        "plan-test@example.test",
+        promotion_status="Plus",
+        promotion_result={"ok": True, "current_plan_type": "plus"},
+        promotion_state="subscribed",
+        runtime_config=cfg,
+    )
+    row3 = store_accounts.get_account_record("plan-test@example.test", runtime_config=cfg)
+    assert row3 is not None and row3["plan_type"] == "plus"
+
+
+def test_coupon_probe_retries_once_on_transient_transport_error_and_reuses_session(monkeypatch):
+    from sms_tool.accounts import account_promotion
+
+    attempts = {"team": 0}
+    monkeypatch.setattr(account_promotion.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(account_promotion, "CFG", {})
+
+    def fake_get(url, **_kwargs):
+        if "team-1-month-free" in url:
+            attempts["team"] += 1
+            if attempts["team"] == 1:
+                raise RuntimeError("Failed to perform, curl: (56) Proxy CONNECT aborted")
+            return SimpleNamespace(status_code=200, json=lambda: {"coupon": "team-1-month-free", "state": "eligible"})
+        if "check_coupon" in url:
+            return SimpleNamespace(status_code=200, json=lambda: {"state": "ineligible"})
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: {
+                "accounts": {
+                    "default": {
+                        "account": {"plan_type": "free", "account_id": "acc-1"},
+                        "entitlement": {"has_active_subscription": False},
+                    }
+                }
+            },
+        )
+
+    with patch.object(account_promotion.curl_requests, "get", side_effect=fake_get):
+        result = account_promotion.check_account_promotion(
+            {"access_token": "at", "chatgpt_account_id": "acc-1"},
+            proxy="http://exit.example:8080",
+            coupon_probe=True,
+            team_coupon_probe=True,
+        )
+    assert attempts["team"] == 2
+    assert result["team_coupon"]["ok"] is True
+    assert result["team_trial_eligible"] is True
+
+    # Verify _promotion_http_session opens/closes one Session when curl_requests.get is unpatched
+    created: list[Any] = []
+
+    class _FakeSession:
+        def __init__(self):
+            self.closed = False
+            created.append(self)
+
+        def close(self):
+            self.closed = True
+
+    with patch.object(account_promotion.curl_requests, "Session", _FakeSession):
+        with account_promotion._promotion_http_session(None) as sess:
+            assert sess is created[0]
+            assert sess.closed is False
+        assert created[0].closed is True
+
+
+def test_async_promotion_queue_unblocks_waiters_immediately_after_preflight():
+    leader_probe_release = threading.Event()
+    follower_started = threading.Event()
+    calls: list[dict[str, Any]] = []
+    lock = threading.Lock()
+
+    def fake_check_promotions(emails, *, emit_batch_events=True, skip_preflight=False, on_preflight_done=None, **_k):
+        with lock:
+            calls.append({"email": emails[0], "skip_preflight": skip_preflight})
+        if not skip_preflight:
+            if on_preflight_done is not None:
+                on_preflight_done()
+            # Leader stays inside its account probe until follower proves it started concurrently!
+            assert follower_started.wait(timeout=2.0), "follower blocked on leader's account probe"
+            leader_probe_release.set()
+        else:
+            follower_started.set()
+            leader_probe_release.wait(timeout=2.0)
+        return {"ok": True, "results": [{"email": emails[0], "promotion_status": "Free·无优惠"}]}
+
+    ctx = cast("RegistrationCommandContext", SimpleNamespace(check_registered_promotions=fake_check_promotions))
+    args = SimpleNamespace(check_promotion_after_registration=True, refresh_timeout=20)
+    with reg_cmd.AsyncPromotionQueue(args, ctx, max_workers=2) as queue:
+        queue.submit("leader@example.test", {})
+        queue.submit("follower@example.test", {})
+        assert queue.drain() == 2
+
+    assert sum(1 for c in calls if c["skip_preflight"] is False) == 1
+    assert sum(1 for c in calls if c["skip_preflight"] is True) == 1
+
+    # Guard against CLI wrapper stripping AsyncPromotionQueue keyword flags
+    from sms_tool import cli
+
+    forwarded: dict[str, Any] = {}
+
+    def _capture(*args, **kwargs):
+        forwarded.update(kwargs)
+        return {"ok": True}
+
+    cb = lambda: None
+    with patch("sms_tool.commands.registration.check_registered_promotions", side_effect=_capture):
+        cli._check_registered_promotions(
+            ["a@example.test"],
+            workers=1,
+            emit_batch_events=False,
+            skip_preflight=True,
+            on_preflight_done=cb,
+        )
+    assert forwarded["emit_batch_events"] is False
+    assert forwarded["skip_preflight"] is True
+    assert forwarded["on_preflight_done"] is cb
+
+
+def test_proxy_health_tracker_prunes_legacy_rows_without_updated_at(tmp_path):
+    import json
+
+    from sms_tool.proxy.health import ProxyHealthTracker
+
+    now = time.time()
+    path = tmp_path / "proxy_health.json"
+    path.write_text(
+        json.dumps(
+            {
+                "legacy-idle.example:8080": {"success": 12, "failure": 0, "cooldown_until": 0, "last_error": ""},
+                "legacy-cooling.example:8080": {"success": 0, "failure": 3, "cooldown_until": now + 600},
+                "recent.example:8080": {"success": 5, "failure": 0, "cooldown_until": 0, "updated_at": now - 60},
+            }
+        ),
+        encoding="utf-8",
+    )
+    tracker = ProxyHealthTracker({}, path=path)
+    tracker.record("http://fresh.example:8080", ok=True)
+
+    stored = tracker._read()
+    assert "legacy-idle.example:8080" not in stored
+    assert "legacy-cooling.example:8080" in stored
+    assert "recent.example:8080" in stored
+    assert "fresh.example:8080" in stored
+
+
+def test_select_registration_proxy_pool_stays_quiet_when_dynamic_generation_disabled(monkeypatch):
+    import sms_tool.proxy.dynamic as dynamic
+    from sms_tool.registration import batch_runner
+
+    printed: list[str] = []
+    monkeypatch.setattr(batch_runner, "safe_print", lambda msg, *_a, **_k: printed.append(str(msg)))
+
+    monkeypatch.setattr(
+        dynamic,
+        "generate_pool_report",
+        lambda config=None, **kwargs: dynamic.GenerationOutcome([], "disabled"),
+    )
+    selected = batch_runner.select_registration_proxy_pool(["http://static:1"])
+    assert selected.dynamic_generation == {"used": False, "count": 0, "reason": "disabled"}
+    assert not any("Dynamic proxy generation produced no eligible exit" in line for line in printed)
+
+    monkeypatch.setattr(
+        dynamic,
+        "generate_pool_report",
+        lambda config=None, **kwargs: dynamic.GenerationOutcome([], "asn_mismatch"),
+    )
+    batch_runner.select_registration_proxy_pool(["http://static:1"])
+    assert any("asn_mismatch" in line for line in printed)
+
+
+def test_follow_continue_url_skips_homepage_html_once_nextauth_session_cookie_set():
+    from sms_tool.transport import http_utils
+
+    seen_urls: list[str] = []
+
+    class _FakeCookies:
+        def __init__(self):
+            self._items: dict[str, str] = {}
+
+        def get_dict(self):
+            return dict(self._items)
+
+    session = SimpleNamespace(cookies=_FakeCookies())
+
+    def fake_request(_sess, _method, url, **_kwargs):
+        seen_urls.append(url)
+        if "/api/auth/callback/openai" in url:
+            session.cookies._items["__Secure-next-auth.session-token"] = "tok-123"
+            return SimpleNamespace(status_code=302, url=url, headers={"Location": "/"}, text="")
+        return SimpleNamespace(status_code=200, url=url, headers={}, text="<html>heavy homepage</html>")
+
+    with (
+        patch(
+            "sms_tool.transport.http_utils.CFG",
+            {"chatgpt": {"auth_base_url": "https://auth.test", "chat_base_url": "https://chat.test"}},
+        ),
+        patch("sms_tool.transport.http_utils.auth_impersonate", lambda: "chrome136"),
+        patch("sms_tool.transport.http_utils.request_with_retry", side_effect=fake_request),
+    ):
+        resp = http_utils.follow_continue_url(
+            session,
+            "https://chat.test/api/auth/callback/openai?code=abc",
+            {"User-Agent": "test"},
+            referer="https://auth.test/about-you",
+            label="Create account continue",
+            stop_on_chat_session=True,
+        )
+
+    assert resp is not None and resp.status_code == 302
+    assert seen_urls == ["https://chat.test/api/auth/callback/openai?code=abc"]
+
+
+def test_poll_otp_with_settle_uses_progressive_initial_ramp_for_slow_interval(monkeypatch):
+    from sms_tool.mailbox import poll as mailbox_poll
+
+    sleeps: list[float] = []
+    calls = {"n": 0}
+    monkeypatch.setattr(mailbox_poll.time, "sleep", lambda s: sleeps.append(round(s, 3)))
+
+    def fetch():
+        calls["n"] += 1
+        if calls["n"] >= 4:
+            return {"otp": "654321", "received_ts": 100}
+        return None
+
+    code = mailbox_poll._poll_otp_with_settle(fetch, timeout=30, interval=2.0, settle_seconds=0.0, progressive=True)
+    assert code == "654321"
+    assert sleeps == [0.8, 1.2, 2.0]
+
+    sleeps.clear()
+    calls["n"] = 0
+    code_fixed = mailbox_poll._poll_otp_with_settle(
+        fetch, timeout=30, interval=2.0, settle_seconds=0.0, progressive=False
+    )
+    assert code_fixed == "654321"
+    assert sleeps == [2.0, 2.0, 2.0]

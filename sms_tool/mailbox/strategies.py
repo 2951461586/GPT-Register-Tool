@@ -346,6 +346,7 @@ def _graph_poll_otp(
         log_prefix="graph poll",
         is_newer=candidate_is_newer,
         reraise=(MailboxTokenExpiredError, MailboxAuthInvalidError),
+        progressive=True,
     )
 
 
@@ -389,6 +390,7 @@ def _icloud_poll_otp(
         log_prefix="icloud poll",
         is_newer=candidate_is_newer,
         reraise=(MailboxTokenExpiredError, MailboxAuthInvalidError),
+        progressive=True,
     )
 
 

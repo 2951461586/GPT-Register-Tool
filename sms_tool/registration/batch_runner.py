@@ -120,10 +120,11 @@ def select_registration_proxy_pool(proxy_pool, fallback=None):
             generated_pool = RegistrationProxyPool(outcome)
             generated_pool.dynamic_generation = generation_status
             return generated_pool
-        safe_print(
-            "[!] Dynamic proxy generation produced no eligible exit "
-            f"({generation_status.get('reason') or 'no_eligible_exit'}); using the static pool"
-        )
+        if generation_status.get("reason") != "disabled":
+            safe_print(
+                "[!] Dynamic proxy generation produced no eligible exit "
+                f"({generation_status.get('reason') or 'no_eligible_exit'}); using the static pool"
+            )
     except Exception as exc:
         generation_status = {"used": False, "count": 0, "reason": f"error:{type(exc).__name__}"}
         safe_print(f"[!] Dynamic proxy generation unavailable ({type(exc).__name__}); using the static pool")
