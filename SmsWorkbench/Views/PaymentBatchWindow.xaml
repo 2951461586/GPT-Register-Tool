@@ -20,7 +20,7 @@
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         ExtendsContentIntoTitleBar="True"
-        WindowBackdropType="Mica"
+        WindowBackdropType="None"
         WindowCornerPreference="Round">
   <Grid Background="{DynamicResource Surface.Chrome}">
     <Grid.RowDefinitions>
@@ -271,6 +271,9 @@
                 IsReadOnly="True"
                 AutoGenerateColumns="False"
                 HeadersVisibility="Column"
+                VirtualizingPanel.IsVirtualizing="True"
+                VirtualizingPanel.VirtualizationMode="Recycling"
+                VirtualizingPanel.ScrollUnit="Pixel"
                 RowHeight="40"
                 Margin="0">
         <DataGrid.Columns>

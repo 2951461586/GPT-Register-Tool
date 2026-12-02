@@ -19,6 +19,7 @@ regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "unbounded_depth"] }
 sha2 = "0.10"
+sms-py-common = { path = "../sms-py-common" }
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }

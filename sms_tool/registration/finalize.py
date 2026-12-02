@@ -181,16 +181,19 @@ def enroll_totp(workflow: RegistrationWorkflow) -> None:
     try:
         from ..accounts.account_2fa import setup_totp_2fa
 
-        s.twofa_result = setup_totp_2fa(
-            session=s.session,
-            email=s.username,
-            access_token=s.access_token,
-            did=s.device_id,
-            base_headers=s.base_headers,
-            poll_otp_fn=poll_reauth_otp,
-            excluded_otps={s.email_code} if s.email_code else set(),
-            reauth_login_fn=reauth_existing_account,
-        )
+        setup_kwargs: dict[str, Any] = {
+            "session": s.session,
+            "email": s.username,
+            "access_token": s.access_token,
+            "did": s.device_id,
+            "base_headers": s.base_headers,
+            "poll_otp_fn": poll_reauth_otp,
+            "excluded_otps": {s.email_code} if s.email_code else set(),
+            "reauth_login_fn": reauth_existing_account,
+        }
+        if not s.existing_account:
+            setup_kwargs["skip_mfa_info_probes"] = True
+        s.twofa_result = setup_totp_2fa(**setup_kwargs)
         if s.twofa_result.get("ok"):
             s.totp_secret = s.twofa_result.get("totp_secret", "")
             s.access_token = s.twofa_result.get("access_token") or s.access_token
@@ -276,6 +279,7 @@ def finalize(workflow: RegistrationWorkflow) -> dict[str, Any]:
         fingerprint_geo_audit=workflow._fingerprint_geo_metadata(),
         device_identity=getattr(workflow, "device_identity", {}),
         extra={
+            "registration_driver": "protocol",
             "oauth_refresh_token": s.oauth_refresh_token,
             "refresh_token_status": "oauth_present" if s.oauth_refresh_token else "no_rt",
             "quota": {

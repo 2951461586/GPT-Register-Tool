@@ -9,7 +9,7 @@
       "name": "cfworker-html-rs",
       "module": "sms_messaging_rs.cfworker_html",
       "unit": "sms_tool/providers/cfworker_client.py",
-      "cases": 122,
+      "cases": 125,
       "speedup": "4.0×",
       "exports": [
         {
@@ -68,6 +68,24 @@
             }
           ],
           "returns": "string[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_decode_rfc822_body",
+          "file": "sms_tool/providers/cfworker_client.py",
+          "line": 441,
+          "params": [
+            {
+              "name": "raw",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
           "is_async": false,
           "is_generator": false,
           "type_params": [],
@@ -261,6 +279,75 @@
             {
               "name": "text",
               "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "imap-rfc822-parse-rs",
+      "module": "sms_messaging_rs.imap_rfc822_parse",
+      "unit": "sms_tool/providers/outlook_imap_client.py",
+      "cases": 12,
+      "speedup": "5.4×",
+      "exports": [
+        {
+          "name": "_decode_header_text",
+          "file": "sms_tool/providers/outlook_imap_client.py",
+          "line": 93,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_select_imap_folders",
+          "file": "sms_tool/providers/outlook_imap_client.py",
+          "line": 180,
+          "params": [
+            {
+              "name": "raw_lines",
+              "ts_type": "string[]",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "configured",
+              "ts_type": "string[]",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_parse_imap_rfc822",
+          "file": "sms_tool/providers/outlook_imap_client.py",
+          "line": 136,
+          "params": [
+            {
+              "name": "raw_bytes",
+              "ts_type": "unknown",
               "optional": false,
               "rest": false
             }

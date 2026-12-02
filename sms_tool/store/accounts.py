@@ -619,8 +619,8 @@ def rebuild_from_session_dir(session_dir, *, runtime_config: ConfigInput = None)
     for path in sorted(Path(session_dir).glob("session_*.json")):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except Exception as e:
-            print(f"[!] Skip bad session JSON: {path} {e}")
+        except (OSError, ValueError, TypeError) as e:
+            _LOGGER.warning("Skip bad session JSON: %s %s", path, e)
             continue
         if upsert_account(data, json_path=str(path), runtime_config=runtime_config):
             count += 1

@@ -288,13 +288,28 @@ def _needs_reauth(error: BaseException) -> bool:
     )
 
 
-def _enroll_and_activate_inline(session, access_token: str, did: str, base_headers: dict) -> dict[str, Any]:
+def _enroll_and_activate_inline(
+    session,
+    access_token: str,
+    did: str,
+    base_headers: dict,
+    *,
+    skip_mfa_info_probes: bool = False,
+) -> dict[str, Any]:
     """Try enrollment in the freshly authenticated registration session."""
-    info = _mfa_info(session, access_token, did, base_headers)
-    if _totp_already_enabled(info):
-        return {"ok": True, "already_enrolled": True, "access_token": access_token}
+    if not skip_mfa_info_probes:
+        info = _mfa_info(session, access_token, did, base_headers)
+        if _totp_already_enabled(info):
+            return {"ok": True, "already_enrolled": True, "access_token": access_token}
     secret, session_id = _enroll_totp(session, access_token, did, base_headers)
     _activate_totp(session, access_token, did, secret, session_id, base_headers)
+    if skip_mfa_info_probes:
+        return {
+            "ok": True,
+            "totp_secret": secret,
+            "access_token": access_token,
+            "mfa_enabled": True,
+        }
     verified = _mfa_info(session, access_token, did, base_headers)
     return {
         "ok": True,
@@ -313,6 +328,8 @@ def setup_totp_2fa(
     poll_otp_fn,
     excluded_otps: Any = None,
     reauth_login_fn=None,
+    *,
+    skip_mfa_info_probes: bool = False,
 ) -> dict[str, Any]:
     """Run full 2FA enrollment. Returns result dict with totp_secret on success.
 
@@ -345,7 +362,13 @@ def setup_totp_2fa(
         # Prefer the registration session.  It has just completed email
         # verification and normally satisfies the recent-auth requirement.
         try:
-            inline_result = _enroll_and_activate_inline(session, access_token, did, base_headers)
+            inline_result = _enroll_and_activate_inline(
+                session,
+                access_token,
+                did,
+                base_headers,
+                skip_mfa_info_probes=skip_mfa_info_probes,
+            )
             if inline_result.get("ok"):
                 result.update(inline_result)
                 return result

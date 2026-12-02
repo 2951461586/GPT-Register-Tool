@@ -187,4 +187,24 @@ public sealed class MetricsViewModelTests : IDisposable
         metrics.RefreshLanguage();
         Assert.Contains("Throughput 1/min", metrics.SummaryText);
     }
+
+    [Fact]
+    public void IdleSampleDoesNotReallocateThroughputOrRaisePropertyChanged()
+    {
+        var metrics = new MetricsViewModel();
+        IReadOnlyList<double> initialSeries = metrics.Throughput;
+        int notifications = 0;
+        metrics.PropertyChanged += (_, _) => notifications++;
+
+        metrics.Sample(Now);
+        metrics.Sample(Now.AddSeconds(2));
+
+        Assert.Same(initialSeries, metrics.Throughput);
+        Assert.Equal(0, notifications);
+
+        // RefreshLanguage must still force a localized summary refresh even when idle.
+        Loc.Instance.SetLanguage(AppLanguage.Zh);
+        metrics.RefreshLanguage();
+        Assert.Contains("吞吐 0/分", metrics.SummaryText);
+    }
 }

@@ -19,6 +19,10 @@ from typing import Any, cast
 
 _LOCK = threading.Lock()
 PARTIAL_REGISTERED = "partial_registered"
+#: Expired non-dead-end rows older than 7 days are pruned on write so the guard
+#: file stays bounded without ever discarding permanent dead-end verdicts or
+#: active cooldown/quarantine windows.
+_STALE_EXPIRED_TTL_SECONDS = 7 * 86_400
 
 
 def _as_float(value: object) -> float:
@@ -237,6 +241,20 @@ class RegistrationRetryGuard:
         except (OSError, ValueError, TypeError):
             return {}
 
+    def _prune_stale(self, data: dict[str, dict[str, object]], now: float) -> None:
+        cutoff = now - _STALE_EXPIRED_TTL_SECONDS
+        stale = [
+            key
+            for key, row in data.items()
+            if isinstance(row, Mapping)
+            and not row.get("dead_end")
+            and not self._quarantine_active(row, now)
+            and _as_float(row.get("cooldown_until")) <= now
+            and 0 < _as_float(row.get("last_attempt_at")) <= cutoff
+        ]
+        for key in stale:
+            data.pop(key, None)
+
     def _write(self, value: Mapping[str, object]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temp = self.path.with_suffix(self.path.suffix + ".tmp")
@@ -349,6 +367,7 @@ class RegistrationRetryGuard:
                         data.pop(key, None)
                 else:
                     data.pop(key, None)
+            self._prune_stale(data, now)
             self._write(data)
 
     def dead_end_emails(self) -> set[str]:
@@ -409,16 +428,18 @@ class RegistrationRetryGuard:
             data = self._read()
             _raw_previous: object = data.get(key)
             previous: Mapping = _raw_previous if isinstance(_raw_previous, Mapping) else {}
+            now = int(time.time())
             data[key] = {
                 "consecutive": _as_int(previous.get("consecutive")),
                 "failure_class": str(previous.get("failure_class") or "account")[:40],
                 "last_error": detail[:160],
-                "last_attempt_at": int(time.time()),
+                "last_attempt_at": now,
                 "cooldown_until": 0,
                 "dead_end": True,
                 "registration_status": PARTIAL_REGISTERED,
                 "dead_end_reason": marker,
             }
+            self._prune_stale(data, now)
             self._write(data)
 
 

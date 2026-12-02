@@ -6,7 +6,7 @@ import json
 import time
 
 from ..config import ConfigInput
-from ..payment.promotion_states import PROMOTION_STATE_AUTH_INVALID
+from ..kernel.promotion_states import PROMOTION_STATE_AUTH_INVALID
 
 from .connection import _connect, init_database
 from .normalize import (
@@ -16,6 +16,72 @@ from .normalize import (
     _probe_is_token_invalid,
     _update_session_json,
 )
+
+
+_RAW_JSON_CREDENTIAL_KEYS = frozenset(
+    {
+        "access_token",
+        "session_token",
+        "id_token",
+        "refresh_token",
+        "oauth_refresh_token",
+        "cookie_header",
+        "cookie",
+        "authorization",
+        "auth_session",
+        "password",
+        "totp_secret",
+    }
+)
+_MAILBOX_CREDENTIAL_KEYS = frozenset(
+    {
+        "password",
+        "login_password",
+        "refresh_token",
+        "access_token",
+        "token",
+        "client_secret",
+    }
+)
+
+
+def _load_marker_data(raw_json: object, json_path: str) -> dict:
+    """Load persisted account metadata and merge the session file for full-file writeback."""
+    data: dict = {}
+    if isinstance(raw_json, str) and raw_json.strip():
+        try:
+            parsed = json.loads(raw_json)
+            if isinstance(parsed, dict):
+                data = parsed
+        except (ValueError, TypeError):
+            data = {}
+    if json_path:
+        try:
+            file_data = json.loads(Path(json_path).read_text(encoding="utf-8"))
+            if isinstance(file_data, dict):
+                data = {**file_data, **data}
+        except (OSError, ValueError, TypeError):
+            pass
+    return data
+
+
+def _strip_raw_json_credentials(data: dict) -> dict:
+    """Keep SQLite ``accounts.raw_json`` token-free (aligned with ``AccountSessionModel.safe_snapshot``).
+
+    Credentials remain in dedicated SQLite columns and in the on-disk session JSON,
+    while ``accounts.raw_json`` stores only compact non-credential metadata.
+    """
+    compacted = _compact_session_payload(data)
+    if not isinstance(compacted, dict):
+        return {}
+    clean = {k: v for k, v in compacted.items() if k not in _RAW_JSON_CREDENTIAL_KEYS}
+    mailbox = clean.get("mailbox")
+    if isinstance(mailbox, dict):
+        clean["mailbox"] = {k: v for k, v in mailbox.items() if k not in _MAILBOX_CREDENTIAL_KEYS}
+    response = clean.get("response")
+    if isinstance(response, dict) and "auth_session" in response:
+        clean["response"] = {k: v for k, v in response.items() if k != "auth_session"}
+    return clean
 
 
 def mark_quota_status(email, quota_status="", quota_result=None, *, runtime_config: ConfigInput = None):
@@ -34,19 +100,8 @@ def mark_quota_status(email, quota_status="", quota_result=None, *, runtime_conf
         ).fetchone()
         if row is None:
             return False
-        raw_json = row["raw_json"] or "{}"
         json_path = str(row["json_path"] or "").strip()
-        try:
-            data = json.loads(raw_json)
-        except Exception:
-            data = {}
-        if json_path:
-            try:
-                file_data = json.loads(Path(json_path).read_text(encoding="utf-8"))
-                if isinstance(file_data, dict):
-                    data = {**file_data, **data}
-            except Exception:
-                pass
+        data = _load_marker_data(row["raw_json"], json_path)
         _raw_quota: object = data.get("quota")
         quota: dict = _raw_quota if isinstance(_raw_quota, dict) else {}
         quota["status"] = str(quota_status or "")
@@ -113,7 +168,7 @@ def mark_quota_status(email, quota_status="", quota_result=None, *, runtime_conf
             not verified_active and not _looks_account_deactivated(stored, {}) and _probe_is_token_invalid(quota_result)
         )
         data = _compact_session_payload(data)
-        raw_json = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        raw_json = json.dumps(_strip_raw_json_credentials(data), ensure_ascii=False, separators=(",", ":"))
         conn.execute(
             """
             UPDATE accounts
@@ -169,17 +224,7 @@ def mark_account_health_result(
         if row is None:
             return False
         json_path = str(row["json_path"] or "")
-        try:
-            data = json.loads(row["raw_json"] or "{}")
-        except Exception:
-            data = {}
-        if json_path:
-            try:
-                file_data = json.loads(Path(json_path).read_text(encoding="utf-8"))
-                if isinstance(file_data, dict):
-                    data = {**file_data, **data}
-            except Exception:
-                pass
+        data = _load_marker_data(row["raw_json"], json_path)
         from ..kernel.sanitizer import drop_sensitive_fields
 
         safe_result = drop_sensitive_fields(dict(health_result), max_string_length=1000)
@@ -205,7 +250,7 @@ def mark_account_health_result(
             data["status"] = "account_deactivated"
             data["error"] = "account_deactivated"
         data = _compact_session_payload(data)
-        raw_json = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        raw_json = json.dumps(_strip_raw_json_credentials(data), ensure_ascii=False, separators=(",", ":"))
         conn.execute(
             """
             UPDATE accounts
@@ -256,18 +301,8 @@ def mark_promotion_status(
         ).fetchone()
         if row is None:
             return False
-        try:
-            data = json.loads(row["raw_json"] or "{}")
-        except Exception:
-            data = {}
         json_path = str(row["json_path"] or "").strip()
-        if json_path:
-            try:
-                file_data = json.loads(Path(json_path).read_text(encoding="utf-8"))
-                if isinstance(file_data, dict):
-                    data = {**file_data, **data}
-            except Exception:
-                pass
+        data = _load_marker_data(row["raw_json"], json_path)
         _raw_promotion: object = data.get("promotion")
         promotion: dict = _raw_promotion if isinstance(_raw_promotion, dict) else {}
         promotion["status"] = str(promotion_status or "")
@@ -281,7 +316,7 @@ def mark_promotion_status(
         data["promotion"] = promotion
         data["promotion_status"] = str(promotion_status or "")
         data["promotion_updated_at"] = now
-        # Machine state next to the display label (sms_tool/payment/promotion_states.py):
+        # Machine state next to the display label (sms_tool/kernel/promotion_states.py):
         # the desktop filter/sort keys off this, not off the Chinese copy.
         promotion_state = str(promotion_state or (promotion_result or {}).get("promotion_state") or "").strip()
         promotion["state"] = promotion_state
@@ -310,7 +345,7 @@ def mark_promotion_status(
                 promotion_code = "401"
         promotion["status_code"] = promotion_code
         data = _compact_session_payload(data)
-        raw_json = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        raw_json = json.dumps(_strip_raw_json_credentials(data), ensure_ascii=False, separators=(",", ":"))
         conn.execute(
             "UPDATE accounts SET updated_at=?, raw_json=? WHERE email=?",
             (now, raw_json, lookup_email),
@@ -382,18 +417,8 @@ def mark_payment_qualification_status(
         ).fetchone()
         if row is None:
             return False
-        try:
-            data = json.loads(row["raw_json"] or "{}")
-        except Exception:
-            data = {}
         json_path = str(row["json_path"] or "").strip()
-        if json_path:
-            try:
-                file_data = json.loads(Path(json_path).read_text(encoding="utf-8"))
-                if isinstance(file_data, dict):
-                    data = {**file_data, **data}
-            except Exception:
-                pass
+        data = _load_marker_data(row["raw_json"], json_path)
         _raw: object = data.get("payment_qualification")
         qualification: dict = _raw if isinstance(_raw, dict) else {}
         _update_last_conclusive(qualification, str(label or ""), str(state or ""), now)
@@ -416,7 +441,7 @@ def mark_payment_qualification_status(
             }
         data["payment_qualification"] = qualification
         data = _compact_session_payload(data)
-        raw_json = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        raw_json = json.dumps(_strip_raw_json_credentials(data), ensure_ascii=False, separators=(",", ":"))
         conn.execute(
             "UPDATE accounts SET updated_at=?, raw_json=? WHERE email=?",
             (now, raw_json, lookup_email),
@@ -451,18 +476,8 @@ def clear_stale_promotion_at_marker(email, *, verified_at: int | None = None, ru
         ).fetchone()
         if row is None:
             return False
-        try:
-            data = json.loads(row["raw_json"] or "{}")
-        except Exception:
-            data = {}
         json_path = str(row["json_path"] or "").strip()
-        if json_path:
-            try:
-                file_data = json.loads(Path(json_path).read_text(encoding="utf-8"))
-                if isinstance(file_data, dict):
-                    data = {**file_data, **data}
-            except Exception:
-                pass
+        data = _load_marker_data(row["raw_json"], json_path)
         cutoff = int(verified_at or now)
         try:
             promotion_updated_at = int(data.get("promotion_updated_at") or 0)
@@ -491,7 +506,7 @@ def clear_stale_promotion_at_marker(email, *, verified_at: int | None = None, ru
             return False
         data["promotion_updated_at"] = now
         data = _compact_session_payload(data)
-        raw_json = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        raw_json = json.dumps(_strip_raw_json_credentials(data), ensure_ascii=False, separators=(",", ":"))
         conn.execute(
             "UPDATE accounts SET updated_at=?, raw_json=? WHERE email=?",
             (now, raw_json, lookup_email),

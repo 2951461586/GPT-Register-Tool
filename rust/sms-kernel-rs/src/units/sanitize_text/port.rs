@@ -38,6 +38,8 @@ struct RawPolicy {
     sensitive_key_fragments: Vec<String>,
     #[serde(default)]
     safe_key_paths: Vec<String>,
+    #[serde(default)]
+    sensitive_options: Vec<String>,
 }
 
 struct LogRule {
@@ -56,6 +58,7 @@ struct CompiledPolicy {
     safe_suffixes: Vec<String>,
     fragments: Vec<String>,
     safe_paths: Vec<String>,
+    options: HashSet<String>,
 }
 
 fn compiled_policy() -> Result<&'static CompiledPolicy, String> {
@@ -200,6 +203,11 @@ fn build_policy() -> Result<CompiledPolicy, String> {
         fragments: raw.sensitive_key_fragments,
         safe_paths: raw
             .safe_key_paths
+            .into_iter()
+            .map(|s| s.to_lowercase())
+            .collect(),
+        options: raw
+            .sensitive_options
             .into_iter()
             .map(|s| s.to_lowercase())
             .collect(),
@@ -584,6 +592,35 @@ pub fn sanitize(
     let k = key.as_deref().unwrap_or("");
     let p = path.as_deref().unwrap_or("");
     Ok(sanitize_value(value, k, p, compiled_policy()?))
+}
+
+/// Port of `sanitize_command_args` (`sms_tool/kernel/sanitizer.py:221`).
+pub fn sanitize_command_args(args: Vec<String>) -> Result<Vec<String>, String> {
+    let policy = compiled_policy()?;
+    let mut output: Vec<String> = Vec::with_capacity(args.len());
+    let mut index = 0usize;
+    while index < args.len() {
+        let value = &args[index];
+        let (option, has_sep) = match value.find('=') {
+            Some(pos) => (&value[..pos], true),
+            None => (value.as_str(), false),
+        };
+        if policy.options.contains(&option.to_lowercase()) {
+            if has_sep {
+                output.push(format!("{option}={}", policy.redacted));
+            } else {
+                output.push(option.to_string());
+                if index + 1 < args.len() {
+                    output.push(policy.redacted.clone());
+                    index += 1;
+                }
+            }
+        } else {
+            output.push(sanitize_str(value.clone(), policy));
+        }
+        index += 1;
+    }
+    Ok(output)
 }
 
 #[cfg(test)]

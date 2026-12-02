@@ -72,3 +72,74 @@ def test_bound_facade_probe_preserves_patch_scope_and_unknown_checkpoint():
     workflow.probe_access_token()
     probe.assert_called_once_with("test-token", {}, proxy="http://proxy.invalid:8080", cfg=workflow.config)
     workflow._persist_checkpoint.assert_called_once_with("at_probe_transport_unknown")
+
+
+def test_probe_account_liveness_reuses_warm_session():
+    from types import SimpleNamespace
+
+    from sms_tool.accounts import account_liveness
+
+    calls: list[dict] = []
+
+    class FakeWarmSession:
+        proxies = {"http": "http://proxy.invalid:8080", "https": "http://proxy.invalid:8080"}
+
+        def get(self, url, **kwargs):
+            calls.append({"url": url, "kwargs": kwargs})
+            return SimpleNamespace(
+                status_code=200,
+                text='{"plan_type":"free"}',
+                headers={},
+                json=lambda: {"plan_type": "free"},
+            )
+
+    with patch.object(account_liveness.curl_requests, "get", side_effect=AssertionError("must reuse warm session")):
+        result = account_liveness.probe_account_liveness(
+            {"access_token": "tok-warm"},
+            proxy="http://proxy.invalid:8080",
+            session=FakeWarmSession(),
+        )
+    assert result["status_code"] == 200
+    assert len(calls) == 1
+    assert "proxies" not in calls[0]["kwargs"]
+
+
+def test_probe_registration_access_token_reuses_session_and_cancels_sleep():
+    import time
+    from sms_tool.accounts import account_liveness
+    from sms_tool.registration import cancel, outcome
+
+    seen_sessions: list[object] = []
+
+    def fake_liveness(token, **kwargs):
+        seen_sessions.append(kwargs.get("session"))
+        if len(seen_sessions) == 1:
+            return {"ok": False, "status_code": 0, "status": "probe_transport_error", "error": "reset"}
+        return {"ok": True, "status_code": 200, "status": "alive"}
+
+    warm = object()
+    with patch.object(outcome, "probe_account_liveness", side_effect=fake_liveness):
+        result = outcome._probe_registration_access_token(
+            "tok-warm",
+            {},
+            proxy="http://proxy.invalid:8080",
+            cfg={},
+            probe_fn=outcome.probe_account_liveness,
+            sleep_fn=lambda _s: None,
+            session=warm,
+        )
+    assert result["status_code"] == 200
+    # Round 1 attempt 1 reuses warm session; retry drops it (fresh socket); round 2 keeps fresh socket.
+    assert seen_sessions == [warm, None, None]
+
+    # Default sleep is cancellable and raises RegistrationCancelled promptly.
+    cancel.clear_registration_cancel()
+    try:
+        cancel.request_registration_cancel()
+        t0 = time.monotonic()
+        with pytest.raises(cancel.RegistrationCancelled):
+            outcome._cancellable_probe_sleep(5.0)
+        assert time.monotonic() - t0 < 1.0
+    finally:
+        cancel.clear_registration_cancel()
+    assert account_liveness is not None

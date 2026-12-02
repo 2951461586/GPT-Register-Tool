@@ -12,5 +12,8 @@ _mask_credentials = _native._mask_credentials
 redact_proxy_text = _native.redact_proxy_text
 retarget_region = _native.retarget_region
 infer_region = _native.infer_region
+parse_proxy = _native.parse_proxy
+parse_proxy_list = _native.parse_proxy_list
+rotate_session = _native.rotate_session
 
-__all__ = ['normalize_proxy_url', 'redact_proxy_url', 'strip_session_id', 'infer_proxy_country', '_mask_credentials', 'redact_proxy_text', 'retarget_region', 'infer_region']
+__all__ = ['normalize_proxy_url', 'redact_proxy_url', 'strip_session_id', 'infer_proxy_country', '_mask_credentials', 'redact_proxy_text', 'retarget_region', 'infer_region', 'parse_proxy', 'parse_proxy_list', 'rotate_session']

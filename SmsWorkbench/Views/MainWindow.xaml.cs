@@ -32,10 +32,6 @@ namespace SmsWorkbench.Views
         private readonly AccountGridView accountGridControl;
         private readonly WorkbenchConsole consoleControl;
         private Geometry themeIconGeometry = Geometry.Empty;
-        private double sidebarAnimTarget;
-        private double sidebarAnimStart;
-        private EventHandler? sidebarRenderingHandler;
-        private Stopwatch? sidebarAnimStopwatch;
         private readonly DispatcherTimer metricsTimer;
         private Geometry sunIcon = Geometry.Empty;
         private Geometry moonIcon = Geometry.Empty;
@@ -190,12 +186,14 @@ namespace SmsWorkbench.Views
             if (CloseToTrayPolicy.ShouldHideToTray(trayIcon.IsAvailable, trayIcon.ExitRequested))
             {
                 e.Cancel = true;
+                metricsTimer.Stop();
                 Hide();
                 trayIcon.NotifyHiddenToTray();
                 return;
             }
 
             _lifetimeCts.Cancel();
+            StopSidebarAnimation();
             Wpf.Ui.Appearance.ApplicationThemeManager.Changed -= OnApplicationThemeChanged;
             metricsTimer.Stop();
             globalHotkey.Dispose();
@@ -206,6 +204,7 @@ namespace SmsWorkbench.Views
         {
             Show();
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            if (!metricsTimer.IsEnabled) { Metrics.Sample(); metricsTimer.Start(); }
             Activate();
             Topmost = true;
             Topmost = false;
@@ -215,10 +214,10 @@ namespace SmsWorkbench.Views
         {
             if (IsVisible && WindowState != WindowState.Minimized)
             {
+                metricsTimer.Stop();
                 Hide();
                 return;
             }
-
             ShowFromTray();
         }
     }
@@ -236,8 +235,6 @@ namespace SmsWorkbench.Views
         }
 
         public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
-        {
-            throw new NotSupportedException();
-        }
+            => throw new NotSupportedException();
     }
 }

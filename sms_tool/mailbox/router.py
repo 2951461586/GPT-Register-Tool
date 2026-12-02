@@ -37,7 +37,6 @@ Two traps worth knowing before editing:
 import argparse
 import logging
 import os
-import re
 from collections.abc import Mapping
 
 from curl_cffi import requests as curl_requests
@@ -334,7 +333,7 @@ def mailbox_proxy_candidates(proxy=None, runtime_config: ConfigInput = None):
     values = []
     # Optional canonical lane (``proxy.lanes.mailbox``) is authoritative when
     # present; absent, the legacy mailbox keys below are used unchanged.
-    from ..proxy.routing import canonical_lane_pool
+    from ..proxy.routing import canonical_lane_pool, legacy_mailbox_proxy_candidates
 
     canonical = canonical_lane_pool(config, "mailbox")
     if canonical:
@@ -347,31 +346,7 @@ def mailbox_proxy_candidates(proxy=None, runtime_config: ConfigInput = None):
             if operation and operation not in values:
                 values.append(operation)
         return values
-    _raw_remail_cfg: object = email_cfg.get("remail")
-    remail_cfg: Mapping = _raw_remail_cfg if isinstance(_raw_remail_cfg, Mapping) else {}
-    configured_pool = (
-        config.get("mailbox_proxy_pool") or email_cfg.get("mailbox_proxy_pool") or remail_cfg.get("proxy_pool")
-    )
-    raw_values = (
-        configured_pool
-        if isinstance(configured_pool, (list, tuple))
-        else re.split(r"[\r\n,;]+", str(configured_pool or ""))
-    )
-    items = raw_values if isinstance(raw_values, (list, tuple)) else [raw_values]
-    for item in items:
-        normalized = _normalize_mailbox_proxy(item)
-        if normalized and normalized not in values:
-            values.append(normalized)
-    primary = _configured_mailbox_proxy(runtime_config)
-    if primary and primary not in values:
-        values.insert(0, primary)
-    fallback_enabled = email_cfg.get("mailbox_proxy_fallback_to_operation_proxy", True)
-    if isinstance(fallback_enabled, str):
-        fallback_enabled = fallback_enabled.strip().lower() not in {"0", "false", "no", "off"}
-    if fallback_enabled:
-        operation = _normalize_mailbox_proxy(proxy)
-        if operation and operation not in values:
-            values.append(operation)
+    values = legacy_mailbox_proxy_candidates(config, operation_proxy=proxy)
     return values or [_normalize_mailbox_proxy(proxy)]
 
 

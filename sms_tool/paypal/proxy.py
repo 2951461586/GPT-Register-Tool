@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 import requests
 
 from ..kernel.native_loader import load_native_module
+from ..kernel.payment_contract import method_payment_config
 from ..proxy.entry import (
     normalize_proxy_url as _normalize_proxy_url,
     redact_proxy_url as _canon_redact_proxy_url,
@@ -507,13 +508,6 @@ def _rank_stage_proxy(
 
 def _proxies_from_config(cfg: dict, checkout_country: str = "", target_country: str = "") -> StageProxies:
     """Resolve payment stage proxies from the static ``paypal.stage_proxies`` config."""
-    # Function-local on purpose: ``import_layer_ratchet`` forbids the paypal ->
-    # payment direction (payment is the outer layer), and ``payment.routing``
-    # imports ``proxy.entry``.  ``_proxies_from_config`` is called once per link,
-    # so the lazy edge costs nothing.  No ``except ImportError`` fallback: it was
-    # unreachable and merely hid the import's real failures.
-    from ..payment.method_config import method_payment_config
-
     paypal_cfg = method_payment_config(cfg, "paypal")
     stage_proxies = paypal_cfg.get("stage_proxies") or {}
     proxy_default = (cfg.get("proxy") or {}).get("default") or ""

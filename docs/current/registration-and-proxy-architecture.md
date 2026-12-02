@@ -20,7 +20,7 @@
 | --- | --- | --- |
 | 驱动枚举 / 归一化 | `sms_tool/registration_drivers/base.py` | 区分 protocol 与 browser 两类注册入口 |
 | 指纹 + 鉴权头 | `sms_tool/transport/auth_headers.py` | 确定性指纹 + `oai-*` 头注入 |
-| 反爬 Token | `sms_tool/registration/sentinel_tokens.py` + `sms_tool/sentinel/` | 真实 Node SDK 执行 + 缓存 + DID 一致性 |
+| 反爬 Token | `sms_tool/registration/sentinel_tokens.py` + `sms_tool/sentinel/` | 进程内纯 Rust Sentinel VM（`native/sentinel_vm/`，零 Node.js 依赖）+ 缓存 + DID 一致性 |
 | 预检 + 协议纠正 | `sms_tool/registration/preflight.py` | 边界探活 + socks5↔http 纠错 |
 | 注册入口 | `sms_tool/registration/orchestrator.py` | 入口分派（`run_email` / `run_batch`）+ 驱动/配置选择 + 按调用绑定 `RegistrationOperations`；阶段顺序在 `handlers.py` |
 | 代理单一范式 | `sms_tool/proxy/entry.py` | 解析 / 重建凭据 / 地区重定 / 会话轮换 |
@@ -28,7 +28,7 @@
 | 指纹池（协议路径） | `sms_tool/transport/fingerprint_pool.py` | `ProtocolEnvironmentProfile` + `FingerprintPool` 单例 |
 | 指纹池（浏览器路径） | `sms_tool/browser/fingerprint_pool.py` | 7 硬件档案 + 出口地理对齐（4 个浏览器驱动共享） |
 | 浏览器进程池 | `sms_tool/browser/pool.py` | 常驻进程池（支持池化的浏览器驱动共享，非每驱动独立） |
-| 桌面调用 | `sms_tool/desktop_ipc` + `SmsWorkbench/` | v2 IPC 信封，Python 子进程执行 |
+| 桌面调用 | `sms_tool/desktop/ipc.py` + `SmsWorkbench/` | v2 IPC 信封，Python 子进程执行 |
 
 ---
 
@@ -73,7 +73,7 @@ class RegistrationDriver(str, Enum):
 - **设备档案**：`AUTH_FINGERPRINT_PROFILES`（`transport/auth_headers.py:81`）覆盖 Chrome 124–152、Firefox 133–155、Safari 17–27（含 iOS）的 UA / 平台 / 渲染器组合；表的上限跟随已安装的 curl_cffi preset（0.17.0），`chrome150` 是唯一的 macOS Chrome 档位。
 - **确定性指纹**：`sentinel_fingerprint()`（`transport/auth_headers.py:510`）按账号 `device_id` **确定性派生** screen / CPU / 内存 / `time_origin`，使得同一账号每次注册拿到一致指纹，不同账号彼此不关联（防关联）。
 - **鉴权头注入**：`openai_auth_headers()`（`transport/auth_headers.py:664`）注入 `oai-device-id`、`oai-session-id`、`sec-ch-ua*`、`sec-ch-ua-platform`、`Datadog` trace 等；`family` 分为 `nextauth` / `auth` / `chatgpt` 三族，三族**共享**同一 DID、稳定的 session logging id、flow invocation id、UA、client hints、GeoIP 派生的 locale/timezone。
-- **一致性强约束**（见 `architecture.md` 的 *Registration Protocol Consistency*）：Sentinel QuickJS 消费**同一指纹**，为 `username_password_create` / `authorize_continue` / `oauth_create_account` 分别产出 token；token payload id、`oai-did` cookie、auth header **必须匹配**。提取失败**fail closed**——绝不使用纯 HTTP 的 PoW fallback。
+- **一致性强约束**（见 `architecture.md` 的 *Registration Protocol Consistency*）：进程内纯 Rust Sentinel VM（`native/sentinel_vm/`）消费**同一指纹**，为 `username_password_create` / `authorize_continue` / `oauth_create_account` 分别产出 token；token payload id、`oai-did` cookie、auth header **必须匹配**。提取失败**fail closed**——绝不使用纯 HTTP 的 PoW fallback。
 
 - **TLS ClientHello 每账号唯一化**（2026-11-11）：`sms_tool/transport/tls_fingerprint.py` 按账号 device seed **确定性打乱** profile 自己那份扩展**顺序**（不改集合），经 `CurlOpt.TLS_EXTENSION_ORDER` 装到 session 上。此前 4 个 Firefox profile 共用同一个 `ja3_hash`（`6f7889b9…`），占指纹池 50% 权重；Chrome preset 本就逐握手打乱，Safari 的列表重排会被 BoringSSL 拒绝（`curl: (35) Invalid TLS extensions`），因此只有 Firefox 家族走这条覆盖。HTTP/2（Akamai）**故意不动**：preset 是 curl-impersonate native target，`extra_fp` 改不了它的 SETTINGS。配置：`registration.tls_fingerprint`；证据：`scripts/tls_fingerprint_probe.py`。
 - **平台化硬件档位 + 一致性校验**（2026-11-11）：`_device_profile(seed, platform_class)` 改为按平台类查表（Windows / macOS / iOS），缓存键含平台类，iOS 不再报 1920×1080 桌面屏；`auth_headers.validate_protocol_fingerprint()` 断言平台↔UA、触点↔平台、屏幕↔平台区间、locale↔Accept-Language、时区↔偏移，`identity_stages` 只记日志不中断。详见 [protocol-registration.md](protocol-registration.md) 的 *Device fingerprint consistency*。
@@ -86,12 +86,12 @@ class RegistrationDriver(str, Enum):
 
 ## 3. Sentinel 反爬（Anti-bot）
 
-Sentinel 不是纯 Python PoW，而是调用**真实 Node SDK**：
+Sentinel 不是纯 Python 简化实现，而是通过进程内纯 Rust `cdylib`（`native/sentinel_vm/`，编译产出 `sms_tool/sentinel/runtime/sentinel_vm.dll`，零 Node.js 依赖）执行完整 PoW / Turnstile `dx` / Session Observer `so` 证明：
 
-- 后端选择：环境变量 `OPENAI_SENTINEL_BACKEND`（在 `sms_tool/sentinel/client.py:59` 读取，默认 `node_runner`），对应 `config.example.json` 的 `sentinel_backend: "node_runner"`。`node_runner` 执行 vendored 在 `sms_tool/sentinel/` 下的 SDK（`sentinel/client.py:315`）。
+- 后端选择：环境变量 `OPENAI_SENTINEL_BACKEND`（在 `sms_tool/sentinel/client.py:59` 读取，默认 `node_runner`），对应 `config.example.json` 的 `sentinel_backend: "node_runner"`（保留历史配置名，实际经 `sms_tool/sentinel/native_ffi.py` / `runner.py` 走进程内 Rust FFI，SHA-256 由 `sms_tool/sentinel/bundle.py` 与 `scripts/sentinel_asset_guard.py` 锁定）。
 - **线程安全缓存**：`_get_cached_sentinel()`（`registration/sentinel_tokens.py:94`）/ `_save_sentinel_cache()`（`registration/sentinel_tokens.py:112`）带锁，调用方保留 single-flight 填充语义。
 - **DID 一致性**：`_sentinel_device_id()`（`registration/sentinel_tokens.py:839`）+ `assert_sentinel_device_id()`（`registration/sentinel_tokens.py:201`）保证同一账号的 Sentinel DID 恒定；跨账号绝不共享。
-- **并发边界**：每个账号独立 Sentinel 事务与 `oai-did`，batch worker 不把 token 回写共享池；`sentinel_max_concurrency` 默认 2（上限 4）。`tests/registration/test_sentinel_runner.py:71/135` 已验证 node_runner 可**离线**执行 vendored SDK。
+- **并发边界**：每个账号独立 Sentinel 事务与 `oai-did`，batch worker 不把 token 回写共享池；`sentinel_max_concurrency` 默认 2（上限 4）。`tests/registration/test_sentinel_runner.py` 已验证 Rust FFI runner 可**离线**执行。
 
 ---
 
@@ -113,12 +113,12 @@ Sentinel 不是纯 Python PoW，而是调用**真实 Node SDK**：
 
 | Lane | 用途 | 出口来源 |
 | --- | --- | --- |
-| ① 注册代理 | 注册 worker（全部 6 驱动） | `proxy.registration` + `proxy.pool`（动态 sticky session，**单地区 VN、lajiao 10 条**；9http 于 2026-09-22 从活动注册池移除，模板解析能力保留） |
+| ① 注册代理 | 注册 worker（全部 5 驱动：1 协议 + 4 浏览器） | `proxy.registration` + `proxy.pool`（以本机 `%LOCALAPPDATA%\GPTRegisterTool\config\proxy.json` 为准，支持各供应商动态 sticky session 模板） |
 | ② 邮箱/OTP 代理 | OTP 轮询收件 | `mailbox_proxy` / `mailbox_proxy_pool` 优先；`email_registration.mailbox_proxy_fallback_to_operation_proxy=true` 时把本次 operation proxy 追加为故障回退 |
 | ③ 协议支付代理 | Checkout/Approve | **随用户选择的 checkout/approve 出口动态选择**：取 `protocol_payments.methods.<method>.checkout_proxy_pool` / `approve_proxy_pool` 持有的候选池（如 IPWO US/JP/GB），**非固定 JP/US/GB 混用** |
 
-- **按 lane 选池**：`proxy_pool_for()`（`proxy/routing.py:87`）返回 lane 专属池 + 单向回退。已知 lane：`browser_registration`、`protocol_registration`、`liveness`、`promotion`、`health_browser`。
-- **统一操作代理候选**：`select_operation_proxy()`（`proxy/routing.py:275`）按显式输入、可选 registration affinity、operation pool 和文档化回退取首项，并保留非敏感来源标签。
+- **按 lane 选池**：`proxy_pool_for()`（`proxy/routing.py:90`）返回 lane 专属池 + 单向回退。已知 lane：`browser_registration`、`protocol_registration`、`liveness`、`promotion`、`health_browser`。
+- **统一操作代理候选**：`select_operation_proxy()`（`proxy/routing.py:273`）按显式输入、可选 registration affinity、operation pool 和文档化回退取首项，并保留非敏感来源标签。
 - **统一读面 / 可选单一声明点**：`proxy/registry.py` 是三条 lane 的唯一 façade（`resolve` / `census`，凭据永不输出），提供 `scripts/proxy_census.py` 一键普查。可选段 `proxy.lanes` 存在时对匹配 lane **权威**，缺省则完全走旧键；三条实路径（`proxy_pool_for`、`mailbox._mailbox_proxy_candidates`、`PaymentRoutePlanner._named_pools`）均已接通。详见 `PROXY_GUIDE.md` 的 *Unified Proxy Registry*。
 
 > 实战含义：本地用 Clash/代理软件把 `127.0.0.1:7897` 作为 OTP 收件专用出口，注册与支付各走独立上游；不要把同一个 session 出口同时喂给注册和健康探测。
@@ -132,16 +132,16 @@ Sentinel 不是纯 Python PoW，而是调用**真实 Node SDK**：
 - **单一模型**：`ProxyEntry` frozen dataclass（`proxy/entry.py:100`）—— 全项目的规范代理表示。
 - **六形式解析**：`parse_proxy()`（`proxy/entry.py:161`）处理 6 种代理 URL 写法。
 - **重建 / 重定 / 轮换**：
-  - `rebuild_proxy_credentials()`（`proxy/entry.py:551`）
-  - `retarget_region()`（`proxy/entry.py:572`）—— 重定出口地区
-  - `rotate_session()`（`proxy/entry.py:620`）—— 刷新 sticky session id
+  - `rebuild_proxy_credentials()`（`proxy/entry.py:560`）
+  - `retarget_region()`（`proxy/entry.py:581`）—— 重定出口地区
+  - `rotate_session()`（`proxy/entry.py:629`）—— 刷新 sticky session id
 - **供应商模板**：
   - **Cliproxy**：username `region-XX` + `-sid-<id>-t-<n>`
   - **9http / 9proxy**：username `geo-XX` + `-sid-<id>-ttl-<n>`。地区标签是 `geo` 而非 `region`，`_INFER_USER_REGION_RE` / `_USER_REGION_RE` 同时接受两种拼写；**重定地区时保留原标签**，否则 `geo-VN` 会被改写成供应商不认的 `region-US`。
   - **IPWO**：`custom_zone_XX`
   - **rola**：username `..._<sid>-country-XX`。地区标签是 `country`，`_REGION_TAG` 必须包含它，否则重定与会话轮换对它**静默 no-op**；`_ROLA_SID_RE` 用 lookbehind 取 `_` 与 `-country-XX` 之间的 sid。国家码**大小写不敏感**（实测 `country-US` 拿到 US 出口），重定后会被规范成大写。
   - **Kookeey**：password `BASE-CC-SESSION-TTL`，TTL 单位 `\d+[smhd]` 超集
-- **选池**：`load_proxy_pool()`（`proxy/entry.py:777`）/ `choose_proxy_entry()`（`proxy/entry.py:843`）。
+- **选池**：`load_proxy_pool()`（`proxy/entry.py:793`）/ `choose_proxy_entry()`（`proxy/entry.py:859`）。
 - **脱敏**：`masked` 去除凭据，日志/报告只显示脱敏串。
 - **池形态约束（以 `proxy.json` 为准）**：
   🔴 **2026-09-22 现状：单地区 VN、lajiao 10 条。** `proxy.registration` /
@@ -200,7 +200,7 @@ Sentinel 不是纯 Python PoW，而是调用**真实 Node SDK**：
 
 | Lane | 选取入口 | 落地池（config 键） | 备注 |
 | --- | --- | --- | --- |
-| 注册（全部 6 驱动） | `proxy_pool_for(config, "protocol_registration"` / `"browser_registration")`（`proxy/routing.py:40`） | `proxy.registration` + `proxy.pool` → 回退 `proxy.default`（现为 **10 条 rola `country-in`**） | `browser_registration` 先查 `browser_pool`/`browser_registration_pool` 别名，空则回退注册主池（`proxy/routing.py:53`、`:68`）。**两条注册路径共用同一个池**，且活体/健康 lane 也回退到它——改注册池会连带改变健康探测出口 |
+| 注册（全部 5 驱动） | `proxy_pool_for(config, "protocol_registration"` / `"browser_registration")`（`proxy/routing.py:40`） | `proxy.registration` + `proxy.pool` → 回退 `proxy.default`（以本机 `proxy.json` 为准） | `browser_registration` 先查 `browser_pool`/`browser_registration_pool` 别名，空则回退注册主池（`proxy/routing.py:53`、`:68`）。**两条注册路径共用同一个池**，且活体/健康 lane 也回退到它——改注册池会连带改变健康探测出口 |
 | 邮箱/OTP | `mailbox._mailbox_proxy_candidates` | `mailbox_proxy` → `mailbox_proxy_pool` → 可选 operation proxy | mailbox 配置保持第一优先；operation proxy 仅在开关启用时作为尾部故障回退 |
 | 协议支付 | 方法配置 `protocol_payments.methods.<method>.checkout_proxy_pool` / `approve_proxy_pool`（`config.json:650` 起） | **随用户选择的 checkout/approve 出口动态选择**，候选池形如 IPWO US/JP/GB | **不是固定 JP/US/GB 混用**（见 §6 池形态约束更正） |
 | 活体/推广/健康 | `operation_proxy_candidates(...)` / `select_operation_proxy(...)` | 显式输入 → 可选 registration affinity → operation pool → 文档化回退 | 候选来源随诊断记录；调用方不得自行重排 |
@@ -239,8 +239,8 @@ Sentinel 不是纯 Python PoW，而是调用**真实 Node SDK**：
 
 注册真正开始前，先跑网络边界预检（在认领邮箱之前）：
 
-- `registration_network_preflight()`（`registration/preflight.py:262`）探测 chatgpt / auth / sentinel 边界，使用 `impersonate` 模拟。
-- `_resolve_proxy_scheme()`（`registration/preflight.py:125`）纠正被标错的 socks5↔http；并可用 `proxy_scheme_fallback=off` **钉死** scheme，避免运行时被自动回退到错误协议。
+- `registration_network_preflight()`（`registration/preflight.py:268`）探测 chatgpt / auth / sentinel 边界，使用 `impersonate` 模拟。
+- `_resolve_proxy_scheme()`（`registration/preflight.py:126`）纠正被标错的 socks5↔http；并可用 `proxy_scheme_fallback=off` **钉死** scheme，避免运行时被自动回退到错误协议。
 
 ---
 
@@ -273,23 +273,23 @@ WPF 桌面端（`SmsWorkbench/`）通过 `PythonBackendClient` 启动 `python -m
 | `OPENAI_SENTINEL_BACKEND` | `sentinel/client.py:59`（默认 `node_runner`） | Sentinel 后端选择 |
 | `_get_cached_sentinel` / `_save_sentinel_cache` | `registration/sentinel_tokens.py:94` / `:112` | 线程安全缓存 |
 | `_sentinel_device_id` / `assert_sentinel_device_id` | `registration/sentinel_tokens.py:839` / `:201` | DID 一致性 |
-| `proxy_pool_for` | `proxy/routing.py:87` | 按 lane 选池 + 单向回退 |
-| `select_operation_proxy` | `proxy/routing.py:275` | 从统一候选序列选择操作代理 |
+| `proxy_pool_for` | `proxy/routing.py:90` | 按 lane 选池 + 单向回退 |
+| `select_operation_proxy` | `proxy/routing.py:273` | 从统一候选序列选择操作代理 |
 | `ProxyEntry` | `proxy/entry.py:100` | 规范代理模型 |
 | `parse_proxy` | `proxy/entry.py:161` | 6 形式解析 |
-| `rebuild_proxy_credentials` | `proxy/entry.py:551` | 凭据重建 |
-| `retarget_region` | `proxy/entry.py:572` | 地区重定 |
-| `rotate_session` | `proxy/entry.py:620` | 会话轮换 |
-| `load_proxy_pool` / `choose_proxy_entry` | `proxy/entry.py:777` / `:843` | 选池 |
-| `registration_network_preflight` | `registration/preflight.py:262` | 边界探活 |
-| `_resolve_proxy_scheme` | `registration/preflight.py:125` | socks5↔http 纠错 |
+| `rebuild_proxy_credentials` | `proxy/entry.py:560` | 凭据重建 |
+| `retarget_region` | `proxy/entry.py:581` | 地区重定 |
+| `rotate_session` | `proxy/entry.py:629` | 会话轮换 |
+| `load_proxy_pool` / `choose_proxy_entry` | `proxy/entry.py:793` / `:859` | 选池 |
+| `registration_network_preflight` | `registration/preflight.py:268` | 边界探活 |
+| `_resolve_proxy_scheme` | `registration/preflight.py:126` | socks5↔http 纠错 |
 | `shared_fingerprint_pool` | `transport/fingerprint_pool.py:390` | 协议路径指纹池单例 |
 | `FingerprintPool` / `ProtocolEnvironmentProfile` | `transport/fingerprint_pool.py:121` / `:39` | 协议路径 TLS/UA 档案 |
 | `shared_browser_profile_pool` | `browser/fingerprint_pool.py:296` | 浏览器路径内置指纹池单例 |
 | `select_browser_profile` | `browser/fingerprint_pool.py:610` | 取浏览器硬件档案（seed 稳定） |
 | `detect_proxy_exit_geo` | `browser/fingerprint_pool.py:372` | 穿透代理查出口地理 |
 | `BrowserProfilePool` / `BROWSER_PROFILE_POOL` | `browser/fingerprint_pool.py:257` / `:158` | 7 个内置桌面硬件档案（4 个浏览器驱动共享） |
-| `run_browser_registration` | `registration_drivers/browser_flow/orchestrator.py:70` | 5 浏览器驱动统一入口 |
+| `run_browser_registration` | `registration_drivers/browser_flow/orchestrator.py:70` | 4 浏览器驱动统一入口 |
 | `PoolConfig`（进程池） | `browser/pool.py:67` | `registration.browser_process_pool` 解析 |
 
 ---

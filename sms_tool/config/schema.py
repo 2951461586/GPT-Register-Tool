@@ -21,6 +21,7 @@ from ..kernel.driver_env import (
     driver_config,
     normalize_registration_driver as normalize_registration_driver,
 )
+from ..kernel.payment_contract import load_payment_catalog, normalize_payment_method, normalize_payment_stage
 
 
 class ConfigError(ValueError):
@@ -604,10 +605,8 @@ def _validate_positive_numbers(
 
 
 def _validate_payment_config(section: Mapping[str, Any], errors: list[str]) -> None:
-    from ..payment.catalog import PAYMENT_CATALOG, normalize_payment_method
-    from ..payment.flow import normalize_payment_stage
-
-    supported = set(PAYMENT_CATALOG.methods)
+    catalog = load_payment_catalog()
+    supported = set(catalog.methods)
     enabled = section.get("enabled_methods", [])
     if enabled is not None and not isinstance(enabled, (list, tuple)):
         errors.append("protocol_payments.enabled_methods must be an array")
@@ -696,7 +695,7 @@ def _validate_payment_config(section: Mapping[str, Any], errors: list[str]) -> N
                     errors.append(f"protocol_payments.matrix.cells[{index}].{key} must be ISO alpha-2")
             if method:
                 checkout_country = str(cell.get("checkout_country") or "").strip().upper()
-                expected_country = PAYMENT_CATALOG.methods[method].country
+                expected_country = catalog.methods[method].country
                 if checkout_country and checkout_country != expected_country:
                     errors.append(
                         f"protocol_payments.matrix.cells[{index}].checkout_country must be {expected_country} for {method}"

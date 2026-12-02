@@ -335,6 +335,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sms-py-common",
 ]
 
 [[package]]
@@ -349,6 +350,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sms-py-common",
 ]
 
 [[package]]
@@ -361,6 +363,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sms-py-common",
 ]
 
 [[package]]
@@ -373,6 +376,16 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sms-py-common",
+]
+
+[[package]]
+name = "sms-py-common"
+version = "0.1.0"
+dependencies = [
+ "pyo3",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -384,6 +397,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sms-py-common",
 ]
 
 [[package]]

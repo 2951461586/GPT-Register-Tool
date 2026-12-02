@@ -45,7 +45,6 @@ namespace SmsWorkbench.Views
             track2Fill = (Border)FindName("Track2Fill")!;
 
             Loaded += (_, _) => ApplyVisualState(animate: false);
-            SizeChanged += (_, _) => ApplyVisualState(animate: false);
         }
 
         public string Step1Label { get => (string)GetValue(Step1LabelProperty); set => SetValue(Step1LabelProperty, value); }
@@ -121,24 +120,26 @@ namespace SmsWorkbench.Views
 
         private static void UpdateTrack(Border fill, bool filled, bool animate)
         {
-            if (fill.Parent is not FrameworkElement host || host.ActualWidth <= 0)
+            if (fill.RenderTransform is not ScaleTransform scale || scale.IsFrozen)
             {
-                return;
+                scale = new ScaleTransform(filled ? 1.0 : 0.0, 1.0);
+                fill.RenderTransformOrigin = new Point(0.0, 0.5);
+                fill.RenderTransform = scale;
             }
 
-            double targetWidth = filled ? host.ActualWidth : 0.0;
+            double targetScale = filled ? 1.0 : 0.0;
             if (!animate || !SystemParameters.ClientAreaAnimation)
             {
-                fill.BeginAnimation(FrameworkElement.WidthProperty, null);
-                fill.Width = targetWidth;
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                scale.ScaleX = targetScale;
                 return;
             }
 
-            var anim = new DoubleAnimation(targetWidth, TimeSpan.FromMilliseconds(220))
+            var anim = new DoubleAnimation(targetScale, TimeSpan.FromMilliseconds(220))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
             };
-            fill.BeginAnimation(FrameworkElement.WidthProperty, anim);
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
         }
     }
 }

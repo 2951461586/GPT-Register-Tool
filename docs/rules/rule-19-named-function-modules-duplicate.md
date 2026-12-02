@@ -1,6 +1,6 @@
 # Rule 19 — A same-named function in two modules is not a duplicate until its AST proves it
 
-> Part of [Boundary Rule Checks](../../architecture.md#boundary-rule-checks).
+> Part of [Boundary Rule Checks](../architecture.md#boundary-rule-checks).
 > The **number is a contract**: tests, scripts and other docs cite `Rule 19`,
 > so a renumbered rule is a broken reference, not a cosmetic change.
 

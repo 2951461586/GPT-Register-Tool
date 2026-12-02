@@ -21,7 +21,8 @@ from ..transport.tls_fingerprint import apply_to_session as _apply_tls_fingerpri
 from ..transport.http_client import request_with_retry
 from ..kernel.transport import TRANSPORT_ERRORS
 from ..accounts.account_liveness import CODEX_USAGE_URL
-from ..phone.phone_proxy import normalize_proxy_url, redact_proxy_url, refresh_proxy_sid
+from ..phone.phone_proxy import refresh_proxy_sid
+from ..proxy.entry import normalize_proxy_url, redact_proxy_url, strip_session_id
 from ..proxy.edge_probe import BLOCKED, classify_edge_response
 from ..sentinel.bundle import sentinel_version
 
@@ -182,9 +183,14 @@ def clear_preflight_cache() -> None:
         _PREFLIGHT_CACHE.clear()
 
 
+def _gateway_cache_key(proxy: str | None) -> str:
+    normalized = normalize_proxy_url(proxy or "")
+    return (strip_session_id(normalized) or normalized) if normalized else ""
+
+
 def invalidate_preflight_cache(proxy: str | None = None) -> None:
     """Evict cached preflight entries for ``proxy`` (or all when omitted)."""
-    gateway_key = normalize_proxy_url(proxy or "", strip_session=True) if proxy else ""
+    gateway_key = _gateway_cache_key(proxy)
     with _PREFLIGHT_CACHE_LOCK:
         if not gateway_key:
             _PREFLIGHT_CACHE.clear()
@@ -195,7 +201,7 @@ def invalidate_preflight_cache(proxy: str | None = None) -> None:
 
 def touch_preflight_cache(proxy: str | None, *, cfg=None) -> None:
     """Extend cached gateway preflight TTL after a healthy registration."""
-    gateway_key = normalize_proxy_url(proxy or "", strip_session=True) if proxy else ""
+    gateway_key = _gateway_cache_key(proxy)
     ttl = _preflight_cache_ttl(cfg)
     if not gateway_key or ttl <= 0.0:
         return
@@ -313,7 +319,7 @@ def registration_network_preflight(proxy=None, *, proxy_attempts: int = 2, use_c
             )
         )
     )
-    cache_proxy_key = normalize_proxy_url(candidate, strip_session=True) if candidate else ""
+    cache_proxy_key = _gateway_cache_key(candidate) if candidate else ""
     cache_key = (cache_proxy_key, chat_base, auth_base, login_page)
     own_event: threading.Event | None = None
     if cache_enabled:
@@ -377,7 +383,7 @@ def registration_network_preflight(proxy=None, *, proxy_attempts: int = 2, use_c
                 if candidate and candidate != original:
                     result["proxy"] = candidate
                 if cache_enabled and candidate:
-                    store_proxy_key = normalize_proxy_url(candidate, strip_session=True) or candidate
+                    store_proxy_key = _gateway_cache_key(candidate) or candidate
                     store_key = (store_proxy_key, chat_base, auth_base, login_page)
                     # Cache the gateway verdict without another account's rotated proxy URL
                     # so subsequent accounts keep their own sticky session id.

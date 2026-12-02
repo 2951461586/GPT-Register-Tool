@@ -400,6 +400,50 @@ def purge_relocated(root: Path) -> int:
     return removed
 
 
+def report_orphan_sessions_and_checkpoints(root: Path, *, sessions_dir: Path | None = None) -> dict[str, int]:
+    """Read-only inventory of orphan ``sessions/session_*.json`` files and stale SQLite checkpoints."""
+    import sqlite3
+
+    report = {"orphan_sessions": 0, "total_sessions": 0, "stale_checkpoints": 0, "total_checkpoints": 0}
+    db_path = root / "accounts.sqlite3"
+    sdir = sessions_dir if sessions_dir is not None else (PROJECT_ROOT / "sessions")
+    if not db_path.is_file():
+        return report
+    con = sqlite3.connect(str(db_path))
+    try:
+        cur = con.cursor()
+        tables = {r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if "accounts" in tables and sdir.is_dir():
+            referenced = {
+                Path(str(r[0])).name
+                for r in cur.execute("SELECT json_path FROM accounts WHERE json_path IS NOT NULL").fetchall()
+                if r[0]
+            }
+            disk = {p.name for p in sdir.glob("session_*.json")}
+            report["total_sessions"] = len(disk)
+            report["orphan_sessions"] = len(disk - referenced)
+        if "registration_checkpoints" in tables:
+            now = int(time.time())
+            pre_cutoff = now - 7 * 86400
+            post_cutoff = now - 30 * 86400
+            report["total_checkpoints"] = int(
+                cur.execute("SELECT COUNT(*) FROM registration_checkpoints").fetchone()[0]
+            )
+            report["stale_checkpoints"] = int(
+                cur.execute(
+                    """
+                    SELECT COUNT(*) FROM registration_checkpoints
+                    WHERE (state IN ('mailbox_ready','identity_ready','auth_flow') AND updated_at < ?)
+                       OR (state NOT IN ('mailbox_ready','identity_ready','auth_flow') AND updated_at < ?)
+                    """,
+                    (pre_cutoff, post_cutoff),
+                ).fetchone()[0]
+            )
+    finally:
+        con.close()
+    return report
+
+
 def main(argv: list[str] | None = None) -> int:
     # ``__doc__`` is ``str | None``; indexing it directly would raise at startup
     # on a module whose docstring was ever removed.
@@ -437,6 +481,16 @@ def main(argv: list[str] | None = None) -> int:
     total = sum(i.size_bytes for i in items)
     print(f"runtime root : {root}")
     print(f"candidates   : {len(items)} file(s), {total:,} bytes")
+    inventory = report_orphan_sessions_and_checkpoints(root)
+    if inventory["total_sessions"] or inventory["total_checkpoints"]:
+        print(
+            f"sessions     : {inventory['total_sessions']} on disk, "
+            f"{inventory['orphan_sessions']} unreferenced by accounts.sqlite3 (report-only)"
+        )
+        print(
+            f"checkpoints  : {inventory['total_checkpoints']} in sqlite, "
+            f"{inventory['stale_checkpoints']} stale (>7d pre-create / >30d post-create)"
+        )
     if not items:
         print("nothing to retire.")
         return 0

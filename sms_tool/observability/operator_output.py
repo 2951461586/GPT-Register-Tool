@@ -24,9 +24,28 @@ stops growing while new code goes through this seam.
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
 from .diagnostics import safe_print
+
+EVENT_ENV = "SMSWORKBENCH_EVENTS"
+
+
+def desktop_events_enabled() -> bool:
+    """True when the WPF desktop host asked for line-delimited V2 IPC events."""
+    return os.environ.get(EVENT_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def progress_dots_enabled() -> bool:
+    """Whether interactive progress dots may be written to stdout.
+
+    Dots are emitted with ``end=""`` so they carry no newline of their own:
+    under the desktop host stdout is the IPC channel, and stray dots glued onto
+    an IPC frame defeat line-anchored parsing. Terminal runs keep the dots;
+    desktop IPC runs drop them.
+    """
+    return not desktop_events_enabled()
 
 
 def emit(logger: logging.Logger, message: str, *args: Any, **kwargs: Any) -> None:

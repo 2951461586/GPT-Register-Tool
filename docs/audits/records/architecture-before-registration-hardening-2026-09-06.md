@@ -2,7 +2,7 @@
 
 Historical snapshot preserved during the documentation split. File sizes, line
 anchors and outstanding findings below are not current implementation claims.
-See [current architecture](../architecture.md) and [directory map](../directory-map.md).
+See [current architecture](../../architecture.md) and [directory map](../../directory-map.md).
 
 ## Runtime Flow
 
@@ -992,7 +992,7 @@ created in a PayPal-supported region. This makes 0-due and PayPal coexist on one
 session (PayPal availability is decided by the checkout's billing region; promo
 eligibility is decided by the egress IP at update time). The stage is opt-in —
 leaving `promotion` empty keeps prior behaviour. See
-[`docs/paypal-zero-due-link.md`](../paypal-zero-due-link.md) for the full protocol,
+`docs/paypal-zero-due-link.md` (retired; see [ADR-0012](../../adr/0012-paypal-dual-stack-and-gen-link-proxy.md)) for the full protocol,
 config keys, CLI usage, and the `PayPal区 × promotion区` matrix search
 (`run_batch(..., promotion_countries=[...])`).
 

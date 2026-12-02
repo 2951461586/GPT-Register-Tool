@@ -221,6 +221,8 @@ def drop_sensitive_fields(value: Any, *, max_string_length: int = 1000) -> Any:
 def sanitize_command_args(args: Any) -> list[str]:
     """Redact option values using the canonical cross-language policy."""
     values = [str(item or "") for item in (args or ())]
+    if _NATIVE_SANITIZER is not None and hasattr(_NATIVE_SANITIZER, "sanitize_command_args"):
+        return _NATIVE_SANITIZER.sanitize_command_args(values)
     output: list[str] = []
     index = 0
     while index < len(values):

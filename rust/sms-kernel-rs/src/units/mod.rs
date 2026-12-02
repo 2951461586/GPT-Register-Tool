@@ -8,6 +8,7 @@ pub mod normalize_proxy_url;
 pub mod operation_journal;
 pub mod proxy_bridge_parse;
 pub mod proxy_edge_probe;
+pub mod proxy_health_rank;
 pub mod proxy_screening;
 pub mod sanitize_text;
 pub mod stage_proxy_key;

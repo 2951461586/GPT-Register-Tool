@@ -20,7 +20,7 @@
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         ExtendsContentIntoTitleBar="True"
-        WindowBackdropType="Mica"
+        WindowBackdropType="None"
         WindowCornerPreference="Round">
   <Window.Resources>
     <Style x:Key="SettingsScrollViewerStyle" TargetType="{x:Type ScrollViewer}">

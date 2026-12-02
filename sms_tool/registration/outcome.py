@@ -11,12 +11,12 @@
 这些函数与主流程的 register_loop 主入口解耦，便于单独测试或复用。
 """
 
-import time
 from collections.abc import Mapping
 from typing import Any
 
 from ..accounts.account_liveness import probe_account_liveness
 from ..config import CFG
+from .cancel import RegistrationCancelled, cancellable_sleep
 from .policy import registration_retry_decision
 from .preflight import refresh_proxy_sid
 from .progress import registration_stage
@@ -78,6 +78,11 @@ def _existing_account_error(create_data):
     return "existing_account_user_already_exists" + (f":{action}" if action else "")
 
 
+def _cancellable_probe_sleep(seconds: float) -> None:
+    if cancellable_sleep(seconds, poll_interval=0.25):
+        raise RegistrationCancelled()
+
+
 def _probe_registration_access_token(
     access_token,
     auth_session,
@@ -87,6 +92,7 @@ def _probe_registration_access_token(
     probe_fn=None,
     stage_fn=None,
     sleep_fn=None,
+    session=None,
 ):
     """
     多轮 AT 稳定性探测。
@@ -100,7 +106,7 @@ def _probe_registration_access_token(
     registration_cfg: Mapping = _raw_registration_cfg if isinstance(_raw_registration_cfg, Mapping) else {}
     probe_fn = probe_fn or probe_account_liveness
     stage_fn = stage_fn or registration_stage
-    sleep_fn = sleep_fn or time.sleep
+    sleep_fn = sleep_fn or _cancellable_probe_sleep
     try:
         timeout = max(5, min(int(registration_cfg.get("at_probe_timeout_seconds") or 30), 120))
     except (TypeError, ValueError):
@@ -115,18 +121,23 @@ def _probe_registration_access_token(
         delay = 10.0
     probes = []
     transport_retried = False
+    use_session = session is not None and probe_fn is probe_account_liveness
     for index in range(count):
+        probe_kwargs: dict[str, Any] = {"proxy": proxy, "timeout": timeout}
+        if use_session:
+            probe_kwargs["session"] = session
         probe = probe_fn(
             {"access_token": access_token, "auth_session": auth_session or {}},
-            proxy=proxy,
-            timeout=timeout,
+            **probe_kwargs,
         )
         if int(probe.get("status_code") or 0) == 0 and not transport_retried:
             # One bounded retry for transient proxy/socket drops (e.g. curl (56)
             # Proxy CONNECT aborted) so a freshly created account keeps its live
             # session and completes 2FA enrollment without a full batch retry.
-            # Refresh sticky proxy session id (e.g. IPOasis -sess-) when present.
+            # Refresh sticky proxy session id (e.g. IPOasis -sess-) when present
+            # and drop the stale session so the rotated exit opens a clean socket.
             transport_retried = True
+            use_session = False
             retry_proxy = proxy
             if proxy:
                 rotated = refresh_proxy_sid(str(proxy))

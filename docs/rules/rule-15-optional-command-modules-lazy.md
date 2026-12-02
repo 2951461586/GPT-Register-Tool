@@ -1,6 +1,6 @@
 # Rule 15 — Optional command modules are lazy seams: importing `sms_tool.cli` must not start a command or pull payment/browser dependencies as a side effect
 
-> Part of [Boundary Rule Checks](../../architecture.md#boundary-rule-checks).
+> Part of [Boundary Rule Checks](../architecture.md#boundary-rule-checks).
 > The **number is a contract**: tests, scripts and other docs cite `Rule 15`,
 > so a renumbered rule is a broken reference, not a cosmetic change.
 

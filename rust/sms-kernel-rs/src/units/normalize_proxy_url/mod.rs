@@ -112,6 +112,27 @@ fn infer_region(proxy: String) -> PyResult<String> {
     infer_region_inner(proxy).map_err(error)
 }
 
+/// `parse_proxy` returning `(host, port, username, password, scheme, raw)` or `None`.
+#[pyfunction]
+#[pyo3(name = "parse_proxy", signature = (raw, default_scheme=String::from("http")))]
+fn parse_proxy(raw: Option<String>, default_scheme: String) -> PyResult<Option<port::ProxyTuple>> {
+    port::parse_proxy_tuple(raw, default_scheme).map_err(error)
+}
+
+/// `parse_proxy_list` returning deduplicated tuples `(host, port, username, password, scheme, raw)`.
+#[pyfunction]
+#[pyo3(name = "parse_proxy_list", signature = (items, default_scheme=String::from("http")))]
+fn parse_proxy_list(items: Vec<String>, default_scheme: String) -> PyResult<Vec<port::ProxyTuple>> {
+    port::parse_proxy_list_tuples(items, default_scheme).map_err(error)
+}
+
+/// `rotate_session` with caller-supplied OS entropy bytes.
+#[pyfunction]
+#[pyo3(name = "rotate_session", signature = (proxy, iso_code=String::from(""), entropy=Vec::new()))]
+fn rotate_session(proxy: String, iso_code: String, entropy: Vec<u8>) -> PyResult<String> {
+    port::rotate_session(proxy, iso_code, entropy).map_err(error)
+}
+
 pub fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let sub = PyModule::new(parent.py(), "normalize_proxy_url")?;
     sub.add_function(wrap_pyfunction!(normalize_proxy_url, &sub)?)?;
@@ -122,6 +143,9 @@ pub fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     sub.add_function(wrap_pyfunction!(redact_proxy_text, &sub)?)?;
     sub.add_function(wrap_pyfunction!(retarget_region, &sub)?)?;
     sub.add_function(wrap_pyfunction!(infer_region, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(parse_proxy, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(parse_proxy_list, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(rotate_session, &sub)?)?;
     parent.add_submodule(&sub)?;
     Ok(())
 }

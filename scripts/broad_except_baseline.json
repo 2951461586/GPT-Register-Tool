@@ -42,8 +42,8 @@
       "silent": 0
     },
     "sms_tool/accounts/promotion_batch.py": {
-      "broad": 3,
-      "silent": 2
+      "broad": 2,
+      "silent": 1
     },
     "sms_tool/accounts/recovery_batch.py": {
       "broad": 1,
@@ -310,8 +310,8 @@
       "silent": 0
     },
     "sms_tool/phone/phone_proxy.py": {
-      "broad": 8,
-      "silent": 3
+      "broad": 5,
+      "silent": 1
     },
     "sms_tool/phone/pool.py": {
       "broad": 2,
@@ -562,15 +562,11 @@
       "silent": 2
     },
     "sms_tool/store/accounts.py": {
-      "broad": 6,
+      "broad": 5,
       "silent": 2
     },
-    "sms_tool/store/markers.py": {
-      "broad": 10,
-      "silent": 5
-    },
     "sms_tool/store/normalize.py": {
-      "broad": 5,
+      "broad": 1,
       "silent": 1
     },
     "sms_tool/transport/auth_headers.py": {
@@ -620,12 +616,12 @@
         "reason": "The protocol lane is where a swallowed exception is indistinguishable from a protocol failure: it lands in the funnel as 'unknown' while the batch keeps spending mailboxes. Silent handlers are 0 here and the broad count may only shrink."
       }
     },
-    "max_broad": 684,
-    "max_silent": 77
+    "max_broad": 665,
+    "max_silent": 69
   },
   "totals": {
-    "broad": 684,
-    "silent": 77
+    "broad": 665,
+    "silent": 69
   },
   "whitelist": {
     "sms_tool/browser/pool.py": {

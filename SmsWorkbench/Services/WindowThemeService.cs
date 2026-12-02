@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 
 namespace SmsWorkbench.Services;
 
@@ -9,6 +10,35 @@ internal static class WindowThemeService
     private const int DwmwaUseImmersiveDarkMode = 20;
     private const int DwmwaCaptionColor = 35;
     private const int DwmwaTextColor = 36;
+    private const int EnumCurrentSettings = -1;
+    private static bool desiredFrameRateConfigured;
+
+    /// <summary>
+    /// Unlocks WPF's 60fps default animation clock on high-refresh-rate monitors
+    /// (e.g. 120Hz/144Hz external displays). Leaves 60Hz panels at the default.
+    /// </summary>
+    public static void ConfigureDesiredFrameRate()
+    {
+        if (desiredFrameRateConfigured) return;
+        desiredFrameRateConfigured = true;
+        try
+        {
+            var mode = new DevMode { dmSize = (short)Marshal.SizeOf<DevMode>() };
+            if (!EnumDisplaySettingsW(null, EnumCurrentSettings, ref mode)) return;
+            int hz = mode.dmDisplayFrequency;
+            if (hz > 60)
+            {
+                int target = Math.Clamp(hz, 60, 144);
+                Timeline.DesiredFrameRateProperty.OverrideMetadata(
+                    typeof(Timeline),
+                    new FrameworkPropertyMetadata { DefaultValue = target });
+            }
+        }
+        catch
+        {
+            // Keep WPF default (60fps) if display telemetry or metadata override is unavailable.
+        }
+    }
 
     public static void Attach(Window window)
     {
@@ -67,6 +97,14 @@ internal static class WindowThemeService
             SetAttribute(helper.Handle, DwmwaUseImmersiveDarkMode, dark ? 1 : 0);
             SetAttribute(helper.Handle, DwmwaCaptionColor, ToColorRef(FindColor("PanelBg")));
             SetAttribute(helper.Handle, DwmwaTextColor, ToColorRef(FindColor("TextMain")));
+            if (PresentationSource.FromVisual(window) is HwndSource { CompositionTarget: { } target })
+            {
+                Color chrome = FindColor("Surface.Chrome");
+                if (chrome.A == 0xFF)
+                {
+                    target.BackgroundColor = chrome;
+                }
+            }
         }
         catch
         {
@@ -101,4 +139,45 @@ internal static class WindowThemeService
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int valueSize);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumDisplaySettingsW(string? deviceName, int modeNum, ref DevMode devMode);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DevMode
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmDeviceName;
+        public short dmSpecVersion;
+        public short dmDriverVersion;
+        public short dmSize;
+        public short dmDriverExtra;
+        public int dmFields;
+        public int dmPositionX;
+        public int dmPositionY;
+        public int dmDisplayOrientation;
+        public int dmDisplayFixedOutput;
+        public short dmColor;
+        public short dmDuplex;
+        public short dmYResolution;
+        public short dmTTOption;
+        public short dmCollate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmFormName;
+        public short dmLogPixels;
+        public int dmBitsPerPel;
+        public int dmPelsWidth;
+        public int dmPelsHeight;
+        public int dmDisplayFlags;
+        public int dmDisplayFrequency;
+        public int dmICMMethod;
+        public int dmICMIntent;
+        public int dmMediaType;
+        public int dmDitherType;
+        public int dmReserved1;
+        public int dmReserved2;
+        public int dmPanningWidth;
+        public int dmPanningHeight;
+    }
 }

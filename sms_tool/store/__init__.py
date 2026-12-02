@@ -45,6 +45,7 @@ from .checkpoints import (
     get_registration_checkpoint,
     get_registration_checkpoints,
     clear_registration_checkpoint,
+    prune_stale_registration_checkpoints,
 )
 from .accounts import (
     upsert_account,
@@ -125,6 +126,7 @@ __all__ = [
     "get_registration_checkpoint",
     "get_registration_checkpoints",
     "clear_registration_checkpoint",
+    "prune_stale_registration_checkpoints",
     "upsert_account",
     "record_registration_audit",
     "list_paypal_accounts",

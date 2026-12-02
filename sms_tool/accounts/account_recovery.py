@@ -58,7 +58,7 @@ from .recovery_state import (
     timed_out_health_result as _timed_out_health_result_impl,
 )
 from ..config import CFG
-from ..payment.promotion_states import AUTH_INVALID_LABEL, PROMOTION_STATE_AUTH_INVALID
+from ..kernel.promotion_states import AUTH_INVALID_LABEL, PROMOTION_STATE_AUTH_INVALID
 from ..proxy.routing import proxy_pool_for
 from ..kernel.paths import runtime_file
 from ..registration.state import _stored_registration_password

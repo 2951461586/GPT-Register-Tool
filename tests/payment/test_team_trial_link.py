@@ -19,7 +19,7 @@ from sms_tool.pay_link.team_trial import (
     probe_team_trial_eligibility,
 )
 from sms_tool.payment import link_manager as manager
-from sms_tool.payment.promotion_states import TEAM_TRIAL_CAMPAIGN_ID
+from sms_tool.kernel.promotion_states import TEAM_TRIAL_CAMPAIGN_ID
 
 
 def _fake_jwt(account_id: str) -> str:

@@ -7,11 +7,11 @@ stdlib, third-party packages, and sibling kernel modules (module-level or
 function-local).
 
 ``sms_tool/config/`` is the dependency-inversion hub above ``kernel/`` (~70
-importers). Now that the registration-driver vocabulary lives in
-``sms_tool/kernel/driver_env.py``, ``sms_tool/config/`` must carry **zero**
-module-scope imports outside ``sms_tool.kernel`` and ``sms_tool.config``, and
-its function-local imports may reach only the two explicit payment-catalog
-validation seams (:data:`ALLOWED_CONFIG_DELAYED_TARGETS`).
+importers). Now that both the registration-driver vocabulary
+(``sms_tool/kernel/driver_env.py``) and the payment catalog/stage contract
+(``sms_tool/kernel/payment_contract.py``) live in ``kernel/``,
+``sms_tool/config/`` must carry **zero** imports — module-scope or
+function-local — outside ``sms_tool.kernel`` and ``sms_tool.config``.
 
 Usage:
     python scripts/kernel_boundary_ratchet.py
@@ -28,12 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 KERNEL_PACKAGE = "sms_tool.kernel"
 CONFIG_PACKAGE = "sms_tool.config"
-ALLOWED_CONFIG_DELAYED_TARGETS = frozenset(
-    {
-        "sms_tool.payment.catalog",
-        "sms_tool.payment.flow",
-    }
-)
+ALLOWED_CONFIG_DELAYED_TARGETS: frozenset[str] = frozenset()
 
 
 def _package_of(path: Path, root: Path) -> str:

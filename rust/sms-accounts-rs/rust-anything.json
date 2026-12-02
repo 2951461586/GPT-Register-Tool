@@ -433,7 +433,7 @@
       "name": "desktop-read-batch-rs",
       "module": "sms_accounts_rs.desktop_read_batch",
       "unit": "sms_tool/desktop/read.py",
-      "cases": 24,
+      "cases": 40,
       "speedup": "4.9×",
       "exports": [
         {
@@ -467,6 +467,48 @@
             }
           ],
           "returns": "unknown[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_parse_mailbox_pool_text",
+          "file": "sms_tool/desktop/read.py",
+          "line": 858,
+          "params": [
+            {
+              "name": "text",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "source_path",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false
+            }
+          ],
+          "returns": "unknown[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_access_token_probe_status_code",
+          "file": "sms_tool/desktop/read.py",
+          "line": 91,
+          "params": [
+            {
+              "name": "data",
+              "ts_type": "Record<string, unknown>",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
           "is_async": false,
           "is_generator": false,
           "type_params": [],

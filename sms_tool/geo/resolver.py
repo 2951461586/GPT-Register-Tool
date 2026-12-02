@@ -37,6 +37,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from ..proxy.entry import normalize_proxy_url, strip_session_id
+
 logger = logging.getLogger(__name__)
 
 # Chrome desktop UA used only for the geo probe request headers.
@@ -640,11 +642,10 @@ class GeoResolver:
         own dict — one for the browser path, one inside the payment proxy
         state. Sharing the key shape is what lets them share the answer.
         """
-        try:
-            from ..phone.phone_proxy import normalize_proxy_url
-        except Exception:
-            return str(proxy or "")
-        return normalize_proxy_url(proxy, strip_session=gateway) or str(proxy or "")
+        normalized = normalize_proxy_url(proxy)
+        if gateway and normalized:
+            return strip_session_id(normalized) or normalized
+        return normalized or str(proxy or "")
 
     def _read(self, key: str) -> ProxyGeo | None:
         with self._lock:

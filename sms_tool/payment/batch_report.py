@@ -22,6 +22,8 @@ from ..kernel.sanitizer import load_native_module, sanitize as _canonical_saniti
 from .catalog import PAYMENT_CATALOG
 from .contracts import PaymentResult, as_bool, payment_history_metadata, payment_retry_allowed
 
+_ORIG_CANONICAL_SANITIZE = _canonical_sanitize
+
 _NATIVE_BATCH_REPORT_PARSE = load_native_module(
     "sms-payment-rs",
     "sms_payment_rs.batch_report_parse",
@@ -29,6 +31,9 @@ _NATIVE_BATCH_REPORT_PARSE = load_native_module(
 )
 _NATIVE_ACCOUNT_REF = getattr(_NATIVE_BATCH_REPORT_PARSE, "account_ref", None)
 _NATIVE_SAFE_BATCH_ID = getattr(_NATIVE_BATCH_REPORT_PARSE, "safe_batch_id", None)
+_NATIVE_BATCH_COUNTS = getattr(_NATIVE_BATCH_REPORT_PARSE, "batch_counts", None)
+_NATIVE_MATRIX_SUMMARY = getattr(_NATIVE_BATCH_REPORT_PARSE, "matrix_summary", None)
+_NATIVE_SANITIZE_REPORT_VALUE = getattr(_NATIVE_BATCH_REPORT_PARSE, "sanitize_report_value", None)
 
 
 def _normalize_payment_method(value: Any) -> str:
@@ -76,6 +81,8 @@ def build_report(
 
 
 def batch_counts(results: list[dict[str, Any]], requested: int) -> dict[str, int]:
+    if _NATIVE_BATCH_COUNTS is not None:
+        return _NATIVE_BATCH_COUNTS(results, requested)
     decisions = [str(row.get("decision") or "").lower() for row in results]
     terminal_states = [
         str(row.get("terminal_state") or row.get("status") or row.get("state") or "").lower() for row in results
@@ -145,6 +152,8 @@ def registration_country(context: Any) -> str:
 
 
 def matrix_summary(results: list[dict[str, Any]], cells: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if _NATIVE_MATRIX_SUMMARY is not None:
+        return _NATIVE_MATRIX_SUMMARY(results, cells)
     names = list(dict.fromkeys(str(cell.get("name") or "") for cell in cells)) or ["default"]
     for row in results:
         name = str(row.get("matrix_cell") or "")
@@ -216,6 +225,8 @@ def public_payment_result(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def sanitize_report_value(value: Any, key: str = "") -> Any:
+    if _NATIVE_SANITIZE_REPORT_VALUE is not None and _canonical_sanitize is _ORIG_CANONICAL_SANITIZE:
+        return _NATIVE_SANITIZE_REPORT_VALUE(value, key)
     lowered = key.lower()
     blocked = {"email", "access_token", "refresh_token", "id_token", "auth_context", "password"}
     token_metadata = {

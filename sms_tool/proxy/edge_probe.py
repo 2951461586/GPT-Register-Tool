@@ -43,6 +43,7 @@ from typing import Any, Mapping, Sequence
 
 from .entry import normalize_proxy_url, redact_proxy_url
 from ..transport import endpoints
+from ..kernel.account_terminal import text_has_account_deactivated
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_PROXY_EDGE_PROBE = load_native_module(
@@ -261,13 +262,6 @@ def edge_challenge_verdict(response: Any, *, body_limit: int = 4096) -> str:
     if status not in (403, 429):
         return EDGE_UNKNOWN
     body = _response_body_text(response, max(0, int(body_limit or 0)))
-    # ``accounts/account_terminal`` is the single owner of the deactivation
-    # vocabulary.  A module-level import would add a ``sms_tool ->
-    # sms_tool/accounts`` edge that ``scripts/import_layer_ratchet.py`` freezes
-    # (9 pairs); that ratchet's own failure text names a function-local import
-    # as the remedy, which is also how ``payment_auth`` reaches the package.
-    from ..accounts.account_terminal import text_has_account_deactivated
-
     if text_has_account_deactivated(body):
         return EDGE_NOT_CHALLENGE
     if classify_edge_response(status, body, _response_headers(response)) == BLOCKED:

@@ -123,7 +123,7 @@ _THINK_STAGE_RANGES_MS = {
 }
 
 
-def think_stage(stage_label: str = "", cfg: Mapping | None = None):
+def think_stage(stage_label: str = "", cfg: Mapping | None = None, *, sleep_fn=None):
     """Insert a randomized human-like dwell between registration stages.
 
     A fixed dwell is itself a detectable cadence, so the delay is jittered:
@@ -180,4 +180,4 @@ def think_stage(stage_label: str = "", cfg: Mapping | None = None):
 
     seconds = max(0.0, seconds * (factor if factor > 0 else 1.0))
     if seconds > 0:
-        time.sleep(min(seconds, 30.0))
+        (sleep_fn or time.sleep)(min(seconds, 30.0))

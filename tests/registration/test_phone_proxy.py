@@ -195,6 +195,36 @@ class PhoneReuseProxyGateTests(unittest.TestCase):
             parsed = json.loads(on_disk)
             self.assertEqual(len(parsed), 1)
 
+    def test_probe_proxy_cache_purges_legacy_plaintext_keys_and_expired_entries(self):
+        import json
+        import tempfile
+        import time
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_file = Path(tmp) / "phone_proxy_probe_cache.json"
+            fresh_key = phone_proxy._probe_cache_key("http://u:p@fresh.example:8080", "US")
+            expired_key = phone_proxy._probe_cache_key("http://u:p@old.example:8080", "US")
+            legacy_key = "http://alice:LEGACYPASS@gw.example:8080|US"
+            now = time.time()
+            cache_file.write_text(
+                json.dumps(
+                    {
+                        legacy_key: {"ts": now, "ok": True, "country": "US"},
+                        expired_key: {"ts": now - 999999, "ok": True, "country": "US"},
+                        fresh_key: {"ts": now, "ok": True, "country": "US"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch.object(phone_proxy, "_cache_path", return_value=cache_file):
+                loaded = phone_proxy._load_probe_cache()
+            self.assertEqual(list(loaded.keys()), [fresh_key])
+            rewritten = cache_file.read_text(encoding="utf-8")
+            self.assertNotIn("LEGACYPASS", rewritten)
+            self.assertNotIn("alice", rewritten)
+            self.assertEqual(list(json.loads(rewritten).keys()), [fresh_key])
+
 
 if __name__ == "__main__":
     unittest.main()

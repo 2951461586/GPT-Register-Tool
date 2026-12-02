@@ -57,6 +57,7 @@ _NATIVE_PROXY_SCREENING = load_native_module(
     "sms-kernel-rs", "sms_kernel_rs.proxy_screening", "RUST_ANYTHING_UNIT_PROXY_SCREENING"
 )
 _NATIVE_CLASSIFY_NETWORK_TYPE = getattr(_NATIVE_PROXY_SCREENING, "classify_network_type", None)
+_NATIVE_AGGREGATE_BY_ASN = getattr(_NATIVE_PROXY_SCREENING, "aggregate_by_asn", None)
 
 if TYPE_CHECKING:  # annotation-only: see the delayed-import note below
     from ..geo.resolver import ProxyGeo
@@ -595,6 +596,8 @@ def aggregate_by_asn(samples: Sequence[ScreeningSample]) -> list[dict[str, Any]]
     Ranking is lexicographic, not a weighted sum, so every position can be
     explained: eligible count → median quality → stability rate → latency → ASN.
     """
+    if _NATIVE_AGGREGATE_BY_ASN is not None:
+        return list(_NATIVE_AGGREGATE_BY_ASN(samples))
     groups: dict[str, list[ScreeningSample]] = {}
     for sample in samples:
         if sample.asn:

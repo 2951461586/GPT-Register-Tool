@@ -9,13 +9,21 @@ from __future__ import annotations
 
 import base64
 import json
-import re
 from collections.abc import Mapping
 from typing import Any
-from urllib.parse import unquote, urlsplit
 
 from ..transport.fingerprint_pool import shared_fingerprint_pool
-from ..proxy.entry import USER_SID_RE, infer_region, normalize_proxy_url, rebuild_proxy_credentials
+from ..proxy.routing import (
+    USER_SID_RE,
+    _KOOKEEY_PASSWORD_RE as _KOOKEEY_PASSWORD_RE,
+    _as_int as _as_int,
+    _configured_affinity_base as _configured_affinity_base,
+    _endpoint_matches as _endpoint_matches,
+    _restore_session as _restore_session,
+    _session_parts as _session_parts,
+    proxy_affinity as _proxy_affinity,
+    resolve_affinity_proxy,
+)
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_ACCOUNT_IDENTITY = load_native_module(
@@ -28,7 +36,6 @@ _NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
 
 IDENTITY_VERSION = 1
 _USER_SID_RE = USER_SID_RE
-_KOOKEEY_PASSWORD_RE = re.compile(r"^(?P<base>.+?)-(?P<cc>[A-Za-z]{2})-(?P<sid>[A-Za-z0-9]+)-(?P<ttl>\d+[smhd])$")
 
 
 def create_registration_identity(
@@ -132,15 +139,7 @@ def resolve_account_proxy(
     config: Mapping[str, Any] | None = None,
 ) -> str | None:
     """Resolve a saved account's original proxy; fallback is legacy-only."""
-    identity = account_identity(account)
-    affinity = identity.get("proxy_affinity") or {}
-    if affinity:
-        base = _configured_affinity_base(affinity, config)
-        restored = _restore_session(base, affinity) if base else ""
-        if restored:
-            return restored
-    normalized = normalize_proxy_url(fallback_proxy or "")
-    return normalized or None
+    return resolve_affinity_proxy(account, fallback_proxy=fallback_proxy, config=config)
 
 
 def proxy_egress_key(proxy: str | None) -> str:
@@ -174,97 +173,6 @@ def proxy_egress_key(proxy: str | None) -> str:
     return f"{endpoint}|sid={session_id}" if session_id else endpoint
 
 
-def _proxy_affinity(proxy: str | None, *, pool_index: int) -> dict[str, Any]:
-    normalized = normalize_proxy_url(proxy or "")
-    if not normalized:
-        return {}
-    parsed = urlsplit(normalized)
-    session_kind, session_id = _session_parts(parsed)
-    return {
-        "pool_index": int(pool_index) if int(pool_index) >= 0 else -1,
-        "scheme": str(parsed.scheme or "http").lower(),
-        "host": str(parsed.hostname or "").lower(),
-        "port": int(parsed.port or 0),
-        "country": infer_region(normalized),
-        "session_kind": session_kind,
-        "session_id": session_id,
-    }
-
-
-def _configured_affinity_base(
-    affinity: Mapping[str, Any],
-    config: Mapping[str, Any] | None,
-) -> str:
-    proxy_cfg = config.get("proxy", {}) if isinstance(config, Mapping) else {}
-    if not isinstance(proxy_cfg, Mapping):
-        proxy_cfg = {}
-    configured = proxy_cfg.get("pool") or []
-    if isinstance(configured, str):
-        configured = [
-            item.strip() for item in configured.replace(";", "\n").replace(",", "\n").splitlines() if item.strip()
-        ]
-    candidates = list(configured) if isinstance(configured, (list, tuple)) else []
-    for key in ("registration", "default"):
-        if proxy_cfg.get(key):
-            candidates.append(proxy_cfg[key])
-
-    index = _as_int(affinity.get("pool_index"), -1)
-    if 0 <= index < len(candidates):
-        candidate = normalize_proxy_url(candidates[index])
-        if _endpoint_matches(candidate, affinity):
-            return candidate
-    for raw in candidates:
-        candidate = normalize_proxy_url(raw)
-        if _endpoint_matches(candidate, affinity):
-            return candidate
-    return ""
-
-
-def _endpoint_matches(proxy: str, affinity: Mapping[str, Any]) -> bool:
-    if not proxy:
-        return False
-    parsed = urlsplit(proxy)
-    return (
-        str(parsed.scheme or "http").lower() == str(affinity.get("scheme") or "http").lower()
-        and str(parsed.hostname or "").lower() == str(affinity.get("host") or "").lower()
-        and int(parsed.port or 0) == _as_int(affinity.get("port"), 0)
-    )
-
-
-def _session_parts(parsed: Any) -> tuple[str, str]:
-    username = unquote(parsed.username or "")
-    password = unquote(parsed.password or "")
-    match = _USER_SID_RE.search(username)
-    if match:
-        return "username_sid", match.group(0)
-    match = _KOOKEEY_PASSWORD_RE.match(password)
-    if match:
-        return "password_sid", match.group("sid")
-    return "", ""
-
-
-def _restore_session(base_proxy: str, affinity: Mapping[str, Any]) -> str:
-    if not base_proxy:
-        return ""
-    session_id = str(affinity.get("session_id") or "").strip()
-    session_kind = str(affinity.get("session_kind") or "").strip()
-    if not session_id or not session_kind:
-        return base_proxy
-    parsed = urlsplit(base_proxy)
-    username = unquote(parsed.username or "")
-    password = unquote(parsed.password or "")
-    if session_kind == "username_sid":
-        username, count = _USER_SID_RE.subn(session_id, username, count=1)
-        return rebuild_proxy_credentials(parsed, username, password) if count else ""
-    if session_kind == "password_sid":
-        match = _KOOKEEY_PASSWORD_RE.match(password)
-        if not match:
-            return ""
-        password = f"{match.group('base')}-{match.group('cc')}-{session_id}-{match.group('ttl')}"
-        return rebuild_proxy_credentials(parsed, username, password)
-    return ""
-
-
 def _canonical_fingerprint_key(value: Any) -> str:
     raw = str(value or "").strip().lower()
     if not raw:
@@ -282,13 +190,6 @@ def _canonical_fingerprint_key(value: Any) -> str:
         return ""
     except Exception:
         return ""
-
-
-def _as_int(value: Any, default: int = 0) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def access_token_of(account: Any) -> str:

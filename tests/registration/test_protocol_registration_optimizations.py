@@ -911,3 +911,302 @@ def test_select_static_pool_publishes_verified_gateway_geo_to_shared_resolver():
     assert resolved.source == "cache"
     assert geo_probe_calls["n"] == 0
     reset_shared_geo_resolver()
+
+
+def test_async_promotion_queue_disables_ipc_events_and_preflights_once():
+    calls: list[dict[str, Any]] = []
+
+    def fake_check_promotions(emails, *, emit_batch_events=True, skip_preflight=False, **_k):
+        calls.append(
+            {
+                "emails": list(emails),
+                "emit_batch_events": emit_batch_events,
+                "skip_preflight": skip_preflight,
+            }
+        )
+        return {
+            "ok": True,
+            "results": [{"email": emails[0], "promotion_status": "Free·无优惠", "promotion_state": "free"}],
+        }
+
+    ctx = cast(
+        "RegistrationCommandContext",
+        SimpleNamespace(
+            check_registered_promotions=fake_check_promotions,
+        ),
+    )
+    args = SimpleNamespace(check_promotion_after_registration=True, refresh_timeout=20)
+    m1: dict[str, Any] = {}
+    m2: dict[str, Any] = {}
+    with reg_cmd.AsyncPromotionQueue(args, ctx, max_workers=1) as queue:
+        assert queue.submit("one@example.test", m1) is True
+        assert queue.submit("two@example.test", m2) is True
+        assert queue.drain() == 2
+
+    assert len(calls) == 2
+    assert calls[0]["emit_batch_events"] is False
+    assert calls[0]["skip_preflight"] is False
+    assert calls[1]["emit_batch_events"] is False
+    assert calls[1]["skip_preflight"] is True
+
+
+def test_send_email_otp_reuses_passwordless_send_client_auth_session():
+    from sms_tool.registration import otp_stages
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "oai-client-auth-session": {
+                    "passwordless_email_otp_send_pending": False,
+                    "email_verification_mode": "passwordless_signup",
+                }
+            }
+
+    session = SimpleNamespace(cookies=SimpleNamespace(get=lambda _name: None))
+    state = RegistrationRuntimeState(
+        username="otp@example.test",
+        auth_base="https://auth.openai.com",
+        base_headers={},
+        session=session,
+        proxy="",
+    )
+    dump_calls = {"n": 0}
+
+    def fake_dump(*_a, **_k):
+        dump_calls["n"] += 1
+        return {"client_auth_session_keys": ["workspace"]}
+
+    ops = SimpleNamespace(
+        request_with_retry=Mock(return_value=FakeResp()),
+        _json_or_raw=lambda r, limit=500: r.json(),
+        auth_impersonate=lambda: "chrome136",
+        openai_auth_headers=lambda *_a, **_k: {},
+        _email_otp_send_url=lambda _reg: "https://auth.openai.com/email-verification",
+        _fetch_client_auth_session_dump=fake_dump,
+        _resolve_otp_send_mode=lambda *_a, **_k: "resend",
+    )
+    wf = SimpleNamespace(
+        r=ops,
+        runtime=state,
+        config={"registration": {"passwordless_explicit_send_otp": True}},
+        _password_lane_active=lambda: False,
+        _issue_sentinel=lambda *_a, **_k: SimpleNamespace(token="sent-tok"),
+        _abort=lambda reason: (_ for _ in ()).throw(AssertionError(f"unexpected abort: {reason}")),
+        _persist_checkpoint=Mock(),
+        _install_edge_challenge_hook=Mock(),
+    )
+
+    otp_stages.send_email_otp(cast("RegistrationWorkflow", wf))
+    assert dump_calls["n"] == 0
+    assert state.otp_send_dump.get("client_auth_session_keys")
+
+
+def test_extract_sentinel_skips_post_sentinel_think_stage_in_rust_runner_mode():
+    from sms_tool.registration import identity_stages
+
+    think_stages: list[str] = []
+
+    for backend in ("node_sdk", "legacy"):
+        think_stages.clear()
+        state = RegistrationRuntimeState(username="sent@example.test", proxy="")
+        ops = SimpleNamespace(
+            _extract_sentinel=lambda **_k: {"oai_did": "did-legacy", "sentinel_source": "legacy"},
+            _sentinel_device_id=lambda data: str((data or {}).get("oai_did") or ""),
+            think_stage=lambda name, *_a, **_k: think_stages.append(name),
+        )
+        wf = SimpleNamespace(
+            r=ops,
+            runtime=state,
+            config={},
+            input_sentinel=None,
+            browser_headless=True,
+            _device_context=lambda _u: {"device_id": "did-rust"},
+            _abort=lambda reason: (_ for _ in ()).throw(AssertionError(f"unexpected abort: {reason}")),
+        )
+        with patch("sms_tool.sentinel.sentinel_backend", return_value=backend):
+            identity_stages.extract_sentinel(cast("RegistrationWorkflow", wf))
+        if backend == "node_sdk":
+            assert think_stages == []
+        else:
+            assert think_stages == ["post_sentinel"]
+
+
+def test_registration_think_stage_interrupts_promptly_on_cancel():
+    import pytest
+
+    from sms_tool.registration import cancel, orchestrator
+
+    cancel.clear_registration_cancel()
+    try:
+        cancel.request_registration_cancel()
+        t0 = time.monotonic()
+        with pytest.raises(cancel.RegistrationCancelled):
+            orchestrator._registration_think_stage(
+                "post_sentinel",
+                {"registration": {"humanize": {"enabled": True, "factor": 1.0}}},
+            )
+        assert time.monotonic() - t0 < 1.0
+    finally:
+        cancel.clear_registration_cancel()
+
+
+def test_prune_stale_registration_checkpoints_respects_stage_ttls(tmp_path):
+    from sms_tool.store import checkpoints
+
+    config = {
+        "chatgpt": {},
+        "storage": {"sqlite_path": str(tmp_path / "accounts.sqlite3")},
+        "runtime": {"directory": str(tmp_path)},
+    }
+    now = int(time.time())
+    checkpoints.init_database(runtime_config=config)
+    conn = checkpoints._connect(runtime_config=config)
+    try:
+        rows = [
+            ("old-pre@example.test", "mailbox_ready", now - 10 * 86400),
+            ("fresh-pre@example.test", "mailbox_ready", now - 2 * 86400),
+            ("old-post@example.test", "at_probe_pending", now - 40 * 86400),
+            ("mid-post@example.test", "at_probe_pending", now - 10 * 86400),
+        ]
+        for email, state_name, ts in rows:
+            conn.execute(
+                """
+                INSERT INTO registration_checkpoints (email, state, payload_json, updated_at)
+                VALUES (?, ?, '{}', ?)
+                """,
+                (email, state_name, ts),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    pruned = checkpoints.prune_stale_registration_checkpoints(runtime_config=config)
+    assert pruned == 2
+
+    conn = checkpoints._connect(runtime_config=config)
+    try:
+        remaining = {row[0] for row in conn.execute("SELECT email FROM registration_checkpoints").fetchall()}
+    finally:
+        conn.close()
+    assert remaining == {"fresh-pre@example.test", "mid-post@example.test"}
+
+
+def test_async_promotion_queue_preflight_lock_serializes_concurrent_workers():
+    import threading
+
+    lock = threading.Lock()
+    calls: list[dict[str, Any]] = []
+
+    def fake_check_promotions(emails, *, emit_batch_events=True, skip_preflight=False, **_k):
+        if not skip_preflight:
+            time.sleep(0.05)
+        with lock:
+            calls.append(
+                {
+                    "emails": list(emails),
+                    "emit_batch_events": emit_batch_events,
+                    "skip_preflight": skip_preflight,
+                }
+            )
+        return {
+            "ok": True,
+            "results": [{"email": emails[0], "promotion_status": "Free·无优惠", "promotion_state": "free"}],
+        }
+
+    ctx = cast(
+        "RegistrationCommandContext",
+        SimpleNamespace(check_registered_promotions=fake_check_promotions),
+    )
+    args = SimpleNamespace(check_promotion_after_registration=True, refresh_timeout=20)
+    with reg_cmd.AsyncPromotionQueue(args, ctx, max_workers=3) as queue:
+        for i in range(3):
+            assert queue.submit(f"concurrent-{i}@example.test", {}) is True
+        assert queue.drain() == 3
+
+    assert len(calls) == 3
+    assert sum(1 for c in calls if c["skip_preflight"] is False) == 1
+    assert sum(1 for c in calls if c["skip_preflight"] is True) == 2
+    assert reg_cmd._promotion_queue_workers(SimpleNamespace(workers=1)) == 2
+    assert reg_cmd._promotion_queue_workers(SimpleNamespace(workers=3)) == 3
+    assert reg_cmd._promotion_queue_workers(SimpleNamespace(workers=8)) == 4
+
+
+def test_protocol_finalize_and_persist_populate_registration_driver(tmp_path):
+    from sms_tool.registration import finalize as reg_finalize
+
+    s = RegistrationRuntimeState(
+        success=True,
+        username="drv@example.test",
+        proxy="",
+        access_token="at-drv",
+        auth_body={},
+        auth_session={"cookie_header": ""},
+        at_probe={"status_code": 200},
+        device_id="did-drv",
+        session_logging_id="log-drv",
+        twofa_result={"ok": False},
+    )
+    ops = SimpleNamespace(
+        _oauth_result_summary=lambda _v: {},
+        _mailbox_snapshot=lambda _v: {},
+        _timing_summary=lambda: {"total_seconds": 1.0, "steps": {}},
+        _retain_registration_checkpoint=lambda *_a: False,
+    )
+    wf: Any = SimpleNamespace(
+        r=ops,
+        runtime=s,
+        config={},
+        proxy_metadata={},
+        device_identity={},
+        post_process_result=None,
+        persistence=SimpleNamespace(clear_checkpoint=lambda *_a, **_k: None),
+        machine=SimpleNamespace(transition=lambda *_a: None, snapshot=lambda: {}),
+        _fingerprint_geo_metadata=lambda: {},
+        _persist_checkpoint=lambda *_a: None,
+    )
+    finalized = reg_finalize.finalize(wf)
+    assert finalized["registration_driver"] == "protocol"
+
+    from sms_tool.config import current_config_data
+
+    cfg = {
+        **dict(current_config_data()),
+        "storage": {"sqlite_path": str(tmp_path / "drv.sqlite3")},
+        "account_health": {"post_registration_enabled": False},
+    }
+    saved_payloads: list[dict[str, Any]] = []
+    ctx = reg_cmd.RegistrationCommandContext(
+        proxy_pool_values=lambda _a: [],
+        load_mailbox_pool=lambda _a: [],
+        run_batch=lambda **_k: [],
+        run_email=lambda **_k: {},
+        build_session_file=lambda d: (
+            saved_payloads.append(dict(d)),
+            {"email": d["email"], "success": True, "access_token": d["access_token"]},
+        )[1],
+        save_results=lambda *_a, **_k: {},
+        check_registered_promotions=lambda *_a, **_k: {},
+        import_registered_accounts=lambda *_a, **_k: None,
+        registration_phone_pool=lambda _a: None,
+        upsert_account=lambda _d, *, json_path=None: True,
+        database_path=lambda: tmp_path / "drv.sqlite3",
+        runtime_file=lambda name: tmp_path / name,
+        runtime_config=cfg,
+    )
+    args = SimpleNamespace(
+        registration_batch_id="drv-persist-check",
+        registration_mode="protocol",
+        registration_driver="",
+        check_promotion_after_registration=False,
+        import_cpa=False,
+        workers=1,
+        proxy=None,
+        refresh_timeout=20,
+    )
+    data = {"success": True, "email": "drv@example.test", "access_token": "at-drv"}
+    with patch("sms_tool.accounts.account_health_queue.enqueue_post_registration_checks", return_value=[]):
+        reg_cmd.persist_registration_result(args, data, tmp_path, ctx)
+    assert data["registration_driver"] == "protocol"
+    assert saved_payloads and saved_payloads[0]["registration_driver"] == "protocol"

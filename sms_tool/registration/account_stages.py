@@ -667,11 +667,13 @@ def probe_access_token(workflow: RegistrationWorkflow) -> None:
     if not s.access_token:
         return
     r.think_stage("pre_at_probe")
+    probe_kwargs: dict[str, Any] = {"proxy": s.proxy, "cfg": workflow.config}
+    if s.session is not None:
+        probe_kwargs["session"] = s.session
     s.at_probe = r._probe_registration_access_token(
         s.access_token,
         s.auth_body,
-        proxy=s.proxy,
-        cfg=workflow.config,
+        **probe_kwargs,
     )
     _emit(_LOGGER, "  Access token probe: HTTP %s", s.at_probe.get("status_code") or "unknown")
     workflow._persist_checkpoint(

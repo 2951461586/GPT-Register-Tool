@@ -273,7 +273,8 @@ def run_email_registration_batch(
             return run_batch_fn(**batch_kwargs)
 
         if promo_queue_cls is not None and getattr(args, "check_promotion_after_registration", False):
-            with promo_queue_cls(args, ctx_instance, max_workers=2) as promo_queue:
+            promo_workers = max(2, min(4, int(getattr(args, "workers", 2) or 2)))
+            with promo_queue_cls(args, ctx_instance, max_workers=promo_workers) as promo_queue:
                 return _run_with_queue(promo_queue)
         return _run_with_queue(None)
 

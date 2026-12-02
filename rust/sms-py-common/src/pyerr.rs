@@ -1,8 +1,10 @@
 //! Shared Python exception mapping for consolidated PyO3 units.
 
+#![forbid(unsafe_code)]
+
 use pyo3::prelude::*;
 
-pub(crate) fn error(message: String) -> PyErr {
+pub fn error(message: String) -> PyErr {
     use pyo3::exceptions as e;
     /// `Err("Kind: text")` for a `Kind` the match below does not know: a built-in exception's name or
     /// `package.module.Class`, called with the text. None when it names no `Exception` subclass or the

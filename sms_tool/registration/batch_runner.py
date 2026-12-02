@@ -14,6 +14,7 @@ from ..storage import (
     get_account_records,
     get_registration_checkpoints,
     list_account_records,
+    prune_stale_registration_checkpoints,
     record_environment_observations,
     release_environment_lease,
 )
@@ -692,6 +693,15 @@ def _cfg_dict(key: str) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
+def _prune_stale_checkpoints_best_effort() -> None:
+    try:
+        pruned = prune_stale_registration_checkpoints()
+        if pruned:
+            _LOGGER.debug("Pruned %d stale registration checkpoint(s)", pruned)
+    except (OSError, RuntimeError, ValueError, TypeError) as exc:
+        _LOGGER.debug("stale checkpoint prune skipped: %s", exc)
+
+
 def run_batch_impl(
     count=1,
     proxy=None,
@@ -732,6 +742,7 @@ def run_batch_impl(
             "Add fresh mailboxes, or set registration.skip_registered_mailboxes=false to attempt them anyway."
         )
         return []
+    _prune_stale_checkpoints_best_effort()
     batch_id = str(batch_id or "").strip() or uuid.uuid4().hex
     proxy_pool, proxy, preflight_actual_countries, pool_indices, emit_event = _prepare_batch_proxy_pool_and_start_event(
         proxy_pool, proxy, batch_id=batch_id, count=count

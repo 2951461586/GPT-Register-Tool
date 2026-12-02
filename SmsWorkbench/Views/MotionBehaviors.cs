@@ -21,6 +21,72 @@ namespace SmsWorkbench.Views
             @"^(?<prefix>[^\d-]*)(?<num>-?\d{1,3}(?:,\d{3})*|-?\d+)(?<suffix>.*)$",
             RegexOptions.Compiled);
 
+        // ── Shared button chrome properties (eliminates 4 duplicated templates) ─
+        public static readonly DependencyProperty HoverBackgroundProperty =
+            DependencyProperty.RegisterAttached(
+                "HoverBackground",
+                typeof(Brush),
+                typeof(MotionBehaviors),
+                new PropertyMetadata(Brushes.Transparent));
+
+        public static Brush? GetHoverBackground(DependencyObject obj)
+            => (Brush?)obj.GetValue(HoverBackgroundProperty);
+
+        public static void SetHoverBackground(DependencyObject obj, Brush? value)
+            => obj.SetValue(HoverBackgroundProperty, value);
+
+        public static readonly DependencyProperty HoverBorderBrushProperty =
+            DependencyProperty.RegisterAttached(
+                "HoverBorderBrush",
+                typeof(Brush),
+                typeof(MotionBehaviors),
+                new PropertyMetadata(Brushes.Transparent));
+
+        public static Brush? GetHoverBorderBrush(DependencyObject obj)
+            => (Brush?)obj.GetValue(HoverBorderBrushProperty);
+
+        public static void SetHoverBorderBrush(DependencyObject obj, Brush? value)
+            => obj.SetValue(HoverBorderBrushProperty, value);
+
+        public static readonly DependencyProperty PressedBackgroundProperty =
+            DependencyProperty.RegisterAttached(
+                "PressedBackground",
+                typeof(Brush),
+                typeof(MotionBehaviors),
+                new PropertyMetadata(Brushes.Transparent));
+
+        public static Brush? GetPressedBackground(DependencyObject obj)
+            => (Brush?)obj.GetValue(PressedBackgroundProperty);
+
+        public static void SetPressedBackground(DependencyObject obj, Brush? value)
+            => obj.SetValue(PressedBackgroundProperty, value);
+
+        public static readonly DependencyProperty PressedBorderBrushProperty =
+            DependencyProperty.RegisterAttached(
+                "PressedBorderBrush",
+                typeof(Brush),
+                typeof(MotionBehaviors),
+                new PropertyMetadata(Brushes.Transparent));
+
+        public static Brush? GetPressedBorderBrush(DependencyObject obj)
+            => (Brush?)obj.GetValue(PressedBorderBrushProperty);
+
+        public static void SetPressedBorderBrush(DependencyObject obj, Brush? value)
+            => obj.SetValue(PressedBorderBrushProperty, value);
+
+        public static readonly DependencyProperty CornerRadiusProperty =
+            DependencyProperty.RegisterAttached(
+                "CornerRadius",
+                typeof(CornerRadius),
+                typeof(MotionBehaviors),
+                new PropertyMetadata(new CornerRadius(8)));
+
+        public static CornerRadius GetCornerRadius(DependencyObject obj)
+            => (CornerRadius)obj.GetValue(CornerRadiusProperty);
+
+        public static void SetCornerRadius(DependencyObject obj, CornerRadius value)
+            => obj.SetValue(CornerRadiusProperty, value);
+
         // ── Placeholder (subtle muted hint for empty TextBoxes) ──────────────
         public static readonly DependencyProperty PlaceholderProperty =
             DependencyProperty.RegisterAttached(
@@ -202,10 +268,16 @@ namespace SmsWorkbench.Views
 
         private sealed class SpotlightController
         {
+            private const double MinPointerDeltaSquared = 9.0; // >= 3px move before updating
+            private static readonly long MinUpdateIntervalTicks = Stopwatch.Frequency / 60;
+
             private readonly Border overlay;
             private FrameworkElement? host;
             private RadialGradientBrush? brush;
-            private GradientStop? innerStop;
+            private TranslateTransform? brushOffset;
+            private Color? lastAccentColor;
+            private Point lastPoint = new(double.NaN, double.NaN);
+            private long lastUpdateTimestamp;
 
             public SpotlightController(Border overlay)
             {
@@ -259,66 +331,87 @@ namespace SmsWorkbench.Views
             {
                 Color accent = (overlay.TryFindResource("AccentIndicator") as SolidColorBrush)?.Color
                     ?? Color.FromRgb(124, 58, 237);
+                if (brush is not null && brushOffset is not null && lastAccentColor == accent)
+                {
+                    return;
+                }
+
+                lastAccentColor = accent;
                 Color glow = Color.FromArgb(0x22, accent.R, accent.G, accent.B);
                 Color edge = Color.FromArgb(0x00, accent.R, accent.G, accent.B);
 
-                if (brush is null || innerStop is null)
+                brushOffset ??= new TranslateTransform();
+                var stops = new GradientStopCollection
                 {
-                    innerStop = new GradientStop(glow, 0.0);
-                    brush = new RadialGradientBrush
-                    {
-                        MappingMode = BrushMappingMode.RelativeToBoundingBox,
-                        RadiusX = 0.62,
-                        RadiusY = 1.05,
-                        Center = new Point(0.5, 0.5),
-                        GradientOrigin = new Point(0.5, 0.5),
-                        GradientStops = new GradientStopCollection
-                        {
-                            innerStop,
-                            new GradientStop(edge, 1.0),
-                        },
-                    };
-                    overlay.Background = brush;
-                }
-                else
+                    new GradientStop(glow, 0.0),
+                    new GradientStop(edge, 1.0),
+                };
+                stops.Freeze();
+
+                brush = new RadialGradientBrush
                 {
-                    innerStop.Color = glow;
-                    if (brush.GradientStops.Count > 1)
-                    {
-                        brush.GradientStops[1].Color = edge;
-                    }
-                }
+                    MappingMode = BrushMappingMode.RelativeToBoundingBox,
+                    RadiusX = 0.62,
+                    RadiusY = 1.05,
+                    Center = new Point(0.5, 0.5),
+                    GradientOrigin = new Point(0.5, 0.5),
+                    RelativeTransform = brushOffset,
+                    GradientStops = stops,
+                };
+                overlay.Background = brush;
             }
 
             private void OnMouseEnter(object sender, MouseEventArgs e)
             {
                 EnsureBrush();
-                UpdateOrigin(e);
-                AnimateOpacity(1.0, 110);
+                lastPoint = new Point(double.NaN, double.NaN);
+                lastUpdateTimestamp = 0;
+                UpdateOrigin(e, force: true);
+                AnimateOpacity(1.0, 90);
             }
 
             private void OnMouseMove(object sender, MouseEventArgs e)
             {
-                if (brush is null) EnsureBrush();
-                UpdateOrigin(e);
+                if (brush is null || brushOffset is null) EnsureBrush();
+                UpdateOrigin(e, force: false);
             }
 
             private void OnMouseLeave(object sender, MouseEventArgs e)
             {
-                AnimateOpacity(0.0, 180);
+                AnimateOpacity(0.0, 140);
             }
 
-            private void UpdateOrigin(MouseEventArgs e)
+            private void UpdateOrigin(MouseEventArgs e, bool force)
             {
-                if (host is null || brush is null || host.ActualWidth <= 0 || host.ActualHeight <= 0)
+                if (host is null || brushOffset is null || host.ActualWidth <= 0 || host.ActualHeight <= 0)
                     return;
 
                 Point pos = e.GetPosition(host);
+                if (!force)
+                {
+                    long now = Stopwatch.GetTimestamp();
+                    if (now - lastUpdateTimestamp < MinUpdateIntervalTicks)
+                    {
+                        return;
+                    }
+                    double dx = pos.X - lastPoint.X;
+                    double dy = pos.Y - lastPoint.Y;
+                    if (!double.IsNaN(lastPoint.X) && (dx * dx + dy * dy) < MinPointerDeltaSquared)
+                    {
+                        return;
+                    }
+                    lastUpdateTimestamp = now;
+                }
+                else
+                {
+                    lastUpdateTimestamp = Stopwatch.GetTimestamp();
+                }
+
+                lastPoint = pos;
                 double nx = Math.Clamp(pos.X / host.ActualWidth, 0.0, 1.0);
                 double ny = Math.Clamp(pos.Y / host.ActualHeight, 0.0, 1.0);
-                var pt = new Point(nx, ny);
-                brush.Center = pt;
-                brush.GradientOrigin = pt;
+                brushOffset.X = nx - 0.5;
+                brushOffset.Y = ny - 0.5;
             }
 
             private void AnimateOpacity(double to, int durationMs)
@@ -402,6 +495,7 @@ namespace SmsWorkbench.Views
             private readonly Border sheen;
             private ProgressBar? bar;
             private TranslateTransform? slide;
+            private Color? lastTint;
             private bool running;
 
             public ProgressSheenController(Border sheen)
@@ -473,24 +567,30 @@ namespace SmsWorkbench.Views
                 // (e.g. Vercel Minimal dark Primary=#F4F4F5) both remain visibly legible.
                 Color tint = (sheen.TryFindResource("OnPrimary") as SolidColorBrush)?.Color
                     ?? Color.FromRgb(255, 255, 255);
+                if (running && lastTint == tint) return;
+
                 if (slide is null)
                 {
                     slide = new TranslateTransform { X = -1.0 };
                 }
-
-                var brush = new LinearGradientBrush
+                if (lastTint != tint || sheen.Background is null)
                 {
-                    StartPoint = new Point(0, 0),
-                    EndPoint = new Point(1, 0),
-                    RelativeTransform = slide,
-                    GradientStops = new GradientStopCollection
+                    lastTint = tint;
+                    var stops = new GradientStopCollection
                     {
                         new GradientStop(Color.FromArgb(0x00, tint.R, tint.G, tint.B), 0.0),
                         new GradientStop(Color.FromArgb(0xB8, tint.R, tint.G, tint.B), 0.5),
                         new GradientStop(Color.FromArgb(0x00, tint.R, tint.G, tint.B), 1.0),
-                    },
-                };
-                sheen.Background = brush;
+                    };
+                    stops.Freeze();
+                    sheen.Background = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0),
+                        EndPoint = new Point(1, 0),
+                        RelativeTransform = slide,
+                        GradientStops = stops,
+                    };
+                }
                 sheen.Opacity = 0.28;
 
                 if (running) return;
@@ -514,7 +614,7 @@ namespace SmsWorkbench.Views
             }
         }
 
-        // ── AnimateSlidingPill (reusable react-bits segmented indicator) ─────
+        // ── AnimateSlidingPill (GPU Translate + Scale, zero per-frame Width layout) ─
         public static void AnimateSlidingPill(
             Border? pill,
             FrameworkElement? activeTarget,
@@ -529,18 +629,39 @@ namespace SmsWorkbench.Views
             double targetX = Math.Max(0.0, offset.X);
             double targetWidth = activeTarget.ActualWidth;
 
-            if (pill.RenderTransform is not TranslateTransform translate || translate.IsFrozen)
+            ScaleTransform scale;
+            TranslateTransform translate;
+            if (pill.RenderTransform is TransformGroup group
+                && !group.IsFrozen
+                && group.Children.Count == 2
+                && group.Children[0] is ScaleTransform existingScale
+                && group.Children[1] is TranslateTransform existingTranslate)
             {
-                translate = new TranslateTransform(targetX, 0);
-                pill.RenderTransform = translate;
+                scale = existingScale;
+                translate = existingTranslate;
+            }
+            else
+            {
+                scale = new ScaleTransform(1.0, 1.0);
+                translate = new TranslateTransform(targetX, 0.0);
+                pill.RenderTransformOrigin = new Point(0.0, 0.5);
+                pill.RenderTransform = new TransformGroup { Children = { scale, translate } };
             }
 
-            if (!animate || !SystemParameters.ClientAreaAnimation || double.IsNaN(pill.Width) || pill.Width <= 0)
+            double previousWidth = !double.IsNaN(pill.Width) && pill.Width > 0
+                ? pill.Width * scale.ScaleX
+                : 0.0;
+            double previousX = translate.X;
+
+            // Single layout write: Width never animates per frame.
+            pill.Width = targetWidth;
+
+            if (!animate || !SystemParameters.ClientAreaAnimation || previousWidth <= 0)
             {
                 translate.BeginAnimation(TranslateTransform.XProperty, null);
-                pill.BeginAnimation(FrameworkElement.WidthProperty, null);
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
                 translate.X = targetX;
-                pill.Width = targetWidth;
+                scale.ScaleX = 1.0;
                 return;
             }
 
@@ -548,10 +669,20 @@ namespace SmsWorkbench.Views
             var duration = TimeSpan.FromMilliseconds(durationMs);
             translate.BeginAnimation(
                 TranslateTransform.XProperty,
-                new DoubleAnimation(targetX, duration) { EasingFunction = ease });
-            pill.BeginAnimation(
-                FrameworkElement.WidthProperty,
-                new DoubleAnimation(targetWidth, duration) { EasingFunction = ease });
+                new DoubleAnimation(previousX, targetX, duration) { EasingFunction = ease });
+
+            double startScaleX = Math.Clamp(previousWidth / targetWidth, 0.2, 5.0);
+            if (Math.Abs(startScaleX - 1.0) >= 0.005)
+            {
+                scale.BeginAnimation(
+                    ScaleTransform.ScaleXProperty,
+                    new DoubleAnimation(startScaleX, 1.0, duration) { EasingFunction = ease });
+            }
+            else
+            {
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                scale.ScaleX = 1.0;
+            }
         }
 
         // ── TriggerCopyFeedback (Copy -> Check icon morph & subtle scale pop) ─
@@ -610,7 +741,26 @@ namespace SmsWorkbench.Views
                 return;
             }
 
-            if ((int)button.GetValue(CopyFeedbackTokenProperty) != token) return;
+            if (button.Dispatcher.HasShutdownStarted || button.Dispatcher.HasShutdownFinished) return;
+            if (!button.Dispatcher.CheckAccess())
+            {
+                await button.Dispatcher.InvokeAsync(() =>
+                    RestoreCopyFeedback(button, token, iconPath, originalGeometry, originalStroke, originalBorderBrush));
+                return;
+            }
+
+            RestoreCopyFeedback(button, token, iconPath, originalGeometry, originalStroke, originalBorderBrush);
+        }
+
+        private static void RestoreCopyFeedback(
+            Button button,
+            int token,
+            System.Windows.Shapes.Path? iconPath,
+            Geometry? originalGeometry,
+            object? originalStroke,
+            object originalBorderBrush)
+        {
+            if (!button.IsLoaded || (int)button.GetValue(CopyFeedbackTokenProperty) != token) return;
 
             if (iconPath is not null && originalGeometry is not null)
             {

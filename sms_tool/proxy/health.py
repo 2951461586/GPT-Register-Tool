@@ -12,8 +12,16 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ..kernel.cross_process_gate import cross_process_write_lock
+from ..kernel.native_loader import load_native_module
 from ..kernel.paths import runtime_file
 from .entry import strip_session_id
+
+_NATIVE_PROXY_HEALTH = load_native_module(
+    "sms-kernel-rs", "sms_kernel_rs.proxy_health_rank", "RUST_ANYTHING_UNIT_PROXY_HEALTH_RANK"
+)
+_NATIVE_PROXY_HEALTH_KEY = getattr(_NATIVE_PROXY_HEALTH, "proxy_health_key", None)
+_NATIVE_PROXY_HEALTH_TEMPLATE_KEY = getattr(_NATIVE_PROXY_HEALTH, "proxy_health_template_key", None)
+_NATIVE_RANK_PROXIES = getattr(_NATIVE_PROXY_HEALTH, "rank_proxies", None)
 
 
 _FILE_LOCK = threading.Lock()
@@ -24,6 +32,9 @@ _SMOOTHING_PRIOR = 1.0
 #: Idle rows older than 24h decay so ancient failures do not permanently poison
 #: a recovered residential gateway.
 _DECAY_WINDOW_SECONDS = 86_400.0
+#: Idle non-cooling proxy rows untouched for 7 days are pruned automatically on
+#: write so retired gateway sessions do not accumulate unboundedly.
+_STALE_ROW_TTL_SECONDS = 7 * 86_400.0
 
 
 class ProxyHealthTracker:
@@ -46,6 +57,8 @@ class ProxyHealthTracker:
     def key(cls, proxy: str) -> str:
         """Exact per-session opaque key (used by ``AsnRegistry`` where distinct
         sticky sessions on one gateway can exit through different ASNs)."""
+        if _NATIVE_PROXY_HEALTH_KEY is not None and isinstance(proxy, str):
+            return str(_NATIVE_PROXY_HEALTH_KEY(proxy))
         parsed = urlsplit(str(proxy or ""))
         base = cls._endpoint_key(proxy)
         username = str(parsed.username or "").strip()
@@ -59,6 +72,8 @@ class ProxyHealthTracker:
     @classmethod
     def template_key(cls, proxy: str) -> str:
         """Session-stripped template key for bounded health tracking and ranking."""
+        if _NATIVE_PROXY_HEALTH_TEMPLATE_KEY is not None and isinstance(proxy, str):
+            return str(_NATIVE_PROXY_HEALTH_TEMPLATE_KEY(proxy))
         canonical = strip_session_id(str(proxy or "")) or str(proxy or "")
         return cls.key(canonical)
 
@@ -68,6 +83,19 @@ class ProxyHealthTracker:
             return value if isinstance(value, dict) else {}
         except (OSError, ValueError, TypeError):
             return {}
+
+    @staticmethod
+    def _prune_stale(data: dict[str, dict[str, Any]], now: float) -> None:
+        cutoff = now - _STALE_ROW_TTL_SECONDS
+        stale = [
+            key
+            for key, row in data.items()
+            if isinstance(row, Mapping)
+            and float(row.get("cooldown_until") or 0) <= now
+            and 0 < float(row.get("updated_at") or 0) <= cutoff
+        ]
+        for key in stale:
+            data.pop(key, None)
 
     def _write(self, data: dict[str, dict[str, Any]]) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -107,6 +135,7 @@ class ProxyHealthTracker:
                     row["cooldown_until"] = now + 120
                 if ok:
                     row["cooldown_until"] = 0
+            self._prune_stale(data, now)
             self._write(data)
 
     def rank(self, proxies: list[str]) -> list[str]:
@@ -129,29 +158,73 @@ class ProxyHealthTracker:
         to the top. Ties (including all-fresh pools) still fall back to config
         order, because :func:`sorted` is stable.
         """
+        if not proxies:
+            return []
+        now = time.time()
+        if (
+            _NATIVE_RANK_PROXIES is not None
+            and type(self)._read is ProxyHealthTracker._read
+            and "_read" not in self.__dict__
+            and all(isinstance(p, str) for p in proxies)
+        ):
+            with _FILE_LOCK, self._lock:
+                try:
+                    raw_json = self._path.read_text(encoding="utf-8")
+                except OSError:
+                    raw_json = "{}"
+            return list(_rank_proxies_from_json(raw_json, proxies, now))
+
         with _FILE_LOCK, self._lock:
             data = self._read()
-        now = time.time()
-
-        def score(proxy: str) -> tuple[int, float, int]:
-            row = (
-                data.get(self.template_key(proxy))
-                or data.get(self.key(proxy))
-                or data.get(self._endpoint_key(proxy), {})
-            )
-            cooldown = float(row.get("cooldown_until", 0) or 0)
-            if cooldown > now:
-                return (1, cooldown, 0)
-            success = int(row.get("success", 0) or 0)
-            failure = int(row.get("failure", 0) or 0)
-            last_ts = float(row.get("updated_at") or 0)
-            if last_ts > 0 and (now - last_ts) >= _DECAY_WINDOW_SECONDS:
-                success //= 2
-                failure //= 2
-            rate = (success + _SMOOTHING_PRIOR) / (success + failure + 2 * _SMOOTHING_PRIOR)
-            return (0, -rate, failure)
-
-        return sorted(dict.fromkeys(proxies), key=score)
+        return _rank_proxies_from_data(data, proxies, now)
 
 
-__all__ = ["ProxyHealthTracker"]
+def _rank_proxies_from_data(data: Mapping[str, Any], proxies: list[str], now: float) -> list[str]:
+    def score(proxy: str) -> tuple[int, float, int]:
+        row = (
+            data.get(ProxyHealthTracker.template_key(proxy))
+            or data.get(ProxyHealthTracker.key(proxy))
+            or data.get(ProxyHealthTracker._endpoint_key(proxy), {})
+        )
+        if not isinstance(row, Mapping):
+            row = {}
+        cooldown = float(row.get("cooldown_until", 0) or 0)
+        if cooldown > now:
+            return (1, cooldown, 0)
+        success = int(row.get("success", 0) or 0)
+        failure = int(row.get("failure", 0) or 0)
+        last_ts = float(row.get("updated_at") or 0)
+        if last_ts > 0 and (now - last_ts) >= _DECAY_WINDOW_SECONDS:
+            success //= 2
+            failure //= 2
+        rate = (success + _SMOOTHING_PRIOR) / (success + failure + 2 * _SMOOTHING_PRIOR)
+        return (0, -rate, failure)
+
+    return sorted(dict.fromkeys(proxies), key=score)
+
+
+def _rank_proxies_from_json(health_json: str, proxies: list[str], now: float) -> list[str]:
+    """Pure batch entry point backed by ``sms_kernel_rs.proxy_health_rank``."""
+    if _NATIVE_RANK_PROXIES is not None and isinstance(health_json, str) and all(isinstance(p, str) for p in proxies):
+        return list(_NATIVE_RANK_PROXIES(health_json, proxies, float(now)))
+    try:
+        parsed = json.loads(health_json)
+        data: Mapping[str, Any] = parsed if isinstance(parsed, dict) else {}
+    except (ValueError, TypeError):
+        data = {}
+    return _rank_proxies_from_data(data, proxies, now)
+
+
+def proxy_health_key(proxy: str) -> str:
+    return ProxyHealthTracker.key(proxy)
+
+
+def proxy_health_template_key(proxy: str) -> str:
+    return ProxyHealthTracker.template_key(proxy)
+
+
+def rank_proxies(health_json: str, proxies: list[str], now: float) -> list[str]:
+    return _rank_proxies_from_json(health_json, proxies, now)
+
+
+__all__ = ["ProxyHealthTracker", "proxy_health_key", "proxy_health_template_key", "rank_proxies"]

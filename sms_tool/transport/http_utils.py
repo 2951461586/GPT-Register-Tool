@@ -491,13 +491,16 @@ def _validate_email_otp(
         )
         body = _json_or_raw(r)
         if r.status_code == 200:
-            print(f"  Email OTP validate: {endpoint} {r.status_code}")
+            emit(_LOGGER, "  Email OTP validate: %s %s", endpoint, r.status_code)
             return True, body
         if r.status_code not in (404, 405):
             last_error = {"endpoint": endpoint, "status": r.status_code, "body": body}
-            print(
-                f"  Email OTP validate failed: {endpoint} {r.status_code} "
-                f"{json.dumps(body, ensure_ascii=False, default=str)[:200]}"
+            emit(
+                _LOGGER,
+                "  Email OTP validate failed: %s %s %s",
+                endpoint,
+                r.status_code,
+                json.dumps(body, ensure_ascii=False, default=str)[:200],
             )
             break
         last_error = {"endpoint": endpoint, "status": r.status_code, "body": body}

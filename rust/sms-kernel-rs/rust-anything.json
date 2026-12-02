@@ -281,7 +281,7 @@
       "name": "normalize-proxy-url-rs",
       "module": "sms_kernel_rs.normalize_proxy_url",
       "unit": "sms_tool/proxy/entry.py",
-      "cases": 1828,
+      "cases": 1875,
       "speedup": "3.4×",
       "exports": [
         {
@@ -454,6 +454,81 @@
           "is_generator": false,
           "type_params": [],
           "uses_instanceof": false
+        },
+        {
+          "name": "parse_proxy",
+          "file": "sms_tool/proxy/entry.py",
+          "line": 161,
+          "params": [
+            {
+              "name": "raw",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "default_scheme",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"http\""
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "parse_proxy_list",
+          "file": "sms_tool/proxy/entry.py",
+          "line": 906,
+          "params": [
+            {
+              "name": "raw",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "default_scheme",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"http\""
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "rotate_session",
+          "file": "sms_tool/proxy/entry.py",
+          "line": 629,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "iso_code",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
         }
       ]
     },
@@ -575,10 +650,85 @@
       ]
     },
     {
+      "name": "proxy-health-rank-rs",
+      "module": "sms_kernel_rs.proxy_health_rank",
+      "unit": "sms_tool/proxy/health.py",
+      "cases": 14,
+      "speedup": "2.0×",
+      "exports": [
+        {
+          "name": "proxy_health_key",
+          "file": "sms_tool/proxy/health.py",
+          "line": 206,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "proxy_health_template_key",
+          "file": "sms_tool/proxy/health.py",
+          "line": 210,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "rank_proxies",
+          "file": "sms_tool/proxy/health.py",
+          "line": 214,
+          "params": [
+            {
+              "name": "health_json",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "proxies",
+              "ts_type": "string[]",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "now",
+              "ts_type": "number",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
       "name": "proxy-screening-rs",
       "module": "sms_kernel_rs.proxy_screening",
       "unit": "sms_tool/proxy/screening.py",
-      "cases": 45,
+      "cases": 47,
       "speedup": "2.6×",
       "exports": [
         {
@@ -598,6 +748,24 @@
           "is_generator": false,
           "type_params": [],
           "uses_instanceof": false
+        },
+        {
+          "name": "aggregate_by_asn",
+          "file": "sms_tool/proxy/screening.py",
+          "line": 593,
+          "params": [
+            {
+              "name": "samples",
+              "ts_type": "unknown[]",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
         }
       ]
     },
@@ -605,7 +773,7 @@
       "name": "sanitize-text-rs",
       "module": "sms_kernel_rs.sanitize_text",
       "unit": "sms_tool/kernel/sanitizer.py",
-      "cases": 1038,
+      "cases": 1043,
       "speedup": "8.3×",
       "exports": [
         {
@@ -669,6 +837,24 @@
             }
           ],
           "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "sanitize_command_args",
+          "file": "sms_tool/kernel/sanitizer.py",
+          "line": 221,
+          "params": [
+            {
+              "name": "args",
+              "ts_type": "string[]",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string[]",
           "is_async": false,
           "is_generator": false,
           "type_params": [],

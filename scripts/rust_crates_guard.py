@@ -188,6 +188,15 @@ def validate_crates(rust_dir: Path = RUST_DIR, repo_root: Path = ROOT) -> tuple[
                     rel = rs_file.relative_to(crate).as_posix()
                     problems.append(f"{name}: forbidden unsafe keyword in {rel}")
 
+    # Also enforce zero ``unsafe`` across shared workspace helper crates (e.g. sms-py-common).
+    common_dir = rust_dir / "sms-py-common" / "src"
+    if common_dir.is_dir():
+        for rs_file in sorted(common_dir.rglob("*.rs")):
+            cleaned = _strip_rust_comments(rs_file.read_text(encoding="utf-8"))
+            if _UNSAFE_RE.search(cleaned):
+                rel = rs_file.relative_to(rust_dir / "sms-py-common").as_posix()
+                problems.append(f"sms-py-common: forbidden unsafe keyword in {rel}")
+
     return crates, problems
 
 

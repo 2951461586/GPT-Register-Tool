@@ -17,24 +17,33 @@
                  UseLayoutRounding="True"
                  SnapsToDevicePixels="True"
                  ExtendsContentIntoTitleBar="True"
-                 WindowBackdropType="Mica"
+                 WindowBackdropType="None"
                  WindowCornerPreference="Round">
   <!-- DeepAI Code Chrome Shell + Floating Framed Workspace Sheet:
        Column 0 hosts the full-height sidebar directly on Surface.Chrome;
        Column 1 hosts a compact 38px drag/caption bar above the rounded
        framed workspace canvas (Corner.Xl + WorkspaceFrameOutline). -->
-  <Grid Background="{DynamicResource Surface.Chrome}">
+  <Grid x:Name="ShellRootGrid" Background="{DynamicResource Surface.Chrome}" ClipToBounds="True">
     <Grid.ColumnDefinitions>
       <ColumnDefinition x:Name="SidebarColumn" Width="240"/>
       <ColumnDefinition Width="*"/>
     </Grid.ColumnDefinitions>
 
-    <local:Sidebar Grid.Column="0"
-                   IsCollapsed="{Binding SidebarCollapsed}"
-                   ActiveKey="{Binding ActiveNavKey, RelativeSource={RelativeSource AncestorType=Window}}"
-                   ToggleRequested="OnSidebarToggleRequested"/>
+    <Border x:Name="SidebarHost"
+            Grid.Column="0"
+            Background="{DynamicResource Surface.Chrome}"
+            ClipToBounds="True"
+            Panel.ZIndex="0">
+      <Border.RenderTransform>
+        <TranslateTransform x:Name="SidebarSlide" X="0"/>
+      </Border.RenderTransform>
+      <local:Sidebar x:Name="SidebarControl"
+                     IsCollapsed="{Binding SidebarCollapsed}"
+                     ActiveKey="{Binding ActiveNavKey, RelativeSource={RelativeSource AncestorType=Window}}"
+                     ToggleRequested="OnSidebarToggleRequested"/>
+    </Border>
 
-    <Grid Grid.Column="1">
+    <Grid x:Name="WorkspaceColumnHost" Grid.Column="1" Panel.ZIndex="1">
       <Grid.RowDefinitions>
         <RowDefinition Height="38"/>
         <RowDefinition Height="*"/>
@@ -43,13 +52,17 @@
       <local:TitleBar Grid.Row="0"/>
 
       <!-- Floating rounded workspace canvas sheet -->
-      <Border Grid.Row="1"
+      <Border x:Name="WorkspaceSheet"
+              Grid.Row="1"
               Margin="0,0,8,8"
               CornerRadius="{DynamicResource Corner.Xl}"
               Background="{DynamicResource Surface.Page}"
               BorderBrush="{DynamicResource WorkspaceFrameOutline}"
               BorderThickness="1"
               ClipToBounds="True">
+        <Border.RenderTransform>
+          <TranslateTransform x:Name="WorkspaceSlide" X="0"/>
+        </Border.RenderTransform>
         <Grid>
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>

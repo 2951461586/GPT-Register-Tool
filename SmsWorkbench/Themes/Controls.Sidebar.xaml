@@ -87,10 +87,7 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="local:IconNavButton">
-          <Grid x:Name="RowRoot" RenderTransformOrigin="0.5,0.5">
-            <Grid.RenderTransform>
-              <ScaleTransform ScaleX="1" ScaleY="1"/>
-            </Grid.RenderTransform>
+          <Grid x:Name="RowRoot">
             <Border x:Name="Chrome"
                     Background="{TemplateBinding Background}"
                     BorderBrush="Transparent"
@@ -142,72 +139,10 @@
             </DataTrigger>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="Glyph" Property="Stroke" Value="{DynamicResource TextMain}"/>
-              <Trigger.EnterActions>
-                <BeginStoryboard>
-                  <Storyboard>
-                    <DoubleAnimation Storyboard.TargetName="HoverFill"
-                                     Storyboard.TargetProperty="Opacity"
-                                     To="1"
-                                     Duration="0:0:0.09">
-                      <DoubleAnimation.EasingFunction>
-                        <CubicEase EasingMode="EaseOut"/>
-                      </DoubleAnimation.EasingFunction>
-                    </DoubleAnimation>
-                  </Storyboard>
-                </BeginStoryboard>
-              </Trigger.EnterActions>
-              <Trigger.ExitActions>
-                <BeginStoryboard>
-                  <Storyboard>
-                    <DoubleAnimation Storyboard.TargetName="HoverFill"
-                                     Storyboard.TargetProperty="Opacity"
-                                     To="0"
-                                     Duration="0:0:0.14">
-                      <DoubleAnimation.EasingFunction>
-                        <CubicEase EasingMode="EaseOut"/>
-                      </DoubleAnimation.EasingFunction>
-                    </DoubleAnimation>
-                  </Storyboard>
-                </BeginStoryboard>
-              </Trigger.ExitActions>
+              <Setter TargetName="HoverFill" Property="Opacity" Value="1"/>
             </Trigger>
             <Trigger Property="IsPressed" Value="True">
-              <Trigger.EnterActions>
-                <BeginStoryboard>
-                  <Storyboard>
-                    <DoubleAnimation Storyboard.TargetName="PressedFill"
-                                     Storyboard.TargetProperty="Opacity"
-                                     To="1"
-                                     Duration="0:0:0.06"/>
-                    <DoubleAnimation Storyboard.TargetName="RowRoot"
-                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
-                                     To="0.985"
-                                     Duration="0:0:0.06"/>
-                    <DoubleAnimation Storyboard.TargetName="RowRoot"
-                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
-                                     To="0.985"
-                                     Duration="0:0:0.06"/>
-                  </Storyboard>
-                </BeginStoryboard>
-              </Trigger.EnterActions>
-              <Trigger.ExitActions>
-                <BeginStoryboard>
-                  <Storyboard>
-                    <DoubleAnimation Storyboard.TargetName="PressedFill"
-                                     Storyboard.TargetProperty="Opacity"
-                                     To="0"
-                                     Duration="0:0:0.12"/>
-                    <DoubleAnimation Storyboard.TargetName="RowRoot"
-                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
-                                     To="1"
-                                     Duration="0:0:0.10"/>
-                    <DoubleAnimation Storyboard.TargetName="RowRoot"
-                                     Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
-                                     To="1"
-                                     Duration="0:0:0.10"/>
-                  </Storyboard>
-                </BeginStoryboard>
-              </Trigger.ExitActions>
+              <Setter TargetName="PressedFill" Property="Opacity" Value="1"/>
             </Trigger>
             <Trigger Property="IsActive" Value="True">
               <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource Surface.Card}"/>
@@ -274,24 +209,7 @@
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="Glyph" Property="Stroke" Value="{DynamicResource TextMain}"/>
               <Setter TargetName="Label" Property="Foreground" Value="{DynamicResource TextMain}"/>
-              <Trigger.EnterActions>
-                <BeginStoryboard>
-                  <Storyboard>
-                    <DoubleAnimation Storyboard.TargetName="HoverFill" Storyboard.TargetProperty="Opacity" To="1" Duration="{StaticResource Motion.Fast}">
-                      <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
-                    </DoubleAnimation>
-                  </Storyboard>
-                </BeginStoryboard>
-              </Trigger.EnterActions>
-              <Trigger.ExitActions>
-                <BeginStoryboard>
-                  <Storyboard>
-                    <DoubleAnimation Storyboard.TargetName="HoverFill" Storyboard.TargetProperty="Opacity" To="0" Duration="{StaticResource Motion.Normal}">
-                      <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
-                    </DoubleAnimation>
-                  </Storyboard>
-                </BeginStoryboard>
-              </Trigger.ExitActions>
+              <Setter TargetName="HoverFill" Property="Opacity" Value="1"/>
             </Trigger>
             <Trigger Property="IsPressed" Value="True">
               <Setter TargetName="PressedFill" Property="Opacity" Value="1"/>

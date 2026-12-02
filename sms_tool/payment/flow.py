@@ -3,54 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
 from typing import Any, Mapping
 
+from ..kernel.payment_contract import (
+    PAYMENT_LEGACY_POOL_KEYS as LEGACY_POOL_KEYS,
+    PaymentStage as PaymentStage,
+    STAGE_ALIASES as STAGE_ALIASES,
+    STAGE_ORDER as STAGE_ORDER,
+    normalize_payment_stage as normalize_payment_stage,
+)
 from .catalog import PAYMENT_METHODS as CATALOG_PAYMENT_METHODS
-
-
-class PaymentStage(str, Enum):
-    AUTH_GATE = "auth_gate"
-    CHECKOUT = "checkout"
-    PROMOTION = "promotion"
-    STRIPE_INIT = "stripe_init"
-    PAYMENT_METHOD = "payment_method"
-    CONFIRM = "confirm"
-    APPROVE = "approve"
-    REDIRECT = "redirect"
-    POLL = "poll"
-    ARTIFACT = "artifact"
-
-
-STAGE_ORDER = tuple(stage.value for stage in PaymentStage)
-
-STAGE_ALIASES = {
-    "authentication": PaymentStage.AUTH_GATE.value,
-    "jit": PaymentStage.AUTH_GATE.value,
-    "jit_auth": PaymentStage.AUTH_GATE.value,
-    "update": PaymentStage.PROMOTION.value,
-    "promotion_update": PaymentStage.PROMOTION.value,
-    "provider": PaymentStage.STRIPE_INIT.value,
-    "stripe": PaymentStage.STRIPE_INIT.value,
-    "taxes": PaymentStage.STRIPE_INIT.value,
-    "resolve": PaymentStage.STRIPE_INIT.value,
-    "pm": PaymentStage.PAYMENT_METHOD.value,
-    "custom_capability": PaymentStage.PAYMENT_METHOD.value,
-    "confirmation": PaymentStage.CONFIRM.value,
-    "start": PaymentStage.CONFIRM.value,
-    "final_review": PaymentStage.APPROVE.value,
-    "follow_redirect": PaymentStage.REDIRECT.value,
-    "provider_redirect": PaymentStage.REDIRECT.value,
-    "extract": PaymentStage.ARTIFACT.value,
-    "extracting": PaymentStage.ARTIFACT.value,
-}
-
-
-def normalize_payment_stage(value: Any) -> str:
-    raw = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
-    if not raw:
-        return ""
-    return STAGE_ALIASES.get(raw, raw if raw in STAGE_ORDER else "")
 
 
 @dataclass(frozen=True)
@@ -118,6 +80,7 @@ def payment_flow_profile(payment_method: Any, method_config: Mapping[str, Any] |
 
 __all__ = [
     "FLOW_PROFILES",
+    "LEGACY_POOL_KEYS",
     "PaymentFlowProfile",
     "PaymentStage",
     "STAGE_ALIASES",

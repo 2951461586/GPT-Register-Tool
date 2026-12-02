@@ -17,6 +17,7 @@ pyo3 = { version = "0.30", features = ["extension-module", "abi3-py39"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "unbounded_depth"] }
+sms-py-common = { path = "../sms-py-common" }
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }

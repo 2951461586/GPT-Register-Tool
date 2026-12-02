@@ -83,6 +83,7 @@ _TRANSIENT_CACHE: dict[str, dict[str, Any]] = {}
 # in-memory dict and the file write must be serialized.
 _CACHE_LOCK = threading.RLock()
 _PROBE_INFLIGHT: dict[str, threading.Event] = {}
+_SHA256_KEY_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def phone_proxy_cfg() -> dict:
@@ -274,22 +275,58 @@ def _cache_ttl_seconds() -> int:
         return DEFAULT_PROBE_TTL_SECONDS
 
 
+def _prune_probe_cache_entries(entries: dict[str, Any], *, now: float, ttl: int) -> tuple[dict[str, Any], bool]:
+    """Keep only SHA-256 keyed, unexpired probe cache entries.
+
+    Legacy unhashed JSON keys embedded raw proxy credentials (``http://user:pass@...``).
+    Dropping them on load/save self-heals existing runtime files without touching secrets.
+    """
+    cleaned: dict[str, Any] = {}
+    changed = False
+    for key, value in entries.items():
+        if not isinstance(key, str) or not _SHA256_KEY_RE.fullmatch(key) or not isinstance(value, dict):
+            changed = True
+            continue
+        ts = float(value.get("ts") or 0)
+        if ttl > 0 and now - ts > ttl:
+            changed = True
+            continue
+        cleaned[key] = value
+    return cleaned, changed
+
+
 def _load_probe_cache() -> dict:
     path = _cache_path()
+    now = time.time()
+    ttl = _cache_ttl_seconds()
     with _CACHE_LOCK:
+        disk_dirty = False
         if path.exists():
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(data, dict):
-                    _TRANSIENT_CACHE.update(data)
-            except Exception:
+                    cleaned, disk_dirty = _prune_probe_cache_entries(data, now=now, ttl=ttl)
+                    _TRANSIENT_CACHE.update(cleaned)
+            except (OSError, ValueError, TypeError):
                 pass
+        pruned_mem, mem_dirty = _prune_probe_cache_entries(_TRANSIENT_CACHE, now=now, ttl=ttl)
+        if mem_dirty:
+            _TRANSIENT_CACHE.clear()
+            _TRANSIENT_CACHE.update(pruned_mem)
+        if disk_dirty:
+            _save_probe_cache()
         return dict(_TRANSIENT_CACHE)
 
 
 def _save_probe_cache() -> None:
     path = _cache_path()
+    now = time.time()
+    ttl = _cache_ttl_seconds()
     with _CACHE_LOCK:
+        pruned, changed = _prune_probe_cache_entries(_TRANSIENT_CACHE, now=now, ttl=ttl)
+        if changed:
+            _TRANSIENT_CACHE.clear()
+            _TRANSIENT_CACHE.update(pruned)
         temp: Path | None = None
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -300,11 +337,11 @@ def _save_probe_cache() -> None:
             temp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
             temp.write_text(payload, encoding="utf-8")
             os.replace(temp, path)
-        except Exception:
+        except OSError:
             if temp is not None:
                 try:
                     temp.unlink()
-                except Exception:
+                except OSError:
                     pass
 
 

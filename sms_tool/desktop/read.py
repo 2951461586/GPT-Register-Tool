@@ -22,7 +22,7 @@ from ..phone import sms_providers
 from ..config import CFG, ConfigInput, RuntimeConfig, resolve_runtime_config
 from ..mailbox.parsers import parse_mailbox_pool_line
 from ..kernel.paths import PROJECT_ROOT, config_dir, resolve_config_file
-from ..payment.promotion_states import promotion_marker_is_stale
+from ..kernel.promotion_states import promotion_marker_is_stale
 from ..registration.retry_guard import RegistrationRetryGuard, mailbox_registration_status
 from ..kernel.sanitizer import load_native_module, sanitize
 from ..storage import (
@@ -100,6 +100,10 @@ def _access_token_probe_status_code(data: dict[str, Any]) -> str:
     # writes are gone and ``scripts/repair_stale_probe_markers.py`` retired the
     # stored copies; the sources stay so rows exported by an older build still
     # resolve.
+    if _NATIVE_DESKTOP_READ_BATCH is not None and isinstance(data, dict):
+        native_probe = getattr(_NATIVE_DESKTOP_READ_BATCH, "_access_token_probe_status_code", None)
+        if native_probe is not None:
+            return native_probe(data)
     sources = (
         (("account_scan", "token_probe"), ("account_scan_updated_at",), ("account_scan", "updated_at"), 4),
         (("token_probe",), ("token_probe", "updated_at"), (), 3),
@@ -848,21 +852,45 @@ def _known_mailbox_pool_files(
     return paths
 
 
-def _read_pool_lines(path: Path) -> list[dict[str, Any]]:
+_ORIG_PARSE_MAILBOX_POOL_LINE = parse_mailbox_pool_line
+
+
+def _parse_mailbox_pool_text(text: str, source_path: str = "") -> list[dict[str, Any]]:
+    native_parse = (
+        getattr(_NATIVE_DESKTOP_READ_BATCH, "_parse_mailbox_pool_text", None)
+        if _NATIVE_DESKTOP_READ_BATCH is not None
+        else None
+    )
+    if native_parse is not None and parse_mailbox_pool_line is _ORIG_PARSE_MAILBOX_POOL_LINE:
+        rows, events = native_parse(text, source_path)
+        if events:
+            raw_lines = text.splitlines()
+            replayed: set[int] = set()
+            for ev in events:
+                line_no = int(ev[1])
+                if line_no not in replayed and 1 <= line_no <= len(raw_lines):
+                    replayed.add(line_no)
+                    raw_line = raw_lines[line_no - 1].strip().lstrip("\ufeff")
+                    parse_mailbox_pool_line(raw_line, source_path, line_no)
+        return rows
     lines: list[dict[str, Any]] = []
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except OSError:
-        return lines
     for line_no, raw in enumerate(text.splitlines(), start=1):
         line = raw.strip().lstrip("\ufeff")
         if not line or line.startswith("#"):
             continue
-        account = parse_mailbox_pool_line(line, str(path), line_no)
+        account = parse_mailbox_pool_line(line, source_path, line_no)
         if account is None:
             continue
         lines.append({"line_no": line_no, **_pool_line_payload(account, line)})
     return lines
+
+
+def _read_pool_lines(path: Path) -> list[dict[str, Any]]:
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return []
+    return _parse_mailbox_pool_text(text, str(path))
 
 
 def _pool_line_payload(account, raw_line: str) -> dict[str, Any]:

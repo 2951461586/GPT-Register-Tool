@@ -35,15 +35,15 @@ Wpf.Ui.xaml -> Wpf.Ui Theme/Light.xaml -> Themes/Tokens.xaml -> Themes/Glyphs.xa
 | 文件 | 行数 | 内容 |
 | --- | ---: | --- |
 | `SmsWorkbench/App.xaml` | 39 | `ResourceDictionary.MergedDictionaries`，无内联样式 |
-| `SmsWorkbench/Themes/Tokens.xaml` | 91 | 与主题无关的刻度：同心圆角（`Corner.*` / `Radius.*`）、间距、图标光学刻度（`Icon.Size.*` / `Icon.Stroke.*`）、字阶（`Type.Display/Kpi/Title/Subtitle/Data/Body/Mono/Caption/Micro.Size`）、`Font.Ui`（内嵌 `Atkinson Hyperlegible Next` + `Microsoft YaHei UI` 复合栈）、`Font.Mono`、`Size.ScrollBar.*`（8px 轨道 / 4px 滑块）/`Size.Splitter.*` |
-| `SmsWorkbench/Themes/Glyphs.xaml` | 130 | 50 个 Tabler v3.50.0 线框字形（`Glyph.*`，MIT）+ 4 个手绘窗口 chrome 字形；全仓清零内联路径与 `Segoe MDL2 Assets`，每个键上方注明来源图标名 |
-| `SmsWorkbench/Themes/Colors.Light.xaml` | 103 | 光色：DeepAI 壳层-悬浮画布表面阶梯（`Surface.Chrome/Page/Card/Block/Inset/Terminal` + `WorkspaceFrameOutline`）、3 级文字 + `IconMuted`、紫罗兰聚焦主色（`#6A20D0`）、状态徽章、`Divider`、`ShadowColor`、ComboBox 弹层键 |
-| `SmsWorkbench/Themes/Colors.Dark.xaml` | 98 | 暗色，**与光色同一套键**（含深曜石画布 `#141416`、抬升石墨壳层 `#202023`、独立深色日志井 `Surface.Terminal=#111113` 与 `#7C3AED`/`#9D6BFF` 聚焦色） |
-| `SmsWorkbench/Themes/Controls.xaml` | 316 | 窗口外壳、`DialogWindow`、滚动条与分隔条重模板、`FocusRingStyle` 与公共呈现模板 |
-| `SmsWorkbench/Themes/Controls.Buttons.xaml` | 220 | 主按钮、次按钮、危险按钮、紧凑胶囊与工具栏图标按钮样式 |
+| `SmsWorkbench/Themes/Tokens.xaml` | 105 | 与主题无关的刻度：同心圆角（`Corner.*` / `Radius.*`）、间距、图标光学刻度（`Icon.Size.*` / `Icon.Stroke.*`）、字阶（`Type.Display/Kpi/Title/Subtitle/Data/Body/Mono/Caption/Micro.Size`）、`Font.Ui`（内嵌 `Atkinson Hyperlegible Next` + `Microsoft YaHei UI` 复合栈）、`Font.Mono`、`Size.ScrollBar.*`（8px 轨道 / 4px 滑块）/`Size.Splitter.*` |
+| `SmsWorkbench/Themes/Glyphs.xaml` | 132 | 50 个 Tabler v3.50.0 线框字形（`Glyph.*`，MIT）+ 4 个手绘窗口 chrome 字形；全仓清零内联路径与 `Segoe MDL2 Assets`，每个键上方注明来源图标名 |
+| `SmsWorkbench/Themes/Colors.Light.xaml` | 104 | 光色：DeepAI 壳层-悬浮画布表面阶梯（`Surface.Chrome/Page/Card/Block/Inset/Terminal` + `WorkspaceFrameOutline`）、3 级文字 + `IconMuted`、紫罗兰聚焦主色（`#6A20D0`）、状态徽章、`Divider`、`ShadowColor`、ComboBox 弹层键 |
+| `SmsWorkbench/Themes/Colors.Dark.xaml` | 99 | 暗色，**与光色同一套键**（含深曜石画布 `#141416`、抬升石墨壳层 `#202023`、独立深色日志井 `Surface.Terminal=#111113` 与 `#7C3AED`/`#9D6BFF` 聚焦色） |
+| `SmsWorkbench/Themes/Controls.xaml` | 366 | 窗口外壳、`DialogWindow`、滚动条与分隔条重模板、`FocusRingStyle` 与公共呈现模板 |
+| `SmsWorkbench/Themes/Controls.Buttons.xaml` | 134 | 主按钮、次按钮、危险按钮与工具栏幽灵按钮样式；四种变体共享同一套由 `MotionBehaviors` 附加属性驱动的 `ControlTemplate` 与瞬时 `Setter` 态切换（无匿名 `BeginStoryboard` 时钟堆积） |
 | `SmsWorkbench/Themes/Controls.Inputs.xaml` | 362 | 单行/多行 `TextBox`、`PasswordBox`、`ComboBox`、`CheckBox` 与设置表单输入样式 |
-| `SmsWorkbench/Themes/Controls.DataGrid.xaml` | 147 | 账号表与任务表 `DataGrid` 行、表头、单元格与低饱和徽章样式 |
-| `SmsWorkbench/Themes/Controls.Sidebar.xaml` | 365 | 侧栏导航与底部工具坞按钮样式（`SidebarNavButtonStyle` / `IconNavButtonStyle` / `SidebarUtilityDockButtonStyle`）、折叠标签与分组标题样式 |
+| `SmsWorkbench/Themes/Controls.DataGrid.xaml` | 139 | 账号表与任务表 `DataGrid` 行、表头、单元格与低饱和徽章样式 |
+| `SmsWorkbench/Themes/Controls.Sidebar.xaml` | 300 | 侧栏导航与底部工具坞按钮样式（`SidebarNavButtonStyle` / `IconNavButtonStyle` / `SidebarUtilityDockButtonStyle`）、折叠标签与分组标题样式 |
 
 三条规则，来自 WPF 的解析时机与类型而不是口味：
 
@@ -118,7 +118,7 @@ Wpf.Ui.xaml -> Wpf.Ui Theme/Light.xaml -> Themes/Tokens.xaml -> Themes/Glyphs.xa
 | `Models/RegistrationModels.cs` | 58 | `RegisterOptions` / `ScanOptions` / `MailboxFileSelection` / `PendingMailboxSelection` |
 | `Dialogs/RegisterDialogService.cs` | 241 | 一键注册 / 选中邮箱注册 / 账号测活三个 XAML 选项对话框服务 |
 | `MainWindow.Shell.cs` | 74 | 托盘驻留、全局热键与外壳设置弹窗（`Dialogs/ShellSettingsDialog.xaml`）接线 |
-| `MainWindow.Sidebar.cs` | 100 | 侧栏列宽动画与路由同步（视觉状态在 `Sidebar` 控件里） |
+| `MainWindow.Sidebar.cs` | 225 | 侧栏单次布局 + GPU `TranslateTransform` 滑动动效与底部控制台折叠（不再逐帧修改 `ColumnDefinition.Width`） |
 | `MainWindow.SmsProvider.cs` | 18 | 一键接码入口委托（对话框在 `SmsProviderDialogService`） |
 | `MainWindow.Tasks.cs` | 327 | 启动自检、任务列表、后端运行与取消（批量删除在 `AccountDeleteService`） |
 | `MainWindow.Theme.cs` | 139 | 浅/深/跟随系统三态主题切换：换色板字典 + DWM 标题栏 + `DesktopThemePreference` 落盘 |
@@ -327,6 +327,7 @@ Wpf.Ui.xaml -> Wpf.Ui Theme/Light.xaml -> Themes/Tokens.xaml -> Themes/Glyphs.xa
 2. **SVG 图标**：统一 `Icon.Size.*` / `Icon.Stroke.*` 光学线宽令牌与 `IconMuted` 常态退后色，清零 `PaymentBatchWindow` 的 `Segoe MDL2 Assets` 与 5 处内联路径，新增 `Glyph.Copy/Backup/Restore/Inspect/PanelLeftClose/PanelLeftOpen/Terminal/ListTasks` 等 16 个 Tabler 字形解除语义复用。
 3. **壳层-画布配色（Scheme A）**：主窗口外框与通顶侧栏共用 `Surface.Chrome`（光 `#EEEEEE` / 暗 `#202023`），右侧工作区为带 `WorkspaceFrameOutline` 的圆角悬浮画布（光 `#F5F5F6` / 暗 `#141416`），日志井独立为 `Surface.Terminal`（光 `#FAFAFA` / 暗 `#111113`），主动作/聚焦态使用 DeepAI 紫罗兰高光（光 `#6A20D0` / 暗 `#7C3AED`），结构层保持中性，6 列状态徽章采用低饱和矿物灰调（≥ 5.28:1）；`ComboBox` / 右键菜单 / 弹层收敛为同心圆角并将阴影抽入 `ShadowColor`。
 4. **模块布局**：通顶侧栏（展开 240px / 折叠 64px，折叠态伸缩按钮与导航图标中心严格像素对齐）拆出 Sticky Footer 固定「取消批次 / 设置 / 外壳·主题·语言」；顶栏收敛至 38px 并展示运行中脉冲胶囊；4 个 KPI 卡片（总记录 / 有试用 / 已注册 / 异常待处理，其中 `异常/待处理` 仅计入注册异常/未完成状态，RT 未获取不计入）压至 48px 并全部支持点击联动 `Pool.ScopeFilter`；账号表「创建时间 / 更新时间」列增宽至 176px；`WorkbenchConsole` 重构为「实时日志 / 任务队列」单栏分段切换 + 一键折叠抽屉，实时日志默认保持尾随最低行且允许自由拖动滑块暂停尾随，工具栏提供一键「跳至底部」按钮恢复尾随并直达末行；滚动条收细至 8px 轨道 / 4px 滑块。
+5. **2026-12-02 帧率与交互性能加固**：侧栏伸/缩改由 `MainWindow.Sidebar.cs` 做**单次布局 + GPU `TranslateTransform` 合成器滑动**（`SidebarSlide` / `WorkspaceSlide`），彻底消除逐帧修改 `ColumnDefinition.Width` 导致的 `DataGrid` 全表重排；`Controls.Buttons.xaml` 四类按钮合并为单一 `ControlTemplate` 并改用瞬时 `Setter` 态切换（清除匿名 `BeginStoryboard` 时钟堆积）；`MotionBehaviors.cs` 与主题色板切换采用冻结笔刷/低分配路径；`WorkbenchConsole` 日志 `TextBox` 改用 `NoWrap` 消除长日志折行重算。
 `tests/workbench/test_theme_palette_consistency.py` 守卫双色板键对等、表面阶梯、`Surface.Terminal` 方向、`DynamicResource`/`StaticResource` 全仓解析与 `SidebarHover` 对比度。
 
 配色的判定规则（结构用明度分层、颜色只给状态）与逐阶段证据见
@@ -342,7 +343,7 @@ Wpf.Ui.xaml -> Wpf.Ui Theme/Light.xaml -> Themes/Tokens.xaml -> Themes/Glyphs.xa
 | `tests/workbench/test_localization_catalog.py` | 每个 `{loc:Tr}` / `Loc.T` / `Loc.F` 键都有英文；XAML 文本属性不得留中文；**`MessageBox.Show`、`Notify*`、`DialogFactory.Show*Async`、`Content`/`Text`/`Title` 等属性直接写字面中文即失败**（2026-10-25 新增，此前这类字符串静默漏了 25 条） |
 | `tests/SmsWorkbench.Tests/BackendCommandPlannerSurfaceTests.cs` | `BackendCommandPlanner` 中「无生产调用方」的 builder 集合被冻结：新增死代码、接线、删除都要显式改白名单，且每个条目必须在 doc comment 里写明。**白名单自 2026-11-20 起为空白**——最后 6 个 test-only builder 已删除（它们声称唯一记录着 CLI 契约，但 `docs/current/cli-reference.md` 由 parser 生成，已单一权威） |
 | `scripts/dotnet_warning_ratchet.py` | C# 构建告警零基线（见 [`dotnet-gates.md`](dotnet-gates.md)） |
-| `dotnet test GPTRegisterTool.slnx -c Release` | 839 个测试（CI 必跑；含 `DesktopWindowSmokeTests`、`ModuleSizeTests` / `PartialSizeTests`） |
+| `dotnet test GPTRegisterTool.slnx -c Release` | 869 个测试（CI 必跑；含 `DesktopWindowSmokeTests`、`ModuleSizeTests` / `PartialSizeTests`） |
 
 `SmsWorkbench.Tests` 里没有 UI 自动化：所有窗口级断言都在真实布局对象上做
 （`ActualWidth`、`Template.FindName`、`FindVisualChildren`），不做像素比较。

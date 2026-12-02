@@ -268,3 +268,62 @@ def test_census_never_exposes_raw_payment_credentials():
     assert "PAYSECRET" not in dumped
     assert "payuser" not in dumped
     assert report[pr.PAYMENT]["regions"]["US"] == {"count": 1, "endpoints": ["pay.example:2"]}
+
+
+def test_proxy_health_tracker_auto_prunes_stale_idle_rows_only(tmp_path):
+    import json
+    import time
+
+    from sms_tool.proxy.health import ProxyHealthTracker
+
+    now = time.time()
+    path = tmp_path / "proxy_health.json"
+    path.write_text(
+        json.dumps(
+            {
+                "stale.example:8080": {
+                    "failure": 1,
+                    "success": 0,
+                    "cooldown_until": now - 8 * 86400,
+                    "updated_at": now - 8 * 86400,
+                },
+                "cooling.example:8080": {
+                    "failure": 3,
+                    "success": 0,
+                    "cooldown_until": now + 600,
+                    "updated_at": now - 8 * 86400,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    tracker = ProxyHealthTracker({}, path=path)
+    tracker.record("http://fresh.example:8080", ok=True)
+
+    stored = tracker._read()
+    assert "stale.example:8080" not in stored
+    assert "cooling.example:8080" in stored
+    assert "fresh.example:8080" in stored
+
+
+def test_layer5_proxy_and_geo_have_no_domain_inversions():
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2] / "sms_tool"
+    forbidden_proxy = ("accounts", "mailbox", "payment")
+    for path in sorted((root / "proxy").glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                first = node.module.split(".")[0]
+                if node.level == 2 and first in forbidden_proxy:
+                    raise AssertionError(f"{path.name} imports forbidden domain package {node.module}")
+                if node.level == 0 and any(node.module.startswith(f"sms_tool.{pkg}") for pkg in forbidden_proxy):
+                    raise AssertionError(f"{path.name} imports forbidden domain package {node.module}")
+
+    geo_resolver = root / "geo" / "resolver.py"
+    geo_tree = ast.parse(geo_resolver.read_text(encoding="utf-8"), filename=str(geo_resolver))
+    for node in ast.walk(geo_tree):
+        if isinstance(node, ast.ImportFrom) and node.module and "phone" in node.module.split("."):
+            raise AssertionError(f"geo/resolver.py must not import phone package: {node.module}")

@@ -17,13 +17,13 @@ the *gate* (per-pair, only-down); this file is the *view*.
 
 | Measure | Value |
 | --- | ---: |
-| Modules | 309 |
-| Module-level import edges | 1002 |
-| Delayed (function-local) edges | 308 |
+| Modules | 310 |
+| Module-level import edges | 1017 |
+| Delayed (function-local) edges | 299 |
 | Type-only (`if TYPE_CHECKING`) edges | 66 |
 | Strongly connected components (size > 1) | 0 |
 | Modules inside a cycle | 0 |
-| Mutually dependent directory pairs | 13 |
+| Mutually dependent directory pairs | 10 |
 
 ## Cycles
 
@@ -39,11 +39,8 @@ None.
 | `sms_tool/accounts` ↔ `sms_tool/registration` |
 | `sms_tool/auth_flow` ↔ `sms_tool/registration` |
 | `sms_tool/browser` ↔ `sms_tool/registration_drivers` |
-| `sms_tool/desktop` ↔ `sms_tool/mailbox` |
-| `sms_tool/desktop` ↔ `sms_tool/phone` |
 | `sms_tool/desktop` ↔ `sms_tool/registration` |
 | `sms_tool/mailbox` ↔ `sms_tool/providers` |
-| `sms_tool/payment` ↔ `sms_tool/store` |
 | `sms_tool/phone` ↔ `sms_tool/registration` |
 | `sms_tool/proxy` ↔ `sms_tool/transport` |
 
@@ -52,14 +49,14 @@ None.
 | Module | Importers |
 | --- | ---: |
 | `sms_tool.config` | 60 |
-| `sms_tool.kernel.native_loader` | 54 |
+| `sms_tool.kernel.native_loader` | 56 |
+| `sms_tool.proxy.entry` | 33 |
 | `sms_tool.transport` | 33 |
 | `sms_tool.transport.endpoints` | 33 |
 | `sms_tool.kernel.sanitizer` | 31 |
 | `sms_tool.kernel.paths` | 30 |
-| `sms_tool.proxy.entry` | 28 |
 | `sms_tool.transport.auth_headers` | 26 |
-| `sms_tool.observability.operator_output` | 20 |
+| `sms_tool.observability.operator_output` | 23 |
 | `sms_tool.transport.http_client` | 16 |
 | `sms_tool.registration.state` | 12 |
 | `sms_tool.storage` | 12 |

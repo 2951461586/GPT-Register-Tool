@@ -31,17 +31,24 @@ namespace SmsWorkbench.Services
             if (Application.Current is null) return;
             var merged = Application.Current.Resources.MergedDictionaries;
 
-            RemoveMarked(merged, PresetMarkerKey);
             if (!forceOverlay
                 && string.Equals(preset.Id, ThemePresetEngine.DefaultPresetId, StringComparison.OrdinalIgnoreCase))
             {
+                RemoveMarked(merged, PresetMarkerKey);
                 return;
             }
 
             ThemeSchemeSeed seed = isDark ? preset.Dark : preset.Light;
+            string markerValue = $"{preset.Id}|{isDark}|{seed.Primary.ToHex()}|{seed.SurfacePage.ToHex()}|{seed.SurfaceChrome.ToHex()}|{seed.AccentTint?.ToHex()}";
+            if (HasExactMarked(merged, PresetMarkerKey, markerValue))
+            {
+                return;
+            }
+
+            RemoveMarked(merged, PresetMarkerKey);
             Dictionary<string, RgbColor> map = ThemePresetEngine.BuildColorMap(seed, isDark);
 
-            var overlay = new ResourceDictionary { [PresetMarkerKey] = preset.Id };
+            var overlay = new ResourceDictionary { [PresetMarkerKey] = markerValue };
             foreach ((string key, RgbColor rgb) in map)
             {
                 Color wpfColor = Color.FromArgb(rgb.A, rgb.R, rgb.G, rgb.B);
@@ -72,11 +79,19 @@ namespace SmsWorkbench.Services
             if (Application.Current is null) return;
             var merged = Application.Current.Resources.MergedDictionaries;
 
-            RemoveMarked(merged, RadiusMarkerKey);
             if (density == CornerDensity.Default)
+            {
+                RemoveMarked(merged, RadiusMarkerKey);
+                return;
+            }
+
+            string markerValue = density.ToString();
+            if (HasExactMarked(merged, RadiusMarkerKey, markerValue))
             {
                 return;
             }
+
+            RemoveMarked(merged, RadiusMarkerKey);
 
             (double xs, double sm, double md, double lg, double xl) = density switch
             {
@@ -87,7 +102,7 @@ namespace SmsWorkbench.Services
 
             var overlay = new ResourceDictionary
             {
-                [RadiusMarkerKey] = density.ToString(),
+                [RadiusMarkerKey] = markerValue,
                 ["Corner.Xs"] = new CornerRadius(xs),
                 ["Corner.Sm"] = new CornerRadius(sm),
                 ["Corner.Md"] = new CornerRadius(md),
@@ -114,15 +129,23 @@ namespace SmsWorkbench.Services
             if (Application.Current is null) return;
             var merged = Application.Current.Resources.MergedDictionaries;
 
-            RemoveMarked(merged, DensityMarkerKey);
             if (density == UiDensity.Comfortable)
+            {
+                RemoveMarked(merged, DensityMarkerKey);
+                return;
+            }
+
+            string markerValue = density.ToString();
+            if (HasExactMarked(merged, DensityMarkerKey, markerValue))
             {
                 return;
             }
 
+            RemoveMarked(merged, DensityMarkerKey);
+
             var overlay = new ResourceDictionary
             {
-                [DensityMarkerKey] = density.ToString(),
+                [DensityMarkerKey] = markerValue,
                 ["Size.DataGrid.RowHeight"] = 30.0,
                 ["Size.DataGrid.HeaderHeight"] = 28.0,
                 ["Size.Kpi.Height"] = 40.0,
@@ -145,13 +168,21 @@ namespace SmsWorkbench.Services
             if (Application.Current is null) return;
             var merged = Application.Current.Resources.MergedDictionaries;
 
-            RemoveMarked(merged, FontMarkerKey);
             if (string.IsNullOrWhiteSpace(fontUi) && string.IsNullOrWhiteSpace(fontMono))
+            {
+                RemoveMarked(merged, FontMarkerKey);
+                return;
+            }
+
+            string markerValue = $"{fontUi ?? ""}|{fontMono ?? ""}";
+            if (HasExactMarked(merged, FontMarkerKey, markerValue))
             {
                 return;
             }
 
-            var overlay = new ResourceDictionary { [FontMarkerKey] = "custom" };
+            RemoveMarked(merged, FontMarkerKey);
+
+            var overlay = new ResourceDictionary { [FontMarkerKey] = markerValue };
             if (!string.IsNullOrWhiteSpace(fontUi))
             {
                 overlay["Font.Ui"] = new FontFamily($"{fontUi}, Microsoft YaHei UI, Segoe UI");
@@ -170,6 +201,18 @@ namespace SmsWorkbench.Services
             {
                 merged.Add(overlay);
             }
+        }
+
+        private static bool HasExactMarked(IList<ResourceDictionary> merged, string markerKey, string expectedValue)
+        {
+            for (int i = merged.Count - 1; i >= 0; i--)
+            {
+                if (merged[i].Contains(markerKey))
+                {
+                    return string.Equals(merged[i][markerKey]?.ToString(), expectedValue, StringComparison.Ordinal);
+                }
+            }
+            return false;
         }
 
         private static void RemoveMarked(IList<ResourceDictionary> merged, string markerKey)

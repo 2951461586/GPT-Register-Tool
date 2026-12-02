@@ -25,7 +25,7 @@ import uuid
 from collections.abc import Mapping as MappingABC
 from typing import TYPE_CHECKING, Any
 
-from ..transport.auth_state import otp_dispatch_verdict, passwordless_arm_armed
+from ..transport.auth_state import auth_dump_summary, otp_dispatch_verdict, passwordless_arm_armed
 from ..observability.operator_output import emit as _emit
 from ..kernel.sanitizer import describe_exception
 from ..kernel.failure_registry import (
@@ -194,6 +194,11 @@ def _explicit_passwordless_send(workflow: RegistrationWorkflow) -> Any:
         str(pending).lower() if isinstance(pending, bool) else "unknown",
         mode if mode in _SEND_MODE_ENUM else ("unknown" if not mode else "other"),
     )
+    if getattr(response, "status_code", 0) == 200 and session_state:
+        # ``POST /api/accounts/passwordless/send-otp`` already echoes the fresh
+        # ``oai-client-auth-session`` state, so derive the dispatch summary
+        # locally and avoid a redundant GET /client_auth_session_dump round-trip.
+        s.otp_send_dump = auth_dump_summary({"client_auth_session": dict(session_state)})
     if getattr(response, "status_code", 0) != 200:
         error = body.get("error")
         code = str(error.get("code") if isinstance(error, MappingABC) else error or "")
@@ -219,6 +224,7 @@ def send_email_otp(workflow: RegistrationWorkflow) -> None:
     # hiding it from ``latest_email_otp_candidate``.
     continue_url = r._email_otp_send_url(s.reg_data)
     otp_send_started = _safe_int(time.time())
+    s.otp_send_dump = {}
     if not workflow._password_lane_active() and _passwordless_explicit_send_otp_enabled(workflow):
         response = _explicit_passwordless_send(workflow)
     elif not workflow._password_lane_active():
@@ -247,8 +253,11 @@ def send_email_otp(workflow: RegistrationWorkflow) -> None:
         )
     # 保留 summary，不要只打印后丢弃：``wait_email_otp`` 要用它分辨超时
     # 根因（服务端没派发 vs 邮箱没收到），见 ``_otp_timeout_error``。
-    dump = r._fetch_client_auth_session_dump(s.session, s.auth_base, s.base_headers, "after_otp_send")
-    s.otp_send_dump = dump if isinstance(dump, dict) else {}
+    # 若 ``_explicit_passwordless_send`` 已从 200 响应体的
+    # ``oai-client-auth-session`` 解析出非空键集，则复用该结果，避免额外 HTTP 往返。
+    if not (isinstance(s.otp_send_dump, dict) and s.otp_send_dump.get("client_auth_session_keys")):
+        dump = r._fetch_client_auth_session_dump(s.session, s.auth_base, s.base_headers, "after_otp_send")
+        s.otp_send_dump = dump if isinstance(dump, dict) else {}
     if response is None:
         workflow._abort("email_otp_send_missing_continue_url")
     status_code = getattr(response, "status_code", 0)

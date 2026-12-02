@@ -32,7 +32,7 @@ from .account_promotion import check_account_promotion, promotion_status_code
 from .recovery_state import is_transient_transport_error
 from ..kernel.circuit_breaker import BatchCircuitBreaker
 from ..config import CFG
-from ..payment.promotion_states import PROMOTION_STATE_PROBE_FAILED
+from ..kernel.promotion_states import PROMOTION_STATE_PROBE_FAILED
 
 from ..proxy.edge_probe import DEAD, probe_openai_edge
 from ..proxy.routing import operation_proxy_candidates, parse_lane_proxy_pool
@@ -53,16 +53,11 @@ PROMOTION_PREFLIGHT_SAMPLE = 3
 PROMOTION_PREFLIGHT_TIMEOUT_SECONDS = 6.0
 
 
-def refresh_promotion_statuses(
-    emails: list[str] | None = None,
-    workers: int = 4,
-    proxy: str | None = None,
-    timeout: int = 20,
-    proxy_pool: str | list[str] | None = None,
-) -> dict[str, Any]:
-    """Probe plan/promotion for saved accounts and persist ``promotion_status``."""
-    from ..storage import get_account_record, list_paypal_accounts, mark_promotion_status
-
+def _load_promotion_accounts(
+    emails: list[str] | None,
+    get_account_record: Any,
+    list_paypal_accounts: Any,
+) -> list[dict[str, Any]]:
     requested = [str(e or "").strip().lower() for e in (emails or []) if str(e or "").strip()]
     if not requested:
         requested = [str(row.get("email") or "").strip().lower() for row in list_paypal_accounts()]
@@ -74,10 +69,31 @@ def refresh_promotion_statuses(
         if record:
             try:
                 data.update(json.loads(record.get("raw_json") or "{}"))
-            except Exception:
+            except (ValueError, TypeError):
                 pass
             data.setdefault("access_token", record.get("access_token") or "")
+            if not str(data.get("device_id") or "").strip():
+                data["device_id"] = record.get("device_id") or ""
+            if not str(data.get("cookie_header") or "").strip():
+                data["cookie_header"] = record.get("cookie_header") or ""
         accounts.append(data)
+    return accounts
+
+
+def refresh_promotion_statuses(
+    emails: list[str] | None = None,
+    workers: int = 4,
+    proxy: str | None = None,
+    timeout: int = 20,
+    proxy_pool: str | list[str] | None = None,
+    *,
+    emit_batch_events: bool = True,
+    skip_preflight: bool = False,
+) -> dict[str, Any]:
+    """Probe plan/promotion for saved accounts and persist ``promotion_status``."""
+    from ..storage import get_account_record, list_paypal_accounts, mark_promotion_status
+
+    accounts = _load_promotion_accounts(emails, get_account_record, list_paypal_accounts)
 
     try:
         requested_workers = int(workers or 1)
@@ -86,29 +102,40 @@ def refresh_promotion_statuses(
     max_workers = max(1, min(requested_workers, 16, len(accounts) or 1))
     results: list[dict[str, Any]] = []
     run_id = uuid.uuid4().hex
-    _emit_account_batch_event(run_id, "batch_started", "running", total=len(accounts), detail="账号优惠检测开始")
+
+    def _emit_if_enabled(
+        stage: str,
+        status: str,
+        *,
+        account_ref: str = "",
+        total: int = 0,
+        detail: str = "",
+    ) -> None:
+        if emit_batch_events:
+            _emit_account_batch_event(run_id, stage, status, account_ref=account_ref, total=total, detail=detail)
+
+    _emit_if_enabled("batch_started", "running", total=len(accounts), detail="账号优惠检测开始")
 
     breaker = _promotion_batch_breaker()
-    preflight = _preflight_egress(
-        _promotion_egress_candidates(proxy, proxy_pool),
-        timeout=PROMOTION_PREFLIGHT_TIMEOUT_SECONDS,
-        sample=PROMOTION_PREFLIGHT_SAMPLE,
-    )
-    if not preflight["ok"]:
-        _emit_account_batch_event(
-            run_id,
-            "batch_aborted",
-            "failed",
-            total=len(accounts),
-            detail=f"出口池预检失败：{preflight['checked']} 个候选均无响应，已中止以免整批空转",
+    if not skip_preflight:
+        preflight = _preflight_egress(
+            _promotion_egress_candidates(proxy, proxy_pool),
+            timeout=PROMOTION_PREFLIGHT_TIMEOUT_SECONDS,
+            sample=PROMOTION_PREFLIGHT_SAMPLE,
         )
-        return _preflight_failure_result(len(accounts), preflight)
+        if not preflight["ok"]:
+            _emit_if_enabled(
+                "batch_aborted",
+                "failed",
+                total=len(accounts),
+                detail=f"出口池预检失败：{preflight['checked']} 个候选均无响应，已中止以免整批空转",
+            )
+            return _preflight_failure_result(len(accounts), preflight)
 
     def run(account: dict[str, Any]) -> dict[str, Any]:
         email = str(account.get("email") or "").strip().lower()
         if breaker.tripped:
-            _emit_account_batch_event(
-                run_id,
+            _emit_if_enabled(
                 "account_completed",
                 "skipped",
                 account_ref=email,
@@ -135,8 +162,7 @@ def refresh_promotion_statuses(
                 candidates = _promotion_proxy_candidates(account, proxy, proxy_pool)
                 probe = None
                 for index, candidate in enumerate(candidates):
-                    _emit_account_batch_event(
-                        run_id,
+                    _emit_if_enabled(
                         "proxy_attempt",
                         "running",
                         account_ref=email,
@@ -205,8 +231,7 @@ def refresh_promotion_statuses(
             breaker.record_success()
         else:
             breaker.record(_promotion_env_failure_class(result))
-        _emit_account_batch_event(
-            run_id,
+        _emit_if_enabled(
             "account_completed",
             "completed" if result.get("ok") and result.get("persisted") else "failed",
             account_ref=email,
@@ -215,10 +240,13 @@ def refresh_promotion_statuses(
         )
         return result
 
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = [executor.submit(run, account) for account in accounts]
-        for future in as_completed(futures):
-            results.append(future.result())
+    if max_workers <= 1 or len(accounts) <= 1:
+        results = [run(account) for account in accounts]
+    else:
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = [executor.submit(run, account) for account in accounts]
+            for future in as_completed(futures):
+                results.append(future.result())
 
     success = sum(1 for item in results if item.get("ok"))
     unauthorized = sum(1 for item in results if _promotion_status_code(item) == 401)
@@ -233,8 +261,7 @@ def refresh_promotion_statuses(
     team_trial_eligible = sum(
         1 for item in results if isinstance(item.get("probe"), dict) and bool(item["probe"].get("team_trial_eligible"))
     )
-    _emit_account_batch_event(
-        run_id,
+    _emit_if_enabled(
         "batch_completed",
         "completed" if success == len(results) and not persist_failed and not breaker.tripped else "failed",
         total=len(results),

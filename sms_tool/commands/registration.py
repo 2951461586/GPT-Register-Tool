@@ -9,10 +9,12 @@ explicit so tests can continue patching ``sms_tool.cli`` symbols.
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import os
 import re
+import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -280,7 +282,16 @@ def registration_phone_pool(args: Any):
     return phone_pool
 
 
-def check_registered_promotions(emails, workers=4, proxy=None, timeout=20, proxy_pool=None):
+def check_registered_promotions(
+    emails,
+    workers=4,
+    proxy=None,
+    timeout=20,
+    proxy_pool=None,
+    *,
+    emit_batch_events: bool = True,
+    skip_preflight: bool = False,
+):
     """Probe plan/promotion for saved accounts.
 
     ``proxy_pool`` is threaded through so this entry point accepts the same
@@ -315,6 +326,8 @@ def check_registered_promotions(emails, workers=4, proxy=None, timeout=20, proxy
             proxy=proxy,
             proxy_pool=proxy_pool,
             timeout=max(5, _safe_int(timeout or 20, 20)),
+            emit_batch_events=emit_batch_events,
+            skip_preflight=skip_preflight,
         )
     except Exception as exc:
         report = {
@@ -386,7 +399,25 @@ def merge_promotion_reports(reports):
     return merged
 
 
-def probe_promotion_now(args, ctx: RegistrationCommandContext, email: str):
+def _promotion_callable_kwargs(fn: Callable[..., Any], extra: Mapping[str, Any]) -> dict[str, Any]:
+    """Pass optional keyword flags only when ``fn`` accepts them (keeps test doubles compatible)."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return {}
+    accepts_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    if accepts_var_kw:
+        return dict(extra)
+    return {key: value for key, value in extra.items() if key in params}
+
+
+def probe_promotion_now(
+    args,
+    ctx: RegistrationCommandContext,
+    email: str,
+    *,
+    skip_preflight: bool = False,
+):
     """Probe one account's promotion right after it was saved.
 
     A fresh access token only lives for minutes (measured 2026-10-11: 12/12
@@ -394,6 +425,10 @@ def probe_promotion_now(args, ctx: RegistrationCommandContext, email: str):
     reports the early accounts as ``AT失效`` instead of their real status.
     Returns the per-account report, or ``None`` when the probe itself raised.
     """
+    extra = _promotion_callable_kwargs(
+        ctx.check_registered_promotions,
+        {"emit_batch_events": False, "skip_preflight": skip_preflight},
+    )
     try:
         return ctx.check_registered_promotions(
             [email],
@@ -401,10 +436,16 @@ def probe_promotion_now(args, ctx: RegistrationCommandContext, email: str):
             # Account-health lane: never reuse the signup exit (see the batch-end call).
             proxy=None,
             timeout=max(5, _safe_int(getattr(args, "refresh_timeout", 20) or 20, 20)),
+            **extra,
         )
     except Exception as exc:
         logger.warning("immediate promotion check failed: %s", type(exc).__name__)
         return None
+
+
+def _promotion_queue_workers(args: Any) -> int:
+    """Scale post-save promotion concurrency with registration workers (bounded [2, 4])."""
+    return max(2, min(4, _safe_int(getattr(args, "workers", 2), 2)))
 
 
 class AsyncPromotionQueue:
@@ -422,6 +463,8 @@ class AsyncPromotionQueue:
         self._max_workers = max(1, min(int(max_workers or 2), 4))
         self._executor: ThreadPoolExecutor | None = None
         self._pending: list[tuple[str, dict[str, Any], Any]] = []
+        self._preflight_verified = threading.Event()
+        self._preflight_lock = threading.Lock()
 
     def __enter__(self) -> "AsyncPromotionQueue":
         if getattr(self._args, "check_promotion_after_registration", False):
@@ -431,10 +474,20 @@ class AsyncPromotionQueue:
             )
         return self
 
+    def _run_probe(self, email: str) -> Any:
+        if not self._preflight_verified.is_set():
+            with self._preflight_lock:
+                if not self._preflight_verified.is_set():
+                    report = probe_promotion_now(self._args, self._ctx, email, skip_preflight=False)
+                    if isinstance(report, Mapping) and report.get("error_code") != "egress_pool_unavailable":
+                        self._preflight_verified.set()
+                    return report
+        return probe_promotion_now(self._args, self._ctx, email, skip_preflight=True)
+
     def submit(self, email: str, marker: dict[str, Any]) -> bool:
         if self._executor is None or not email:
             return False
-        future = self._executor.submit(probe_promotion_now, self._args, self._ctx, email)
+        future = self._executor.submit(self._run_probe, email)
         self._pending.append((email, marker, future))
         return True
 
@@ -605,6 +658,20 @@ def _result_at_probe_ok(data: Mapping[str, Any]) -> bool:
     return any(isinstance(probe, Mapping) and _safe_int(probe.get("status_code"), 0) == 200 for probe in candidates)
 
 
+def _hydrate_result_metadata(args, data: dict[str, Any], pipeline_timing: Any) -> str:
+    batch_id = str(getattr(args, "registration_batch_id", "") or "")
+    data["batch_id"] = batch_id
+    if not str(data.get("registration_driver") or "").strip():
+        resolved_driver = str(getattr(args, "registration_driver", "") or "").strip()
+        if not resolved_driver and str(data.get("registration_mode") or "").strip().lower() != "browser":
+            resolved_driver = "protocol"
+        if resolved_driver:
+            data["registration_driver"] = resolved_driver
+    if isinstance(pipeline_timing, dict):
+        data["pipeline_timing"] = dict(pipeline_timing)
+    return batch_id
+
+
 def _persist_registration_result_core(
     args,
     data,
@@ -630,10 +697,7 @@ def _persist_registration_result_core(
     if marker.get("status") == "complete":
         return marker
 
-    batch_id = str(getattr(args, "registration_batch_id", "") or "")
-    data["batch_id"] = batch_id
-    if isinstance(pipeline_timing, dict):
-        data["pipeline_timing"] = dict(pipeline_timing)
+    batch_id = _hydrate_result_metadata(args, data, pipeline_timing)
 
     marker.setdefault("session_saved", 0)
     marker.setdefault("db_saved", 0)
@@ -994,7 +1058,7 @@ def _run_at200_round_batch(
     round_started: float,
 ) -> list[Any]:
     """Run one AT-200 replenishment round with background promotion probing."""
-    with AsyncPromotionQueue(args, ctx, max_workers=2) as promo_queue:
+    with AsyncPromotionQueue(args, ctx, max_workers=_promotion_queue_workers(args)) as promo_queue:
 
         def persist_completed_result(_index, result):
             fallback_timing = registration_pipeline_timing(round_started, 0, round_started)

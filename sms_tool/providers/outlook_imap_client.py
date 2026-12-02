@@ -13,6 +13,15 @@ from email.header import decode_header
 from email.utils import formataddr, getaddresses
 from email.utils import parsedate_to_datetime
 
+from ..kernel.native_loader import load_native_module
+
+_NATIVE_IMAP_PARSE = load_native_module(
+    "sms-messaging-rs", "sms_messaging_rs.imap_rfc822_parse", "RUST_ANYTHING_UNIT_IMAP_RFC822_PARSE"
+)
+_NATIVE_DECODE_HEADER_TEXT = getattr(_NATIVE_IMAP_PARSE, "_decode_header_text", None)
+_NATIVE_SELECT_IMAP_FOLDERS = getattr(_NATIVE_IMAP_PARSE, "_select_imap_folders", None)
+_NATIVE_PARSE_IMAP_RFC822 = getattr(_NATIVE_IMAP_PARSE, "_parse_imap_rfc822", None)
+
 
 OUTLOOK_DOMAINS = {"outlook.com", "hotmail.com", "live.com", "msn.com"}
 DEFAULT_FOLDERS = ["INBOX", "Junk", "Junk Email", "Spam"]
@@ -85,6 +94,10 @@ def _decode_header_text(value):
     raw = str(value or "")
     if not raw:
         return ""
+    if _NATIVE_DECODE_HEADER_TEXT is not None:
+        native = _NATIVE_DECODE_HEADER_TEXT(raw)
+        if native is not None:
+            return native
     try:
         parts = []
         for chunk, charset in decode_header(raw):
@@ -119,7 +132,11 @@ def _decoded_from_header(value):
         return _decode_header_text(raw)
 
 
-def imap_message_to_graph_shape(folder, num, raw_bytes):
+def _parse_imap_rfc822(raw_bytes):
+    if _NATIVE_PARSE_IMAP_RFC822 is not None and isinstance(raw_bytes, (bytes, bytearray)):
+        parsed = _NATIVE_PARSE_IMAP_RFC822(bytes(raw_bytes))
+        if isinstance(parsed, dict):
+            return parsed
     msg = email.message_from_bytes(raw_bytes)
     body_text = message_text_from_email_message(msg)
     recipients = []
@@ -127,26 +144,61 @@ def imap_message_to_graph_shape(folder, num, raw_bytes):
         recipients.extend(
             addr.lower() for addr in re.findall(r"(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}", msg.get(header, ""))
         )
-    to_recipients = [{"emailAddress": {"address": addr}} for addr in recipients]
-    headers = [{"name": key, "value": value} for key, value in msg.items()]
-    received_ts = imap_message_received_ts(msg)
+    return {
+        "body_text": body_text,
+        "recipients": recipients,
+        "subject": _decode_header_text(msg.get("Subject", "")),
+        "from_raw": msg.get("From", ""),
+        "message_id": msg.get("Message-ID", ""),
+        "received_ts": imap_message_received_ts(msg),
+        "headers": [{"name": key, "value": value} for key, value in msg.items()],
+    }
+
+
+def imap_message_to_graph_shape(folder, num, raw_bytes):
+    parsed = _parse_imap_rfc822(raw_bytes)
+    body_text = parsed["body_text"]
+    to_recipients = [{"emailAddress": {"address": addr}} for addr in parsed["recipients"]]
+    received_ts = parsed["received_ts"]
     received_iso = datetime.fromtimestamp(received_ts).isoformat() if received_ts else ""
-    from_text = _decoded_from_header(msg.get("From", ""))
+    from_text = _decoded_from_header(parsed["from_raw"])
     return {
         "id": f"imap:{folder}:{num.decode(errors='ignore') if isinstance(num, bytes) else num}",
-        "message_id": msg.get("Message-ID", ""),
-        "subject": _decode_header_text(msg.get("Subject", "")),
+        "message_id": parsed["message_id"],
+        "subject": parsed["subject"],
         "from": from_text,
         "bodyPreview": body_text[:1000],
         "body": {"content": body_text},
         "toRecipients": to_recipients,
         "ccRecipients": [],
         "bccRecipients": [],
-        "internetMessageHeaders": headers,
+        "internetMessageHeaders": parsed["headers"],
         "receivedDateTime": received_iso,
         "_source": "outlook_imap",
         "_folder": folder,
     }
+
+
+def _select_imap_folders(raw_lines, configured):
+    if _NATIVE_SELECT_IMAP_FOLDERS is not None:
+        return list(_NATIVE_SELECT_IMAP_FOLDERS([str(x) for x in raw_lines], [str(x) for x in configured]))
+    picked = []
+    by_lower = {}
+    for line in raw_lines:
+        match = re.search(r'"([^"]+)"\s*$', line) or re.search(r"\s(\S+)\s*$", line)
+        if match:
+            name = match.group(1).strip('"')
+            by_lower[name.lower()] = name
+    for candidate in configured:
+        real = by_lower.get(candidate.lower())
+        if real and real not in picked:
+            picked.append(real)
+    for key, value in by_lower.items():
+        if any(token in key for token in ("junk", "spam", "bulk")) and value not in picked:
+            picked.append(value)
+    if "INBOX" not in picked:
+        picked.insert(0, "INBOX")
+    return picked or list(configured)
 
 
 def discover_imap_folders(mail, configured=None):
@@ -155,20 +207,8 @@ def discover_imap_folders(mail, configured=None):
     try:
         typ, listing = mail.list()
         if typ == "OK":
-            by_lower = {}
-            for raw in listing or []:
-                line = raw.decode(errors="ignore") if isinstance(raw, bytes) else str(raw)
-                match = re.search(r'"([^"]+)"\s*$', line) or re.search(r"\s(\S+)\s*$", line)
-                if match:
-                    name = match.group(1).strip('"')
-                    by_lower[name.lower()] = name
-            for candidate in configured:
-                real = by_lower.get(candidate.lower())
-                if real and real not in picked:
-                    picked.append(real)
-            for key, value in by_lower.items():
-                if any(token in key for token in ("junk", "spam", "bulk")) and value not in picked:
-                    picked.append(value)
+            raw_lines = [raw.decode(errors="ignore") if isinstance(raw, bytes) else str(raw) for raw in (listing or [])]
+            return _select_imap_folders(raw_lines, configured)
     except Exception:
         picked = []
     if "INBOX" not in picked:

@@ -3,10 +3,12 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use fancy_regex::Regex as FancyRegex;
 use regex::Regex;
+use sha2::{Digest, Sha256};
 
 const HEX: &[u8; 16] = b"0123456789ABCDEF";
 const USER_SID_PREFIXES: &[&str] = &[
@@ -39,16 +41,16 @@ struct ParsedProxy {
     password: String,
 }
 
-struct SplitUrl {
-    scheme: String,
-    has_auth: bool,
-    username: String,
-    password: String,
-    hostname: String,
-    port: Option<u16>,
-    path: String,
-    query: String,
-    fragment: String,
+pub(crate) struct SplitUrl {
+    pub(crate) scheme: String,
+    pub(crate) has_auth: bool,
+    pub(crate) username: String,
+    pub(crate) password: String,
+    pub(crate) hostname: String,
+    pub(crate) port: Option<u16>,
+    pub(crate) path: String,
+    pub(crate) query: String,
+    pub(crate) fragment: String,
 }
 
 struct CompiledRegexes {
@@ -402,7 +404,7 @@ fn normalize_str(raw: &str, default_scheme: &str) -> String {
 }
 
 /// Subset of `urllib.parse.urlsplit` matching Python's authority/hostname/port parsing.
-fn py_urlsplit(url: &str) -> Option<SplitUrl> {
+pub(crate) fn py_urlsplit(url: &str) -> Option<SplitUrl> {
     let cleaned: String = url
         .chars()
         .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
@@ -933,6 +935,294 @@ pub fn infer_region(proxy: String) -> Result<String, String> {
         return Ok(m.as_str().to_uppercase());
     }
     Ok(String::new())
+}
+
+pub type ProxyTuple = (String, u16, String, String, String, String);
+
+const DIGITS: &[u8] = b"0123456789";
+const ALNUM: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+struct EntropyStream {
+    buf: Vec<u8>,
+    pos: usize,
+    counter: u64,
+}
+
+impl EntropyStream {
+    fn new(seed: Vec<u8>) -> Self {
+        let buf = if seed.is_empty() {
+            Sha256::digest(b"sms-kernel-rs-default-seed").to_vec()
+        } else {
+            seed
+        };
+        Self {
+            buf,
+            pos: 0,
+            counter: 0,
+        }
+    }
+
+    fn next_u32(&mut self) -> u32 {
+        if self.pos + 4 > self.buf.len() {
+            let mut hasher = Sha256::new();
+            hasher.update(&self.buf);
+            hasher.update(self.counter.to_le_bytes());
+            self.counter = self.counter.wrapping_add(1);
+            self.buf = hasher.finalize().to_vec();
+            self.pos = 0;
+        }
+        let val = u32::from_le_bytes([
+            self.buf[self.pos],
+            self.buf[self.pos + 1],
+            self.buf[self.pos + 2],
+            self.buf[self.pos + 3],
+        ]);
+        self.pos += 4;
+        val
+    }
+
+    fn session_id(&mut self, length: usize, digits_only: bool, avoid: &str) -> String {
+        let alphabet = if digits_only { DIGITS } else { ALNUM };
+        let size = length.max(1);
+        let mut out = Vec::with_capacity(size);
+        for _ in 0..size {
+            let idx = (self.next_u32() as usize) % alphabet.len();
+            out.push(alphabet[idx]);
+        }
+        if out.as_slice() == avoid.as_bytes()
+            && let Some(last) = out.last_mut()
+            && let Some(pos) = alphabet.iter().position(|&b| b == *last)
+        {
+            *last = alphabet[(pos + 1) % alphabet.len()];
+        }
+        String::from_utf8(out).unwrap_or_default()
+    }
+}
+
+fn find_first_sid_span(text: &str, prefixes: &[&str]) -> Option<(usize, usize)> {
+    let lower = text.to_ascii_lowercase();
+    let bytes = text.as_bytes();
+    let mut best: Option<(usize, usize)> = None;
+    for pref in prefixes {
+        let mut from = 0;
+        while let Some(rel) = lower[from..].find(pref) {
+            let start = from + rel + pref.len();
+            let mut end = start;
+            while end < bytes.len() && bytes[end].is_ascii_alphanumeric() {
+                end += 1;
+            }
+            let boundary_ok = end == bytes.len() || matches!(bytes[end], b'_' | b'-');
+            if end > start && boundary_ok && best.is_none_or(|(b, _)| start < b) {
+                best = Some((start, end));
+                break;
+            }
+            from = from + rel + 1;
+        }
+    }
+    best
+}
+
+fn find_first_rola_sid_span(text: &str) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b != b'_' {
+            continue;
+        }
+        let start = i + 1;
+        let mut end = start;
+        while end < bytes.len() && bytes[end].is_ascii_alphanumeric() {
+            end += 1;
+        }
+        if end == start {
+            continue;
+        }
+        let rest = &text[end..];
+        for tag in ["-region-", "-geo-", "-country-"] {
+            if let Some(after) = rest.strip_prefix(tag)
+                && after.len() >= 2
+                && after.as_bytes()[0].is_ascii_alphabetic()
+                && after.as_bytes()[1].is_ascii_alphabetic()
+                && (after.len() == 2 || matches!(after.as_bytes()[2], b'_' | b':'))
+            {
+                return Some((start, end));
+            }
+        }
+    }
+    None
+}
+
+fn parse_raw_clean(raw: &str) -> String {
+    let trimmed = py_trim(raw);
+    if trimmed.contains('：') {
+        trimmed.replace('：', ":")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Port of `parse_proxy` (`sms_tool/proxy/entry.py:161`).
+pub fn parse_proxy_tuple(
+    raw: Option<String>,
+    default_scheme: String,
+) -> Result<Option<ProxyTuple>, String> {
+    let Some(text) = raw else {
+        return Ok(None);
+    };
+    let clean = parse_raw_clean(&text);
+    if clean.is_empty() {
+        return Ok(None);
+    }
+    Ok(parse_proxy_internal(&clean, &default_scheme).map(|e| {
+        (
+            e.host,
+            e.port,
+            e.username,
+            e.password,
+            e.scheme.to_string(),
+            clean,
+        )
+    }))
+}
+
+/// Port of `parse_proxy_list` (`sms_tool/proxy/entry.py:890`).
+pub fn parse_proxy_list_tuples(
+    items: Vec<String>,
+    default_scheme: String,
+) -> Result<Vec<ProxyTuple>, String> {
+    let mut entries: Vec<ProxyTuple> = Vec::with_capacity(items.len());
+    let mut seen: HashSet<(String, String, u16, String)> = HashSet::with_capacity(items.len());
+    for raw in items {
+        let clean = parse_raw_clean(&raw);
+        if clean.is_empty() {
+            continue;
+        }
+        let Some(entry) = parse_proxy_internal(&clean, &default_scheme) else {
+            continue;
+        };
+        let key = (
+            entry.scheme.to_string(),
+            entry.host.clone(),
+            entry.port,
+            entry.username.clone(),
+        );
+        if !seen.insert(key) {
+            continue;
+        }
+        entries.push((
+            entry.host,
+            entry.port,
+            entry.username,
+            entry.password,
+            entry.scheme.to_string(),
+            clean,
+        ));
+    }
+    Ok(entries)
+}
+
+/// Port of `rotate_session` (`sms_tool/proxy/entry.py:620`).
+pub fn rotate_session(
+    proxy: String,
+    iso_code: String,
+    entropy: Vec<u8>,
+) -> Result<String, String> {
+    if proxy.is_empty() {
+        return Ok(proxy);
+    }
+    let iso = py_trim(&iso_code).to_uppercase();
+    let Some(parsed) = py_urlsplit(&proxy) else {
+        return Ok(proxy);
+    };
+    let mut username = percent_decode(&parsed.username);
+    let mut password = percent_decode(&parsed.password);
+    if username.is_empty() && password.is_empty() {
+        return Ok(proxy);
+    }
+    let rx = regexes()?;
+    let mut rng = EntropyStream::new(entropy);
+    let mut changed = false;
+
+    if !iso.is_empty() {
+        if let Some(caps) = rx.user_region_retarget.captures(&username)
+            && let Some(m) = caps.get(0)
+        {
+            let replacement = format!(
+                "{}{}{}{}{}",
+                &caps["lead"], &caps["tag"], &caps["sep"], iso, &caps["tail"]
+            );
+            username.replace_range(m.start()..m.end(), &replacement);
+            changed = true;
+        }
+        if let Some(caps) = rx.ipwo_retarget.captures(&username)
+            && let Some(m) = caps.get(0)
+        {
+            let replacement = format!("{}{}{}", &caps["prefix"], iso, &caps["tail"]);
+            username.replace_range(m.start()..m.end(), &replacement);
+            changed = true;
+        }
+    }
+
+    if let Some((start, end)) = find_first_sid_span(&username, USER_SID_PREFIXES) {
+        let old = username[start..end].to_string();
+        let digits_only = !old.is_empty() && old.bytes().all(|b| b.is_ascii_digit());
+        let next = rng.session_id(old.len(), digits_only, &old);
+        username.replace_range(start..end, &next);
+        changed = true;
+    }
+
+    if let Some((start, end)) = find_first_rola_sid_span(&username) {
+        let old = username[start..end].to_string();
+        let digits_only = !old.is_empty() && old.bytes().all(|b| b.is_ascii_digit());
+        let next = rng.session_id(old.len(), digits_only, &old);
+        username.replace_range(start..end, &next);
+        changed = true;
+    }
+
+    if let Some(caps) = rx.kookeey_pw.captures(&password) {
+        let country = if iso.is_empty() {
+            caps["cc"].to_uppercase()
+        } else {
+            iso
+        };
+        let old_sid = &caps["sid"];
+        let digits_only = !old_sid.is_empty() && old_sid.bytes().all(|b| b.is_ascii_digit());
+        let next = rng.session_id(old_sid.len(), digits_only, old_sid);
+        password = format!("{}-{}-{}-{}", &caps["base"], country, next, &caps["ttl"]);
+        changed = true;
+    } else {
+        if !iso.is_empty()
+            && let Some(caps) = rx.pw_region_retarget.captures(&password)
+            && let Some(m) = caps.get(0)
+        {
+            let cc_out = if py_islower(&caps["cc"]) {
+                iso.to_lowercase()
+            } else {
+                iso
+            };
+            let replacement = format!("{}{}{}", &caps["prefix"], cc_out, &caps["tail"]);
+            password.replace_range(m.start()..m.end(), &replacement);
+            changed = true;
+        }
+        if let Some((start, end)) = find_first_sid_span(&password, PW_SID_PREFIXES) {
+            let old = password[start..end].to_string();
+            let digits_only = !old.is_empty() && old.bytes().all(|b| b.is_ascii_digit());
+            let next = rng.session_id(old.len(), digits_only, &old);
+            password.replace_range(start..end, &next);
+            changed = true;
+        }
+    }
+
+    if !changed {
+        return Ok(proxy);
+    }
+    if parsed.hostname.is_empty() {
+        let cleaned: String = proxy
+            .chars()
+            .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
+            .collect();
+        return Ok(cleaned);
+    }
+    Ok(rebuild_credentials(&parsed, &username, &password, &proxy))
 }
 
 #[cfg(test)]

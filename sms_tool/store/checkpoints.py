@@ -98,3 +98,42 @@ def clear_registration_checkpoint(email, *, runtime_config: ConfigInput = None):
     finally:
         conn.close()
     return True
+
+
+_PRE_CREATE_CHECKPOINT_STATES = ("mailbox_ready", "identity_ready", "auth_flow")
+DEFAULT_PRE_CREATE_CHECKPOINT_TTL_SECONDS = 7 * 86400
+DEFAULT_POST_CREATE_CHECKPOINT_TTL_SECONDS = 30 * 86400
+
+
+def prune_stale_registration_checkpoints(
+    *,
+    pre_create_max_age_seconds: int = DEFAULT_PRE_CREATE_CHECKPOINT_TTL_SECONDS,
+    post_create_max_age_seconds: int = DEFAULT_POST_CREATE_CHECKPOINT_TTL_SECONDS,
+    now: int = 0,
+    runtime_config: ConfigInput = None,
+) -> int:
+    """Delete expired checkpoints so aborted historical runs do not accumulate forever.
+
+    Pre-create states (``mailbox_ready`` / ``identity_ready`` / ``auth_flow``) are
+    non-resumable after a short window and are pruned after ``pre_create_max_age_seconds``
+    (default 7 days); post-create states survive longer (default 30 days) before expiry.
+    """
+    stamp = int(now or time.time())
+    pre_cutoff = stamp - max(60, int(pre_create_max_age_seconds))
+    post_cutoff = stamp - max(60, int(post_create_max_age_seconds))
+    init_database(runtime_config=runtime_config)
+    conn = _connect(runtime_config=runtime_config)
+    try:
+        placeholders = ",".join("?" for _ in _PRE_CREATE_CHECKPOINT_STATES)
+        cursor = conn.execute(
+            f"""
+            DELETE FROM registration_checkpoints
+            WHERE (state IN ({placeholders}) AND updated_at < ?)
+               OR (state NOT IN ({placeholders}) AND updated_at < ?)
+            """,
+            (*_PRE_CREATE_CHECKPOINT_STATES, pre_cutoff, *_PRE_CREATE_CHECKPOINT_STATES, post_cutoff),
+        )
+        conn.commit()
+        return int(cursor.rowcount or 0)
+    finally:
+        conn.close()

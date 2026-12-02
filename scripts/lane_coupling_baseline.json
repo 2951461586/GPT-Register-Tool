@@ -3,20 +3,13 @@
   "registration_to_payment": [],
   "payment_to_registration": [],
   "payment_importers_outside_lane": [
-    "sms_tool.accounts.account_promotion",
     "sms_tool.accounts.account_recovery",
-    "sms_tool.accounts.promotion_batch",
     "sms_tool.cli",
     "sms_tool.cli_parsers.payment",
     "sms_tool.commands.helpers",
     "sms_tool.commands.payment",
     "sms_tool.commands.payment_links",
-    "sms_tool.config.schema",
-    "sms_tool.desktop.read",
-    "sms_tool.operation_journal",
-    "sms_tool.proxy.registry",
-    "sms_tool.store.markers",
-    "sms_tool.store.normalize"
+    "sms_tool.operation_journal"
   ],
   "root_to_adapter_layers": [
     [

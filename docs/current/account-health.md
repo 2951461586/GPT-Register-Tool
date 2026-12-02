@@ -206,7 +206,7 @@ The 优惠状态 badge has three representations:
   Display copy only.
 - `promotion_state` — the machine state (`trial_eligible`, `subscribed`,
   `free`, `auth_invalid`, `probe_failed`, `unknown`), defined in
-  `sms_tool/payment/promotion_states.py` and pinned cross-language by
+  `sms_tool/kernel/promotion_states.py` and pinned cross-language by
   `tests/fixtures/promotion_status_cases.json`. Filtering, sorting and
   branching must key off the state, never the label.
 - `promotion_display` — the string the desktop renders. It is produced on the

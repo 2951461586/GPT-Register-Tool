@@ -11,6 +11,7 @@ pub mod data_saver;
 pub mod playwright_proxy;
 pub mod profile_reclaim;
 pub mod registration_device_seed;
+pub mod registration_funnel;
 pub mod registration_quality;
 pub mod sentinel_client_digest;
 pub mod sentinel_device_check;

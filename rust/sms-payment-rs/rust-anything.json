@@ -9,7 +9,7 @@
       "name": "batch-report-parse-rs",
       "module": "sms_payment_rs.batch_report_parse",
       "unit": "sms_tool/payment/batch_report.py",
-      "cases": 466,
+      "cases": 475,
       "speedup": "3.0×",
       "exports": [
         {
@@ -43,6 +43,78 @@
             }
           ],
           "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "batch_counts",
+          "file": "sms_tool/payment/batch_report.py",
+          "line": 83,
+          "params": [
+            {
+              "name": "results",
+              "ts_type": "unknown[]",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "requested",
+              "ts_type": "number",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "Record<string, number>",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "matrix_summary",
+          "file": "sms_tool/payment/batch_report.py",
+          "line": 154,
+          "params": [
+            {
+              "name": "results",
+              "ts_type": "unknown[]",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "cells",
+              "ts_type": "unknown[]",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "sanitize_report_value",
+          "file": "sms_tool/payment/batch_report.py",
+          "line": 227,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "key",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
           "is_async": false,
           "is_generator": false,
           "type_params": [],

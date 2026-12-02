@@ -571,7 +571,7 @@ def test_promotion_explicit_proxy_wins_over_pool():
 from pathlib import Path as _Path
 
 from sms_tool.accounts.account_promotion import promotion_status_code
-from sms_tool.payment.promotion_states import promotion_marker_is_stale
+from sms_tool.kernel.promotion_states import promotion_marker_is_stale
 
 _PROMOTION_FIXTURE = _Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "promotion_status_cases.json"
 
@@ -613,3 +613,123 @@ def test_promotion_marker_is_stale_rule_is_single_owned():
     assert promotion_marker_is_stale("AT失效", "", "401") is False
     assert promotion_marker_is_stale("", "probe_failed", "200") is False
     assert promotion_marker_is_stale("Free·无优惠", "free", "200") is False
+
+
+def test_kernel_promotion_states_is_single_owner():
+    from sms_tool.kernel import promotion_states as kernel_ps
+    from sms_tool.payment import checkout_contract
+
+    assert checkout_contract.TEAM_TRIAL_CAMPAIGN_ID == kernel_ps.TEAM_TRIAL_CAMPAIGN_ID
+    assert not (_Path(__file__).resolve().parents[2] / "sms_tool" / "payment" / "promotion_states.py").exists()
+
+
+def test_markers_strip_credentials_from_sqlite_raw_json_but_keep_session_file(tmp_path):
+    import sms_tool.store.markers as markers
+
+    config = {
+        "chatgpt": {},
+        "storage": {"sqlite_path": str(tmp_path / "accounts.sqlite3")},
+        "runtime": {"directory": str(tmp_path)},
+    }
+    session_path = tmp_path / "session_secret.json"
+    secret_session = {
+        "email": "secret-strip@example.test",
+        "success": True,
+        "status": "registered",
+        "access_token": "eyJ.secret.access",
+        "session_token": "sess-secret-token",
+        "cookie_header": "__Secure-next-auth.session-token=supersecret",
+        "password": "PlainPassword!123",
+        "totp_secret": "JBSWY3DPEHPK3PXP",
+        "response": {"auth_session": {"accessToken": "nested-secret"}, "status": 200},
+        "mailbox": {"email": "secret-strip@example.test", "provider": "remail", "password": "mail-secret"},
+    }
+    session_path.write_text(json.dumps(secret_session), encoding="utf-8")
+    assert upsert_account(secret_session, json_path=str(session_path), runtime_config=config)
+
+    assert markers.mark_promotion_status(
+        secret_session["email"],
+        "可试用Plus·-100%·×1month",
+        {"ok": True, "promotion_status": "可试用Plus·-100%·×1month", "promotion_state": "trial_eligible"},
+        runtime_config=config,
+    )
+    assert markers.mark_quota_status(
+        secret_session["email"],
+        "200",
+        {"ok": True, "status_code": 200},
+        runtime_config=config,
+    )
+
+    record = get_account_record(secret_session["email"], runtime_config=config)
+    raw_text = str(record["raw_json"])
+    for leaked in (
+        "eyJ.secret.access",
+        "sess-secret-token",
+        "supersecret",
+        "PlainPassword!123",
+        "JBSWY3DPEHPK3PXP",
+        "nested-secret",
+        "mail-secret",
+    ):
+        assert leaked not in raw_text, f"credential leaked into accounts.raw_json: {leaked}"
+
+    on_disk = json.loads(session_path.read_text(encoding="utf-8"))
+    assert on_disk["access_token"] == "eyJ.secret.access"
+    assert on_disk["totp_secret"] == "JBSWY3DPEHPK3PXP"
+    assert on_disk["promotion_state"] == "trial_eligible"
+
+
+def test_refresh_promotion_statuses_honors_emit_batch_events_and_skip_preflight(tmp_path):
+    from sms_tool.accounts import promotion_batch
+
+    config = {
+        "chatgpt": {},
+        "storage": {"sqlite_path": str(tmp_path / "accounts.sqlite3")},
+        "runtime": {"directory": str(tmp_path)},
+    }
+    assert upsert_account(
+        {"email": "quiet@example.test", "success": True, "access_token": "at-quiet"},
+        runtime_config=config,
+    )
+    emitted: list[tuple] = []
+    preflight_calls = {"n": 0}
+
+    def fake_emit(*args, **kwargs):
+        emitted.append((args, kwargs))
+
+    def fake_preflight(*_a, **_k):
+        preflight_calls["n"] += 1
+        return []
+
+    def fake_check(account, **_k):
+        return {
+            "ok": True,
+            "status_code": 200,
+            "promotion_status": "Free·无优惠",
+            "promotion_state": "free",
+        }
+
+    with (
+        patch.object(promotion_batch, "CFG", config),
+        patch(
+            "sms_tool.storage.get_account_record", side_effect=lambda e: get_account_record(e, runtime_config=config)
+        ),
+        patch(
+            "sms_tool.storage.mark_promotion_status",
+            side_effect=lambda *a, **kw: mark_promotion_status(*a, runtime_config=config, **kw),
+        ),
+        patch.object(promotion_batch, "_emit_account_batch_event", side_effect=fake_emit),
+        patch.object(promotion_batch, "_preflight_egress", side_effect=fake_preflight),
+        patch.object(promotion_batch, "check_account_promotion", side_effect=fake_check),
+    ):
+        summary = promotion_batch.refresh_promotion_statuses(
+            emails=["quiet@example.test"],
+            workers=1,
+            emit_batch_events=False,
+            skip_preflight=True,
+        )
+
+    assert summary["total"] == 1
+    assert summary["success"] == 1
+    assert emitted == []
+    assert preflight_calls["n"] == 0

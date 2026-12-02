@@ -257,3 +257,50 @@ def test_ttl_comes_from_the_retry_policy_and_is_floored(tmp_path):
 
     default = RegistrationRetryGuard({}, path=tmp_path / "c.json")
     assert default.otp_pending_quarantine_seconds == 86400
+
+
+def test_stale_expired_rows_auto_prune_while_dead_end_and_active_survive(tmp_path):
+    """超过 7 天的已过期冷却/隔离记录在写入时自动裁剪，但永久死路与生效中的记录保留。"""
+    now = int(time.time())
+    stale_ts = now - 8 * 86400
+    path = tmp_path / "prune_guard.json"
+    path.write_text(
+        json.dumps(
+            {
+                "stale@example.com": {
+                    "email": "stale@example.com",
+                    "failures": 2,
+                    "last_attempt_at": stale_ts,
+                    "cooldown_until": stale_ts + 60,
+                    "quarantined": False,
+                    "dead_end": False,
+                },
+                "dead@example.com": {
+                    "email": "dead@example.com",
+                    "failures": 1,
+                    "last_attempt_at": now - 30 * 86400,
+                    "cooldown_until": 0,
+                    "quarantined": False,
+                    "dead_end": True,
+                    "dead_end_reason": "user_already_exists",
+                },
+                "active@example.com": {
+                    "email": "active@example.com",
+                    "failures": 1,
+                    "last_attempt_at": now - 10,
+                    "cooldown_until": now + 3600,
+                    "quarantined": False,
+                    "dead_end": False,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    guard = RegistrationRetryGuard({}, path=path)
+    guard.record("fresh@example.com", failure_class="network", error="timeout")
+
+    stored = guard._read()
+    assert "stale@example.com" not in stored
+    assert "dead@example.com" in stored
+    assert "active@example.com" in stored
+    assert "fresh@example.com" in stored

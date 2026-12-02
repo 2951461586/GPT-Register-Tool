@@ -29,8 +29,8 @@ from .account_identity import (
 from ..transport.auth_headers import auth_impersonate, chatgpt_headers
 from ..transport import endpoints
 from ..config import CFG
-from ..phone.phone_proxy import normalize_proxy_url, redact_proxy_url as _redact_proxy_url
-from ..payment.promotion_states import (
+from ..proxy.entry import normalize_proxy_url, redact_proxy_url as _redact_proxy_url
+from ..kernel.promotion_states import (
     PROMOTION_STATE_AUTH_INVALID,
     PROMOTION_STATE_FREE,
     PROMOTION_STATE_PROBE_FAILED,
@@ -447,7 +447,7 @@ def promotion_status_code(result: Any) -> str:
     :func:`promotion_status_label`.
 
     Persisted as ``promotion_state`` next to the display label so the desktop
-    filter/sort consumes a stable enum (see ``sms_tool/payment/promotion_states.py``)
+    filter/sort consumes a stable enum (see ``sms_tool/kernel/promotion_states.py``)
     instead of substring-matching Chinese copy.
     """
     if not isinstance(result, dict) or not result:

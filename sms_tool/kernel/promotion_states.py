@@ -6,8 +6,10 @@ promotion status keys off the stable ASCII states defined here -- a label
 reword must never change behaviour again (2026-09-12 scan: the desktop
 substring-matched "可试用"+"plus" until this module existed).
 
-Dependency-free by design: ``store/`` (boundary rule 2) imports it alongside
-``account_promotion``, ``desktop_read`` and the cross-language contract tests.
+Dependency-free kernel vocabulary by design: ``store/`` (boundary rule 2),
+``accounts/``, ``desktop/read`` and ``payment/`` all import it without creating
+cross-lane or upward directory edges. ``sms_tool/payment/promotion_states.py``
+remains as a compatibility re-export shell.
 """
 
 from __future__ import annotations

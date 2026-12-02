@@ -74,11 +74,7 @@
                     Background="{DynamicResource Surface.Card}"
                     BorderBrush="{DynamicResource Divider}"
                     BorderThickness="1"
-                    IsHitTestVisible="False">
-              <Border.RenderTransform>
-                <TranslateTransform x:Name="ActiveTabSlide" X="0"/>
-              </Border.RenderTransform>
-            </Border>
+                    IsHitTestVisible="False"/>
             <StackPanel Orientation="Horizontal">
               <RadioButton x:Name="LogTabButton"
                            GroupName="WorkbenchConsoleTabs"
@@ -211,7 +207,8 @@
 
         <Border Grid.Row="0" Background="{DynamicResource Divider}"/>
 
-        <!-- Live Log Panel: deep Surface.Terminal well -->
+        <!-- Live Log Panel: deep Surface.Terminal well (NoWrap + Display formatting
+             avoids full-document DirectWrite re-wrapping on window/sidebar resize) -->
         <Border x:Name="LogPane" Grid.Row="1" Background="{DynamicResource Surface.Terminal}">
           <TextBox x:Name="LogTextBox"
                    Text="{Binding LogPanel.Text, Mode=OneWay}"
@@ -221,13 +218,13 @@
                    BorderThickness="0"
                    FontFamily="{StaticResource Font.Mono}"
                    FontSize="{StaticResource Type.Mono.Size}"
-                   TextOptions.TextFormattingMode="Ideal"
+                   TextOptions.TextFormattingMode="Display"
                    TextOptions.TextRenderingMode="ClearType"
                    TextOptions.TextHintingMode="Fixed"
                    IsReadOnly="True"
                    VerticalScrollBarVisibility="Auto"
-                   HorizontalScrollBarVisibility="Disabled"
-                   TextWrapping="Wrap"
+                   HorizontalScrollBarVisibility="Auto"
+                   TextWrapping="NoWrap"
                    VerticalAlignment="Stretch"
                    HorizontalAlignment="Stretch"
                    Padding="12,8,12,10"

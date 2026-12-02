@@ -231,6 +231,113 @@ pub fn classify_network_type(intel: serde_json::Value) -> Result<String, String>
     Ok("unknown".to_string())
 }
 
+// ---------------------------------------------------------------------------
+// ASN aggregation helpers
+// ---------------------------------------------------------------------------
+
+use std::collections::HashMap;
+
+pub const NETWORK_RESIDENTIAL: &str = "residential";
+pub const NETWORK_MOBILE: &str = "mobile";
+pub const REASON_COUNTRY_MISMATCH: &str = "country_mismatch";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AsnSummaryRow {
+    pub asn: String,
+    pub isp: String,
+    pub sample_count: usize,
+    pub success_count: usize,
+    pub eligible_count: usize,
+    pub country_match_rate: f64,
+    pub stability_rate: f64,
+    pub residential_rate: f64,
+    pub median_latency_ms: Option<i64>,
+    pub median_quality_score: i64,
+}
+
+#[derive(Debug, Default)]
+pub struct AsnGroupAcc {
+    pub asn: String,
+    pub sample_count: usize,
+    pub success_count: usize,
+    pub eligible_count: usize,
+    pub country_match_count: usize,
+    pub stable_count: usize,
+    pub residential_count: usize,
+    pub latencies: Vec<i64>,
+    pub scores: Vec<i64>,
+    pub isp_counts: HashMap<String, (usize, usize)>,
+}
+
+/// Round `(num / den) * 100.0` to 1 decimal place matching Python's `round(x, 1)` (ties-to-even).
+pub fn py_percent_round_1(num: usize, den: usize) -> f64 {
+    if den == 0 {
+        return 0.0;
+    }
+    let val = (num as f64 / den as f64) * 100.0;
+    format!("{val:.1}").parse::<f64>().unwrap_or(0.0)
+}
+
+/// Exact match for `int(statistics.median(values))` on integer lists.
+pub fn py_median_int(values: &mut [i64]) -> i64 {
+    values.sort_unstable();
+    let n = values.len();
+    if n % 2 == 1 {
+        values[n / 2]
+    } else {
+        let sum = (values[n / 2 - 1] as i128) + (values[n / 2] as i128);
+        (sum / 2) as i64
+    }
+}
+
+pub fn finalize_asn_groups(groups: Vec<AsnGroupAcc>) -> Vec<AsnSummaryRow> {
+    let mut rows: Vec<AsnSummaryRow> = Vec::with_capacity(groups.len());
+    for mut g in groups {
+        let total = g.sample_count;
+        let isp = g
+            .isp_counts
+            .into_iter()
+            .max_by(|(_, (c1, p1)), (_, (c2, p2))| c1.cmp(c2).then_with(|| p2.cmp(p1)))
+            .map(|(name, _)| name)
+            .unwrap_or_default();
+        let median_latency_ms = if g.latencies.is_empty() {
+            None
+        } else {
+            Some(py_median_int(&mut g.latencies))
+        };
+        let median_quality_score = if g.scores.is_empty() {
+            0
+        } else {
+            py_median_int(&mut g.scores)
+        };
+        rows.push(AsnSummaryRow {
+            asn: g.asn,
+            isp,
+            sample_count: total,
+            success_count: g.success_count,
+            eligible_count: g.eligible_count,
+            country_match_rate: py_percent_round_1(g.country_match_count, total),
+            stability_rate: py_percent_round_1(g.stable_count, total),
+            residential_rate: py_percent_round_1(g.residential_count, total),
+            median_latency_ms,
+            median_quality_score,
+        });
+    }
+    rows.sort_by(|a, b| {
+        b.eligible_count
+            .cmp(&a.eligible_count)
+            .then_with(|| b.median_quality_score.cmp(&a.median_quality_score))
+            .then_with(|| b.stability_rate.total_cmp(&a.stability_rate))
+            .then_with(|| {
+                a.median_latency_ms
+                    .unwrap_or(999_999)
+                    .cmp(&b.median_latency_ms.unwrap_or(999_999))
+            })
+            .then_with(|| a.asn.cmp(&b.asn))
+    });
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,5 +374,27 @@ mod tests {
             classify_network_type(json!({"country": "US", "org": "   "})).unwrap(),
             "unknown"
         );
+    }
+
+    #[test]
+    fn finalizes_and_ranks_asn_groups() {
+        let mut g = AsnGroupAcc {
+            asn: "AS7922".into(),
+            sample_count: 2,
+            success_count: 2,
+            eligible_count: 2,
+            country_match_count: 2,
+            stable_count: 2,
+            residential_count: 2,
+            latencies: vec![151, 100],
+            scores: vec![90, 100],
+            isp_counts: HashMap::new(),
+        };
+        g.isp_counts.insert("Comcast".into(), (2, 0));
+        let rows = finalize_asn_groups(vec![g]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].median_latency_ms, Some(125));
+        assert_eq!(rows[0].median_quality_score, 95);
+        assert_eq!(rows[0].stability_rate, 100.0);
     }
 }

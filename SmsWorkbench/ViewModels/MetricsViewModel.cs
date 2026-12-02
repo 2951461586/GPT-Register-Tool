@@ -31,6 +31,7 @@ namespace SmsWorkbench.ViewModels
 
         private readonly List<Attempt> samples = new();
         private IReadOnlyList<double> throughput = new double[BucketCount];
+        private bool throughputIsAllZero = true;
 
         private int attemptsPerMinute;
         private string summaryText = "";
@@ -108,11 +109,20 @@ namespace SmsWorkbench.ViewModels
         }
 
         /// <summary>Drops samples outside the window and recomputes every derived value.</summary>
-        public void Sample(DateTime? nowUtc = null)
+        public void Sample(DateTime? nowUtc = null) => SampleCore(nowUtc, force: false);
+
+        private void SampleCore(DateTime? nowUtc, bool force)
         {
             DateTime now = nowUtc ?? DateTime.UtcNow;
             DateTime cutoff = now - HistoryWindow;
             samples.RemoveAll(sample => sample.AtUtc < cutoff);
+
+            if (!force && samples.Count == 0 && throughputIsAllZero && summaryText.Length > 0)
+            {
+                // Idle fast path: avoids allocating a fresh 60-element array and
+                // redrawing Sparkline every 2s when no terminal attempts exist.
+                return;
+            }
 
             double[] buckets = new double[BucketCount];
             foreach (Attempt attempt in samples)
@@ -124,6 +134,7 @@ namespace SmsWorkbench.ViewModels
                 buckets[BucketCount - 1 - bucket] += 1;
             }
 
+            throughputIsAllZero = samples.Count == 0;
             AttemptsPerMinute = samples.Count(attempt => now - attempt.AtUtc <= RateWindow);
             Throughput = buckets;
 
@@ -146,7 +157,7 @@ namespace SmsWorkbench.ViewModels
         }
 
         /// <summary>Recomposes the localized summary after a language switch.</summary>
-        public void RefreshLanguage() => Sample();
+        public void RefreshLanguage() => SampleCore(nowUtc: null, force: true);
 
         /// <summary>
         /// Rebuilds the failure split from the same window the rate uses.

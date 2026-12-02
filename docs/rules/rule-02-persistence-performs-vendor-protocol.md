@@ -1,6 +1,6 @@
 # Rule 02 — Persistence performs no vendor protocol calls
 
-> Part of [Boundary Rule Checks](../../architecture.md#boundary-rule-checks).
+> Part of [Boundary Rule Checks](../architecture.md#boundary-rule-checks).
 > The **number is a contract**: tests, scripts and other docs cite `Rule 2`,
 > so a renumbered rule is a broken reference, not a cosmetic change.
 

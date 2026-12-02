@@ -384,6 +384,52 @@ class SafetyRails(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(0, main(["--root", tmp]))
 
+    def test_orphan_sessions_and_checkpoints_report_is_read_only(self):
+        import sqlite3
+
+        from scripts.runtime_retention import report_orphan_sessions_and_checkpoints
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runtime_dir = root / "runtime"
+            sessions_dir = root / "sessions"
+            runtime_dir.mkdir()
+            sessions_dir.mkdir()
+
+            tracked = sessions_dir / "session_tracked.json"
+            orphan = sessions_dir / "session_orphan.json"
+            tracked.write_text('{"email": "tracked@example.test"}', encoding="utf-8")
+            orphan.write_text('{"email": "orphan@example.test"}', encoding="utf-8")
+
+            db_path = runtime_dir / "accounts.sqlite3"
+            conn = sqlite3.connect(str(db_path))
+            try:
+                conn.execute("CREATE TABLE accounts (email TEXT, json_path TEXT)")
+                conn.execute("CREATE TABLE registration_checkpoints (email TEXT, state TEXT, updated_at INTEGER)")
+                conn.execute("INSERT INTO accounts VALUES (?, ?)", ("tracked@example.test", str(tracked)))
+                old_ts = int(time.time()) - 10 * 86400
+                conn.execute(
+                    "INSERT INTO registration_checkpoints VALUES (?, ?, ?)",
+                    ("stale@example.test", "mailbox_ready", old_ts),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            report = report_orphan_sessions_and_checkpoints(runtime_dir, sessions_dir=sessions_dir)
+            self.assertEqual(report["total_sessions"], 2)
+            self.assertEqual(report["orphan_sessions"], 1)
+            self.assertEqual(report["total_checkpoints"], 1)
+            self.assertEqual(report["stale_checkpoints"], 1)
+            # Read-only guarantee: neither the orphan file nor the DB row was deleted.
+            self.assertTrue(orphan.exists())
+            conn = sqlite3.connect(str(db_path))
+            try:
+                remaining = conn.execute("SELECT COUNT(*) FROM registration_checkpoints").fetchone()[0]
+            finally:
+                conn.close()
+            self.assertEqual(remaining, 1)
+
 
 class CliSmoke(unittest.TestCase):
     def test_module_runs_as_a_script(self):

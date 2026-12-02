@@ -274,11 +274,19 @@ public sealed class DesktopWindowSmokeTests
             // A3 moved the sidebar into a UserControl; its namescope is the
             // control's, not the window's.
             var sidebar = Assert.Single(FindVisualChildren<Sidebar>(main));
+            var sidebarColumn = Assert.IsType<ColumnDefinition>(main.FindName("SidebarColumn"));
+            var sidebarHost = Assert.IsType<Border>(main.FindName("SidebarHost"));
+            var workspaceSheet = Assert.IsType<Border>(main.FindName("WorkspaceSheet"));
+            Assert.NotNull(main.FindName("SidebarSlide"));
+            Assert.NotNull(main.FindName("WorkspaceSlide"));
             Assert.True(sidebar.ActualWidth > 0, "the sidebar did not get laid out");
             Assert.False(sidebar.IsCollapsed);
             var sidebarToggle = Assert.IsType<Button>(sidebar.FindName("SidebarToggleButton"));
+            var workspaceSlide = Assert.IsType<TranslateTransform>(main.FindName("WorkspaceSlide"));
             sidebarToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.True(main.SidebarCollapsed, "the toggle must route through ToggleRequested");
+            Assert.Equal(64.0, sidebarColumn.Width.Value);
+            Assert.Equal(1, Grid.GetColumnSpan(sidebarHost));
             sidebar.UpdateLayout();
             var firstNavButton = FindVisualChildren<IconNavButton>(sidebar).First();
             var toggleGlyph = Assert.Single(FindVisualChildren<System.Windows.Shapes.Path>(sidebarToggle));
@@ -290,8 +298,24 @@ public sealed class DesktopWindowSmokeTests
             Assert.True(
                 Math.Abs(toggleCenterX - navCenterX) <= 0.5,
                 $"Collapsed sidebar toggle icon (cx={toggleCenterX:F1}) is not aligned with nav icons (cx={navCenterX:F1})");
+            // Settle the synchronous visual hold (in live UI the deferred Loaded slide
+            // animates WorkspaceSlide.X from 176 -> 0; tests run without a render loop).
+            workspaceSlide.X = 0;
             sidebarToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.False(main.SidebarCollapsed);
+            if (SystemParameters.ClientAreaAnimation && workspaceSheet.ActualWidth > 0)
+            {
+                // Expand slides the full-width 240px sidebar overlay while keeping
+                // Column 0 at 64px until Completed, avoiding per-frame right-pane layout.
+                Assert.Equal(2, Grid.GetColumnSpan(sidebarHost));
+                Assert.Equal(240.0, sidebarHost.Width);
+                Assert.Equal(64.0, sidebarColumn.Width.Value);
+            }
+            else
+            {
+                Assert.Equal(1, Grid.GetColumnSpan(sidebarHost));
+                Assert.Equal(240.0, sidebarColumn.Width.Value);
+            }
             var brandTitle = Assert.IsType<TextBlock>(sidebar.FindName("SidebarBrandTitle"));
             Assert.Equal("GPT Register Tool", brandTitle.Text);
             var formattedBrandTitle = new FormattedText(
@@ -475,6 +499,11 @@ public sealed class DesktopWindowSmokeTests
             Assert.NotNull(sidebar.FindResource("SidebarNavButtonStyle"));
             Assert.NotNull(main.FindResource("ToolbarIconPath"));
             Assert.NotNull(main.FindResource("BooleanToVisibilityConverter"));
+            var probeBadgeText = new TextBlock { Style = (Style)main.FindResource("StatusBadgeText"), Text = "OK" };
+            var probeBadge = new Border { Style = (Style)main.FindResource("StatusBadge"), Tag = "success", Child = probeBadgeText };
+            Assert.Same(main.FindResource("BadgeSuccessFg"), probeBadgeText.Foreground);
+            probeBadge.Tag = "danger";
+            Assert.Same(main.FindResource("BadgeDangerFg"), probeBadgeText.Foreground);
             // A2 moved the title bar into its own control; the three buttons live
             // in the control's namescope, not the window's.
             var titleBar = Assert.Single(FindVisualChildren<TitleBar>(main));

@@ -1,6 +1,6 @@
 # Rule 01 — Transport must not depend on registration policy
 
-> Part of [Boundary Rule Checks](../../architecture.md#boundary-rule-checks).
+> Part of [Boundary Rule Checks](../architecture.md#boundary-rule-checks).
 > The **number is a contract**: tests, scripts and other docs cite `Rule 1`,
 > so a renumbered rule is a broken reference, not a cosmetic change.
 

@@ -22,7 +22,7 @@ from ..transport.http_utils import (
     json_or_raw as _json_or_raw,
 )
 from ..mailbox.router import poll_email_otp
-from ..phone.phone_proxy import redact_proxy_url
+from ..proxy.entry import redact_proxy_url
 from ..registration.concurrency import mark_registration_rate_limited
 
 __all__ = [

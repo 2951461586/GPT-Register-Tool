@@ -30,6 +30,7 @@ _NATIVE_CFWORKER_HTML = load_native_module(
 _NATIVE_DISPLAY_TEXT = getattr(_NATIVE_CFWORKER_HTML, "_display_text", None)
 _NATIVE_STRIP_LEADING_CSS = getattr(_NATIVE_CFWORKER_HTML, "_strip_leading_css", None)
 _NATIVE_EXTRACT_EMAILS = getattr(_NATIVE_CFWORKER_HTML, "_extract_emails", None)
+_NATIVE_DECODE_RFC822_BODY = getattr(_NATIVE_CFWORKER_HTML, "_decode_rfc822_body", None)
 
 
 EMAIL_RE = re.compile(r"(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}")
@@ -439,6 +440,10 @@ def _message_body_text(msg):
 
 def _decode_rfc822_body(raw):
     value = str(raw or "")
+    if _NATIVE_DECODE_RFC822_BODY is not None:
+        native = _NATIVE_DECODE_RFC822_BODY(value)
+        if native is not None:
+            return native
     if not value or not re.search(
         r"(?mi)^(from|subject|content-type|mime-version|received|dkim-signature|arc-|return-path|sender|to|date):",
         value,

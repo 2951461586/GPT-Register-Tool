@@ -32,14 +32,6 @@
       "reason": "deferred",
       "why": "Relocated from codex/oauth.py during monolith split: mailbox pool lookup runs only on fallback rehydration paths to avoid pulling pool I/O at import time."
     },
-    "sms_tool/config/schema.py -> sms_tool.payment.catalog": {
-      "reason": "deferred",
-      "why": "validate_config imports the catalog inside the function so sms_tool.config (imported by ~64 modules) does not pull the payment lane in at module scope"
-    },
-    "sms_tool/config/schema.py -> sms_tool.payment.flow": {
-      "reason": "deferred",
-      "why": "validate_config imports the stage vocabulary inside the function for the same reason as payment_catalog: the config hub must stay above the payment lane at import time"
-    },
     "sms_tool/desktop/read.py -> sms_tool.accounts.account_identity": {
       "reason": "deferred",
       "why": "Account identity provenance (2026-10-28): _identity_payload reads identity_context through the canonical account_identity() reader so the fingerprint_key/proxy_affinity field names have one owner instead of a second copy here. account_identity pulls the fingerprint pool and phone_proxy (requests), and the account read is the desktop's hot start path, so the import runs inside the payload builder."
@@ -150,7 +142,7 @@
     },
     "sms_tool/payment/routing.py -> sms_tool.paypal.proxy": {
       "reason": "deferred",
-      "why": "Stage-proxy decoupling (2026-11-28): the former payment.routing <-> paypal.proxy cycle was broken when paypal.proxy switched to payment.method_config and stage-proxy health moved to proxy.stage_health. select_proxy_from_pool and rotate_proxy_session stay function-local so importing payment.routing never pulls requests/curl_cffi, while preserving the test patch seams on sms_tool.paypal.proxy."
+      "why": "Stage-proxy decoupling (2026-11-28): the former payment.routing <-> paypal.proxy cycle was broken when paypal.proxy switched to Layer-5 kernel.payment_contract and stage-proxy health moved to proxy.stage_health. select_proxy_from_pool and rotate_proxy_session stay function-local so importing payment.routing never pulls requests/curl_cffi, while preserving the test patch seams on sms_tool.paypal.proxy."
     },
     "sms_tool/payment/routing.py -> sms_tool.proxy.entry": {
       "reason": "deferred",
@@ -164,10 +156,6 @@
       "reason": "deferred",
       "why": "Stage-proxy decoupling (2026-11-28): proxy_state_from_config moved out of paypal.proxy into neutral proxy.stage_health and is imported only when a caller does not inject proxy_state, keeping payment.routing module-scope imports unchanged."
     },
-    "sms_tool/paypal/proxy.py -> sms_tool.payment.method_config": {
-      "reason": "deferred",
-      "why": "Cycle B break (2026-11-24): paypal.proxy now reads payment_proxy_pools from the pure leaf payment.method_config instead of payment.routing, kept function-local to avoid growing module-level paypal -> payment edges."
-    },
     "sms_tool/providers/mailbox_cfworker.py -> sms_tool.mailbox.poll": {
       "reason": "deferred",
       "why": "the cfworker adapter pulls the settle loop in inside the poll function so the provider layer never imports the mailbox package at module scope (Rule 3)"
@@ -180,9 +168,9 @@
       "reason": "deferred",
       "why": "the account-record lookup is imported inside the function for the same reason as the remail adapter"
     },
-    "sms_tool/providers/ports.py -> sms_tool.desktop.ipc": {
+    "sms_tool/providers/ports.py -> sms_tool.observability.operator_output": {
       "reason": "deferred",
-      "why": "provider port wires lazily so provider adapters never import the IPC channel at module scope (Rule 3)"
+      "why": "provider port wires lazily to the Layer-5 observability helper so provider adapters never import progress-dot configuration at module scope (Rule 3)"
     },
     "sms_tool/providers/ports.py -> sms_tool.mailbox.pool_writer": {
       "reason": "deferred",
@@ -215,10 +203,6 @@
     "sms_tool/proxy/asn_registry.py -> sms_tool.proxy.health": {
       "reason": "deferred",
       "why": "ProxyHealthTracker.key is imported inside _proxy_key to keep the two journals on one credential-free key without a module-level proxy->health edge"
-    },
-    "sms_tool/proxy/routing.py -> sms_tool.accounts.account_identity": {
-      "reason": "deferred",
-      "why": "Cycle ledger cleanup (2026-11-28): the former five-module cycle through fingerprint_pool -> paypal.proxy -> payment.routing was broken when fingerprint_pool moved to proxy.entry and paypal.proxy moved to payment.method_config. proxy.routing (layer 5) still defers accounts.account_identity (layer 3) inside _saved_registration_proxy for opt-in registration affinity without inverting the module-scope layer order."
     },
     "sms_tool/proxy/screening.py -> sms_tool.geo.resolver": {
       "reason": "deferred",

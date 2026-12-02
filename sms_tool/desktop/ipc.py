@@ -26,11 +26,15 @@ import time
 import uuid
 
 from ..kernel.sanitizer import sanitize
+from ..observability.operator_output import (
+    EVENT_ENV as EVENT_ENV,
+    desktop_events_enabled as desktop_events_enabled,
+    progress_dots_enabled as progress_dots_enabled,
+)
 
 
 IPC_PREFIX = "@@SMSWORKBENCH_V2@@"
 EVENT_PREFIX = IPC_PREFIX
-EVENT_ENV = "SMSWORKBENCH_EVENTS"
 _sequence_lock = threading.Lock()
 _sequences: dict[str, int] = {}
 
@@ -120,24 +124,6 @@ def emit_result(payload, *, enabled=False):
         print(IPC_PREFIX + json.dumps(envelope, ensure_ascii=False, separators=(",", ":")))
         return
     print(json.dumps(payload, ensure_ascii=False, indent=2))
-
-
-def desktop_events_enabled():
-    return os.environ.get(EVENT_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
-
-
-def progress_dots_enabled():
-    """Whether interactive progress dots may be written to stdout.
-
-    Dots are emitted with ``end=""`` so they carry no newline of their own:
-    whatever line another worker flushes next gets the dots glued to its head.
-    Under the desktop host stdout is the IPC channel, and that gluing defeats
-    every line-anchored parse on the C# side -- the envelope prefix, the JSON
-    folding in ``BackendLogFolder`` and progress-event parsing all test the
-    *start* of a line, so one stray dot turns a structured frame into raw
-    noise. Terminal runs keep the dots; IPC runs drop them.
-    """
-    return not desktop_events_enabled()
 
 
 def emit_event(payload, *, enabled=None):

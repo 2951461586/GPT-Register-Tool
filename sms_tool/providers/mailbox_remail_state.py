@@ -25,7 +25,7 @@ from ..mailbox.mail_otp import (
     extract_otp_from_text as extract_otp_from_text,
     message_received_ts,
 )
-from ..phone.phone_proxy import redact_proxy_url
+from ..proxy.entry import redact_proxy_url
 
 _LOGGER = logging.getLogger(__name__)
 

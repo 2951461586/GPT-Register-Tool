@@ -17,7 +17,7 @@
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         ExtendsContentIntoTitleBar="True"
-        WindowBackdropType="Mica"
+        WindowBackdropType="None"
         WindowCornerPreference="Round">
   <!--
     Read-only proxy-pool diagnostics: one grid, three backends (list /
@@ -173,7 +173,10 @@
                 AutoGenerateColumns="False"
                 IsReadOnly="True"
                 CanUserAddRows="False"
-                HeadersVisibility="Column">
+                HeadersVisibility="Column"
+                VirtualizingPanel.IsVirtualizing="True"
+                VirtualizingPanel.VirtualizationMode="Recycling"
+                VirtualizingPanel.ScrollUnit="Pixel">
         <DataGrid.Columns>
           <DataGridTextColumn Header="{loc:Tr Key='代理'}" Binding="{Binding Proxy}" Width="*"/>
           <DataGridTextColumn Header="{loc:Tr Key='出口国家'}" Binding="{Binding Country}" Width="80"/>

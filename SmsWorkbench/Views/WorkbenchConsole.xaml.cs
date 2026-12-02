@@ -47,7 +47,6 @@ namespace SmsWorkbench.Views
         private readonly UIElement clearLogButton;
         private readonly FrameworkElement consoleTabsTrack;
         private readonly Border activeTabIndicator;
-        private readonly TranslateTransform activeTabSlide;
         private readonly RadioButton logTabButton;
         private readonly RadioButton tasksTabButton;
         private readonly StringBuilder pendingLogChunk = new();
@@ -90,9 +89,6 @@ namespace SmsWorkbench.Views
             activeTabIndicator = (Border)(
                 FindName("ActiveTabIndicator")
                 ?? throw new InvalidOperationException("WorkbenchConsole.xaml is missing x:Name=\"ActiveTabIndicator\""));
-            activeTabSlide = (TranslateTransform)(
-                FindName("ActiveTabSlide")
-                ?? throw new InvalidOperationException("WorkbenchConsole.xaml is missing x:Name=\"ActiveTabSlide\""));
             logTabButton = (RadioButton)(
                 FindName("LogTabButton")
                 ?? throw new InvalidOperationException("WorkbenchConsole.xaml is missing x:Name=\"LogTabButton\""));
@@ -330,35 +326,7 @@ namespace SmsWorkbench.Views
         private void UpdateTabIndicator(bool animate)
         {
             RadioButton target = showingTasks ? tasksTabButton : logTabButton;
-            if (target.ActualWidth <= 0 || consoleTabsTrack.ActualWidth <= 0)
-            {
-                return;
-            }
-
-            Point origin = target.TranslatePoint(new Point(0, 0), consoleTabsTrack);
-            double targetX = Math.Max(0, origin.X);
-            double targetWidth = target.ActualWidth;
-
-            if (!animate || !SystemParameters.ClientAreaAnimation)
-            {
-                activeTabSlide.BeginAnimation(TranslateTransform.XProperty, null);
-                activeTabIndicator.BeginAnimation(FrameworkElement.WidthProperty, null);
-                activeTabSlide.X = targetX;
-                activeTabIndicator.Width = targetWidth;
-                return;
-            }
-
-            var ease = new System.Windows.Media.Animation.CubicEase
-            {
-                EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut,
-            };
-            var duration = TimeSpan.FromMilliseconds(150);
-            activeTabSlide.BeginAnimation(
-                TranslateTransform.XProperty,
-                new System.Windows.Media.Animation.DoubleAnimation(targetX, duration) { EasingFunction = ease });
-            activeTabIndicator.BeginAnimation(
-                FrameworkElement.WidthProperty,
-                new System.Windows.Media.Animation.DoubleAnimation(targetWidth, duration) { EasingFunction = ease });
+            MotionBehaviors.AnimateSlidingPill(activeTabIndicator, target, consoleTabsTrack, animate, durationMs: 150);
         }
 
         private void EnsureExpanded()

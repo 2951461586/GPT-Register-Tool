@@ -164,6 +164,9 @@ def parse_proxy(raw: Any, default_scheme: str = "http") -> ProxyEntry | None:
     Supported forms (see module docstring).  ``default_scheme`` applies only
     when the input has no scheme; it is itself normalized (``socks`` -> socks5).
     """
+    if _NATIVE_PARSE_PROXY is not None and (raw is None or isinstance(raw, str)) and isinstance(default_scheme, str):
+        parsed_tuple = _NATIVE_PARSE_PROXY(raw, default_scheme)
+        return ProxyEntry(*parsed_tuple) if parsed_tuple is not None else None
     value = str(raw or "").strip()
     if not value:
         return None
@@ -415,6 +418,9 @@ _NATIVE_MASK_CREDENTIALS = getattr(_NATIVE_PROXY_ENTRY, "_mask_credentials", Non
 _NATIVE_REDACT_PROXY_TEXT = getattr(_NATIVE_PROXY_ENTRY, "redact_proxy_text", None)
 _NATIVE_RETARGET_REGION = getattr(_NATIVE_PROXY_ENTRY, "retarget_region", None)
 _NATIVE_INFER_REGION = getattr(_NATIVE_PROXY_ENTRY, "infer_region", None)
+_NATIVE_PARSE_PROXY = getattr(_NATIVE_PROXY_ENTRY, "parse_proxy", None)
+_NATIVE_PARSE_PROXY_LIST = getattr(_NATIVE_PROXY_ENTRY, "parse_proxy_list", None)
+_NATIVE_ROTATE_SESSION = getattr(_NATIVE_PROXY_ENTRY, "rotate_session", None)
 
 
 def normalize_proxy_url(proxy: str | None, default_scheme: str = "http") -> str:
@@ -548,6 +554,9 @@ def _random_session_id(length: int, *, digits_only: bool = False, avoid: str = "
     return value[:-1] + alphabet[(alphabet.index(last) + 1) % len(alphabet)]
 
 
+_ORIG_RANDOM_SESSION_ID = _random_session_id
+
+
 def rebuild_proxy_credentials(parsed: Any, username: str, password: str) -> str:
     """Rebuild a proxy URL from a ``urlsplit`` result with new user/pass.
 
@@ -624,6 +633,13 @@ def rotate_session(proxy: str, iso_code: str = "") -> str:
     with a country the region is retargeted in the same pass. Covers 9http,
     Cliproxy, Novproxy, Rola, Kookeey, IPWO, IPRoyal, ProxyLane, and Decodo.
     """
+    if (
+        _NATIVE_ROTATE_SESSION is not None
+        and _random_session_id is _ORIG_RANDOM_SESSION_ID
+        and isinstance(proxy, str)
+        and isinstance(iso_code, str)
+    ):
+        return _NATIVE_ROTATE_SESSION(proxy, iso_code, os.urandom(32))
     value = str(proxy or "")
     if not value:
         return value
@@ -889,6 +905,12 @@ def resolve_proxy_value(
 
 def parse_proxy_list(raw: Iterable[Any], default_scheme: str = "http") -> list[ProxyEntry]:
     """Parse an iterable of proxy strings into entries (dedup by endpoint)."""
+    if _NATIVE_PARSE_PROXY_LIST is not None and isinstance(default_scheme, str):
+        items = list(raw or [])
+        if all(item is None or isinstance(item, str) for item in items):
+            return [
+                ProxyEntry(*row) for row in _NATIVE_PARSE_PROXY_LIST([item or "" for item in items], default_scheme)
+            ]
     entries: list[ProxyEntry] = []
     seen: set[tuple[str, str, int, str]] = set()
     for item in raw or []:

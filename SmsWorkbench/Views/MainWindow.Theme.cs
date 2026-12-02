@@ -50,7 +50,7 @@ namespace SmsWorkbench.Views
             _currentTheme = DesktopThemePreference.Resolve(mode, mode.Resolve());
             try
             {
-                Wpf.Ui.Appearance.ApplicationThemeManager.Apply(_currentTheme, Wpf.Ui.Controls.WindowBackdropType.Mica, true);
+                Wpf.Ui.Appearance.ApplicationThemeManager.Apply(_currentTheme, Wpf.Ui.Controls.WindowBackdropType.None, true);
             }
             catch (Exception ex)
             {
@@ -72,7 +72,7 @@ namespace SmsWorkbench.Views
             try
             {
                 if (shouldWatch)
-                    Wpf.Ui.Appearance.SystemThemeWatcher.Watch(this, Wpf.Ui.Controls.WindowBackdropType.Mica, true);
+                    Wpf.Ui.Appearance.SystemThemeWatcher.Watch(this, Wpf.Ui.Controls.WindowBackdropType.None, true);
                 else if (IsLoaded)
                     Wpf.Ui.Appearance.SystemThemeWatcher.UnWatch(this);
                 systemThemeWatcherArmed = shouldWatch;

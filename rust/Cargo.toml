@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "sms-py-common",
     "sms-accounts-rs",
     "sms-kernel-rs",
     "sms-messaging-rs",

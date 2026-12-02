@@ -20,7 +20,7 @@
                  UseLayoutRounding="True"
                  SnapsToDevicePixels="True"
                  ExtendsContentIntoTitleBar="True"
-                 WindowBackdropType="Mica"
+                 WindowBackdropType="None"
                  WindowCornerPreference="Round">
   <!-- Unified FluentWindow shell with SecondaryTitleBar + SkeletonOverlay fallback
        when catalog entries are empty. Label column stays 126px. -->

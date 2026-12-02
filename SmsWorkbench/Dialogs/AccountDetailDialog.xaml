@@ -18,7 +18,7 @@
                  UseLayoutRounding="True"
                  SnapsToDevicePixels="True"
                  ExtendsContentIntoTitleBar="True"
-                 WindowBackdropType="Mica"
+                 WindowBackdropType="None"
                  WindowCornerPreference="Round">
   <!-- Compact account detail dialog: unified FluentWindow shell with SecondaryTitleBar,
        3x2 spotlight summary cards, merged egress/country/fingerprint provenance module,

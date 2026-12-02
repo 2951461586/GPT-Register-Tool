@@ -5,11 +5,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 import json
+import logging
 import sqlite3
 
 from .constants import EMAIL_RE
 from .constants import KNOWN_EMAIL_DOMAINS
 from ..kernel.native_loader import load_native_module
+from ..kernel.payment_contract import normalize_payment_method
+
+_LOGGER = logging.getLogger(__name__)
 
 _NATIVE_STORE_NORMALIZE = load_native_module(
     "sms-accounts-rs", "sms_accounts_rs.store_normalize", "RUST_ANYTHING_UNIT_STORE_NORMALIZE"
@@ -27,14 +31,14 @@ def _as_bool(value):
 def _as_int(value):
     try:
         return int(value)
-    except Exception:
+    except (ValueError, TypeError, OverflowError):
         return 0
 
 
 def _as_float(value):
     try:
         return float(value)
-    except Exception:
+    except (ValueError, TypeError, OverflowError):
         return 0.0
 
 
@@ -144,8 +148,6 @@ def _paypal_status(data, paypal):
 
 
 def _payment_method(data, paypal):
-    from ..payment.link_manager import normalize_payment_method
-
     value = (
         str(_get(data, "payment_method")).strip()
         or str(_get(paypal, "payment_method")).strip()
@@ -424,14 +426,14 @@ def _update_session_json(path, data):
                 json.dumps(_compact_session_payload(data), ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
-    except Exception as e:
-        print(f"[!] Failed to update session JSON {path}: {e}")
+    except (OSError, ValueError, TypeError) as e:
+        _LOGGER.warning("Failed to update session JSON %s: %s", path, e)
 
 
 def _is_http_url(value):
     try:
         parsed = urlparse(str(value or ""))
-    except Exception:
+    except (ValueError, TypeError):
         return False
     return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
 

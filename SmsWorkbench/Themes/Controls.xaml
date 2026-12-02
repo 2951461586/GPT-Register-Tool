@@ -292,24 +292,7 @@
               <Setter TargetName="Grip" Property="Height" Value="{StaticResource Size.Splitter.GripLength}"/>
             </Trigger>
             <Trigger Property="IsMouseOver" Value="True">
-              <Trigger.EnterActions>
-                <BeginStoryboard>
-                  <Storyboard>
-                    <DoubleAnimation Storyboard.TargetName="Grip" Storyboard.TargetProperty="Opacity" To="1" Duration="{StaticResource Motion.Fast}">
-                      <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
-                    </DoubleAnimation>
-                  </Storyboard>
-                </BeginStoryboard>
-              </Trigger.EnterActions>
-              <Trigger.ExitActions>
-                <BeginStoryboard>
-                  <Storyboard>
-                    <DoubleAnimation Storyboard.TargetName="Grip" Storyboard.TargetProperty="Opacity" To="0" Duration="{StaticResource Motion.Normal}">
-                      <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
-                    </DoubleAnimation>
-                  </Storyboard>
-                </BeginStoryboard>
-              </Trigger.ExitActions>
+              <Setter TargetName="Grip" Property="Opacity" Value="1"/>
             </Trigger>
             <Trigger Property="IsDragging" Value="True">
               <Setter TargetName="Grip" Property="Opacity" Value="1"/>

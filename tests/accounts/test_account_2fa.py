@@ -185,3 +185,81 @@ def test_mfa_headers_follow_active_geo_locale_and_otp_validate_avoids_chatgpt_on
     assert "x-access-flow-invocation-id" in sent_headers
     assert "oai-device-id" not in sent_headers
     assert "oai-session-id" not in sent_headers
+
+
+def test_setup_totp_2fa_skip_mfa_info_probes_avoids_pre_and_post_get(monkeypatch):
+    from unittest.mock import patch
+
+    secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+    mfa_info_calls = {"n": 0}
+
+    def fail_if_mfa_info(*_a, **_k):
+        mfa_info_calls["n"] += 1
+        return {"factors": []}
+
+    class InlineSession:
+        def __init__(self):
+            self.post_calls = []
+
+        def post(self, url, **kwargs):
+            self.post_calls.append(url)
+            if url.endswith("/enroll"):
+                return FakeResponse({"session_id": "fac-1", "secret": secret})
+            if url.endswith("/activate_enrollment"):
+                return FakeResponse({"success": True})
+            raise AssertionError(f"unexpected POST {url}")
+
+    sess = InlineSession()
+    with patch.object(account_2fa, "_mfa_info", side_effect=fail_if_mfa_info):
+        res = account_2fa._enroll_and_activate_inline(
+            sess,
+            access_token="at-fresh",
+            did="did-fresh",
+            base_headers={},
+            skip_mfa_info_probes=True,
+        )
+
+    assert res["ok"] is True
+    assert res["totp_secret"] == secret
+    assert mfa_info_calls["n"] == 0
+    assert len(sess.post_calls) == 2
+
+
+def test_finalize_enroll_totp_sets_skip_mfa_info_probes_for_new_accounts_only(monkeypatch):
+    from sms_tool.registration.state import RegistrationStateMachine
+
+    class Operations:
+        otp_poll = SimpleNamespace(subject_keywords="OpenAI")
+
+        @staticmethod
+        def _sanitize_text(value):
+            return str(value)
+
+    seen: list[tuple[bool, bool]] = []
+
+    for existing in (False, True):
+        workflow = RegistrationEmailWorkflow(
+            RegistrationStateMachine(lambda *args: None),
+            operations=cast(Any, Operations()),
+        )
+        workflow.runtime.success = True
+        workflow.runtime.access_token = "at"
+        workflow.runtime.device_id = "did"
+        workflow.runtime.session = object()
+        workflow.runtime.username = "user@example.com"
+        workflow.runtime.mailbox = MailboxAccount(
+            email="user@example.com",
+            provider="icloud_url",
+            token="https://mail.example/receive",
+        )
+        workflow.runtime.mailbox_service = SimpleNamespace(poll_otp=lambda *_a, **_k: "654321")
+        workflow.runtime.existing_account = existing
+
+        def fake_setup(**kwargs):
+            seen.append((existing, bool(kwargs.get("skip_mfa_info_probes"))))
+            return {"ok": True, "totp_secret": "SECRET", "access_token": "at"}
+
+        monkeypatch.setattr(account_2fa, "setup_totp_2fa", fake_setup)
+        workflow.enroll_totp()
+
+    assert seen == [(False, True), (True, False)]

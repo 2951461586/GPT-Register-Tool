@@ -4,10 +4,7 @@
 
 use pyo3::prelude::*;
 
-pub mod js;
-pub mod pyconv;
-pub mod pyerr;
-pub mod pynum;
+pub use sms_py_common::{js, pyconv, pyerr, pynum};
 pub mod units;
 
 #[pymodule]
@@ -23,6 +20,7 @@ fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     units::operation_journal::register(m)?;
     units::proxy_bridge_parse::register(m)?;
     units::proxy_edge_probe::register(m)?;
+    units::proxy_health_rank::register(m)?;
     units::proxy_screening::register(m)?;
     units::sanitize_text::register(m)?;
     units::stage_proxy_key::register(m)?;

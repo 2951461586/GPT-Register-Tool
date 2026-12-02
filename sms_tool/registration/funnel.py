@@ -8,7 +8,16 @@ from typing import Any
 
 from ..kernel.error_classification import classify_error
 from ..kernel.failure_registry import FAILURE_CLASSES
+from .batch_helpers import load_native_module
 from .state import RegistrationState
+
+_NATIVE_REGISTRATION_FUNNEL = load_native_module(
+    "sms-registration-rs",
+    "sms_registration_rs.registration_funnel",
+    "RUST_ANYTHING_UNIT_REGISTRATION_FUNNEL",
+)
+_NATIVE_SUMMARIZE_REGISTRATION_FUNNEL = getattr(_NATIVE_REGISTRATION_FUNNEL, "summarize_registration_funnel", None)
+_NATIVE_COMBINE_REGISTRATION_FUNNELS = getattr(_NATIVE_REGISTRATION_FUNNEL, "combine_registration_funnels", None)
 
 _FAILURE_CLASSES = frozenset(item.code for item in FAILURE_CLASSES)
 _STAGES = frozenset(state.value for state in RegistrationState) - {"failed", "completed"}
@@ -132,6 +141,15 @@ def summarize_registration_funnel(
     Successful registration is counted from backend results, not from the
     number of saved session files or a payment-method probe.
     """
+    if _NATIVE_SUMMARIZE_REGISTRATION_FUNNEL is not None:
+        return _NATIVE_SUMMARIZE_REGISTRATION_FUNNEL(
+            results,
+            max(0, int(attempted)),
+            promotion,
+            _FAILURE_CLASSES,
+            _STAGES,
+            classify_error,
+        )
     rows = [row for row in results if isinstance(row, Mapping)]
     attempted = max(0, int(attempted))
     registered = sum(1 for row in rows if row.get("success"))
@@ -187,6 +205,8 @@ def summarize_registration_funnel(
 
 def combine_registration_funnels(funnels: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     """Combine per-round safe counters without retaining account results."""
+    if _NATIVE_COMBINE_REGISTRATION_FUNNELS is not None:
+        return _NATIVE_COMBINE_REGISTRATION_FUNNELS(funnels)
     rows = list(funnels)
     attempted = sum(int(row.get("attempted") or 0) for row in rows)
     registered = sum(int(row.get("registered") or 0) for row in rows)

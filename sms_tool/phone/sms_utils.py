@@ -13,7 +13,7 @@ import time
 
 import requests as _requests
 
-from ..desktop.ipc import progress_dots_enabled
+from ..observability.operator_output import progress_dots_enabled
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_SMS_CODE = load_native_module("sms-messaging-rs", "sms_messaging_rs.sms_code", "RUST_ANYTHING_UNIT_SMS_CODE")

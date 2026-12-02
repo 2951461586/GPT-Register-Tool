@@ -149,9 +149,11 @@ def extract_sentinel(workflow: RegistrationWorkflow) -> None:
     s = workflow.runtime
     from ..sentinel import sentinel_backend
 
+    ran_remote_extract = False
     if workflow.input_sentinel:
         _emit(_LOGGER, "[*] Using provided sentinel tokens")
         s.sentinel_data = workflow.input_sentinel
+        ran_remote_extract = True
     elif sentinel_backend(workflow.config) == "legacy":
         s.sentinel_data = r._extract_sentinel(
             proxy=s.proxy,
@@ -159,6 +161,7 @@ def extract_sentinel(workflow: RegistrationWorkflow) -> None:
             persist=False,
             browser_headless=workflow.browser_headless,
         )
+        ran_remote_extract = True
     else:
         device_context = workflow._device_context(s.username)
         s.sentinel_data = {
@@ -167,7 +170,11 @@ def extract_sentinel(workflow: RegistrationWorkflow) -> None:
         }
     if not s.sentinel_data or not r._sentinel_device_id(s.sentinel_data):
         workflow._abort("sentinel_extract_failed")
-    r.think_stage("post_sentinel")
+    # In-process Rust Sentinel mode only allocates a local device_id here (no
+    # OpenAI HTTP request has been sent yet), so sleeping 2-4s adds pure dead
+    # latency with zero anti-bot pacing value.
+    if ran_remote_extract:
+        r.think_stage("post_sentinel")
 
 
 def prepare_identity(workflow: RegistrationWorkflow) -> None:

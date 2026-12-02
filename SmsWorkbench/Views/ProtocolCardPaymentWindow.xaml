@@ -20,7 +20,7 @@
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         ExtendsContentIntoTitleBar="True"
-        WindowBackdropType="Mica"
+        WindowBackdropType="None"
         WindowCornerPreference="Round">
   <!--
     Non-CAPTCHA protocol card quote & payment window (Stripe Hosted cs_* and

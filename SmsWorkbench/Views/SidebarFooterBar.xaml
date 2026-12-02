@@ -102,20 +102,24 @@
            PopupAnimation="Fade"
            StaysOpen="False"
            Opened="AppearancePopup_Opened">
-      <Border Margin="8"
-              Width="336"
-              MaxHeight="620"
-              Padding="14"
-              Background="{DynamicResource Surface.Card}"
-              BorderBrush="{DynamicResource WorkspaceFrameOutline}"
-              BorderThickness="1"
-              CornerRadius="{DynamicResource Corner.Xl}">
-        <Border.Effect>
-          <DropShadowEffect Color="{DynamicResource ShadowColor}"
-                            BlurRadius="{StaticResource Shadow.Lg.Blur}"
-                            ShadowDepth="{StaticResource Shadow.Lg.Depth}"
-                            Direction="270"/>
-        </Border.Effect>
+      <!-- Shadow sits on a static sibling backdrop so scrolling or sliding pills inside
+           the content card never trigger 24px Gaussian blur re-rasterization. -->
+      <Grid Margin="8" Width="336" MaxHeight="620">
+        <Border Background="{DynamicResource Surface.Card}"
+                CornerRadius="{DynamicResource Corner.Xl}"
+                IsHitTestVisible="False">
+          <Border.Effect>
+            <DropShadowEffect Color="{DynamicResource ShadowColor}"
+                              BlurRadius="{StaticResource Shadow.Lg.Blur}"
+                              ShadowDepth="{StaticResource Shadow.Lg.Depth}"
+                              Direction="270"/>
+          </Border.Effect>
+        </Border>
+        <Border Padding="14"
+                Background="{DynamicResource Surface.Card}"
+                BorderBrush="{DynamicResource WorkspaceFrameOutline}"
+                BorderThickness="1"
+                CornerRadius="{DynamicResource Corner.Xl}">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel>
             <!-- Header + live WCAG AA contrast badge -->
@@ -350,6 +354,7 @@
           </StackPanel>
         </ScrollViewer>
       </Border>
+      </Grid>
     </Popup>
   </StackPanel>
 </UserControl>

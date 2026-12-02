@@ -288,6 +288,10 @@ from sms_tool.registration.outcome import (
     _registration_outcome,
     _retain_registration_checkpoint as _retain_registration_checkpoint_impl,
 )
+from sms_tool.registration.cancel import (
+    RegistrationCancelled as _RegistrationCancelled,
+    cancellable_sleep as _cancellable_sleep,
+)
 from sms_tool.registration.preflight import (
     _resolve_proxy_scheme,
     registration_network_preflight,
@@ -322,8 +326,26 @@ from sms_tool.utils import (
     think_stage,
 )
 
+_UTILS_THINK_STAGE = think_stage
+_ORIGINAL_TIME_SLEEP = time.sleep
+
 REGISTRATION_EMAIL_OTP_SUBJECT_KEYWORD = "verification code"
 REGISTRATION_EMAIL_OTP_SUBJECT_KEYWORDS = f"{REGISTRATION_EMAIL_OTP_SUBJECT_KEYWORD}|{LOGIN_EMAIL_OTP_SUBJECT_KEYWORD}"
+
+
+def _cancellable_think_sleep(seconds: float) -> None:
+    if _cancellable_sleep(seconds, poll_interval=0.25):
+        raise _RegistrationCancelled()
+
+
+def _registration_think_stage(stage_label: str = "", cfg: Any = None) -> None:
+    # Delegate to module global ``think_stage`` so tests patching
+    # ``orchestrator.think_stage`` continue to intercept it; pass
+    # ``sleep_fn`` only when the active callable is the real helper.
+    if think_stage is _UTILS_THINK_STAGE:
+        think_stage(stage_label, cfg, sleep_fn=_cancellable_think_sleep)
+    else:
+        think_stage(stage_label, cfg)
 
 
 def probe_account_liveness(*args, **kwargs):
@@ -416,7 +438,7 @@ def _email_registration_operations() -> RegistrationOperations:
             "_tick": _tick,
             "_timing_summary": _timing_summary,
             "_tl": _tl,
-            "think_stage": think_stage,
+            "think_stage": _registration_think_stage,
         }
     )
 
@@ -512,7 +534,8 @@ def run_phone_register(
     )
 
 
-def _probe_registration_access_token(access_token, auth_session, proxy=None, cfg=None):
+def _probe_registration_access_token(access_token, auth_session, proxy=None, cfg=None, *, session=None):
+    sleep_fn = _cancellable_think_sleep if time.sleep is _ORIGINAL_TIME_SLEEP else time.sleep
     return _probe_registration_access_token_impl(
         access_token,
         auth_session,
@@ -520,7 +543,8 @@ def _probe_registration_access_token(access_token, auth_session, proxy=None, cfg
         cfg=cfg or current_config_data(),
         probe_fn=probe_account_liveness,
         stage_fn=registration_stage,
-        sleep_fn=time.sleep,
+        sleep_fn=sleep_fn,
+        session=session,
     )
 
 

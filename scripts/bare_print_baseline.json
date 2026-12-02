@@ -30,10 +30,7 @@
   "sms_tool/sentinel/client.py": 1,
   "sms_tool/sentinel/selfcheck.py": 6,
   "sms_tool/session/refresh.py": 4,
-  "sms_tool/store/accounts.py": 1,
-  "sms_tool/store/normalize.py": 1,
   "sms_tool/transport/auth_state.py": 3,
   "sms_tool/transport/http_client.py": 1,
-  "sms_tool/transport/http_utils.py": 2,
   "sms_tool/utils.py": 8
 }

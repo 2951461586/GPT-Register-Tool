@@ -9,7 +9,7 @@ from types import MappingProxyType
 from typing import Any
 
 from .catalog import PAYMENT_METHODS, normalize_payment_method
-from .flow import PaymentStage, STAGE_ORDER, normalize_payment_stage, payment_flow_profile
+from .flow import LEGACY_POOL_KEYS, PaymentStage, STAGE_ORDER, normalize_payment_stage, payment_flow_profile
 from ..proxy.entry import parse_proxy_list, resolve_proxy_value
 
 
@@ -24,19 +24,6 @@ LEGACY_STAGE_KEYS: dict[str, tuple[str, ...]] = {
     PaymentStage.REDIRECT.value: ("redirect_proxy", "provider_proxy"),
     PaymentStage.POLL.value: ("poll_proxy", "provider_proxy", "stripe_init_proxy"),
     PaymentStage.ARTIFACT.value: ("artifact_proxy", "redirect_proxy", "provider_proxy"),
-}
-
-LEGACY_POOL_KEYS: dict[str, tuple[str, ...]] = {
-    PaymentStage.AUTH_GATE.value: ("auth_gate_proxy_pool", "checkout_proxy_pool"),
-    PaymentStage.CHECKOUT.value: ("checkout_proxy_pool",),
-    PaymentStage.PROMOTION.value: ("promotion_proxy_pool", "approve_proxy_pool"),
-    PaymentStage.STRIPE_INIT.value: ("stripe_init_proxy_pool", "provider_proxy_pool", "checkout_proxy_pool"),
-    PaymentStage.PAYMENT_METHOD.value: ("payment_method_proxy_pool", "provider_proxy_pool", "checkout_proxy_pool"),
-    PaymentStage.CONFIRM.value: ("confirm_proxy_pool", "provider_proxy_pool", "checkout_proxy_pool"),
-    PaymentStage.APPROVE.value: ("approve_proxy_pool",),
-    PaymentStage.REDIRECT.value: ("redirect_proxy_pool", "provider_proxy_pool", "checkout_proxy_pool"),
-    PaymentStage.POLL.value: ("poll_proxy_pool", "provider_proxy_pool", "checkout_proxy_pool"),
-    PaymentStage.ARTIFACT.value: ("artifact_proxy_pool", "redirect_proxy_pool", "checkout_proxy_pool"),
 }
 
 _DEFAULT_GROUP_BY_STAGE = {
@@ -98,7 +85,7 @@ def parse_proxy_pool(value: Any) -> list[str]:
     return list(dict.fromkeys(entry.url for entry in parse_proxy_list(values)))
 
 
-from .method_config import method_payment_config
+from ..kernel.payment_contract import method_payment_config
 
 
 @dataclass(frozen=True)
@@ -599,32 +586,9 @@ class PaymentRoutePlanner:
 
 
 def payment_proxy_pools(config: Mapping[str, Any], payment_method: Any) -> dict[str, list[str]]:
-    method_cfg = method_payment_config(config, payment_method)
-    _raw_protocol: object = config.get("protocol_payments")
-    protocol: Mapping = _raw_protocol if isinstance(_raw_protocol, Mapping) else {}
-    _raw_named: object = protocol.get("proxy_pools")
-    named: Mapping = _raw_named if isinstance(_raw_named, Mapping) else {}
-    _raw_routes: object = method_cfg.get("stage_routes")
-    routes: Mapping = _raw_routes if isinstance(_raw_routes, Mapping) else {}
+    from ..proxy.routing import payment_stage_proxy_pools
 
-    def pool_for(stage: str, legacy_key: str) -> list[str]:
-        configured = routes.get(stage)
-        if isinstance(configured, Mapping):
-            direct = parse_proxy_pool(configured.get("proxies"))
-            pool_name = str(configured.get("pool") or "").strip()
-        else:
-            direct = []
-            pool_name = str(configured or "").strip()
-        return (
-            direct
-            or parse_proxy_pool(named.get(pool_name))
-            or PaymentRoutePlanner._first_pool(method_cfg, keys=LEGACY_POOL_KEYS[legacy_key])
-        )
-
-    return {
-        "checkout": pool_for(PaymentStage.CHECKOUT.value, "checkout"),
-        "approve": pool_for(PaymentStage.APPROVE.value, "approve"),
-    }
+    return payment_stage_proxy_pools(config, payment_method)
 
 
 __all__ = [

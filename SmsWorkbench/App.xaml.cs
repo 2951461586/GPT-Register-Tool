@@ -11,6 +11,7 @@ namespace SmsWorkbench
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
+            WindowThemeService.ConfigureDesiredFrameRate();
             EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
                 new RoutedEventHandler((sender, _) => WindowThemeService.Apply((Window)sender)));
             DispatcherUnhandledException += OnDispatcherUnhandledException;
@@ -41,7 +42,7 @@ namespace SmsWorkbench
             // First launch follows the OS UI language; a saved choice wins afterwards.
             SmsWorkbench.Localization.Loc.Instance.SetLanguage(
                 DesktopLanguagePreference.Load(rootDirectory, DesktopLanguagePreference.SystemDefault()));
-            Wpf.Ui.Appearance.ApplicationThemeManager.Apply(startTheme, WindowBackdropType.Mica, true);
+            Wpf.Ui.Appearance.ApplicationThemeManager.Apply(startTheme, WindowBackdropType.None, true);
 
             var mainWindow = _host.Services.GetRequiredService<MainWindow>();
             MainWindow = mainWindow;

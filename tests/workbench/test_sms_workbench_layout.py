@@ -260,3 +260,83 @@ def test_tooltips_follow_the_palette():
     body = tooltip.group("body")
     assert '"{DynamicResource Surface.Card}"' in body
     assert '"{DynamicResource TextMain}"' in body
+
+
+def test_sidebar_animation_uses_gpu_translate_not_per_frame_grid_layout():
+    """Animating ColumnDefinition.Width on CompositionTarget.Rendering re-laid out
+    the whole right workspace (DataGrid + wrapped 1 MB LogTextBox) on every frame,
+    and attaching a temporary BitmapCache to WorkspaceSheet stalled Frame 0 by
+    90-210ms allocating an offscreen D3D9 render target. Pin the one-shot layout
+    + post-layout retained-mode GPU TranslateTransform path.
+    """
+    main_xaml = _xaml("Views/MainWindow.xaml")
+    for token in (
+        'x:Name="SidebarHost"',
+        'x:Name="SidebarSlide"',
+        'x:Name="WorkspaceSheet"',
+        'x:Name="WorkspaceSlide"',
+    ):
+        assert token in main_xaml, f"MainWindow.xaml missing GPU sidebar transition hook: {token}"
+
+    sidebar_cs = _xaml("Views/MainWindow.Sidebar.cs")
+    assert "CompositionTarget.Rendering" not in sidebar_cs, (
+        "MainWindow.Sidebar.cs must not mutate ColumnDefinition.Width on CompositionTarget.Rendering"
+    )
+    assert "TranslateTransform.XProperty" in sidebar_cs
+    assert "DispatcherPriority.Loaded" in sidebar_cs
+    assert "new BitmapCache" not in sidebar_cs and ".CacheMode" not in sidebar_cs, (
+        "WorkspaceSheet BitmapCache stalls Frame 0 by 90-210ms; use direct GPU TranslateTransform"
+    )
+
+
+def test_wpf_frontend_avoids_unnamed_storyboards_width_animations_and_unfrozen_brushes():
+    """Pin the WPF frontend animation, layout, backdrop, and brush-freezing invariants."""
+    workbench_root = Path(__file__).resolve().parents[2] / "SmsWorkbench"
+    unnamed_storyboards: list[str] = []
+    width_anims: list[str] = []
+    mica_windows: list[str] = []
+
+    for path in sorted(workbench_root.rglob("*")):
+        if path.suffix not in (".xaml", ".cs") or "bin" in path.parts or "obj" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        rel = path.relative_to(workbench_root).as_posix()
+        if path.suffix == ".xaml" and "<BeginStoryboard>" in text:
+            unnamed_storyboards.append(rel)
+        if re.search(r"BeginAnimation\(\s*FrameworkElement\.(?:Width|Height)Property", text):
+            width_anims.append(rel)
+        if 'WindowBackdropType="Mica"' in text or "WindowBackdropType.Mica" in text:
+            mica_windows.append(rel)
+
+    assert unnamed_storyboards == [], f"unnamed <BeginStoryboard> clock pileup in: {unnamed_storyboards}"
+    assert width_anims == [], f"per-frame layout Width/Height BeginAnimation in: {width_anims}"
+    assert mica_windows == [], f"opaque chrome windows must not pay invisible DWM Mica tax: {mica_windows}"
+
+    datagrid_styles = _xaml("Themes/Controls.DataGrid.xaml")
+    badge_text = re.search(r'<Style x:Key="StatusBadgeText"[^>]*>(?P<body>.*?)</Style>', datagrid_styles, re.S)
+    assert badge_text is not None
+    assert "AncestorType=Border" not in badge_text.group("body"), (
+        "StatusBadgeText should inherit TextElement.Foreground from StatusBadge instead of walking AncestorType=Border"
+    )
+    assert 'CacheLengthUnit="Page"' not in _xaml("Views/AccountGridView.xaml"), (
+        "Page-sized VirtualizingPanel.CacheLength triples realized DataGrid rows and regresses scroll/resize FPS"
+    )
+
+    console = _xaml("Views/WorkbenchConsole.xaml")
+    log_match = _LOG_BOX.search(console)
+    assert log_match is not None
+    log_attrs = log_match.group("attrs")
+    assert 'TextWrapping="NoWrap"' in log_attrs
+    assert 'HorizontalScrollBarVisibility="Auto"' in log_attrs
+    assert 'TextOptions.TextFormattingMode="Display"' in log_attrs
+
+    for palette in ("Themes/Colors.Light.xaml", "Themes/Colors.Dark.xaml"):
+        text = _xaml(palette)
+        brushes = re.findall(r"<SolidColorBrush\b[^>]*/>", text)
+        assert brushes, f"{palette} declared no SolidColorBrush entries"
+        unfrozen = [b for b in brushes if 'po:Freeze="True"' not in b]
+        assert unfrozen == [], f"{palette} has unfrozen SolidColorBrush entries: {unfrozen[:3]}"
+
+    for win in ("Views/PaymentBatchWindow.xaml", "Views/ProxyPoolWindow.xaml"):
+        text = _xaml(win)
+        assert 'VirtualizingPanel.VirtualizationMode="Recycling"' in text, f"{win} DataGrid missing Recycling"

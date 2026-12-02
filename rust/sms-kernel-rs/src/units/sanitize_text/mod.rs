@@ -60,11 +60,19 @@ fn sanitize(
         .and_then(|v| crate::pyconv::ToPy::to_py(&v, py))
 }
 
+/// `sanitize_command_args`.
+#[pyfunction]
+#[pyo3(name = "sanitize_command_args", signature = (args))]
+fn sanitize_command_args(args: Vec<String>) -> PyResult<Vec<String>> {
+    port::sanitize_command_args(args).map_err(error)
+}
+
 pub fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let sub = PyModule::new(parent.py(), "sanitize_text")?;
     sub.add_function(wrap_pyfunction!(sanitize_text, &sub)?)?;
     sub.add_function(wrap_pyfunction!(sanitize_log_text, &sub)?)?;
     sub.add_function(wrap_pyfunction!(sanitize, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(sanitize_command_args, &sub)?)?;
     parent.add_submodule(&sub)?;
     Ok(())
 }

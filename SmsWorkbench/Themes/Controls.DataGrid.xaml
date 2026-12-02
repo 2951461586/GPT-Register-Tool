@@ -100,48 +100,40 @@
     <Setter Property="HorizontalAlignment" Value="Left"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
     <Setter Property="Background" Value="{DynamicResource BadgeNeutralBg}"/>
+    <Setter Property="TextElement.Foreground" Value="{DynamicResource BadgeNeutralFg}"/>
     <Setter Property="BorderBrush" Value="Transparent"/>
     <Setter Property="BorderThickness" Value="0"/>
     <Style.Triggers>
       <DataTrigger Binding="{Binding RelativeSource={RelativeSource Self}, Path=Tag}" Value="success">
         <Setter Property="Background" Value="{DynamicResource BadgeSuccessBg}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource BadgeSuccessBd}"/>
+        <Setter Property="TextElement.Foreground" Value="{DynamicResource BadgeSuccessFg}"/>
       </DataTrigger>
       <DataTrigger Binding="{Binding RelativeSource={RelativeSource Self}, Path=Tag}" Value="warn">
         <Setter Property="Background" Value="{DynamicResource BadgeWarnBg}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource BadgeWarnBd}"/>
+        <Setter Property="TextElement.Foreground" Value="{DynamicResource BadgeWarnFg}"/>
       </DataTrigger>
       <DataTrigger Binding="{Binding RelativeSource={RelativeSource Self}, Path=Tag}" Value="danger">
         <Setter Property="Background" Value="{DynamicResource BadgeDangerBg}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource BadgeDangerBd}"/>
+        <Setter Property="TextElement.Foreground" Value="{DynamicResource BadgeDangerFg}"/>
       </DataTrigger>
       <DataTrigger Binding="{Binding RelativeSource={RelativeSource Self}, Path=Tag}" Value="info">
         <Setter Property="Background" Value="{DynamicResource BadgeInfoBg}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource BadgeInfoBd}"/>
+        <Setter Property="TextElement.Foreground" Value="{DynamicResource BadgeInfoFg}"/>
       </DataTrigger>
     </Style.Triggers>
   </Style>
 
+  <!-- Inherits TextElement.Foreground directly from the enclosing StatusBadge Border
+       so DataGrid rows avoid per-cell RelativeSource AncestorType=Border walks. -->
   <Style x:Key="StatusBadgeText" TargetType="TextBlock">
     <Setter Property="FontSize" Value="{StaticResource Type.Caption.Size}"/>
     <Setter Property="FontWeight" Value="Medium"/>
     <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
-    <Setter Property="Foreground" Value="{DynamicResource BadgeNeutralFg}"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
     <Setter Property="HorizontalAlignment" Value="Left"/>
-    <Style.Triggers>
-      <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=Border}, Path=Tag}" Value="success">
-        <Setter Property="Foreground" Value="{DynamicResource BadgeSuccessFg}"/>
-      </DataTrigger>
-      <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=Border}, Path=Tag}" Value="warn">
-        <Setter Property="Foreground" Value="{DynamicResource BadgeWarnFg}"/>
-      </DataTrigger>
-      <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=Border}, Path=Tag}" Value="danger">
-        <Setter Property="Foreground" Value="{DynamicResource BadgeDangerFg}"/>
-      </DataTrigger>
-      <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=Border}, Path=Tag}" Value="info">
-        <Setter Property="Foreground" Value="{DynamicResource BadgeInfoFg}"/>
-      </DataTrigger>
-    </Style.Triggers>
   </Style>
 </ResourceDictionary>

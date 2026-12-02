@@ -32,7 +32,7 @@ from .account_identity import (
 from .wham_usage import format_wham_usage_label, parse_wham_usage
 from ..transport.auth_headers import auth_impersonate, chatgpt_headers
 from ..config import CFG
-from ..phone.phone_proxy import normalize_proxy_url, redact_proxy_url as _redact_proxy_url
+from ..proxy.entry import normalize_proxy_url, redact_proxy_url as _redact_proxy_url
 from ..proxy.routing import (
     proxy_pool_for,
     select_operation_proxy,
@@ -50,7 +50,7 @@ CODEX_QUOTA_HEADERS = {
 
 
 def redact_proxy_url(proxy: str | None) -> str:
-    """Return a log-safe proxy URL without exposing credentials (delegates to phone_proxy)."""
+    """Return a log-safe proxy URL without exposing credentials (delegates to proxy.entry)."""
     return _redact_proxy_url(proxy, empty_placeholder="")
 
 
@@ -170,6 +170,7 @@ def probe_account_liveness(
     timeout: int = 30,
     *,
     browser_fetch: Any = None,
+    session: Any = None,
 ) -> dict[str, Any]:
     """Probe a saved account without relogin or persistence side effects.
 
@@ -267,13 +268,23 @@ def probe_account_liveness(
             }
 
     try:
-        response = curl_requests.get(
-            CODEX_USAGE_URL,
-            headers=headers,
-            proxies=proxies,
-            timeout=timeout,
-            impersonate=auth_impersonate(),
-        )
+        if session is not None and hasattr(session, "get"):
+            req_kwargs: dict[str, Any] = {
+                "headers": headers,
+                "timeout": timeout,
+                "impersonate": auth_impersonate(),
+            }
+            if proxies and not getattr(session, "proxies", None):
+                req_kwargs["proxies"] = proxies
+            response = session.get(CODEX_USAGE_URL, **req_kwargs)
+        else:
+            response = curl_requests.get(
+                CODEX_USAGE_URL,
+                headers=headers,
+                proxies=proxies,
+                timeout=timeout,
+                impersonate=auth_impersonate(),
+            )
         try:
             body = response.json()
         except Exception:
