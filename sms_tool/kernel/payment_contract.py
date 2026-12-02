@@ -16,7 +16,7 @@ from enum import Enum
 from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 
 
 CATALOG_SCHEMA = "payment_methods.v1"
@@ -189,6 +189,11 @@ def load_payment_catalog(path: str | Path | None = None) -> PaymentMethodCatalog
 
 def normalize_payment_method(value: Any, *, default_for_blank: bool = True) -> str:
     return load_payment_catalog().normalize(value, default_for_blank=default_for_blank)
+
+
+if TYPE_CHECKING:  # pragma: no cover - lazily provided by __getattr__
+    PAYMENT_CATALOG: PaymentMethodCatalog
+    PAYMENT_METHODS: Mapping[str, PaymentMethodDefinition]
 
 
 def __getattr__(name: str) -> Any:
