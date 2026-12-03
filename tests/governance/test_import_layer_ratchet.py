@@ -710,7 +710,15 @@ def test_summary_facts_are_pinned():
         # 2026-12-02 (Retire payment/method_config shell): 303 -> 302 (-1) after
         # hoisting paypal/proxy.py's method_payment_config import to module-scope
         # kernel.payment_contract.
-        "delayed_cross_dir_edges": 302,
+        # 2026-12-03 (credential rotation): 302 -> 305 (+3, reviewed increase).
+        # `cfworker_admin_token`, `cpa_mode.api_token` and `sub2api.password` were
+        # one reused string, so rotating one meant three services had to be ready
+        # at once. Each slot now resolves through `kernel.env_loader.secret_or_env`
+        # from its own variable. The imports are function-local on purpose: a
+        # module-scope `..kernel` import would grow the frozen
+        # `importers -> sms_tool/kernel` and `providers -> sms_tool/kernel` pairs,
+        # which is the remedy this ratchet's own failure text names.
+        "delayed_cross_dir_edges": 305,
         # Imports under `if TYPE_CHECKING:` never run, so they are not runtime
         # edges. 1 here since 2026-10-23: `payment/link_manager.py` declares its
         # `pay_link` re-exports type-only (the module is not a package, so the

@@ -150,6 +150,8 @@
     "sms_tool/importers/agent_identity.py -> nacl.signing": "deferred",
     "sms_tool/importers/agent_identity.py -> sms_tool.codex.export": "deferred",
     "sms_tool/importers/agent_identity.py -> sms_tool.session.refresh": "deferred",
+    "sms_tool/importers/cpa.py -> sms_tool.kernel.env_loader": "deferred",
+    "sms_tool/importers/sub2api.py -> sms_tool.kernel.env_loader": "deferred",
     "sms_tool/mailbox/quarantine.py -> sms_tool.mailbox.errors": "deferred",
     "sms_tool/mailbox/quarantine.py -> sms_tool.providers.mailbox_graph": "provider",
     "sms_tool/mailbox/quarantine.py -> sms_tool.providers.mailbox_remail": "provider",
@@ -225,6 +227,7 @@
     "sms_tool/phone/registration.py -> sms_tool.phone.smsbower": "deferred",
     "sms_tool/phone/reuse.py -> sms_tool.codex.sentinel": "deferred",
     "sms_tool/phone/reuse.py -> sms_tool.phone.phone_proxy": "deferred",
+    "sms_tool/providers/mailbox_cfworker.py -> sms_tool.kernel.env_loader": "deferred",
     "sms_tool/providers/mailbox_cfworker.py -> sms_tool.mailbox.poll": "deferred",
     "sms_tool/providers/mailbox_remail.py -> sms_tool.storage": "deferred",
     "sms_tool/providers/mailbox_smailr.py -> sms_tool.providers.smailr_client": "provider",
@@ -382,6 +385,8 @@
     "sms_tool/geo/clock.py": 1,
     "sms_tool/geo/resolver.py": 2,
     "sms_tool/importers/agent_identity.py": 6,
+    "sms_tool/importers/cpa.py": 1,
+    "sms_tool/importers/sub2api.py": 1,
     "sms_tool/mailbox/quarantine.py": 3,
     "sms_tool/mailbox/reclaim.py": 3,
     "sms_tool/mailbox/router.py": 1,
@@ -409,7 +414,7 @@
     "sms_tool/phone/pool.py": 1,
     "sms_tool/phone/registration.py": 6,
     "sms_tool/phone/reuse.py": 4,
-    "sms_tool/providers/mailbox_cfworker.py": 1,
+    "sms_tool/providers/mailbox_cfworker.py": 2,
     "sms_tool/providers/mailbox_remail.py": 1,
     "sms_tool/providers/mailbox_smailr.py": 6,
     "sms_tool/providers/ports.py": 3,
@@ -459,10 +464,10 @@
   },
   "reasons": {
     "cycle": 4,
-    "deferred": 202,
+    "deferred": 205,
     "provider": 32,
     "startup": 103,
     "test-seam": 0
   },
-  "total": 442
+  "total": 445
 }

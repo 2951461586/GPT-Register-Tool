@@ -34,6 +34,11 @@ from ..storage import get_account_record, upsert_account
 
 DEFAULT_GROUP_NAME = "codex"
 
+#: Lets the login password be supplied by the environment. It was the same
+#: string as `cfworker_admin_token` and `cpa_mode.api_token`. See
+#: docs/current/security-incident-response.md.
+PASSWORD_ENV = "SUB2API_PASSWORD"
+
 
 def import_sub2api_session(
     email: str = "",
@@ -657,6 +662,10 @@ def _resolve_sub2api_config(
     auth_mode: str = "",
     verify_after_import: bool | None = None,
 ) -> dict[str, Any]:
+    # Function-local: a module-level `..kernel` import would add a cross-directory
+    # edge, which `scripts/import_layer_ratchet.py` freezes.
+    from ..kernel.env_loader import secret_or_env
+
     _raw_section: object = CFG.get("sub2api")
     section: dict = _raw_section if isinstance(_raw_section, dict) else {}
     _raw_legacy: object = CFG.get("sub2api_mode")
@@ -671,7 +680,9 @@ def _resolve_sub2api_config(
             api_token or source.get("api_token") or source.get("token") or source.get("access_token") or ""
         ).strip(),
         "login_email": str(login_email or source.get("email") or source.get("login_email") or "").strip(),
-        "login_password": str(login_password or source.get("password") or source.get("login_password") or "").strip(),
+        "login_password": secret_or_env(
+            login_password or source.get("password") or source.get("login_password"), PASSWORD_ENV
+        ),
         "group_name": str(group_name or source.get("group_name") or source.get("group") or DEFAULT_GROUP_NAME).strip(),
         "group_ids": resolved_group_ids,
         "proxy_name": str(proxy_name or source.get("proxy_name") or source.get("default_proxy_name") or "").strip(),

@@ -36,7 +36,7 @@ if [ -z "$PYTHON_BIN" ]; then
     exit 1
 fi
 
-# Seven gates, all must pass:
+# Eight gates, all must pass:
 #   1. precommit_guard   -- credentials / runtime state dumps (content-based)
 #   2. line_ending_guard -- a file that mixes CRLF and LF internally.
 #      Added 2026-09-17: 18 of 499 .py files were mixed, which made `git diff`
@@ -73,6 +73,14 @@ fi
 #      runbook id, and (while it is still read) a keep reason. Added 2026-11-01
 #      because the only record used to be a prose table nothing verified, so a
 #      switch could be added without a hypothesis and removed without a verdict.
+#   8. leak_scan -- gitleaks over the staged diff, driven by `.gitleaks.toml`.
+#      Added 2026-12-03 because gates 1-7 can only see *tracked* content: gate 1
+#      walks the index and `scripts/scan_sensitive_history.py` reads the newest
+#      version of six hardcoded paths, so nothing here could answer "did a
+#      credential ever enter a commit?" -- and a commit outlives the deletion
+#      that follows it. The hook runs the staged half; CI runs `--history` over
+#      all 722 commits. Needs the pinned binary and fails without it:
+#      python scripts/leak_scan.py --install
 "$PYTHON_BIN" scripts/precommit_guard.py || exit 1
 "$PYTHON_BIN" scripts/line_ending_guard.py || exit 1
 "$PYTHON_BIN" scripts/mailbox_private_import_ratchet.py || exit 1
@@ -80,4 +88,5 @@ fi
 "$PYTHON_BIN" scripts/format_guard.py || exit 1
 "$PYTHON_BIN" scripts/result_schema_check.py || exit 1
 "$PYTHON_BIN" scripts/experiment_ratchet.py || exit 1
+"$PYTHON_BIN" scripts/leak_scan.py || exit 1
 exit 0

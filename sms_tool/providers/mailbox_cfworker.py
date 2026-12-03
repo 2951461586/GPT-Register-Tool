@@ -4,14 +4,26 @@ from ..mailbox.mail_otp import email_otp_candidate, message_id
 from ..mailbox.types import MailboxAccount
 from .cfworker_client import CFWorkerMailboxClient
 
+#: Lets the admin token be supplied by the environment. It matters because this
+#: token was historically the same string as `cpa_mode.api_token` and
+#: `sub2api.password`, so rotating it meant three services had to be ready at
+#: once. See docs/current/security-incident-response.md.
+ADMIN_TOKEN_ENV = "CFWORKER_ADMIN_TOKEN"
+
 
 def _cfworker_cfg(email_cfg):
+    # Function-local: a module-level `..kernel` import would add a cross-directory
+    # edge, which `scripts/import_layer_ratchet.py` freezes.
+    from ..kernel.env_loader import secret_or_env
+
     _raw_nested: object = email_cfg.get("cfworker")
     nested: dict = _raw_nested if isinstance(_raw_nested, dict) else {}
     return {
         "worker_url": str(nested.get("worker_url") or email_cfg.get("cfworker_url") or "").strip(),
         "domain": str(nested.get("domain") or email_cfg.get("cfworker_domain") or "liziai.cloud").strip().lstrip("@"),
-        "admin_token": str(nested.get("admin_token") or email_cfg.get("cfworker_admin_token") or "").strip(),
+        "admin_token": secret_or_env(
+            nested.get("admin_token") or email_cfg.get("cfworker_admin_token"), ADMIN_TOKEN_ENV
+        ),
         "cf_api_token": str(nested.get("cf_api_token") or email_cfg.get("cfworker_api_token") or "").strip(),
     }
 

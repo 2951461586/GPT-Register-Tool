@@ -152,7 +152,8 @@ jobs:
       # from that list, so the two must move together.
       - run: python scripts/sentinel_asset_guard.py
       - run: cargo test --manifest-path native/sentinel_vm/Cargo.toml --release
-      - run: cargo test --manifest-path native/proxy_pool_rs/Cargo.toml --release
+      - run: >-
+          cargo test --manifest-path native/proxy_pool_rs/Cargo.toml --release
       - run: python scripts/rust_crates_guard.py --cargo-check
       # The dependency view is *generated*: this step fails when the committed
       # `docs/current/dependency-graph.md` and the source disagree, so the
@@ -181,3 +182,39 @@ jobs:
         run: >-
           powershell -ExecutionPolicy Bypass -File
           .\SmsWorkbench\build_dotnet.ps1
+
+  # Secret history gate.
+  #
+  # A job of its own for two reasons. First, `actions/checkout` fetches one
+  # commit by default, so a history scan needs `fetch-depth: 0` -- and paying
+  # for a full clone on the long Windows `test` job (already near its 30-minute
+  # ceiling) to serve one 6-second scan is the wrong trade. Second, a red
+  # history scan is a different failure from a red test suite: it means a
+  # credential is already published and must be rotated, not fixed. A separate
+  # job name makes that legible in the checks list.
+  #
+  # Why this gate exists at all: every other secret gate reads tracked content.
+  # `precommit_guard.py --all` walks the index, `scan_hardcoded_secrets.py`
+  # walks the working tree, and `scan_sensitive_history.py` reads `git show
+  # <head>:<path>` for six hardcoded paths -- so none of them can answer
+  # "did a credential ever enter a commit?", which is the question that
+  # matters, because a commit is permanent and the deletion after it is not.
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole point of this job. A shallow clone scans nothing.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      # Version pin and checksum verification live in `scripts/leak_scan.py`,
+      # not here: one owner for the fact (see AGENTS.md), and the same command
+      # sets up a developer machine.
+      - name: Install pinned gitleaks
+        run: python scripts/leak_scan.py --install
+      - name: Secret scan -- full git history
+        run: python scripts/leak_scan.py --history

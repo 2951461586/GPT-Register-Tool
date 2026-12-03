@@ -13,6 +13,7 @@ Usage:
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -64,6 +65,11 @@ def install() -> int:
     print(f"install_git_hooks: core.hooksPath -> {HOOK_REL}")
     print("install_git_hooks: pre-commit credential guard is active")
     print("Verify with:  python scripts/precommit_guard.py --all")
+    # The one gate that shells out. Without this line the first commit fails on
+    # `leak_scan.py` with instructions, which is correct but avoidable.
+    if not (ROOT / "runtime" / "_tools" / "gitleaks").is_dir() and not shutil.which("gitleaks"):
+        print("install_git_hooks: gitleaks is not installed yet -- the hook will block until:")
+        print("  python scripts/leak_scan.py --install")
     return 0
 
 

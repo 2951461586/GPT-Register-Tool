@@ -1,0 +1,120 @@
+# gitleaks configuration — the **history** secret gate.
+#
+# Why this file exists
+# --------------------
+# `scripts/precommit_guard.py` only ever looks at *tracked files*: `--all` walks
+# the index, and the pre-commit hook walks the staged diff. `scripts/
+# scan_sensitive_history.py` reads `git show <head>:<path>` for six hardcoded
+# paths, so it can only see the newest version of files it already knows about.
+# Neither can answer "did a credential ever enter a commit?" — the question that
+# actually matters, because a commit is permanent and a deletion is not.
+# `scripts/leak_scan.py` drives gitleaks over `--all` to answer it.
+#
+# Tuned, not default
+# ------------------
+# With gitleaks' stock ruleset this repository's history reports 711 findings
+# and **all 711 are false positives** — the same conclusion the 2026-08-31
+# exposure assessment reached by hand. They are three classes:
+#
+#   1. public identifiers that are *meant* to ship: OAuth `client_id`, hCaptcha /
+#      reCAPTCHA **site** keys, Stripe `pk_live_` publishable keys. A gate that
+#      flags those is not protecting anything; it is teaching people to pass
+#      `--no-verify`, at which point it protects nothing at all.
+#   2. fixture corpora: `rust/*/cases.jsonl` (fuzz/unit input tables), `tests/`,
+#      and `config.example.json`. Fake credentials are that tree's normal
+#      content — the same reason `precommit_guard.py` skips `docs/` and `tests/`
+#      for its value patterns but runs its provider-shaped *proxy* gate
+#      everywhere.
+#   3. reverse-engineered protocol constants in `services/gopay-flow/`
+#      (`AUTH_SECRET`, `SIGNUP_XOR_SECRET_CANDIDATE`, …). They are protocol
+#      field names with fixed published values, not deployment credentials.
+#
+# The allowlist below is therefore narrow and named. It exempts *classes*, never
+# "test files look like this so skip them" — except for the two paths that are
+# fixtures by construction. Vendor-format rules (AWS, GitHub, Stripe `sk_`,
+# Slack, Google, …) stay fully armed: those have no ambiguity, so nothing in
+# this allowlist weakens them.
+#
+# Adding an entry here is a security decision. Justify it in one line, next to
+# the entry, and add the sample to `tests/governance/test_leak_scan.py`.
+
+[extend]
+# Keep the upstream ruleset; the entries below narrow it rather than replace it.
+useDefault = true
+
+# --------------------------------------------------------------------------
+# Rules this repository needs and upstream does not ship.
+#
+# Both formats are detected by `scripts/precommit_guard.py` in the tracked tree,
+# but that gate never looks at history. Without these two rules the history scan
+# would be blind to exactly the credential shapes this project actually holds —
+# which is how a tuned scanner becomes a rubber stamp.
+# --------------------------------------------------------------------------
+
+[[rules]]
+id = "cfat-vendor-token"
+# `cfat_` is the Roxy / CF-Worker vendor token prefix. It guards
+# `email_registration.cfworker_api_token` / `.cfworker_admin_token`.
+regex = '''\bcfat_[A-Za-z0-9]{16,}\b'''
+keywords = ["cfat_"]
+tags = ["key", "vendor"]
+
+[[rules]]
+id = "proxy-credentials-url"
+# A proxy URL with an embedded password is a live credential pair. Also flags
+# a bare `user:pass@host:port`, which is how the pool entries appear in config.
+regex = '''(?i)\b(?:https?|socks5h?)://[^/\s:@]{1,64}:[^/\s@]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}:\d{2,5}\b'''
+keywords = ["://"]
+tags = ["key", "network"]
+
+  [rules.allowlist]
+  # Same judgement `scripts/precommit_guard.py` makes via `_is_fake_host` and
+  # `_is_synthetic_credential`: a reserved TLD (RFC 2606 / 6761) or a literal
+  # placeholder password cannot be a live exit. History has 39 such rows and
+  # every one is a Rust unit-test fixture like
+  # `http://user-region-us-sid-1111:pw@good.example:8080`.
+  stopwords = ["example", ".test", ".invalid", ".localhost", "user:pass", ":pw@", "host:port", "myuser:mypass", "***"]
+
+[allowlist]
+description = "Classes of finding that are public by design in this repository."
+
+# Paths whose content is fixture data or a template by construction.
+paths = [
+  # Fuzz / unit-test input tables: hundreds of synthetic JWT and token shapes.
+  '''(^|/)rust/[^/]+/cases\.jsonl$''',
+  # Test tree: fake credentials are its normal content (see DOC_OR_TEST in
+  # scripts/precommit_guard.py). Real provider *proxy* pairs are still caught
+  # there by scripts/precommit_guard.py, which runs on every commit and in CI.
+  '''(^|/)tests?/''',
+  # Documentation: usually redacted samples and quoted examples.
+  '''(^|/)docs?/''',
+  # Go test files. `scripts/gpt_pp_gateway/` held one with synthetic tokens; it
+  # has since been removed, but history keeps it. Same class as `tests/`.
+  '''_test\.go$''',
+  # The committed template: every credential is an empty string or a
+  # `$ENV_VAR` placeholder, so only public identifiers remain.
+  '''^config\.example\.json$''',
+]
+
+regexTarget = "line"
+regexes = [
+  # Public OAuth client ids (Google / Microsoft app registration ids).
+  # docs: they identify an app, they do not authorise it.
+  '''(?i)oauth_client_id''',
+  # Captcha *site* keys. These are embedded in the web page served to the
+  # browser; the paired secret key is what must never leak.
+  '''(?i)[a-z0-9_]*(?:hcaptcha|recaptcha)[a-z0-9_]*site_key''',
+  '''(?i)\bsite_key\b''',
+  # Stripe publishable keys: shipped in client-side JS by design.
+  '''(?i)publishable_key''',
+  '''(?i)\b(?:pk|rk)_(?:live|test)_''',
+  # gopay protocol constants in services/gopay-flow/ — reverse-engineered field
+  # names with fixed published values, not deployment secrets.
+  '''(?i)\bAUTH_SECRET\s*=''',
+  '''(?i)\bSIGNUP_XOR_SECRET_CANDIDATE\s*=''',
+  '''(?i)\bDISPLAY_ENCODER_SUPPORT_CODE_KEY\s*=''',
+  # An `alg: none` JWT (base64 of `{"alg":"none"}`) asserts nothing and cannot
+  # authenticate against any verifier, so it is never a usable credential. The
+  # one occurrence is a Rust `#[test]` whose payload is `user@example.com`.
+  '''eyJhbGciOiJub25lIn0''',
+]

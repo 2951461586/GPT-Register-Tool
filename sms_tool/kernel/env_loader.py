@@ -8,6 +8,7 @@ while making local driver configuration convenient.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from pathlib import Path
@@ -24,6 +25,12 @@ _ENV_PATH = ENV_PATH
 _DEFAULT_ENV_PATH = ENV_PATH
 _KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _LOADED = False
+
+logger = logging.getLogger(__name__)
+
+#: Environment variables already reported as overriding configured values, so the
+#: notice below logs once per process instead of on every mailbox call.
+_OVERRIDE_REPORTED: set[str] = set()
 
 
 def _default_path() -> Path:
@@ -121,4 +128,52 @@ def env_str(key: str, default: str = "") -> str:
     return default if value is None or not str(value).strip() else str(value).strip()
 
 
-__all__ = ["ENV_PATH", "PROJECT_ROOT", "ensure_loaded", "env_str", "load_env", "read_env_file"]
+def secret_or_env(value: object, env_name: str) -> str:
+    """Resolve a credential slot that may instead be supplied by the environment.
+
+    A credential reused across several services has to be rotatable one account
+    at a time, so each slot gets its own variable rather than one shared one.
+    Precedence, highest first:
+
+    1. ``"$OTHER_NAME"`` in the configured value -- explicit indirection, read
+       ``OTHER_NAME``. This is the convention ``sms_tool/phone/config.py``
+       already uses for provider keys.
+    2. ``env_name``, when it is set. **The environment wins over a literal**, which
+       is what makes a rotation a one-step act: exporting the variable must take
+       effect without also editing a shard file and restarting. This is the same
+       promise the rotation record already made for ``SMAILR_API_KEY``.
+    3. the literal configured value.
+
+    The environment winning has one sharp edge, so it is reported rather than
+    left to be discovered: a variable exported for an earlier rotation and never
+    unset would keep overriding a corrected config file. The warning names the
+    variable only -- never the value -- and fires once per variable per process
+    so a per-mailbox call cannot flood the log.
+    """
+    raw = str(value or "").strip()
+    if raw.startswith("$") and len(raw) > 1:
+        return env_str(raw[1:])
+    override = env_str(env_name)
+    if not override:
+        return raw
+    if raw and raw != override and env_name not in _OVERRIDE_REPORTED:
+        _OVERRIDE_REPORTED.add(env_name)
+        # `logging`, not `print`: this is a diagnostic event, and a bare print in
+        # `kernel` is the debt `scripts/bare_print_ratchet.py` freezes -- the
+        # kernel boundary also forbids reaching `observability.operator_output`.
+        logger.warning(
+            "%s overrides the configured value; unset it once the shard file carries the new credential",
+            env_name,
+        )
+    return override
+
+
+__all__ = [
+    "ENV_PATH",
+    "PROJECT_ROOT",
+    "ensure_loaded",
+    "env_str",
+    "load_env",
+    "read_env_file",
+    "secret_or_env",
+]

@@ -52,6 +52,7 @@ below so existing links do not break:
 - [`performance-budgets.md`](performance-budgets.md) - 入口延迟/RSS 的回归预算、测量口径与排查方法
 - [`randomness.md`](randomness.md) - `random` 与 `secrets` 的人工分类判据与已复核调用点
 - [`account-health.md`](account-health.md) - 测活、恢复、优惠检查的副作用与代理契约
+- [`security-incident-response.md`](security-incident-response.md) - 凭据泄漏应急：先轮换再清理、六条泄漏通道、轮换清单与现行门禁
 - [`mailbox.md`](mailbox.md) - 邮箱 provider 能力、配置注入、轮询和终止错误契约
 - [`remail-api.md`](remail-api.md) - ReMail 开放 API 契约（下单、批量幂等、取件、`fetch` 状态、错误模型）
 - [`one-click-sms.md`](one-click-sms.md) - 一键接码供应商、租号与持久化当前契约

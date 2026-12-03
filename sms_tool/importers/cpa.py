@@ -22,6 +22,12 @@ from ..storage import get_account_record, mark_quota_status, upsert_account
 from typing import Any
 from ..kernel.native_loader import load_native_module
 
+#: Lets the CPA token be supplied by the environment. This token was the same
+#: string as `cfworker_admin_token` and `sub2api.password`, so rotating it used
+#: to require all three services at once. See
+#: docs/current/security-incident-response.md.
+CPA_TOKEN_ENV = "CPA_API_TOKEN"
+
 _NATIVE_CPA_CLASSIFY = load_native_module(
     "sms-accounts-rs", "sms_accounts_rs.cpa_classify", "RUST_ANYTHING_UNIT_CPA_CLASSIFY"
 )
@@ -586,10 +592,14 @@ def _resolve_cpa_config(api_url="", api_token=""):
         or str(cpa.get("api_url") or "").strip()
         or str(cpa_mode.get("api_url") or "").strip()
     )
+    # Function-local: a module-level `..kernel` import would add a cross-directory
+    # edge, which `scripts/import_layer_ratchet.py` freezes.
+    from ..kernel.env_loader import secret_or_env
+
     resolved_token = (
         str(api_token or "").strip()
         or str(cpa.get("api_token") or cpa.get("api_key") or "").strip()
-        or str(cpa_mode.get("api_token") or cpa_mode.get("api_key") or "").strip()
+        or secret_or_env(cpa_mode.get("api_token") or cpa_mode.get("api_key"), CPA_TOKEN_ENV)
     )
     return resolved_url, resolved_token
 

@@ -48,6 +48,14 @@
       "reason": "deferred",
       "why": "curl_cffi capability probe (2026-11-19): the accepted version bracket now lives in auth_headers (CURL_CFFI_MIN/MINOR), so doctor reads it instead of repeating the literals that drifted. Deferred because doctor's own import surface is deliberately light."
     },
+    "sms_tool/importers/cpa.py -> sms_tool.kernel.env_loader": {
+      "reason": "deferred",
+      "why": "Credential rotation (2026-12-03): the CPA token may now arrive from CPA_API_TOKEN, so `secret_or_env` is imported at the resolution site instead of module scope. Deferring keeps the frozen `importers -> kernel` pair unchanged while still letting the token be rotated without editing payment.json."
+    },
+    "sms_tool/importers/sub2api.py -> sms_tool.kernel.env_loader": {
+      "reason": "deferred",
+      "why": "Credential rotation (2026-12-03): the SUB2API login password may now arrive from SUB2API_PASSWORD, so `secret_or_env` is imported at the resolution site instead of module scope. This credential was once the same string as cfworker_admin_token; the whole point is to rotate it alone."
+    },
     "sms_tool/mailbox/reclaim.py -> sms_tool.kernel.cross_process_gate": {
       "reason": "deferred",
       "why": "The reclaim ledger append must hold the same cross-process write lock as the pool writer, but cross_process_gate is a root module and scripts/import_layer_ratchet.py freezes mailbox->root edges at module scope. The import is function-local so the cost lands in this baseline instead of widening the architecture ceiling."
@@ -155,6 +163,10 @@
     "sms_tool/payment/routing.py -> sms_tool.proxy.stage_health": {
       "reason": "deferred",
       "why": "Stage-proxy decoupling (2026-11-28): proxy_state_from_config moved out of paypal.proxy into neutral proxy.stage_health and is imported only when a caller does not inject proxy_state, keeping payment.routing module-scope imports unchanged."
+    },
+    "sms_tool/providers/mailbox_cfworker.py -> sms_tool.kernel.env_loader": {
+      "reason": "deferred",
+      "why": "Credential rotation (2026-12-03): the admin token may now arrive from CFWORKER_ADMIN_TOKEN, imported inside `_cfworker_cfg` so the provider layer does not grow a module-scope kernel edge."
     },
     "sms_tool/providers/mailbox_cfworker.py -> sms_tool.mailbox.poll": {
       "reason": "deferred",

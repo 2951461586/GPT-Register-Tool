@@ -121,10 +121,17 @@ def test_vendor_prefix_is_detected() -> None:
 
 
 def test_hex_constant_is_detected() -> None:
+    # Value chosen so it does not begin with a real credential's prefix. The
+    # original literal started with the first six characters of an actual
+    # provider token that `scripts/pick_final_replacements.py` had leaked into
+    # this public repository (see
+    # docs/audits/records/credential-rotation-2026-09-01.md). A test fixture is
+    # exactly where a leaked fragment should not survive: it is the one place a
+    # reader will copy from, and it reproduced the exposure on every clone.
     findings = run_guard_on(
         ROOT / "runtime",
         "_t_hex.py",
-        'TOKEN = "556c27e3a1b7c8d4e5f6a7b8c9d0e1f2a"\n',
+        'TOKEN = "deadbeef0123456789abcdef01234567"\n',
     )
     assert findings, "32-char hex token must be detected"
 

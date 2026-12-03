@@ -141,3 +141,19 @@ payment.json: 148 条  as.ipwo.net×48, eu.ipwo.net×38, us.ipwo.net×62
   **凡是 `.gitignore` 拒绝的文件一律不许进包**，已在 `build_installer.ps1` 打包前接入
 - `scripts/scan_hardcoded_secrets.py` —— 修好了 `ROOT` 三层 `dirname` 的 bug
   并补上退出码，此前它在 CI 上永远 exit 0
+
+---
+
+## 七、本文之后的变更（不是本文当时的行动）
+
+本文是一份**带日期的一次性记录**，列的是 2026-09-01 当时要做的三件事。
+**常设轮换清单不在这里**，在 [`../../current/security-incident-response.md`](../../current/security-incident-response.md)
+第三节——同一张表只保留一个副本，否则必然漂移。
+
+此后新增、本文未覆盖的项：
+
+- `cfworker_admin_token` / `cpa_mode.api_token` / `sub2api.password` 的一值三用（`Zhy.…`）。
+  那三处现在各自支持 `CFWORKER_ADMIN_TOKEN` / `CPA_API_TOKEN` / `SUB2API_PASSWORD`
+  独立注入，所以可以分别签发、不必三家同时就绪。**尚未轮换**。
+- 全历史密钥扫描门禁：`scripts/leak_scan.py` + `.gitleaks.toml`（pre-commit 跑暂存区，
+  CI 独立 job 跑全历史）。此前没有任何门禁能回答"凭据是否曾进入某个提交"。
