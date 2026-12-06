@@ -39,7 +39,11 @@ from ..kernel.failure_registry import (
     OTP_NO_RESEND_MARKER,
 )
 from .protocol_helpers import _safe_int, registration_flag
-from .otp_strategy import otp_resend_eligible
+from .otp_strategy import (
+    DEFAULT_REMAIL_OTP_RESEND_AFTER_SECONDS,
+    default_otp_timeout_for_provider as default_otp_timeout_for_provider,
+    otp_resend_eligible,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle guard for type checkers only
     from .state import RegistrationWorkflow
@@ -324,7 +328,9 @@ def wait_email_otp(workflow: RegistrationWorkflow) -> None:
             current_url=s.signup_state.get("url", ""),
             mode="passwordless" if s.registration_mode == "passwordless" else "send",
         ),
-        resend_after_seconds=s.email_cfg.get("remail_otp_resend_after_seconds", 30),
+        resend_after_seconds=s.email_cfg.get(
+            "remail_otp_resend_after_seconds", DEFAULT_REMAIL_OTP_RESEND_AFTER_SECONDS
+        ),
         poll_otp_fn=s.mailbox_service.poll_otp,
     )
     if not s.email_code:

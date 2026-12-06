@@ -19,6 +19,23 @@ def _fake_mailboxes(count: int) -> list[SimpleNamespace]:
 
 
 def _patch_batch_runner_env(monkeypatch, *, pulse_cfg: PulseConfig | None = None) -> None:
+    class _NoopGuard:
+        def __init__(self, *_a, **_kw):
+            pass
+
+        def blocked_email_states(self):
+            return {}
+
+        def failure_counts(self):
+            return {}
+
+        def check(self, _email):
+            return {"deferred": False, "dead_end": False, "quarantined": False}
+
+        def record(self, *_a, **_kw):
+            pass
+
+    monkeypatch.setattr(batch_runner, "RegistrationRetryGuard", _NoopGuard)
     monkeypatch.setattr(batch_runner, "ensure_batch_sentinel_readiness", lambda _cfg, _drv: "local")
     monkeypatch.setattr(batch_runner, "select_registration_proxy_pool", lambda pool, _proxy: list(pool))
     monkeypatch.setattr(

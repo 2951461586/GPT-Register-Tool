@@ -343,12 +343,19 @@ class RegistrationRetryGuard:
                 elif decision.guard_action == "cooldown":
                     same_class = str(previous.get("failure_class") or "") == str(failure_class or "")
                     consecutive = _as_int(previous.get("consecutive")) + 1 if same_class else 1
+                    cooldown_until = 0
+                    if consecutive >= self.threshold:
+                        # Escalate cooldown on repeat consecutive failures (1x, 2x, 4x, ... capped at 6h)
+                        # so chronic no-code addresses stop poisoning the head of every subsequent batch.
+                        multiplier = 1 << min(consecutive - self.threshold, 4)
+                        duration = min(self.cooldown_seconds * multiplier, max(self.cooldown_seconds, 21600))
+                        cooldown_until = int(now + duration)
                     data[key] = {
                         "consecutive": consecutive,
                         "failure_class": str(failure_class or "")[:40],
                         "last_error": sanitize_text(error)[:160],
                         "last_attempt_at": now,
-                        "cooldown_until": int(now + self.cooldown_seconds) if consecutive >= self.threshold else 0,
+                        "cooldown_until": cooldown_until,
                     }
                 elif decision.guard_action == "dead_end":
                     reason = _dead_end_reason(error)
@@ -392,6 +399,19 @@ class RegistrationRetryGuard:
         with self._locked():
             data = self._read()
         return {str(key).strip().casefold() for key, row in data.items() if self._quarantine_active(row, now)}
+
+    def failure_counts(self) -> dict[str, int]:
+        """Return non-terminal consecutive failure counts in one read for queue ordering."""
+        with self._locked():
+            data = self._read()
+        counts: dict[str, int] = {}
+        for key, row in data.items():
+            if not isinstance(row, Mapping) or row.get("dead_end"):
+                continue
+            count = _as_int(row.get("consecutive"))
+            if count > 0:
+                counts[str(key).strip().casefold()] = count
+        return counts
 
     def blocked_email_states(self) -> dict[str, str]:
         """Read all cross-batch blocks once for candidate-pool filtering."""

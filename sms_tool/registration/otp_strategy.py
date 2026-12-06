@@ -15,7 +15,7 @@ from ..transport.auth_headers import AUTH_IMPERSONATE, auth_impersonate, openai_
 from ..transport.auth_wire import _invalid_state_auth_response
 from ..transport.http_utils import absolute_url, json_or_raw
 from ..transport.http_client import request_with_retry
-from ..mailbox.router import poll_email_otp
+from ..mailbox.router import default_otp_timeout_for_provider as default_otp_timeout_for_provider, poll_email_otp
 from .progress import registration_stage
 
 
@@ -75,6 +75,7 @@ def otp_fallback_send_enabled():
 #:
 #: 🔴 ``remail`` 必须留在名单里 —— 它原本就走这条路，改成名单不能把老行为丢掉。
 DEFAULT_OTP_RESEND_PROVIDERS: tuple[str, ...] = ("remail", "icloud_url")
+DEFAULT_REMAIL_OTP_RESEND_AFTER_SECONDS = 20
 
 
 def otp_resend_providers() -> tuple[str, ...]:
@@ -250,11 +251,11 @@ def _poll_registration_email_otp(
         value = current_config_data().get("email_registration")
         _raw_email_cfg: object = value
         email_cfg: Mapping = _raw_email_cfg if isinstance(_raw_email_cfg, Mapping) else {}
-        resend_after_seconds = email_cfg.get("remail_otp_resend_after_seconds", 25)
+        resend_after_seconds = email_cfg.get("remail_otp_resend_after_seconds", DEFAULT_REMAIL_OTP_RESEND_AFTER_SECONDS)
     try:
         first_window = max(0, int(resend_after_seconds or 0))
     except (TypeError, ValueError):
-        first_window = 25
+        first_window = DEFAULT_REMAIL_OTP_RESEND_AFTER_SECONDS
     if first_window <= 0 or first_window >= total_timeout:
         _otp_poll_log(
             "start",

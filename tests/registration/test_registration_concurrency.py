@@ -578,8 +578,8 @@ class RegistrationConcurrencyTests(unittest.TestCase):
 
         self.assertEqual(code, "654321")
         self.assertEqual(poll.call_count, 2)  # type: ignore[attr-defined]
-        self.assertEqual(poll.call_args_list[0].kwargs["timeout"], 25)  # type: ignore[attr-defined]
-        self.assertEqual(poll.call_args_list[1].kwargs["timeout"], 275)  # type: ignore[attr-defined]
+        self.assertEqual(poll.call_args_list[0].kwargs["timeout"], 20)  # type: ignore[attr-defined]
+        self.assertEqual(poll.call_args_list[1].kwargs["timeout"], 280)  # type: ignore[attr-defined]
         self.assertEqual(poll.call_args_list[0].kwargs["issued_after_unix"], 1_000)  # type: ignore[attr-defined]
         self.assertEqual(poll.call_args_list[1].kwargs["issued_after_unix"], 1_000)  # type: ignore[attr-defined]
 

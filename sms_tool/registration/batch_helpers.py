@@ -22,8 +22,13 @@ from ..kernel.circuit_breaker import (
     BatchCircuitBreaker,
 )
 from ..kernel.error_classification import classify_error
-from ..kernel.failure_registry import BATCH_DROPPED_CLASSES as BATCH_DROPPED_CLASSES
-from ..kernel.failure_registry import BATCH_RETRY_CLASSES as BATCH_RETRY_CLASSES
+from ..kernel.failure_registry import (
+    BATCH_DROPPED_CLASSES as BATCH_DROPPED_CLASSES,
+)
+from ..kernel.failure_registry import (
+    BATCH_RETRY_CLASSES as BATCH_RETRY_CLASSES,
+    OTP_MAILBOX_SIDE_MARKER as OTP_MAILBOX_SIDE_MARKER,
+)
 from ..kernel.sanitizer import account_reference, mask_account, sanitize_text as sanitize_text
 from ..observability.diagnostics import safe_print
 from ..sentinel.runner import SentinelRunnerError, check_node_runner_readiness

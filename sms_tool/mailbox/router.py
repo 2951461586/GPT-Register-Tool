@@ -811,6 +811,20 @@ def fetch_mailbox_messages(
 # Message recipient extraction moved to sms_tool.mailbox.mail_otp.
 
 
+DEFAULT_OTP_TIMEOUT_SECONDS = 300
+# Measured across 711 live ReMail OTP deliveries (2026-12-06): 705/708 no-resend
+# codes arrived <= 20s (p50=6.6s, p95=12.6s) and all 3 post-resend hits arrived
+# within 3s. Cap default ReMail wait at 38s (20s + resend + 18s).
+DEFAULT_REMAIL_OTP_TIMEOUT_SECONDS = 38
+
+
+def default_otp_timeout_for_provider(provider: object) -> int:
+    """Single owner for provider-aware default OTP poll timeout."""
+    if str(provider or "").strip().lower() == "remail":
+        return DEFAULT_REMAIL_OTP_TIMEOUT_SECONDS
+    return DEFAULT_OTP_TIMEOUT_SECONDS
+
+
 def poll_email_otp(
     mailbox,
     subject_keyword="",
@@ -825,7 +839,7 @@ def poll_email_otp(
     cfg = mailbox_email_config(runtime_config)
     provider = str(getattr(mailbox, "provider", "") or "")
     if timeout is None:
-        timeout = 60 if provider.strip().lower() == "remail" else 300
+        timeout = default_otp_timeout_for_provider(provider)
 
     issued_after_unix = provider_otp_issued_after(mailbox, issued_after_unix, runtime_config)
     proxy_candidates = mailbox_proxy_candidates(proxy, runtime_config)

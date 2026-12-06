@@ -21,7 +21,7 @@ from ..transport.http_utils import (
     follow_continue_url as _follow_continue_url,
     json_or_raw as _json_or_raw,
 )
-from ..mailbox.router import poll_email_otp
+from ..mailbox.router import default_otp_timeout_for_provider, poll_email_otp
 from ..proxy.entry import redact_proxy_url
 from ..registration.concurrency import mark_registration_rate_limited
 
@@ -31,6 +31,7 @@ __all__ = [
     "_fetch_client_auth_session_dump",
     "_follow_continue_url",
     "_json_or_raw",
+    "default_otp_timeout_for_provider",
     "poll_email_otp",
     "_retry_after_seconds",
     "_validate_email_otp",

@@ -196,7 +196,7 @@ def _send_existing_login_otp(
 
 
 def _default_otp_timeout(mailbox) -> int:
-    return 60 if str(getattr(mailbox, "provider", "") or "").strip().lower() == "remail" else 300
+    return deps.default_otp_timeout_for_provider(getattr(mailbox, "provider", ""))
 
 
 def _existing_login_otp(

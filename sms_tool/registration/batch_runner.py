@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 import uuid
 import threading
@@ -21,6 +22,7 @@ from ..storage import (
 from .batch_helpers import (
     BATCH_DROPPED_CLASSES,
     BATCH_RETRY_CLASSES,
+    OTP_MAILBOX_SIDE_MARKER,
     BatchCircuitBreaker,
     RegistrationProxyPool,
     _alias_base_email,
@@ -84,6 +86,92 @@ def _interleave_proxy_endpoints(proxies) -> list[str]:
                 next_round.append(group)
         pending = next_round
     return ordered
+
+
+def _interleave_by_exit_ip(proxies: list[str], exit_ips: Mapping[str, str]) -> list[str]:
+    """Spread proxy slots sharing a measured exit IP across passes instead of clustering them."""
+    if len(proxies) <= 1 or not exit_ips:
+        return list(proxies)
+    groups: dict[str, list[str]] = {}
+    for idx, proxy in enumerate(proxies):
+        key = str(exit_ips.get(proxy) or "").strip() or f"__unmeasured_{idx}"
+        groups.setdefault(key, []).append(proxy)
+    if len(groups) == len(proxies):
+        return list(proxies)
+    ordered: list[str] = []
+    pending = list(groups.values())
+    while pending:
+        next_round: list[list[str]] = []
+        for group in pending:
+            ordered.append(group.pop(0))
+            if group:
+                next_round.append(group)
+        pending = next_round
+    return ordered
+
+
+def _sort_mailboxes_by_prior_failures(items: list[Any], prior_failures: Mapping[str, int]) -> list[Any]:
+    if not prior_failures or len(items) <= 1:
+        return items
+    return sorted(
+        items,
+        key=lambda mb: int(prior_failures.get(str(getattr(mb, "email", "") or "").strip().lower(), 0) or 0),
+    )
+
+
+class _BatchProxyRotationState:
+    """Thread-safe cursor and soft demotion state for batch proxy selection."""
+
+    def __init__(self, proxy_pool: Any, lock: threading.Lock) -> None:
+        self.proxy_pool = proxy_pool
+        self._lock = lock
+        self.offset = 0
+        self.generation = 0
+        self._hot_proxies: dict[str, int] = {}
+        self._hot_exit_ips: dict[str, int] = {}
+
+    def rotate_cursor(self) -> bool:
+        with self._lock:
+            if len(self.proxy_pool) <= 1:
+                return False
+            self.offset = (self.offset + 1) % len(self.proxy_pool)
+            self.generation += 1
+            return True
+
+    def select_slot(self, account_index: int) -> tuple[int, int]:
+        with self._lock:
+            size = len(self.proxy_pool)
+            if size <= 0:
+                return 0, self.generation
+            start = (account_index + self.offset) % size
+            if not self._hot_proxies and not self._hot_exit_ips:
+                return start, self.generation
+            best_idx = start
+            best_score: tuple[int, int] | None = None
+            for step in range(size):
+                idx = (start + step) % size
+                candidate = self.proxy_pool[idx]
+                ip = _cached_exit_ip(candidate)
+                score = (
+                    self._hot_proxies.get(candidate, 0) + (self._hot_exit_ips.get(ip, 0) if ip else 0),
+                    step,
+                )
+                if best_score is None or score < best_score:
+                    best_score = score
+                    best_idx = idx
+            return best_idx, self.generation
+
+    def record_mailbox_no_code(self, base_proxy: str | None, worker_proxy: str | None) -> bool:
+        with self._lock:
+            if base_proxy:
+                self._hot_proxies[base_proxy] = self._hot_proxies.get(base_proxy, 0) + 1
+            ip = _cached_exit_ip(worker_proxy) or _cached_exit_ip(base_proxy)
+            if ip:
+                self._hot_exit_ips[ip] = self._hot_exit_ips.get(ip, 0) + 1
+            if len(self.proxy_pool) > 1:
+                self.offset = (self.offset + 1) % len(self.proxy_pool)
+            self.generation += 1
+            return True
 
 
 def _registration_proxy_candidates(proxy_pool, fallback=None):
@@ -153,11 +241,15 @@ def _select_static_registration_pool(candidates: list[str]) -> RegistrationProxy
         outcomes = list(executor.map(check, candidates))
     healthy = []
     actual_countries = {}
+    measured_ips: dict[str, str] = {}
     for base, checked in zip(candidates, outcomes):
         ok = bool(checked.get("ok"))
         tracker.record(base, ok=ok, error="proxy_preflight_failed" if not ok else "")
         if ok:
             healthy.append(base)
+            ip = str(checked.get("ip") or "").strip()
+            if ip:
+                measured_ips[base] = ip
             actual = str(checked.get("country_code") or "").strip().upper()
             if actual:
                 actual_countries[base] = actual
@@ -165,10 +257,10 @@ def _select_static_registration_pool(candidates: list[str]) -> RegistrationProxy
                     str(checked.get("proxy") or base),
                     actual,
                     expected_country=infer_proxy_country(base),
-                    ip=str(checked.get("ip") or ""),
+                    ip=ip,
                 )
     ranked = tracker.rank(healthy or candidates)
-    selected = _interleave_proxy_endpoints(ranked)
+    selected = _interleave_by_exit_ip(_interleave_proxy_endpoints(ranked), measured_ips)
     # Opt-in ASN round-robin (proxy.asn_allocation.enabled, default off). It only
     # reorders what the health ranking already produced and passes the list
     # through untouched when no ASN was measured, so an existing pool's
@@ -357,12 +449,18 @@ def _drop_already_registered(mailboxes):
     except Exception:
         raw = {}
     records = {str(key).strip().lower(): value for key, value in (raw or {}).items()}
+    prior_failures: Mapping[str, int] = {}
     try:
         retry_guard = RegistrationRetryGuard(CFG)
         blocked_states = retry_guard.blocked_email_states()
+        counts_fn = getattr(retry_guard, "failure_counts", None)
+        raw_counts: object = counts_fn() if callable(counts_fn) else {}
+        if isinstance(raw_counts, Mapping):
+            prior_failures = raw_counts
     except Exception:
         retry_guard = None
         blocked_states = {}
+        prior_failures = {}
     try:
         checkpoints = get_registration_checkpoints([email for email in emails if email])
     except Exception:
@@ -401,7 +499,14 @@ def _drop_already_registered(mailboxes):
                 deferred.append(mailbox)
             else:
                 kept.append(mailbox)
-    return kept + deferred, skipped, skipped_dead
+    # Fresh addresses (0 prior failures) run ahead of repeat offenders so
+    # chronic no-code mailboxes cannot starve untouched rows at the tail.
+    return (
+        _sort_mailboxes_by_prior_failures(kept, prior_failures)
+        + _sort_mailboxes_by_prior_failures(deferred, prior_failures),
+        skipped,
+        skipped_dead,
+    )
 
 
 def filter_registered_mailboxes(mailboxes):
@@ -473,10 +578,10 @@ def _invoke_batch_email_attempt(
     explicit_registration_driver: bool,
     registration_driver: str,
     run_email_func: Any,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], str | None, str | None]:
     base_proxy = proxy_pool[account_proxy_index] if proxy_pool else proxy
     prewarm = first_attempt_proxies.get(account_index) if attempt == 1 else None
-    use_prewarm = bool(prewarm and prewarm[0] == base_proxy)
+    use_prewarm = bool(prewarm and prewarm[0] == base_proxy and account_rotation_generation == 0)
     worker_proxy = (
         prewarm[1]
         if use_prewarm and prewarm is not None
@@ -539,7 +644,7 @@ def _invoke_batch_email_attempt(
     result["proxy_session_refresh_count"] = attempt
     result.setdefault("proxy_audit", safe_proxy_audit(proxy_metadata))
     result["batch_id"] = batch_id
-    return result
+    return result, base_proxy, worker_proxy
 
 
 def _prepare_batch_proxy_pool_and_start_event(
@@ -589,8 +694,7 @@ def _execute_one_batch_account(
     retry_guard: RegistrationRetryGuard,
     proxy_pool: Any,
     proxy: str | None,
-    proxy_pool_offset: int,
-    proxy_rotation_generation: int,
+    proxy_rotation: _BatchProxyRotationState,
     max_attempts: int,
     retry_delay_seconds: float,
     first_attempt_proxies: dict[Any, Any],
@@ -644,13 +748,12 @@ def _execute_one_batch_account(
     guard_verdict = _check_batch_account_guard_state(retry_guard, mailbox_email)
     if guard_verdict is not None:
         return i, guard_verdict
-    account_proxy_index = (i + proxy_pool_offset) % len(proxy_pool) if proxy_pool else 0
-    account_rotation_generation = proxy_rotation_generation
+    account_proxy_index, account_rotation_generation = proxy_rotation.select_slot(i)
     result: dict[str, Any] = {}
     for attempt in range(1, max_attempts + 1):
         if _cancel_requested():
             return i, _cancelled_batch_result(attempt - 1)
-        result = _invoke_batch_email_attempt(
+        result, attempt_base_proxy, attempt_worker_proxy = _invoke_batch_email_attempt(
             account_index=i,
             attempt=attempt,
             account_proxy_index=account_proxy_index,
@@ -688,6 +791,11 @@ def _execute_one_batch_account(
             cancel_requested_fn=_cancel_requested,
         )
         if done:
+            if (
+                not final_result.get("success")
+                and OTP_MAILBOX_SIDE_MARKER in str(final_result.get("error") or "").lower()
+            ):
+                proxy_rotation.record_mailbox_no_code(attempt_base_proxy, attempt_worker_proxy)
             return i, final_result
     return i, result
 
@@ -809,8 +917,7 @@ def run_batch_impl(
         proxy_pool=proxy_pool,
         proxy=proxy,
     )
-    proxy_pool_offset = 0
-    proxy_rotation_generation = 0
+    proxy_rotation = _BatchProxyRotationState(proxy_pool, progress_lock)
 
     def _prewarmed_sentinel(index):
         future = prewarmed.get(index)
@@ -831,8 +938,7 @@ def run_batch_impl(
             retry_guard=retry_guard,
             proxy_pool=proxy_pool,
             proxy=proxy,
-            proxy_pool_offset=proxy_pool_offset,
-            proxy_rotation_generation=proxy_rotation_generation,
+            proxy_rotation=proxy_rotation,
             max_attempts=max_attempts,
             retry_delay_seconds=retry_delay_seconds,
             first_attempt_proxies=first_attempt_proxies,
@@ -850,14 +956,6 @@ def run_batch_impl(
             run_email_func=run_email_func,
             emit_event=emit_event,
         )
-
-    def _rotate_proxy_pool_cursor() -> bool:
-        nonlocal proxy_pool_offset, proxy_rotation_generation
-        if len(proxy_pool) <= 1:
-            return False
-        proxy_pool_offset = (proxy_pool_offset + 1) % len(proxy_pool)
-        proxy_rotation_generation += 1
-        return True
 
     def _notify_result(index, result):
         nonlocal completed_count, success_count
@@ -898,7 +996,7 @@ def run_batch_impl(
         target_goal=target_goal,
         target_event=target_event,
         cancel_event=cancel_event,
-        rotate_proxy_fn=_rotate_proxy_pool_cursor,
+        rotate_proxy_fn=proxy_rotation.rotate_cursor,
         current_success_count_fn=_current_success_count,
         breaker=breaker,
         prewarm_executor=prewarm_executor,
