@@ -81,8 +81,17 @@ STATUS_ERROR = "error"
 #: guess would produce a file the parser silently skips.
 RECLAIMABLE_PROVIDERS = frozenset({"remail"})
 
-#: Failure classes whose cause is the session/transport, not the mailbox.
-RECLAIMABLE_FAILURE_CLASSES = frozenset({"auth_state", "network", "unknown", "internal", "rate_limit", "cancelled"})
+#: Failure classes whose cause is the session/transport/environment, not the mailbox.
+RECLAIMABLE_FAILURE_CLASSES = frozenset(
+    {"auth_state", "environment", "network", "unknown", "internal", "rate_limit", "cancelled"}
+)
+
+#: Error substrings whose mailbox stays spendable even when its broad failure class
+#: (such as ``mailbox``) is excluded to avoid re-offering broken credentials.
+_RECLAIMABLE_ERROR_MARKERS = (
+    "mailbox_side_no_code",
+    "batch_circuit_breaker_open",
+)
 
 #: Error substrings that mean "do not offer this address again".
 _EXHAUSTED_ERROR_MARKERS = (
@@ -197,10 +206,11 @@ def record_reclaimable_mailbox(
             from ..kernel.error_classification import classify_error
 
             kind = classify_error(error)
-        if kind and kind not in RECLAIMABLE_FAILURE_CLASSES:
-            return STATUS_SKIPPED_EXHAUSTED
         lowered = str(error or "").lower()
         if any(marker in lowered for marker in _EXHAUSTED_ERROR_MARKERS):
+            return STATUS_SKIPPED_EXHAUSTED
+        reclaimable_by_error = any(marker in lowered for marker in _RECLAIMABLE_ERROR_MARKERS)
+        if kind and kind not in RECLAIMABLE_FAILURE_CLASSES and not reclaimable_by_error:
             return STATUS_SKIPPED_EXHAUSTED
         email = line.split("://", 1)[1].split("---", 1)[0].strip().lower()
         target = Path(path) if path else reclaim_pool_path(config)

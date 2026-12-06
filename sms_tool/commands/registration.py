@@ -1203,7 +1203,20 @@ def run_target_at200(args, base_dir, ctx: RegistrationCommandContext):
             promotion_total += int(promotion.get("total") or 0)
             promotion_success += int(promotion.get("success") or 0)
             trial_eligible += int(promotion.get("trial_eligible") or 0)
-            halted = bool(quality.get("halt_replenishment"))
+            breaker_tripped = any(
+                isinstance(item, dict)
+                and (
+                    str(item.get("error") or "") == "batch_circuit_breaker_open"
+                    or bool(item.get("batch_circuit_breaker_tripped"))
+                )
+                for item in (results or ())
+            )
+            halted = bool(quality.get("halt_replenishment")) or breaker_tripped
+            if breaker_tripped:
+                safe_print(
+                    "[!] Batch circuit breaker tripped in this round; halting replenishment "
+                    "to avoid purchasing additional mailboxes."
+                )
             rounds.append(
                 {
                     "requested": quantity,

@@ -384,9 +384,10 @@ class RegistrationEmailWorkflow:
             timeout = _safe_int(raw_configured, 300)
         else:
             provider = str(getattr(self.runtime.mailbox, "provider", "") or "").strip().lower()
-            # ReMail p90 delivery is ~13s with resend at 30s; cap default wait at 120s
-            # so a single silent mailbox does not stall a worker for 5 full minutes.
-            timeout = 120 if provider == "remail" else 300
+            # Measured over 383 live runs (2026-12-06): ReMail OTP p50=7.6s,
+            # p99=19.9s, max=32.2s, and 30s-resend recovery is 1/54 (1.8%).
+            # Cap default ReMail wait at 60s (25s + resend + 35s) to cut dead-slot stalls in half.
+            timeout = 60 if provider == "remail" else 300
         budget = self._stage_timeout(RegistrationState.EMAIL_OTP_WAIT)
         if budget is None:
             return timeout

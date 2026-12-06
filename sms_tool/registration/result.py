@@ -219,6 +219,34 @@ def attach_fingerprint_geo_audit(result: dict[str, Any], metadata: Mapping[str, 
     return result
 
 
+def record_mailbox_purchase_for_reclaim(
+    mailbox: Any,
+    *,
+    failure_class: str = "",
+    error: str = "",
+    config: Any = None,
+) -> str:
+    """Keep a paid mailbox reusable in ``runtime/mailbox_reclaim.txt`` (never raises)."""
+    try:
+        from ..mailbox.reclaim import STATUS_RECORDED, record_reclaimable_mailbox
+
+        status = record_reclaimable_mailbox(
+            mailbox,
+            failure_class=str(failure_class or ""),
+            error=str(error or ""),
+            config=config,
+        )
+        if status == STATUS_RECORDED:
+            logger.warning(
+                "kept purchased mailbox for a free retry: %s (ledger=runtime/mailbox_reclaim.txt)",
+                mask_account(str(getattr(mailbox, "email", "") or "")),
+            )
+        return status
+    except Exception as exc:  # broad-except: compat  # pragma: no cover - bookkeeping only
+        logger.warning("failed to record the purchased mailbox: %s", type(exc).__name__)
+        return "error"
+
+
 def record_failed_mailbox_purchase(workflow: Any, result: Mapping[str, Any] | None = None) -> str:
     """Keep a failed run's **purchased** mailbox reusable (see ``mailbox.reclaim``).
 
@@ -240,27 +268,15 @@ def record_failed_mailbox_purchase(workflow: Any, result: Mapping[str, Any] | No
 
     Never raises: losing a bookkeeping line must not fail the run.
     """
-    try:
-        runtime = getattr(workflow, "runtime", None)
-        mailbox = getattr(runtime, "mailbox", None)
-        payload = result if isinstance(result, Mapping) else {}
-        from ..mailbox.reclaim import STATUS_RECORDED, record_reclaimable_mailbox
-
-        status = record_reclaimable_mailbox(
-            mailbox,
-            failure_class=str(payload.get("failure_class") or ""),
-            error=str(payload.get("error") or ""),
-            config=getattr(workflow, "config", None),
-        )
-        if status == STATUS_RECORDED:
-            logger.warning(
-                "kept purchased mailbox for a free retry: %s (ledger=runtime/mailbox_reclaim.txt)",
-                mask_account(str(getattr(mailbox, "email", "") or "")),
-            )
-        return status
-    except Exception as exc:  # broad-except: compat  # pragma: no cover - bookkeeping only
-        logger.warning("failed to record the purchased mailbox: %s", type(exc).__name__)
-        return "error"
+    runtime = getattr(workflow, "runtime", None)
+    mailbox = getattr(runtime, "mailbox", None)
+    payload = result if isinstance(result, Mapping) else {}
+    return record_mailbox_purchase_for_reclaim(
+        mailbox,
+        failure_class=str(payload.get("failure_class") or ""),
+        error=str(payload.get("error") or ""),
+        config=getattr(workflow, "config", None),
+    )
 
 
 def build_registration_result(
@@ -389,6 +405,7 @@ __all__ = [
     "build_registration_result",
     "build_registration_failure_result",
     "record_failed_mailbox_purchase",
+    "record_mailbox_purchase_for_reclaim",
     "safe_proxy_audit",
     "safe_device_identity",
     "safe_fingerprint_geo_audit",

@@ -96,6 +96,26 @@ def test_failures_that_spend_the_address_are_not_recorded(tmp_path, failure_clas
 
 
 @pytest.mark.parametrize(
+    ("failure_class", "error"),
+    [
+        ("mailbox", "email_otp_poll_timeout:mailbox_side_no_code"),
+        ("", "email_otp_poll_timeout:mailbox_side_no_code"),
+        ("environment", "batch_circuit_breaker_open"),
+    ],
+)
+def test_cooldown_no_code_and_circuit_breaker_parked_mailboxes_are_recorded(tmp_path, failure_class, error):
+    target = tmp_path / "mailbox_reclaim.txt"
+    status = reclaim.record_reclaimable_mailbox(
+        _Mailbox(email="parked@example.com", token="svc-tok-99", order_no="OR99", purchase_id="99"),
+        failure_class=failure_class,
+        error=error,
+        path=target,
+    )
+    assert status == reclaim.STATUS_RECORDED
+    assert target.read_text(encoding="utf-8").strip() == "remail://parked@example.com---svc-tok-99---OR99---99"
+
+
+@pytest.mark.parametrize(
     "error",
     [
         "create_account_failed:user_already_exists",

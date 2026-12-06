@@ -104,6 +104,53 @@ class RegistrationPhonePoolTests(unittest.TestCase):
         self.assertEqual(report["funnel"]["registered_per_attempted"], 1)
         self.assertIsNone(report["funnel"]["promotion"]["trial_eligible"])
 
+    def test_target_at200_halts_immediately_when_batch_circuit_breaker_trips(self):
+        mailboxes = [
+            MailboxAccount(email="m1@example.com", provider="remail", token="svc-tok-1"),
+            MailboxAccount(email="m2@example.com", provider="remail", token="svc-tok-2"),
+        ]
+        args = argparse.Namespace(
+            buy_remail_mailbox=True,
+            remail_service_mode="purchase",
+            target_at200=2,
+            max_mailbox_purchases=4,
+            max_remail_cost=0,
+            registration_batch_id="remail_breaker_halt_test",
+            count=2,
+            proxy="",
+            workers=2,
+            registration_at_only=False,
+            paypal_generation_type="hosted_long_url",
+            registration_mode="passwordless",
+        )
+        round_results = [
+            {"success": False, "email": "m1@example.com", "error": "email_otp_poll_timeout:mailbox_side_no_code"},
+            {"success": False, "email": "m2@example.com", "error": "batch_circuit_breaker_open"},
+        ]
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(cli, "_registration_phone_pool", return_value=None),
+            patch.object(cli, "load_mailbox_pool", return_value=mailboxes) as load_pool,
+            patch.object(cli, "_proxy_pool_values", return_value=[]),
+            patch.object(cli, "_payment_method", return_value="paypal"),
+            patch.object(cli, "run_batch", return_value=round_results) as run_batch,
+            patch.object(cli, "_save_registration_results", return_value={"success": 0, "quality": {}}),
+            patch.object(cli, "runtime_file", return_value=Path(tmp) / "report.json"),
+            redirect_stdout(io.StringIO()),
+        ):
+            with self.assertRaises(SystemExit) as cm:
+                cli._run_target_at200(args, Path(tmp))
+            report = json.loads((Path(tmp) / "report.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(cm.exception.code, 3)
+        self.assertEqual(load_pool.call_count, 1)
+        self.assertEqual(run_batch.call_count, 1)
+        self.assertEqual(report["purchased"], 2)
+        self.assertTrue(report["supplier_halted"])
+        self.assertEqual(len(report["rounds"]), 1)
+        self.assertTrue(report["rounds"][0]["halted"])
+
 
 def order_payload(index=1, mode="code"):
     return {

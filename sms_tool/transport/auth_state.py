@@ -274,6 +274,14 @@ DISPATCH_PENDING_KEYS: tuple[str, ...] = ("passwordless_email_otp_send_pending",
 #: ⇒ 只能**单向**使用：命中即止损，未命中不能推出「未注册」。
 LOGIN_LANE_KEYS: tuple[str, ...] = ("passwordless_login_magic_link_sent",)
 
+#: ``client_auth_session`` keys that only appear after ``email-otp/validate``
+#: succeeds and the server advances the transaction to the ``/about-you`` step.
+#: Measured 2026-12-06 (pid 25476): when the first ``email-otp/validate`` POST
+#: hit ``curl: (28)`` after the server accepted the OTP, the retry answered
+#: ``409 invalid_state`` while ``client_auth_session_dump`` already carried
+#: ``about_you_training_disclaimer_variant`` with ``send_pending=false``.
+ABOUT_YOU_ADVANCED_KEYS: tuple[str, ...] = ("about_you_training_disclaimer_variant",)
+
 
 def _keys_of(summary) -> list[str] | None:
     """dump summary 里的事务键列表；不可读时返回 ``None``（而不是空列表）。"""
@@ -372,6 +380,14 @@ def signup_lane_verdict(summary) -> str:
     if any(marker in key for key in keys for marker in LOGIN_LANE_KEYS):
         return "login"
     return "signup"
+
+
+def about_you_session_advanced(summary) -> bool:
+    """True when ``client_auth_session_dump`` proves the OTP step already advanced to ``/about-you``."""
+    keys = _keys_of(summary)
+    if keys is None or send_pending_value(summary) is True:
+        return False
+    return any(marker in key for key in keys for marker in ABOUT_YOU_ADVANCED_KEYS)
 
 
 def auth_dump_failure_text(body) -> str:

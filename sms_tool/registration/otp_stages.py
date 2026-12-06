@@ -25,7 +25,12 @@ import uuid
 from collections.abc import Mapping as MappingABC
 from typing import TYPE_CHECKING, Any
 
-from ..transport.auth_state import auth_dump_summary, otp_dispatch_verdict, passwordless_arm_armed
+from ..transport.auth_state import (
+    about_you_session_advanced,
+    auth_dump_summary,
+    otp_dispatch_verdict,
+    passwordless_arm_armed,
+)
 from ..observability.operator_output import emit as _emit
 from ..kernel.sanitizer import describe_exception
 from ..kernel.failure_registry import (
@@ -405,6 +410,48 @@ def _external_url_after_otp(otp_data: Any) -> str:
     return ""
 
 
+def _is_otp_validate_409_invalid_state(otp_data: Any) -> bool:
+    """True when ``email-otp/validate`` returned HTTP 409 ``invalid_state``/``invalid_auth_step``."""
+    if not isinstance(otp_data, MappingABC):
+        return False
+    if _safe_int(otp_data.get("status"), 0) != 409:
+        return False
+    body = otp_data.get("body")
+    if isinstance(body, MappingABC):
+        err = body.get("error")
+        code = str((err.get("code") if isinstance(err, MappingABC) else "") or body.get("code") or "").strip().lower()
+        if code in {"invalid_state", "invalid_auth_step"}:
+            return True
+    raw = json.dumps(body, ensure_ascii=False, default=str).lower() if body is not None else ""
+    return "invalid_state" in raw or "invalid_auth_step" in raw
+
+
+def _try_recover_otp_validate_409(workflow: RegistrationWorkflow, after_fail_dump: Any) -> bool:
+    """Recover when a retried ``email-otp/validate`` hit 409 because the first POST already advanced."""
+    r = workflow.r
+    s = workflow.runtime
+    if not (_is_otp_validate_409_invalid_state(s.otp_data) and about_you_session_advanced(after_fail_dump)):
+        return False
+    about_you_url = f"{s.auth_base}/about-you"
+    try:
+        probe = r._follow_continue_url(
+            s.session,
+            about_you_url,
+            s.base_headers,
+            referer=f"{s.auth_base}/email-verification",
+            label="Email OTP 409 recovery",
+        )
+    except (OSError, RuntimeError, ValueError, TypeError) as exc:
+        _emit(_LOGGER, "  Email OTP validate 409 recovery probe failed: %s", describe_exception(exc))
+        return False
+    final_url = str(getattr(probe, "url", "") or "").strip()
+    if getattr(probe, "status_code", 0) == 200 and "/about-you" in final_url.lower():
+        _emit(_LOGGER, "  Email OTP validate 409 recovered: session already advanced to /about-you")
+        s.otp_data = {"continue_url": final_url or about_you_url, "recovered_from_409": True}
+        return True
+    return False
+
+
 def validate_email_otp(workflow: RegistrationWorkflow) -> None:
     r = workflow.r
     s = workflow.runtime
@@ -470,12 +517,14 @@ def validate_email_otp(workflow: RegistrationWorkflow) -> None:
                 document_navigation_id=s.document_navigation_id,
             )
     if not otp_ok:
-        r._fetch_client_auth_session_dump(
+        after_fail_dump = r._fetch_client_auth_session_dump(
             s.session,
             s.auth_base,
             s.base_headers,
             "after_otp_validate_failed",
         )
+        if _try_recover_otp_validate_409(workflow, after_fail_dump):
+            return
         workflow._abort(f"email_otp_validate:{json.dumps(s.otp_data, ensure_ascii=False)[:300]}")
     if _otp_external_url_branch_enabled(workflow):
         # Mechanism line for ``p1-17-otp-external-url-branch``: unconditional

@@ -309,7 +309,8 @@ def test_preflight_cache_reuses_recent_success_and_evicts_on_failure():
     rp.clear_preflight_cache()
 
 
-def test_remail_default_otp_timeout_is_tightened_to_120s():
+def test_remail_default_otp_timeout_is_tightened_to_60s():
+    from sms_tool.auth_flow import otp as auth_flow_otp
     from sms_tool.registration.handlers import RegistrationEmailWorkflow
 
     wf = RegistrationEmailWorkflow.__new__(RegistrationEmailWorkflow)
@@ -318,10 +319,12 @@ def test_remail_default_otp_timeout_is_tightened_to_120s():
         email_cfg={},
         mailbox=SimpleNamespace(provider="remail"),
     )
-    assert wf._otp_poll_timeout() == 120
+    assert wf._otp_poll_timeout() == 60
+    assert auth_flow_otp._default_otp_timeout(wf.runtime.mailbox) == 60
 
     wf.runtime.mailbox = SimpleNamespace(provider="icloud_url")
     assert wf._otp_poll_timeout() == 300
+    assert auth_flow_otp._default_otp_timeout(wf.runtime.mailbox) == 300
 
     wf.runtime.mailbox = SimpleNamespace(provider="remail")
     wf.runtime.otp.email_cfg = {"otp_timeout": 240}
@@ -562,7 +565,7 @@ def test_account_pipeline_timing_and_router_remail_default_timeout():
         mailbox_router.poll_email_otp(SimpleNamespace(provider="remail"))
         mailbox_router.poll_email_otp(SimpleNamespace(provider="icloud_url"))
         mailbox_router.poll_email_otp(SimpleNamespace(provider="remail"), timeout=0)
-    assert seen_timeouts == [120, 300, 0]
+    assert seen_timeouts == [60, 300, 0]
 
 
 def test_persist_registration_result_skips_deep_liveness_for_response_access_token_probe(tmp_path):
@@ -1722,3 +1725,178 @@ def test_at_probe_complete_checkpoint_resumes_and_enrolls_2fa(monkeypatch):
     restored = RegistrationRuntimeState()
     checkpoint.apply_resume_payload(restored, payload_with_totp)
     assert restored.totp_secret == "JBSWY3DPEHPK3PXP"
+
+
+def test_batch_circuit_breaker_reclaims_parked_remail_mailboxes(monkeypatch, tmp_path):
+    from sms_tool.mailbox import reclaim
+    from sms_tool.mailbox.types import MailboxAccount
+    from sms_tool.registration import batch_runner
+    from sms_tool.registration.pulse import PulseConfig
+
+    monkeypatch.setattr(batch_runner, "ensure_batch_sentinel_readiness", lambda _cfg, _drv: "local")
+    monkeypatch.setattr(batch_runner, "select_registration_proxy_pool", lambda pool, _proxy: list(pool))
+    monkeypatch.setattr(
+        batch_runner,
+        "CFG",
+        {
+            "email_registration": {"sentinel_prewarm_window": 0},
+            "registration": {
+                "batch_circuit_breaker_enabled": True,
+                "batch_circuit_breaker_threshold": 5,
+                "batch_mailbox_no_code_threshold": 2,
+            },
+        },
+    )
+    monkeypatch.setattr(
+        "sms_tool.registration.pulse.PulseConfig.from_config",
+        classmethod(lambda cls, _cfg: PulseConfig(enabled=False)),
+    )
+
+    for target_success in (0, 3):
+        ledger = tmp_path / f"mailbox_reclaim_{target_success}.txt"
+        monkeypatch.setattr(reclaim, "reclaim_pool_path", lambda _cfg=None, _ledger=ledger: _ledger)
+        mailboxes = [
+            MailboxAccount(
+                email=f"parked{i}@example.test",
+                provider="remail",
+                token=f"svc-tok-{i}",
+                order_no=f"OR{i}",
+                purchase_id=str(100 + i),
+            )
+            for i in range(4)
+        ]
+        attempted: set[str] = set()
+
+        def fake_run_email(**kwargs):
+            mb = kwargs["mailbox"]
+            attempted.add(mb.email)
+            return {
+                "success": False,
+                "email": mb.email,
+                "error": "email_otp_poll_timeout:mailbox_side_no_code",
+                "failure_class": "mailbox",
+                "retryable": False,
+            }
+
+        results = batch_runner.run_batch_impl(
+            count=4,
+            mailboxes=mailboxes,
+            workers=1 if target_success == 0 else 2,
+            max_attempts=1,
+            retry_delay_seconds=0.0,
+            run_email_func=fake_run_email,
+            registration_driver="protocol",
+            target_success=target_success,
+        )
+
+        assert any(r.get("batch_circuit_breaker_tripped") for r in results)
+        saved_emails = reclaim.reclaimed_emails(ledger)
+        unattempted = {mb.email for mb in mailboxes} - attempted
+        assert unattempted
+        # Every parked (unconsumed) mailbox must land in the reclaim ledger regardless of target_success.
+        assert unattempted <= saved_emails
+        if target_success == 0:
+            assert unattempted == {"parked2@example.test", "parked3@example.test"}
+
+    # Attempted mailbox_side_no_code failure also lands in the reclaim ledger via record_failed_mailbox_purchase.
+    from sms_tool.registration.result import record_failed_mailbox_purchase
+
+    no_code_ledger = tmp_path / "mailbox_reclaim_nocode.txt"
+    monkeypatch.setattr(reclaim, "reclaim_pool_path", lambda _cfg=None: no_code_ledger)
+    fake_wf = SimpleNamespace(
+        runtime=SimpleNamespace(
+            mailbox=MailboxAccount(
+                email="nocode@example.test",
+                provider="remail",
+                token="svc-tok-nocode",
+                order_no="OR-NC",
+                purchase_id="777",
+            )
+        ),
+        config={},
+    )
+    status = record_failed_mailbox_purchase(
+        fake_wf,
+        {"failure_class": "mailbox", "error": "email_otp_poll_timeout:mailbox_side_no_code"},
+    )
+    assert status == reclaim.STATUS_RECORDED
+    assert "nocode@example.test" in reclaim.reclaimed_emails(no_code_ledger)
+
+
+def test_otp_validate_409_recovers_when_session_already_advanced_to_about_you():
+    from sms_tool.registration import otp_stages
+
+    class _AbortExc(RuntimeError):
+        pass
+
+    advanced_dump = {
+        "client_auth_session_keys": [
+            "about_you_training_disclaimer_variant",
+            "email_verification_mode",
+            "passwordless_email_otp_send_pending",
+        ],
+        "signals": {
+            "client_auth_session.passwordless_email_otp_send_pending": False,
+        },
+    }
+    error_409 = {
+        "endpoint": "/api/accounts/email-otp/validate",
+        "status": 409,
+        "body": {"error": {"code": "invalid_state", "message": "Your sign-in session is no longer valid."}},
+    }
+
+    def _make_wf(dump_payload, probe_response):
+        rt = RegistrationRuntimeState(
+            auth_base="https://auth.openai.com",
+            base_headers={"User-Agent": "test"},
+            email_code="123456",
+            document_navigation_id="nav-1",
+            session=SimpleNamespace(),
+        )
+        follow_mock = Mock(return_value=probe_response)
+        r_ops = SimpleNamespace(
+            _validate_email_otp=Mock(return_value=(False, error_409)),
+            _is_wrong_email_otp_code=Mock(return_value=False),
+            _fetch_client_auth_session_dump=Mock(return_value=dump_payload),
+            _follow_continue_url=follow_mock,
+        )
+
+        def _abort(msg):
+            raise _AbortExc(msg)
+
+        wf: Any = SimpleNamespace(runtime=rt, r=r_ops, config={}, _abort=_abort)
+        return wf, follow_mock
+
+    # 1. Session already carries about_you key & /about-you probe lands 200 -> recovers without aborting.
+    wf_ok, follow_ok = _make_wf(
+        advanced_dump,
+        SimpleNamespace(status_code=200, url="https://auth.openai.com/about-you?auth_page=ok123"),
+    )
+    otp_stages.validate_email_otp(wf_ok)
+    assert wf_ok.runtime.otp_data["recovered_from_409"] is True
+    assert "/about-you" in wf_ok.runtime.otp_data["continue_url"]
+    assert follow_ok.call_count == 1
+
+    # 2. Dump lacks about_you marker -> aborts immediately without probing /about-you.
+    wf_no_key, follow_no_key = _make_wf(
+        {"client_auth_session_keys": ["email_verification_mode"], "signals": {}},
+        SimpleNamespace(status_code=200, url="https://auth.openai.com/about-you"),
+    )
+    try:
+        otp_stages.validate_email_otp(wf_no_key)
+        raise AssertionError("expected abort when session did not advance")
+    except _AbortExc as exc:
+        assert "email_otp_validate:" in str(exc)
+    assert follow_no_key.call_count == 0
+
+    # 3. Dump has marker, but /about-you probe redirects away -> aborts safely.
+    wf_redir, follow_redir = _make_wf(
+        advanced_dump,
+        SimpleNamespace(status_code=200, url="https://auth.openai.com/log-in"),
+    )
+    try:
+        otp_stages.validate_email_otp(wf_redir)
+        raise AssertionError("expected abort when /about-you probe redirected away")
+    except _AbortExc as exc:
+        assert "email_otp_validate:" in str(exc)
+    assert follow_redir.call_count == 1

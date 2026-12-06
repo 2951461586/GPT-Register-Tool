@@ -120,6 +120,42 @@ class TestBatchCircuitBreaker(unittest.TestCase):
             thread.join()
         self.assertEqual(breaker.consecutive, 80)
 
+    def test_mailbox_no_code_sliding_window_trips_despite_sporadic_success(self):
+        breaker = BatchCircuitBreaker(
+            threshold=3,
+            mailbox_no_code_threshold=5,
+            mailbox_no_code_window_size=8,
+            mailbox_no_code_window_threshold=7,
+        )
+        # Reproduces 2026-12-06 pid 8632: 4 failures -> 1 win resets consecutive -> 3 more failures = 7/8.
+        for _ in range(4):
+            self.assertFalse(breaker.record("mailbox", error="email_otp_poll_timeout:mailbox_side_no_code"))
+        self.assertFalse(breaker.record_success())
+        self.assertFalse(breaker.record("mailbox", error="email_otp_poll_timeout:mailbox_side_no_code"))
+        self.assertFalse(breaker.record("mailbox", error="email_otp_poll_timeout:mailbox_side_no_code"))
+        self.assertTrue(breaker.record("mailbox", error="email_otp_poll_timeout:mailbox_side_no_code"))
+        self.assertEqual(breaker.tripped_class, "mailbox_no_code_window")
+        self.assertEqual(breaker.consecutive, 7)
+
+    def test_mailbox_no_code_sliding_window_stays_closed_on_healthy_delivery(self):
+        breaker = BatchCircuitBreaker(
+            threshold=3,
+            mailbox_no_code_threshold=5,
+            mailbox_no_code_window_size=8,
+            mailbox_no_code_window_threshold=7,
+        )
+        for _ in range(3):
+            self.assertFalse(breaker.record("mailbox", error="email_otp_poll_timeout:mailbox_side_no_code"))
+            self.assertFalse(breaker.record_success())
+            self.assertFalse(breaker.record_success())
+        self.assertFalse(breaker.tripped)
+
+    def test_disabling_mailbox_no_code_threshold_also_disables_window(self):
+        breaker = BatchCircuitBreaker(threshold=3, mailbox_no_code_threshold=0)
+        for _ in range(15):
+            self.assertFalse(breaker.record("mailbox", error="email_otp_poll_timeout:mailbox_side_no_code"))
+        self.assertFalse(breaker.tripped)
+
 
 if __name__ == "__main__":
     unittest.main()

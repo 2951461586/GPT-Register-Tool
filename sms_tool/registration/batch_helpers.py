@@ -15,7 +15,12 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ..geo import ProxyGeo, shared_geo_resolver
-from ..kernel.circuit_breaker import BatchCircuitBreaker
+from ..kernel.circuit_breaker import (
+    DEFAULT_MAILBOX_NO_CODE_THRESHOLD,
+    DEFAULT_MAILBOX_NO_CODE_WINDOW_SIZE,
+    DEFAULT_MAILBOX_NO_CODE_WINDOW_THRESHOLD,
+    BatchCircuitBreaker,
+)
 from ..kernel.error_classification import classify_error
 from ..kernel.failure_registry import BATCH_DROPPED_CLASSES as BATCH_DROPPED_CLASSES
 from ..kernel.failure_registry import BATCH_RETRY_CLASSES as BATCH_RETRY_CLASSES
@@ -283,13 +288,32 @@ def _resolve_batch_workers_and_breaker(
         "no",
     )
     try:
-        mailbox_no_code_threshold = max(0, int(registration_cfg.get("batch_mailbox_no_code_threshold", 5)))
+        mailbox_no_code_threshold = max(
+            0, int(registration_cfg.get("batch_mailbox_no_code_threshold", DEFAULT_MAILBOX_NO_CODE_THRESHOLD))
+        )
     except (TypeError, ValueError):
-        mailbox_no_code_threshold = 5
+        mailbox_no_code_threshold = DEFAULT_MAILBOX_NO_CODE_THRESHOLD
+    try:
+        mailbox_no_code_window_size = max(
+            0, int(registration_cfg.get("batch_mailbox_no_code_window_size", DEFAULT_MAILBOX_NO_CODE_WINDOW_SIZE))
+        )
+    except (TypeError, ValueError):
+        mailbox_no_code_window_size = DEFAULT_MAILBOX_NO_CODE_WINDOW_SIZE
+    try:
+        mailbox_no_code_window_threshold = max(
+            0,
+            int(
+                registration_cfg.get("batch_mailbox_no_code_window_threshold", DEFAULT_MAILBOX_NO_CODE_WINDOW_THRESHOLD)
+            ),
+        )
+    except (TypeError, ValueError):
+        mailbox_no_code_window_threshold = DEFAULT_MAILBOX_NO_CODE_WINDOW_THRESHOLD
     breaker = BatchCircuitBreaker(
         breaker_threshold,
         enabled=breaker_enabled,
         mailbox_no_code_threshold=mailbox_no_code_threshold,
+        mailbox_no_code_window_size=mailbox_no_code_window_size,
+        mailbox_no_code_window_threshold=mailbox_no_code_window_threshold,
     )
     resolved_workers = max(1, min(int(workers or 1), 20, int(count or 1)))
     if registration_driver != "protocol":
@@ -391,12 +415,20 @@ def _evaluate_batch_attempt_verdict(
             success=False,
         )
         if breaker.record(result["failure_class"], error=result.get("error", "")):
+            result["batch_circuit_breaker_tripped"] = True
             tripped_label = breaker.tripped_class or str(result.get("failure_class") or "")
-            safe_print(
-                f"[!] Batch paused after {breaker.consecutive} consecutive "
-                f"{tripped_label} failures -- remaining accounts "
-                f"are parked (mailboxes not consumed)."
-            )
+            if tripped_label == "mailbox_no_code_window":
+                safe_print(
+                    f"[!] Batch paused after {breaker.consecutive}/{breaker.mailbox_no_code_window_size} "
+                    f"mailbox_no_code failures in recent window -- remaining accounts "
+                    f"are parked (mailboxes not consumed)."
+                )
+            else:
+                safe_print(
+                    f"[!] Batch paused after {breaker.consecutive} consecutive "
+                    f"{tripped_label} failures -- remaining accounts "
+                    f"are parked (mailboxes not consumed)."
+                )
             if emit_event is not None:
                 try:
                     emit_event(

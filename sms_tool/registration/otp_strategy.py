@@ -250,11 +250,11 @@ def _poll_registration_email_otp(
         value = current_config_data().get("email_registration")
         _raw_email_cfg: object = value
         email_cfg: Mapping = _raw_email_cfg if isinstance(_raw_email_cfg, Mapping) else {}
-        resend_after_seconds = email_cfg.get("remail_otp_resend_after_seconds", 30)
+        resend_after_seconds = email_cfg.get("remail_otp_resend_after_seconds", 25)
     try:
         first_window = max(0, int(resend_after_seconds or 0))
     except (TypeError, ValueError):
-        first_window = 30
+        first_window = 25
     if first_window <= 0 or first_window >= total_timeout:
         _otp_poll_log(
             "start",
