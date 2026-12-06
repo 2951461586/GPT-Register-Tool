@@ -143,3 +143,105 @@ def test_probe_registration_access_token_reuses_session_and_cancels_sleep():
     finally:
         cancel.clear_registration_cancel()
     assert account_liveness is not None
+
+
+def test_orchestrator_probe_reuses_warm_session_and_retries_same_proxy_on_curl_35():
+    from sms_tool.accounts import account_liveness
+
+    seen_calls: list[tuple[object, object]] = []
+
+    def fake_liveness(_account, proxy=None, timeout=30, *, session=None):
+        seen_calls.append((proxy, session))
+        if len(seen_calls) == 1:
+            return {
+                "ok": False,
+                "status_code": 0,
+                "status": "unknown",
+                "error": "Failed to perform, curl: (35) Recv failure: Connection was reset",
+            }
+        return {"ok": True, "status_code": 200, "status": "active"}
+
+    warm = object()
+    sticky_proxy = "http://demo_user_1-country-us:secret@gate.example.invalid:2000"
+    with (
+        patch.object(account_liveness, "probe_account_liveness", side_effect=fake_liveness),
+        patch.object(registration.time, "sleep"),
+    ):
+        result = registration._probe_registration_access_token(
+            "tok-rola",
+            {},
+            proxy=sticky_proxy,
+            cfg={"registration": {"at_stability_probe_count": 2, "at_stability_probe_delay_seconds": 0}},
+            session=warm,
+        )
+
+    assert result["status_code"] == 200
+    assert result["stability_status_codes"] == [200, 200]
+    assert seen_calls == [
+        (sticky_proxy, warm),
+        (sticky_proxy, None),
+        (sticky_proxy, None),
+    ]
+
+
+def test_probe_curl_35_retries_same_proxy_first_then_rotates_if_still_failing():
+    from sms_tool.registration import outcome
+
+    seen_proxies: list[str] = []
+
+    def fake_probe(_account, *, proxy=None, timeout=30):
+        seen_proxies.append(str(proxy or ""))
+        if len(seen_proxies) <= 2:
+            return {
+                "ok": False,
+                "status_code": 0,
+                "status": "unknown",
+                "error": "curl: (35) TLS connect error: Connection was reset",
+            }
+        return {"ok": True, "status_code": 200, "status": "active"}
+
+    sample = "http://user-demo_9061-region-us-sess-755229-sessTime-10:secret@gate-us.ipoasis.com:8668"
+    result = outcome._probe_registration_access_token(
+        "tok-fallback",
+        {},
+        proxy=sample,
+        cfg={"registration": {"at_stability_probe_count": 1}},
+        probe_fn=fake_probe,
+        stage_fn=lambda _s: None,
+        sleep_fn=lambda _s: None,
+    )
+
+    assert result["status_code"] == 200
+    assert len(seen_proxies) == 3
+    assert seen_proxies[0] == sample
+    assert seen_proxies[1] == sample
+    assert seen_proxies[2] != sample
+
+
+def test_probe_curl_35_does_not_repeat_third_call_on_non_rotatable_proxy():
+    from sms_tool.registration import outcome
+
+    calls = 0
+
+    def fake_probe(_account, *, proxy=None, timeout=30):
+        nonlocal calls
+        calls += 1
+        return {
+            "ok": False,
+            "status_code": 0,
+            "status": "unknown",
+            "error": "curl: (35) Recv failure: Connection was reset",
+        }
+
+    result = outcome._probe_registration_access_token(
+        "tok-static",
+        {},
+        proxy="http://proxy.example.invalid:8080",
+        cfg={"registration": {"at_stability_probe_count": 1}},
+        probe_fn=fake_probe,
+        stage_fn=lambda _s: None,
+        sleep_fn=lambda _s: None,
+    )
+
+    assert result["status_code"] == 0
+    assert calls == 2

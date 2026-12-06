@@ -12,6 +12,7 @@
 """
 
 from collections.abc import Mapping
+import inspect
 from typing import Any
 
 from ..accounts.account_liveness import probe_account_liveness
@@ -78,6 +79,32 @@ def _existing_account_error(create_data):
     return "existing_account_user_already_exists" + (f":{action}" if action else "")
 
 
+_SOCKET_RESET_MARKERS = (
+    "curl: (35)",
+    "connection was reset",
+    "connection closed abruptly",
+    "ssl_connect",
+    "ssl_error_syscall",
+    "broken pipe",
+    "unexpected eof",
+)
+
+
+def _probe_fn_accepts_session(probe_fn: Any) -> bool:
+    if probe_fn is probe_account_liveness:
+        return True
+    try:
+        params = inspect.signature(probe_fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(param.kind is inspect.Parameter.VAR_KEYWORD or param.name == "session" for param in params)
+
+
+def _is_socket_reset_error(error: Any) -> bool:
+    lowered = str(error or "").strip().lower()
+    return any(marker in lowered for marker in _SOCKET_RESET_MARKERS)
+
+
 def _cancellable_probe_sleep(seconds: float) -> None:
     if cancellable_sleep(seconds, poll_interval=0.25):
         raise RegistrationCancelled()
@@ -120,35 +147,44 @@ def _probe_registration_access_token(
     except (TypeError, ValueError):
         delay = 10.0
     probes = []
-    transport_retried = False
-    use_session = session is not None and probe_fn is probe_account_liveness
+    same_proxy_retried = False
+    rotated_retried = False
+    active_proxy = proxy
+    # Accept orchestrator's delegating wrapper as well as the canonical probe_account_liveness.
+    use_session = session is not None and _probe_fn_accepts_session(probe_fn)
+    retry_delay = min(1.5, delay) if delay > 0 else 1.5
     for index in range(count):
-        probe_kwargs: dict[str, Any] = {"proxy": proxy, "timeout": timeout}
+        probe_kwargs: dict[str, Any] = {"proxy": active_proxy, "timeout": timeout}
         if use_session:
             probe_kwargs["session"] = session
         probe = probe_fn(
             {"access_token": access_token, "auth_session": auth_session or {}},
             **probe_kwargs,
         )
-        if int(probe.get("status_code") or 0) == 0 and not transport_retried:
-            # One bounded retry for transient proxy/socket drops (e.g. curl (56)
-            # Proxy CONNECT aborted) so a freshly created account keeps its live
-            # session and completes 2FA enrollment without a full batch retry.
-            # Refresh sticky proxy session id (e.g. IPOasis -sess-) when present
-            # and drop the stale session so the rotated exit opens a clean socket.
-            transport_retried = True
-            use_session = False
-            retry_proxy = proxy
-            if proxy:
-                rotated = refresh_proxy_sid(str(proxy))
-                if rotated:
-                    retry_proxy = rotated
-            sleep_fn(min(1.5, delay) if delay > 0 else 1.5)
-            probe = probe_fn(
-                {"access_token": access_token, "auth_session": auth_session or {}},
-                proxy=retry_proxy,
-                timeout=timeout,
-            )
+        if int(probe.get("status_code") or 0) == 0:
+            if not same_proxy_retried and (use_session or _is_socket_reset_error(probe.get("error"))):
+                # Retry once on a fresh socket over the same proxy before rotating SIDs.
+                same_proxy_retried = True
+                use_session = False
+                sleep_fn(retry_delay)
+                probe = probe_fn(
+                    {"access_token": access_token, "auth_session": auth_session or {}},
+                    proxy=active_proxy,
+                    timeout=timeout,
+                )
+            if int(probe.get("status_code") or 0) == 0 and not rotated_retried:
+                rotated_retried = True
+                use_session = False
+                rotated = refresh_proxy_sid(str(active_proxy)) if active_proxy else None
+                retry_proxy = rotated or active_proxy
+                if not same_proxy_retried or retry_proxy != active_proxy:
+                    active_proxy = retry_proxy
+                    sleep_fn(retry_delay)
+                    probe = probe_fn(
+                        {"access_token": access_token, "auth_session": auth_session or {}},
+                        proxy=active_proxy,
+                        timeout=timeout,
+                    )
         probes.append(probe)
         if int(probe.get("status_code") or 0) != 200:
             break
