@@ -2477,3 +2477,68 @@ def test_refresh_local_quota_relogins_partial_registered_missing_at_and_clears_g
     assert summary["relogin_attempted"] == 1
     assert summary["relogin_success"] == 1
     assert "half@example.invalid" not in guard.dead_end_emails()
+
+
+def test_mark_quota_status_persists_relogin_failure_error_and_clears_on_200(tmp_path):
+    from sms_tool.accounts import recovery_batch
+    from sms_tool.store.accounts import get_account_record, upsert_account
+    from sms_tool.store.markers import mark_quota_status
+
+    cfg = {"chatgpt": {}, "storage": {"sqlite_file": str(tmp_path / "accounts.sqlite3")}}
+    upsert_account(
+        {
+            "email": "half@example.invalid",
+            "success": False,
+            "status": "partial_registered",
+            "registration_state": "partial_registered",
+            "access_token": "",
+        },
+        runtime_config=cfg,
+    )
+
+    relogin = {
+        "ok": False,
+        "mode": "auto",
+        "error": "all_relogin_methods_failed",
+        "attempts": [
+            {"ok": False, "mode": "oauth_refresh_token", "error": "missing_refresh_token", "skipped": True},
+            {"ok": False, "mode": "web_session", "error": "missing_session_cookie"},
+            {"ok": False, "mode": "chatgpt_email_otp", "error": "Failed to perform, curl: (28) timeout"},
+            {"ok": False, "mode": "chatgpt_email_otp", "error": "existing_login_otp_send_failed:400"},
+            {"ok": False, "mode": "browser_session", "error": "page_state"},
+        ],
+    }
+    probe = {
+        "ok": False,
+        "mode": "local",
+        "status": "unknown",
+        "quota_status": "缺少AT",
+        "error": "missing_access_token",
+    }
+    recovery_batch._finalize_account_probe_result(
+        email="half@example.invalid",
+        probe=probe,
+        relogin=relogin,
+        liveness_401=False,
+        relogin_attempted=True,
+        mailbox_auth_invalid=False,
+        mark_quota_status=lambda em, st, **kw: mark_quota_status(em, st, runtime_config=cfg, **kw),
+        relogin_failure_quota_status=account_recovery._relogin_failure_quota_status,
+        health_status_code=account_recovery._health_status_code,
+    )
+
+    row = get_account_record("half@example.invalid", runtime_config=cfg)
+    assert row is not None
+    assert row["status"] == "partial_registered"
+    assert row["error"] == "relogin_otp_failed:existing_login_otp_send_failed:400"
+
+    # A subsequent HTTP 200 probe clears the persisted relogin error cleanly.
+    assert mark_quota_status(
+        "half@example.invalid",
+        "可用",
+        {"ok": True, "status": "active", "status_code": 200},
+        runtime_config=cfg,
+    )
+    healed = get_account_record("half@example.invalid", runtime_config=cfg)
+    assert healed is not None
+    assert healed["error"] == ""

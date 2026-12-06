@@ -103,7 +103,14 @@ def _marker_connection(runtime_config: ConfigInput = None):
         conn.close()
 
 
-def mark_quota_status(email, quota_status="", quota_result=None, *, runtime_config: ConfigInput = None):
+def mark_quota_status(
+    email,
+    quota_status="",
+    quota_result=None,
+    *,
+    failure_error="",
+    runtime_config: ConfigInput = None,
+):
     init_database(runtime_config=runtime_config)
     now = int(time.time())
     json_path = ""
@@ -171,8 +178,15 @@ def mark_quota_status(email, quota_status="", quota_result=None, *, runtime_conf
                 "account_scan_status": data.get("account_scan_status"),
             }
             stale_error = verified_active and not _looks_account_deactivated(stored, {})
+            recorded_error = (
+                ""
+                if verified_active or _looks_account_deactivated(stored, {})
+                else str(failure_error or "").strip()[:200]
+            )
             if stale_error:
                 data.pop("error", None)
+            elif recorded_error:
+                data["error"] = recorded_error
             # The mirror verdict. Nothing in this path ever wrote ``status``, so a
             # 401 could only land in ``quota_status``/``quota.last_result`` -- keys
             # no grid column reads -- while the row kept ``status='registered'``
@@ -198,7 +212,7 @@ def mark_quota_status(email, quota_status="", quota_result=None, *, runtime_conf
                         WHEN ? THEN 'at_invalid'
                         WHEN status='at_invalid' AND ? THEN 'registered'
                         ELSE status END,
-                    error=CASE WHEN ? THEN '' ELSE error END,
+                    error=CASE WHEN ? THEN '' WHEN ? <> '' THEN ? ELSE error END,
                     updated_at=?, raw_json=?
                 WHERE email=?
                 """,
@@ -207,6 +221,8 @@ def mark_quota_status(email, quota_status="", quota_result=None, *, runtime_conf
                     int(invalid_at),
                     int(verified_active),
                     int(stale_error),
+                    recorded_error,
+                    recorded_error,
                     now,
                     raw_json,
                     lookup_email,

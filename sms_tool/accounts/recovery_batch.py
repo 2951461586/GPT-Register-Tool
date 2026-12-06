@@ -538,6 +538,44 @@ def _execute_liveness_pool(
         executor.shutdown(wait=False, cancel_futures=True)
 
 
+_SKIPPABLE_RELOGIN_ERRORS = frozenset({"missing_refresh_token", "missing_session_cookie"})
+
+
+def _relogin_failure_detail(relogin: dict[str, Any] | None, fallback_status: str) -> str:
+    """Extract a concise, desktop-visible failure reason when relogin does not succeed."""
+    if not isinstance(relogin, dict) or relogin.get("ok"):
+        return ""
+    attempts = relogin.get("attempts")
+    if isinstance(attempts, list):
+        email_otp_errors = [
+            str(item.get("error") or "").strip()
+            for item in attempts
+            if isinstance(item, dict)
+            and not item.get("skipped")
+            and str(item.get("mode") or "") == "chatgpt_email_otp"
+            and str(item.get("error") or "").strip()
+        ]
+        chosen = email_otp_errors[-1] if email_otp_errors else ""
+        if not chosen:
+            for item in attempts:
+                if not isinstance(item, dict) or item.get("skipped"):
+                    continue
+                err = str(item.get("error") or "").strip()
+                if err and err not in _SKIPPABLE_RELOGIN_ERRORS:
+                    chosen = err
+                    break
+        if chosen:
+            return (
+                f"{fallback_status}:{chosen}"[:200]
+                if fallback_status and fallback_status not in chosen
+                else chosen[:200]
+            )
+    err = str(relogin.get("error") or "").strip()
+    if err and err != "all_relogin_methods_failed":
+        return err[:200]
+    return str(fallback_status or err or "relogin_failed").strip()[:200]
+
+
 def _finalize_account_probe_result(
     *,
     email: str,
@@ -551,9 +589,20 @@ def _finalize_account_probe_result(
     health_status_code: Any,
 ) -> dict[str, Any]:
     status = str(probe.get("quota_status") or probe.get("status") or "未知")
+    failure_error = ""
     if relogin and not relogin.get("ok"):
         status = relogin_failure_quota_status(relogin)
-    persisted = mark_quota_status(email, status, quota_result=probe) if email else False
+        failure_error = _relogin_failure_detail(relogin, status)
+    if email:
+        if failure_error:
+            try:
+                persisted = mark_quota_status(email, status, quota_result=probe, failure_error=failure_error)
+            except TypeError:
+                persisted = mark_quota_status(email, status, quota_result=probe)
+        else:
+            persisted = mark_quota_status(email, status, quota_result=probe)
+    else:
+        persisted = False
     if email and isinstance(probe, dict) and probe.get("ok"):
         _clear_promotion_marker_after_probe(email)
     probe_ok = bool(probe.get("ok"))
