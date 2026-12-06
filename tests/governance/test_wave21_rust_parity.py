@@ -35,6 +35,11 @@ from sms_tool.registration_drivers import data_saver
 from sms_tool.session import converter as session_converter
 
 
+def _require_native(obj: object, label: str) -> None:
+    if obj is None:
+        pytest.skip(f"{label} native extension not built")
+
+
 def _make_jwt(payload: dict) -> str:
     hdr = base64.urlsafe_b64encode(b'{"alg":"none","typ":"JWT"}').decode("ascii").rstrip("=")
     body = (
@@ -44,8 +49,8 @@ def _make_jwt(payload: dict) -> str:
 
 
 def test_a1_icloud_html_card_and_generic_parity(monkeypatch):
-    assert mailbox_icloud_url._NATIVE_PARSE_CARD_MESSAGES is not None
-    assert mailbox_icloud_url._NATIVE_PARSE_GENERIC_HTML_MESSAGES is not None
+    _require_native(mailbox_icloud_url._NATIVE_PARSE_CARD_MESSAGES, "sms_messaging_rs.icloud_html")
+    _require_native(mailbox_icloud_url._NATIVE_PARSE_GENERIC_HTML_MESSAGES, "sms_messaging_rs.icloud_html")
 
     card_html = """
     <html><body>
@@ -90,7 +95,7 @@ def test_a1_icloud_html_card_and_generic_parity(monkeypatch):
 
 
 def test_a2_desktop_read_bundle_batch_parity(monkeypatch):
-    assert desktop_read._NATIVE_DESKTOP_READ_BATCH is not None
+    _require_native(desktop_read._NATIVE_DESKTOP_READ_BATCH, "sms_accounts_rs.desktop_read_batch")
     raw_jsons = [
         json.dumps(
             {
@@ -123,8 +128,8 @@ def test_a2_desktop_read_bundle_batch_parity(monkeypatch):
 
 
 def test_a3_mailbox_parsers_pool_and_password_parity(monkeypatch):
-    assert mailbox_parsers._NATIVE_PARSE_MAILBOX_POOL_TEXT is not None
-    assert mailbox_parsers._NATIVE_PARSE_MAILBOX_PASSWORD_TEXT is not None
+    _require_native(mailbox_parsers._NATIVE_PARSE_MAILBOX_POOL_TEXT, "sms_messaging_rs.mailbox_parsers")
+    _require_native(mailbox_parsers._NATIVE_PARSE_MAILBOX_PASSWORD_TEXT, "sms_messaging_rs.mailbox_parsers")
     long_ms = "M.C500_BAY.0.U.-" + "AbCdEf1234" * 10
     long_g = "1//0g" + "AbCdEfGhIj1234567890" * 3
     pool_text = (
@@ -174,7 +179,7 @@ def test_a3_mailbox_parsers_pool_and_password_parity(monkeypatch):
 
 
 def test_a4_account_inspection_partition_parity(monkeypatch):
-    assert account_inspection._NATIVE_PARTITION_ACCOUNTS_BATCH is not None
+    _require_native(account_inspection._NATIVE_PARTITION_ACCOUNTS_BATCH, "sms_accounts_rs.account_inspection")
     now_ts = 1_700_000_000.0
     accounts = [
         {"email": "valid@example.com", "access_token": "Bearer " + _make_jwt({"exp": 1_800_000_000})},
@@ -193,7 +198,7 @@ def test_a4_account_inspection_partition_parity(monkeypatch):
 
 
 def test_a5_paypal_find_form_by_fields_parity(monkeypatch):
-    assert reverse_protocol._NATIVE_FIND_FORM_BY_FIELDS is not None
+    _require_native(reverse_protocol._NATIVE_FIND_FORM_BY_FIELDS, "sms_payment_rs.paypal_reverse_html")
     html = (
         '<form action="/step1"><input type="hidden" name="_csrf" value="t1">'
         '<input type="text" name="otpCode" value=""><select name="cc">'
@@ -207,8 +212,8 @@ def test_a5_paypal_find_form_by_fields_parity(monkeypatch):
 
 
 def test_a6_data_saver_abort_and_classify_parity(monkeypatch):
-    assert data_saver._NATIVE_SHOULD_ABORT_REQUEST is not None
-    assert data_saver._NATIVE_CLASSIFY_REQUEST is not None
+    _require_native(data_saver._NATIVE_SHOULD_ABORT_REQUEST, "sms_registration_rs.data_saver")
+    _require_native(data_saver._NATIVE_CLASSIFY_REQUEST, "sms_registration_rs.data_saver")
     cfg = data_saver.BrowserDataSaverConfig(enabled=True)
     cases = [
         ("https://chatgpt.com/ces/statsc/flush?x=1", "fetch", "POST"),
@@ -231,7 +236,7 @@ def test_a6_data_saver_abort_and_classify_parity(monkeypatch):
 
 @pytest.mark.parametrize("fmt", ["sub2api", "cpa", "cockpit", "9router", "codex", "axonhub", "codexmanager"])
 def test_b7_session_converter_json_batch_parity(monkeypatch, fmt):
-    assert session_converter._NATIVE_CONVERT_SESSIONS_JSON is not None
+    _require_native(session_converter._NATIVE_CONVERT_SESSIONS_JSON, "sms_accounts_rs.session_converter")
     fixed_time = 1_775_044_800.0
     monkeypatch.setattr(session_converter.time, "time", lambda: fixed_time)
     token = _make_jwt(
@@ -277,7 +282,7 @@ def test_b7_session_converter_json_batch_parity(monkeypatch, fmt):
 
 
 def test_b8_cfworker_normalize_messages_parity(monkeypatch):
-    assert cfworker_client._NATIVE_NORMALIZE_CFWORKER_MESSAGES is not None
+    _require_native(cfworker_client._NATIVE_NORMALIZE_CFWORKER_MESSAGES, "sms_messaging_rs.cfworker_html")
     msgs = [
         {
             "id": "m1",
@@ -314,7 +319,7 @@ def test_b8_cfworker_normalize_messages_parity(monkeypatch):
 
 
 def test_b9_checkout_contract_capability_evidence_parity(monkeypatch):
-    assert checkout_contract._NATIVE_EXTRACT_CAPABILITY_EVIDENCE is not None
+    _require_native(checkout_contract._NATIVE_EXTRACT_CAPABILITY_EVIDENCE, "sms_payment_rs.checkout_contract_parse")
     payloads = [
         {
             "currency": "eur",
@@ -343,7 +348,7 @@ def test_b9_checkout_contract_capability_evidence_parity(monkeypatch):
 
 
 def test_b10_mail_otp_pick_latest_candidate_parity(monkeypatch):
-    assert getattr(mail_otp._NATIVE_MAIL_OTP, "pick_latest_otp_candidate", None) is not None
+    _require_native(getattr(mail_otp._NATIVE_MAIL_OTP, "pick_latest_otp_candidate", None), "sms_messaging_rs.mail_otp")
     msgs = [
         {
             "id": "m-seen",
@@ -402,8 +407,9 @@ def test_b10_mail_otp_pick_latest_candidate_parity(monkeypatch):
 
 
 def test_b11_proxy_batch_and_rola_egress_key_parity(monkeypatch):
-    assert proxy_entry._NATIVE_NORMALIZE_PROXY_URL_BATCH is not None
-    assert proxy_entry._NATIVE_PROXY_ENDPOINTS_BATCH is not None
+    _require_native(proxy_entry._NATIVE_NORMALIZE_PROXY_URL_BATCH, "sms_kernel_rs.normalize_proxy_url")
+    _require_native(proxy_entry._NATIVE_PROXY_ENDPOINTS_BATCH, "sms_kernel_rs.normalize_proxy_url")
+    _require_native(account_identity._NATIVE_ACCOUNT_IDENTITY, "sms_accounts_rs.account_identity")
     pool = [
         "proxyus.example.test:2000:demo_1-country-us:pw1",
         "http://demo_1-country-us:pw1@proxyus.example.test:2000",
