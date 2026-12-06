@@ -74,7 +74,7 @@ from ..mailbox.quarantine import mailbox_relogin_allowed as mailbox_relogin_allo
 from ..providers.mailbox_graph import MailboxAuthInvalidError
 from ..utils import atomic_write_text
 from ..transport import endpoints
-from ..kernel.native_loader import load_native_module
+from ..kernel.native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +83,6 @@ _NATIVE_ACCOUNT_RECOVERY = load_native_module(
 )
 _NATIVE_REDACT_RECOVERY_ERROR = getattr(_NATIVE_ACCOUNT_RECOVERY, "_redact_recovery_error", None)
 _NATIVE_RELOGIN_FAILURE_QUOTA_STATUS = getattr(_NATIVE_ACCOUNT_RECOVERY, "_relogin_failure_quota_status", None)
-_NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
 
 
 def relogin_web_session_account(

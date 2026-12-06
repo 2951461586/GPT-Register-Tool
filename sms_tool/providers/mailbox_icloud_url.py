@@ -26,6 +26,8 @@ _NATIVE_WITH_MESSAGE_LIMIT = getattr(_NATIVE_ICLOUD_HTML, "_with_message_limit",
 _NATIVE_SAME_ORIGIN = getattr(_NATIVE_ICLOUD_HTML, "_same_origin", None)
 _NATIVE_EXTRACT_URL_CREDENTIALS = getattr(_NATIVE_ICLOUD_HTML, "_extract_url_credentials", None)
 _NATIVE_YANGYANG_API_PATHS = getattr(_NATIVE_ICLOUD_HTML, "_yangyang_api_paths", None)
+_NATIVE_PARSE_CARD_MESSAGES = getattr(_NATIVE_ICLOUD_HTML, "_parse_card_messages", None)
+_NATIVE_PARSE_GENERIC_HTML_MESSAGES = getattr(_NATIVE_ICLOUD_HTML, "_parse_generic_html_messages", None)
 
 from ..mailbox.mail_otp import extract_otp_from_text, message_received_ts
 from ..mailbox.errors import MailboxEndpointUnavailableError
@@ -662,6 +664,11 @@ class _CardMessageParser(HTMLParser):
 
 
 def _parse_card_messages(text: str, *, email: str, limit: int) -> list[dict[str, Any]]:
+    if _NATIVE_PARSE_CARD_MESSAGES is not None and isinstance(text, str) and isinstance(email, str):
+        try:
+            return _NATIVE_PARSE_CARD_MESSAGES(text, email, int(limit or 25))
+        except (TypeError, ValueError):
+            pass
     parser = _CardMessageParser()
     parser.feed(text)
     messages = []
@@ -952,6 +959,11 @@ def _extract_generic_timestamp(visible_text: str) -> str:
 
 def _parse_generic_html_messages(text: str, *, email: str, limit: int) -> list[dict[str, Any]]:
     """Template-independent HTML fallback when structured card markup is absent."""
+    if _NATIVE_PARSE_GENERIC_HTML_MESSAGES is not None and isinstance(text, str) and isinstance(email, str):
+        try:
+            return _NATIVE_PARSE_GENERIC_HTML_MESSAGES(text, email, int(limit or 25))
+        except (TypeError, ValueError):
+            pass
     del limit
     visible = _strip_html_to_visible_text(text)
     if not visible or not _OTP_CONTEXT_RE.search(visible):

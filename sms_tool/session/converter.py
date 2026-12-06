@@ -22,6 +22,7 @@ _NATIVE_SESSION_CONVERTER = load_native_module(
 )
 _NATIVE_PARSE_JWT_PAYLOAD = getattr(_NATIVE_SESSION_CONVERTER, "parse_jwt_payload", None)
 _NATIVE_COLLECT_SESSIONS = getattr(_NATIVE_SESSION_CONVERTER, "collect_session_like_objects", None)
+_NATIVE_CONVERT_SESSIONS_JSON = getattr(_NATIVE_SESSION_CONVERTER, "convert_sessions_json", None)
 
 
 FORMATS = {"cpa", "sub2api", "cockpit", "9router", "codex", "axonhub", "codexmanager"}
@@ -575,11 +576,37 @@ def convert_sources(sources: list[dict[str, Any]], fmt: str = "sub2api", now: An
     }
 
 
+def convert_sessions_json(
+    raw_json: str,
+    fmt: str = "sub2api",
+    now_iso: str = "",
+    source_name: str = "pasted-json",
+) -> dict[str, Any]:
+    """Parse and convert a raw JSON document containing session objects in one pass."""
+    now_unix = int(time.time())
+    if _NATIVE_CONVERT_SESSIONS_JSON is not None and isinstance(raw_json, str):
+        encoded = _NATIVE_CONVERT_SESSIONS_JSON(
+            raw_json, str(fmt or "sub2api"), str(now_iso or ""), str(source_name or "pasted-json"), now_unix
+        )
+        if encoded is not None:
+            return json.loads(encoded)
+    data = json.loads(raw_json.lstrip("\ufeff"))
+    effective_now = now_iso or datetime.fromtimestamp(now_unix, tz=timezone.utc)
+    return convert_sources(
+        collect_session_like_objects(data, source_name=source_name),
+        fmt=fmt,
+        now=effective_now,
+    )
+
+
 def convert_json_value(value: Any, fmt: str = "sub2api", source_name: str = "json") -> dict[str, Any]:
     return convert_sources(collect_session_like_objects(value, source_name=source_name), fmt=fmt)
 
 
 def convert_json_file(path: str | Path, fmt: str = "sub2api") -> dict[str, Any]:
     target = Path(path)
-    data = json.loads(target.read_text(encoding="utf-8-sig"))
+    raw_text = target.read_text(encoding="utf-8-sig")
+    if _NATIVE_CONVERT_SESSIONS_JSON is not None:
+        return convert_sessions_json(raw_text, fmt=fmt, source_name=str(target))
+    data = json.loads(raw_text)
     return convert_json_value(data, fmt=fmt, source_name=str(target))

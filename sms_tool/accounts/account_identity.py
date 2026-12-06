@@ -24,14 +24,13 @@ from ..proxy.routing import (
     proxy_affinity as _proxy_affinity,
     resolve_affinity_proxy,
 )
-from ..kernel.native_loader import load_native_module
+from ..kernel.native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
 
 _NATIVE_ACCOUNT_IDENTITY = load_native_module(
     "sms-accounts-rs", "sms_accounts_rs.account_identity", "RUST_ANYTHING_UNIT_ACCOUNT_IDENTITY"
 )
 _NATIVE_PROXY_EGRESS_KEY = getattr(_NATIVE_ACCOUNT_IDENTITY, "proxy_egress_key", None)
 _NATIVE_CHATGPT_ACCOUNT_ID_FROM_TOKEN = getattr(_NATIVE_ACCOUNT_IDENTITY, "chatgpt_account_id_from_token", None)
-_NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
 
 
 IDENTITY_VERSION = 1

@@ -50,7 +50,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .entry import parse_proxy, proxy_to_url
+from .entry import proxy_endpoints_batch
 from .routing import (
     canonical_lane_pool,
     canonical_payment_pools,
@@ -98,16 +98,8 @@ _REGISTRATION_LANES = ("protocol_registration", "browser_registration")
 
 def endpoints_of(pool: Sequence[Any]) -> list[str]:
     """Distinct ``host:port`` endpoints of a pool, sorted, credential-free."""
-    endpoints: set[str] = set()
-    for item in pool or ():
-        entry = parse_proxy(str(item or "").strip())
-        if entry and entry.host and entry.port:
-            endpoints.add(f"{entry.host.lower()}:{entry.port}")
-        elif str(item or "").strip():
-            # Not a parseable proxy (e.g. a bare local listener): keep the raw
-            # host:port so the census never silently drops an entry.
-            endpoints.add(str(item).strip())
-    return sorted(endpoints)
+    endpoints, _ = proxy_endpoints_batch(pool or ())
+    return endpoints
 
 
 def _credentials(pool: Sequence[Any]) -> set[str]:
@@ -117,12 +109,8 @@ def _credentials(pool: Sequence[Any]) -> set[str]:
     sessions on one endpoint are different exits, so this compares full
     credentials rather than bare ``host:port`` endpoints.
     """
-    out: set[str] = set()
-    for item in pool or ():
-        entry = parse_proxy(str(item or "").strip())
-        if entry and entry.host and entry.port:
-            out.add(proxy_to_url(entry))
-    return out
+    _, creds = proxy_endpoints_batch(pool or ())
+    return set(creds)
 
 
 def acknowledged_lane_overlaps(config: Mapping[str, Any] | None) -> frozenset[str]:

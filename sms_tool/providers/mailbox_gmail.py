@@ -18,14 +18,13 @@ from curl_cffi import requests as curl_requests
 from .outlook_imap_client import discover_imap_folders, imap_message_to_graph_shape
 from . import ports
 from typing import Any
-from ..kernel.native_loader import load_native_module
+from ..kernel.native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
 
 _NATIVE_GMAIL_HTML = load_native_module(
     "sms-messaging-rs", "sms_messaging_rs.gmail_html", "RUST_ANYTHING_UNIT_GMAIL_HTML"
 )
 _NATIVE_HTML_TO_TEXT = getattr(_NATIVE_GMAIL_HTML, "_html_to_text", None)
 _NATIVE_PARSE_PROXY_URL = getattr(_NATIVE_GMAIL_HTML, "_parse_proxy_url", None)
-_NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
 
 
 GMAIL_DOMAINS = {"gmail.com", "googlemail.com"}

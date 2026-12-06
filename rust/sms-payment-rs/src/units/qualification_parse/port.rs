@@ -2,16 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
-}
-
+use sms_py_common::pytext::py_trim;
 pub fn parse_method_selection(value: String) -> Result<Vec<String>, String> {
     let mut methods: Vec<String> = Vec::new();
     for item in value.split([',', ';', '\n', ' ']) {

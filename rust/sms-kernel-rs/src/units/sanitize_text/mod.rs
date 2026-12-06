@@ -5,45 +5,24 @@
 use pyo3::prelude::*;
 
 use crate::pyerr::error;
-#[allow(unused_imports)]
-use crate::pynum::Num;
 
 pub mod port;
-
-fn sanitize_text_inner(value: Bound<'_, PyAny>) -> Result<String, String> {
-    let value: serde_json::Value = crate::pyconv::FromPy::from_py(&value)?;
-    let out = port::sanitize_text(value)?;
-    Ok(out)
-}
 
 /// `sanitize_text`.
 #[pyfunction]
 #[pyo3(name = "sanitize_text", signature = (value))]
-fn sanitize_text(value: Bound<'_, PyAny>) -> PyResult<String> {
-    sanitize_text_inner(value).map_err(error)
-}
-
-fn sanitize_log_text_inner(value: Bound<'_, PyAny>) -> Result<String, String> {
-    let value: serde_json::Value = crate::pyconv::FromPy::from_py(&value)?;
-    let out = port::sanitize_log_text(value)?;
-    Ok(out)
+fn sanitize_text(py: Python<'_>, value: Bound<'_, PyAny>) -> PyResult<String> {
+    let value: serde_json::Value = crate::pyconv::FromPy::from_py(&value).map_err(error)?;
+    py.detach(move || port::sanitize_text(value)).map_err(error)
 }
 
 /// `sanitize_log_text`.
 #[pyfunction]
 #[pyo3(name = "sanitize_log_text", signature = (value))]
-fn sanitize_log_text(value: Bound<'_, PyAny>) -> PyResult<String> {
-    sanitize_log_text_inner(value).map_err(error)
-}
-
-fn sanitize_inner(
-    value: Bound<'_, PyAny>,
-    key: Option<String>,
-    path: Option<String>,
-) -> Result<serde_json::Value, String> {
-    let value: serde_json::Value = crate::pyconv::FromPy::from_py(&value)?;
-    let out = port::sanitize(value, key, path)?;
-    Ok(out)
+fn sanitize_log_text(py: Python<'_>, value: Bound<'_, PyAny>) -> PyResult<String> {
+    let value: serde_json::Value = crate::pyconv::FromPy::from_py(&value).map_err(error)?;
+    py.detach(move || port::sanitize_log_text(value))
+        .map_err(error)
 }
 
 /// `sanitize`.
@@ -55,16 +34,19 @@ fn sanitize(
     key: Option<String>,
     path: Option<String>,
 ) -> PyResult<Py<PyAny>> {
-    sanitize_inner(value, key, path)
-        .map_err(error)
-        .and_then(|v| crate::pyconv::ToPy::to_py(&v, py))
+    let value: serde_json::Value = crate::pyconv::FromPy::from_py(&value).map_err(error)?;
+    let out = py
+        .detach(move || port::sanitize(value, key, path))
+        .map_err(error)?;
+    crate::pyconv::ToPy::to_py(&out, py)
 }
 
 /// `sanitize_command_args`.
 #[pyfunction]
 #[pyo3(name = "sanitize_command_args", signature = (args))]
-fn sanitize_command_args(args: Vec<String>) -> PyResult<Vec<String>> {
-    port::sanitize_command_args(args).map_err(error)
+fn sanitize_command_args(py: Python<'_>, args: Vec<String>) -> PyResult<Vec<String>> {
+    py.detach(move || port::sanitize_command_args(args))
+        .map_err(error)
 }
 
 pub fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {

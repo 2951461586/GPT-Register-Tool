@@ -4,24 +4,11 @@
 #![forbid(unsafe_code)]
 
 use std::borrow::Cow;
-use std::collections::HashSet;
 use std::sync::OnceLock;
 
-use regex::{Regex, RegexSet};
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
-
-const POLICY_JSON: &str = include_str!("../../../../../sensitive_policy.json");
-
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
-}
+use sms_py_common::pytext::py_trim;
+use sms_py_common::sanitize::{CompiledPolicy, compiled_policy as shared_compiled_policy};
 
 pub fn safe_batch_id(value: Option<String>) -> Result<String, String> {
     let raw = value.unwrap_or_default();
@@ -176,128 +163,24 @@ impl BatchCounters {
 }
 
 // ---------------------------------------------------------------------------
-// Compiled sensitive policy for sanitize_report_value
+// Compiled sensitive policy for sanitize_report_value (delegates to sms-py-common)
 // ---------------------------------------------------------------------------
-
-#[derive(Deserialize)]
-struct RawPattern {
-    #[serde(default)]
-    pattern: String,
-    #[serde(default)]
-    replacement: String,
-}
-
-#[derive(Deserialize)]
-struct RawPolicy {
-    #[serde(default)]
-    redacted_value: String,
-    #[serde(default)]
-    text_patterns: Vec<RawPattern>,
-    #[serde(default)]
-    sensitive_keys: Vec<String>,
-    #[serde(default)]
-    safe_key_suffixes: Vec<String>,
-    #[serde(default)]
-    sensitive_key_fragments: Vec<String>,
-    #[serde(default)]
-    safe_key_paths: Vec<String>,
-}
 
 pub struct CompiledReportPolicy {
     pub redacted: String,
-    set: RegexSet,
-    rules: Vec<(Regex, String)>,
-    keys: HashSet<String>,
-    safe_suffixes: Vec<String>,
-    fragments: Vec<String>,
-    safe_paths: Vec<String>,
-    safe_path_suffixes: Vec<String>,
-}
-
-fn py_regex(pat: &str) -> String {
-    let (mut out, mut cls, mut esc) = (String::with_capacity(pat.len() + 16), false, false);
-    for ch in pat.chars() {
-        if esc {
-            esc = false;
-            if ch == 's' {
-                out.push_str(if cls {
-                    r"\s\x1c-\x1f"
-                } else {
-                    r"[\s\x1c-\x1f]"
-                });
-            } else {
-                out.push('\\');
-                out.push(ch);
-            }
-        } else if ch == '\\' {
-            esc = true;
-        } else {
-            if ch == '[' {
-                cls = true;
-            } else if ch == ']' {
-                cls = false;
-            }
-            out.push(ch);
-        }
-    }
-    if esc {
-        out.push('\\');
-    }
-    out
-}
-
-fn build_policy() -> Result<CompiledReportPolicy, String> {
-    let raw: RawPolicy =
-        serde_json::from_str(POLICY_JSON).map_err(|e| format!("ValueError: {e}"))?;
-    let redacted = if raw.redacted_value.is_empty() {
-        "[REDACTED]".into()
-    } else {
-        raw.redacted_value
-    };
-    let dollar = Regex::new(r"\$(\d+)").map_err(|e| format!("ValueError: {e}"))?;
-    let norm = |rep: &str| {
-        let s = if rep.is_empty() {
-            redacted.as_str()
-        } else {
-            rep
-        };
-        dollar.replace_all(s, "$${$1}").into_owned()
-    };
-    let mut pats = Vec::with_capacity(raw.text_patterns.len());
-    let mut rules = Vec::with_capacity(raw.text_patterns.len());
-    for item in &raw.text_patterns {
-        let compat = py_regex(&item.pattern);
-        let re = Regex::new(&compat).map_err(|e| format!("ValueError: {e}"))?;
-        rules.push((re, norm(&item.replacement)));
-        pats.push(compat);
-    }
-    let set = RegexSet::new(&pats).map_err(|e| format!("ValueError: {e}"))?;
-    let safe_paths: Vec<String> = raw
-        .safe_key_paths
-        .into_iter()
-        .map(|s| s.to_lowercase())
-        .collect();
-    let safe_path_suffixes: Vec<String> = safe_paths.iter().map(|s| format!(".{s}")).collect();
-    Ok(CompiledReportPolicy {
-        redacted,
-        set,
-        rules,
-        keys: raw
-            .sensitive_keys
-            .into_iter()
-            .map(|s| s.to_lowercase())
-            .collect(),
-        safe_suffixes: raw.safe_key_suffixes,
-        fragments: raw.sensitive_key_fragments,
-        safe_paths,
-        safe_path_suffixes,
-    })
+    inner: &'static CompiledPolicy,
 }
 
 pub fn compiled_policy() -> Result<&'static CompiledReportPolicy, String> {
     static CACHE: OnceLock<Result<CompiledReportPolicy, String>> = OnceLock::new();
     CACHE
-        .get_or_init(build_policy)
+        .get_or_init(|| {
+            let inner = shared_compiled_policy()?;
+            Ok(CompiledReportPolicy {
+                redacted: inner.redacted.clone(),
+                inner,
+            })
+        })
         .as_ref()
         .map_err(Clone::clone)
 }
@@ -330,55 +213,11 @@ impl CompiledReportPolicy {
     }
 
     pub fn is_canonical_key_sensitive(&self, lowered: &str, path: &str) -> bool {
-        let current_path: Cow<'_, str> = if path.is_empty() {
-            Cow::Borrowed(lowered)
-        } else {
-            Cow::Owned(format!("{path}.{lowered}"))
-        };
-        let path_is_exempt = !current_path.is_empty()
-            && self
-                .safe_paths
-                .iter()
-                .zip(&self.safe_path_suffixes)
-                .any(|(entry, dotted)| {
-                    current_path.as_ref() == entry.as_str()
-                        || current_path.ends_with(dotted.as_str())
-                });
-        if path_is_exempt {
-            return false;
-        }
-        if self.keys.contains(lowered) {
-            return true;
-        }
-        if self
-            .safe_suffixes
-            .iter()
-            .any(|suffix| lowered.ends_with(suffix.as_str()))
-        {
-            return false;
-        }
-        self.fragments
-            .iter()
-            .any(|part| lowered.contains(part.as_str()))
+        self.inner.is_canonical_key_sensitive(lowered, path)
     }
 
     pub fn sanitize_str<'a>(&self, text: &'a str) -> Cow<'a, str> {
-        if text.is_empty() {
-            return Cow::Borrowed(text);
-        }
-        let matches = self.set.matches(text);
-        if !matches.matched_any() {
-            return Cow::Borrowed(text);
-        }
-        let mut cur: Cow<'a, str> = Cow::Borrowed(text);
-        for idx in matches.iter() {
-            if let Some((re, rep)) = self.rules.get(idx)
-                && let Cow::Owned(r) = re.replace_all(&cur, rep.as_str())
-            {
-                cur = Cow::Owned(r);
-            }
-        }
-        cur
+        self.inner.sanitize_str_cow(text)
     }
 }
 

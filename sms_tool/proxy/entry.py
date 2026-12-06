@@ -421,6 +421,8 @@ _NATIVE_INFER_REGION = getattr(_NATIVE_PROXY_ENTRY, "infer_region", None)
 _NATIVE_PARSE_PROXY = getattr(_NATIVE_PROXY_ENTRY, "parse_proxy", None)
 _NATIVE_PARSE_PROXY_LIST = getattr(_NATIVE_PROXY_ENTRY, "parse_proxy_list", None)
 _NATIVE_ROTATE_SESSION = getattr(_NATIVE_PROXY_ENTRY, "rotate_session", None)
+_NATIVE_NORMALIZE_PROXY_URL_BATCH = getattr(_NATIVE_PROXY_ENTRY, "normalize_proxy_url_batch", None)
+_NATIVE_PROXY_ENDPOINTS_BATCH = getattr(_NATIVE_PROXY_ENTRY, "proxy_endpoints_batch", None)
 
 
 def normalize_proxy_url(proxy: str | None, default_scheme: str = "http") -> str:
@@ -832,18 +834,7 @@ def load_proxy_pool(
                     if isinstance(item, str):
                         raw_items.extend(_split_pool_text(item))
 
-    entries: list[ProxyEntry] = []
-    seen: set[tuple[str, str, int, str]] = set()
-    for raw in raw_items:
-        entry = parse_proxy(raw)
-        if entry is None:
-            continue
-        key = (entry.scheme, entry.host, entry.port, entry.username)
-        if key in seen:
-            continue
-        seen.add(key)
-        entries.append(entry)
-    return entries
+    return parse_proxy_list(raw_items)
 
 
 def _split_pool_text(text: str) -> list[str]:
@@ -901,6 +892,40 @@ def resolve_proxy_value(
         if entry is not None:
             return entry.url
     return ""
+
+
+def normalize_proxy_url_batch(raw: Iterable[Any], default_scheme: str = "http") -> list[str]:
+    """Normalize and deduplicate an iterable of proxy strings in one pass."""
+    items = [str(item or "").strip() for item in (raw or ())]
+    if _NATIVE_NORMALIZE_PROXY_URL_BATCH is not None and isinstance(default_scheme, str):
+        return _NATIVE_NORMALIZE_PROXY_URL_BATCH(items, default_scheme)
+    result: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        proxy = normalize_proxy_url(item, default_scheme=default_scheme)
+        if proxy and proxy not in seen:
+            seen.add(proxy)
+            result.append(proxy)
+    return result
+
+
+def proxy_endpoints_batch(raw: Iterable[Any]) -> tuple[list[str], list[str]]:
+    """Return ``(sorted_endpoints, sorted_credentials)`` for a proxy pool in one pass."""
+    items = [str(item or "").strip() for item in (raw or ())]
+    if _NATIVE_PROXY_ENDPOINTS_BATCH is not None:
+        return _NATIVE_PROXY_ENDPOINTS_BATCH(items)
+    endpoints: set[str] = set()
+    creds: set[str] = set()
+    for item in items:
+        if not item:
+            continue
+        entry = parse_proxy(item)
+        if entry and entry.host and entry.port:
+            endpoints.add(f"{entry.host.lower()}:{entry.port}")
+            creds.add(proxy_to_url(entry))
+        else:
+            endpoints.add(item)
+    return sorted(endpoints), sorted(creds)
 
 
 def parse_proxy_list(raw: Iterable[Any], default_scheme: str = "http") -> list[ProxyEntry]:

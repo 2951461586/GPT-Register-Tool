@@ -2,16 +2,7 @@
 //! `sms_tool/kernel/env_loader.py`.
 
 use serde_json::{Map, Value};
-
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
-}
+use sms_py_common::pytext::{py_is_space, py_trim};
 
 fn is_valid_env_key(key: &str) -> bool {
     let bytes = key.as_bytes();

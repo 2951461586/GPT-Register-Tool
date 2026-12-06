@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 use serde_json::Value;
+use sms_py_common::jwt::py_urlsafe_b64decode_ascii as decode_py_urlsafe_b64;
 
 pub const KNOWN_EMAIL_DOMAINS: [&str; 5] = [
     "hotmail.com",
@@ -182,73 +183,6 @@ pub(crate) fn normalize_account_type_str(raw: &str) -> &'static str {
 fn normalize_account_type_val(value: &Value) -> String {
     let raw = py_str_or_empty(value);
     normalize_account_type_str(&raw).to_string()
-}
-
-fn b64_val(b: u8) -> Option<u8> {
-    match b {
-        b'A'..=b'Z' => Some(b - b'A'),
-        b'a'..=b'z' => Some(b - b'a' + 26),
-        b'0'..=b'9' => Some(b - b'0' + 52),
-        b'+' | b'-' => Some(62),
-        b'/' | b'_' => Some(63),
-        _ => None,
-    }
-}
-
-/// Decodes ASCII base64url identically to Python `base64.urlsafe_b64decode`.
-fn decode_py_urlsafe_b64(part: &str) -> Option<Vec<u8>> {
-    if !part.is_ascii() {
-        return None;
-    }
-    let pad = (4 - part.len() % 4) % 4;
-    let mut vals: Vec<u8> = Vec::with_capacity(part.len() + pad);
-    let mut eq_seen = false;
-    let mut eq_count = 0usize;
-    for b in part.bytes().chain(std::iter::repeat_n(b'=', pad)) {
-        if b == b'=' {
-            eq_seen = true;
-            eq_count += 1;
-            continue;
-        }
-        if let Some(v) = b64_val(b) {
-            if eq_seen {
-                break;
-            }
-            vals.push(v);
-        }
-    }
-    let rem = vals.len() % 4;
-    if rem == 1 {
-        return None;
-    }
-    if rem == 2 && eq_count < 2 {
-        return None;
-    }
-    if rem == 3 && eq_count < 1 {
-        return None;
-    }
-    let mut out = Vec::with_capacity((vals.len() * 3) / 4);
-    let mut i = 0usize;
-    while i + 4 <= vals.len() {
-        let n = ((vals[i] as u32) << 18)
-            | ((vals[i + 1] as u32) << 12)
-            | ((vals[i + 2] as u32) << 6)
-            | (vals[i + 3] as u32);
-        out.push((n >> 16) as u8);
-        out.push((n >> 8) as u8);
-        out.push(n as u8);
-        i += 4;
-    }
-    if rem == 2 {
-        let n = ((vals[i] as u32) << 18) | ((vals[i + 1] as u32) << 12);
-        out.push((n >> 16) as u8);
-    } else if rem == 3 {
-        let n =
-            ((vals[i] as u32) << 18) | ((vals[i + 1] as u32) << 12) | ((vals[i + 2] as u32) << 6);
-        out.push((n >> 16) as u8);
-        out.push((n >> 8) as u8);
-    }
-    Some(out)
 }
 
 pub fn _jwt_account_type(access_token: serde_json::Value) -> Result<String, String> {

@@ -5,6 +5,7 @@
 
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
+use sms_py_common::pytext::{py_is_space, py_trim};
 
 const REASON_CHARS: usize = 120;
 const ACL_REASON_MARKERS: [&str; 5] = [
@@ -14,16 +15,6 @@ const ACL_REASON_MARKERS: [&str; 5] = [
     "forbidden ip",
     "proxy authentication",
 ];
-
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
-}
 
 fn py_str_repr(s: &str, out: &mut String) {
     let use_double = s.contains('\'') && !s.contains('"');

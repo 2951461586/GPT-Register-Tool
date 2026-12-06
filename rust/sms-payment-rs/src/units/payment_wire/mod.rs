@@ -3,12 +3,32 @@
 #![allow(clippy::too_many_arguments)]
 
 use pyo3::prelude::*;
+use pyo3::types::{PyFloat, PyInt};
 
 use crate::pyerr::error;
-#[allow(unused_imports)]
-use crate::pynum::Num;
 
 pub mod port;
+
+fn extract_limit(obj: &Bound<'_, PyAny>) -> Result<port::LimitNum, String> {
+    if obj.is_instance_of::<PyFloat>() {
+        return obj
+            .extract::<f64>()
+            .map(port::LimitNum::Float)
+            .map_err(|e| format!("TypeError: {e}"));
+    }
+    if obj.is_instance_of::<PyInt>() {
+        return obj
+            .extract::<i64>()
+            .map(port::LimitNum::Int)
+            .map_err(|_| "OverflowError: int too large for the port".to_string());
+    }
+    let name = obj
+        .get_type()
+        .name()
+        .map(|n| n.to_string())
+        .unwrap_or_default();
+    Err(format!("TypeError: unsupported argument type {name}"))
+}
 
 fn extract_web_deployment_attestation_inner(html: Bound<'_, PyAny>) -> Result<String, String> {
     let html: serde_json::Value = crate::pyconv::FromPy::from_py(&html)?;
@@ -28,9 +48,9 @@ fn _compact_diagnostic_inner(
     limit: Option<Bound<'_, PyAny>>,
 ) -> Result<String, String> {
     let value: serde_json::Value = crate::pyconv::FromPy::from_py(&value)?;
-    let limit: Option<Num> = match &limit {
+    let limit = match &limit {
         None => None,
-        Some(v) => Some(crate::pyconv::FromPy::from_py(v)?),
+        Some(v) => Some(extract_limit(v)?),
     };
     let out = port::_compact_diagnostic(value, limit)?;
     Ok(out)

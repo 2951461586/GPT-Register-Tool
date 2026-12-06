@@ -22,9 +22,11 @@ from typing import Any, cast
 
 
 #: Expired non-dead-end rows older than 7 days are pruned on write so the guard
-#: file stays bounded without ever discarding permanent dead-end verdicts or
-#: active cooldown/quarantine windows.
+#: file stays bounded without ever discarding active cooldown/quarantine windows.
+#: Permanent dead-end rows older than 90 days are also pruned on write so historical
+#: addresses cannot grow the file unboundedly across months.
 _STALE_EXPIRED_TTL_SECONDS = 7 * 86_400
+_STALE_DEAD_END_TTL_SECONDS = 90 * 86_400
 
 
 def _as_float(value: object) -> float:
@@ -235,14 +237,20 @@ class RegistrationRetryGuard:
 
     def _prune_stale(self, data: dict[str, dict[str, object]], now: float) -> None:
         cutoff = now - _STALE_EXPIRED_TTL_SECONDS
+        dead_end_cutoff = now - _STALE_DEAD_END_TTL_SECONDS
         stale = [
             key
             for key, row in data.items()
             if isinstance(row, Mapping)
-            and not row.get("dead_end")
-            and not self._quarantine_active(row, now)
-            and _as_float(row.get("cooldown_until")) <= now
-            and 0 < _as_float(row.get("last_attempt_at")) <= cutoff
+            and (
+                (bool(row.get("dead_end")) and 0 < _as_float(row.get("last_attempt_at")) <= dead_end_cutoff)
+                or (
+                    not row.get("dead_end")
+                    and not self._quarantine_active(row, now)
+                    and _as_float(row.get("cooldown_until")) <= now
+                    and 0 < _as_float(row.get("last_attempt_at")) <= cutoff
+                )
+            )
         ]
         for key in stale:
             data.pop(key, None)

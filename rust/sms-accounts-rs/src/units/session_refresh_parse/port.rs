@@ -2,18 +2,9 @@
 
 #![forbid(unsafe_code)]
 
+use sms_py_common::pytext::py_trim;
 const SESSION_COOKIE_PREFIX: &str = "__Secure-next-auth.session-token";
 const SESSION_COOKIE_CHUNK_PREFIX: &str = "__Secure-next-auth.session-token.";
-
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
-}
 
 pub fn _has_session_cookie(cookie_header: Option<String>) -> Result<bool, String> {
     let raw = cookie_header.unwrap_or_default();

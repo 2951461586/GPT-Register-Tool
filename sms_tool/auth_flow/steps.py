@@ -26,7 +26,7 @@ from ..transport.auth_wire import (  # noqa: F401
 )
 from . import deps
 from ..kernel.flags import section_flag
-from ..kernel.native_loader import load_native_module
+from ..kernel.native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,6 @@ _CC_CAPS = "login_methods"
 #: toggle's mechanism line and the request builder cannot drift.
 _TURB_CC_CAPS = "login_methods chatgpt_login_finalizer_v1"
 _TURB_AUTH_RETURN_TARGET = "chatgpt_home"
-_NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
 
 _NATIVE_AUTH_FLOW_STEPS = load_native_module(
     "sms-registration-rs", "sms_registration_rs.auth_flow_steps", "RUST_ANYTHING_UNIT_AUTH_FLOW_STEPS"

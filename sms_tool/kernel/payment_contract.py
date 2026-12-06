@@ -75,6 +75,7 @@ class PaymentMethodDefinition:
     # the top-level catalog default; when neither is present these are empty.
     checkout_countries: tuple[str, ...] = ()
     approve_countries: tuple[str, ...] = ()
+    stage_countries: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,7 @@ class PaymentMethodCatalog:
     aliases: Mapping[str, str]
     checkout_countries: tuple[str, ...] = ()
     approve_countries: tuple[str, ...] = ()
+    stage_countries: tuple[str, ...] = ()
 
     def normalize(self, value: Any, *, default_for_blank: bool = True) -> str:
         raw = str(value or "").strip().lower().replace(" ", "_")
@@ -114,6 +116,7 @@ def load_payment_catalog(path: str | Path | None = None) -> PaymentMethodCatalog
     default_approve_countries = _country_code_tuple(
         raw.get("approve_countries"), owner="catalog default approve_countries"
     )
+    default_stage_countries = _country_code_tuple(raw.get("stage_countries"), owner="catalog default stage_countries")
     methods: dict[str, PaymentMethodDefinition] = {}
     aliases: dict[str, str] = {}
     for index, item in enumerate(entries):
@@ -184,6 +187,7 @@ def load_payment_catalog(path: str | Path | None = None) -> PaymentMethodCatalog
         aliases=MappingProxyType(aliases),
         checkout_countries=default_checkout_countries,
         approve_countries=default_approve_countries,
+        stage_countries=default_stage_countries,
     )
 
 

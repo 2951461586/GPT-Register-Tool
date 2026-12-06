@@ -263,7 +263,7 @@ def persist_twofa(email: str, secret: str, error: str = "") -> bool:
 # --------------------------------------------------------------- targets ---
 
 
-def load_targets(scope: str, *, retry_terminal: bool = False) -> list[dict]:
+def load_targets(scope: str, *, retry_terminal: bool = False, emails: set[str] | None = None) -> list[dict]:
     """Return the account rows to process, cheapest-first ordering.
 
     ``retry_terminal`` re-includes accounts whose last failure was a
@@ -274,11 +274,17 @@ def load_targets(scope: str, *, retry_terminal: bool = False) -> list[dict]:
     conn = sqlite3.connect(DB)
     conn.row_factory = sqlite3.Row
     rows: list[dict] = []
-    for r in conn.execute(
+    query = (
         "SELECT email, access_token, device_id, mailbox_token, mailbox_provider,"
         " status, raw_json, json_path, totp_secret, twofa_enroll_error"
-        " FROM accounts WHERE email LIKE '%@icloud.com'"
-    ):
+        " FROM accounts"
+    )
+    if emails is None:
+        query += " WHERE email LIKE '%@icloud.com'"
+    for r in conn.execute(query):
+        email_lower = str(r["email"] or "").strip().lower()
+        if emails is not None and email_lower not in emails:
+            continue
         try:
             data = json.loads(r["raw_json"] or "{}")
         except Exception:
@@ -291,9 +297,9 @@ def load_targets(scope: str, *, retry_terminal: bool = False) -> list[dict]:
         # / 0 column-only -- but that is a coincidence of history, not a
         # guarantee.)
         has_2fa = bool(str(r["totp_secret"] or "").strip() or str(data.get("totp_secret") or "").strip())
-        if scope == "no-trial" and label != PROMO_FREE:
+        if emails is None and scope == "no-trial" and label != PROMO_FREE:
             continue
-        if scope in {"no-trial", "all-icloud"} and has_2fa:
+        if (emails is not None or scope in {"no-trial", "all-icloud"}) and has_2fa:
             continue
         if not retry_terminal:
             last_error = str(r["twofa_enroll_error"] or "")
@@ -653,14 +659,14 @@ def main() -> int:
     journal = Journal(out_dir / f"2fa_journal_{stamp}.tsv")
     report_path = out_dir / f"2fa_enroll_report_{stamp}.jsonl"
 
-    targets = load_targets(args.scope, retry_terminal=args.retry_terminal)
+    wanted: set[str] | None = None
     if args.emails_file:
         wanted = {
             line.strip().lower()
-            for line in Path(args.emails_file).read_text(encoding="utf-8").splitlines()
+            for line in Path(args.emails_file).read_text(encoding="utf-8-sig").splitlines()
             if line.strip()
         }
-        targets = [a for a in targets if a["email"] in wanted]
+    targets = load_targets(args.scope, retry_terminal=args.retry_terminal, emails=wanted)
     if args.limit:
         targets = targets[: args.limit]
 

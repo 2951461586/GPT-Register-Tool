@@ -46,12 +46,17 @@ from ..kernel.paths import resolve_config_file
 from ..providers import outlook_imap_client
 from ..providers import mailbox_gmail
 from .mail_otp import (
+    _requires_openai_sender_filter,
     candidate_is_newer as candidate_is_newer,
     email_otp_candidate as _email_otp_candidate,
     extract_otp_from_text,
     message_id as _message_id,
     message_received_ts as _message_received_ts,
+    pick_latest_otp_candidate,
 )
+
+_ORIG_EMAIL_OTP_CANDIDATE = _email_otp_candidate
+_ORIG_MESSAGE_ID = _message_id
 
 _extract_otp_from_text = extract_otp_from_text
 from ..providers import mailbox_cfworker
@@ -736,6 +741,16 @@ def latest_email_otp_candidate(mailbox, keyword="", issued_after_unix=0, proxy=N
         seen_message_ids.add(seen_message_id)
     seen_message_received_ts = _coerce_int(getattr(mailbox, "seen_message_received_ts", 0))
     messages = override_messages if override_messages is not None else fetch_mailbox_messages(mailbox, proxy=proxy)
+    if _email_otp_candidate is _ORIG_EMAIL_OTP_CANDIDATE and _message_id is _ORIG_MESSAGE_ID:
+        return pick_latest_otp_candidate(
+            messages,
+            mailbox_email=str(getattr(mailbox, "email", "") or ""),
+            requires_sender_filter=_requires_openai_sender_filter(mailbox),
+            keyword=keyword,
+            issued_after_unix=_coerce_int(issued_after_unix),
+            seen_message_ids=seen_message_ids,
+            seen_message_received_ts=seen_message_received_ts,
+        )
     for msg in messages:
         if _message_id(msg) in seen_message_ids:
             continue

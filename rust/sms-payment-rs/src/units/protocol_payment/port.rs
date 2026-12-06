@@ -11,6 +11,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use regex::Regex;
 use serde_json::{Map, Value, json};
+use sms_py_common::pytext::py_trim;
 
 const PRINTABLE_MIN: u8 = 32;
 const PRINTABLE_WIDTH: i32 = 95;
@@ -67,16 +68,6 @@ fn rx() -> &'static CodecRegexes {
             identifier: Regex::new(&format!("^{js_id}$")).expect("valid identifier regex"),
         }
     })
-}
-
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
 }
 
 fn py_str_repr(s: &str, out: &mut String) {

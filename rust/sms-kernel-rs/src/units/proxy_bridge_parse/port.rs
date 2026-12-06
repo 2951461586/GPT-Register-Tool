@@ -3,19 +3,10 @@
 
 #![forbid(unsafe_code)]
 
+use sms_py_common::pytext::py_trim;
 const ATYP_IPV4: i64 = 0x01;
 const ATYP_DOMAIN: i64 = 0x03;
 const ATYP_IPV6: i64 = 0x04;
-
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
-}
 
 /// Mirror BSD/Winsock `inet_addr` / `socket.inet_aton` parsing rules.
 fn parse_bsd_ipv4(s: &str) -> bool {

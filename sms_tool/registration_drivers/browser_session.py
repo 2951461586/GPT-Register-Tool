@@ -14,7 +14,7 @@ from ..proxy.entry import normalize_proxy_url
 from .browser_flow.decisions import DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH
 from .data_saver import BrowserDataSaverConfig, BrowserDataSaverHandle, install_playwright_data_saver
 from .stealth import apply_playwright_stealth
-from ..kernel.native_loader import load_native_module
+from ..kernel.native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -22,7 +22,6 @@ _NATIVE_PLAYWRIGHT_PROXY_MOD = load_native_module(
     "sms-registration-rs", "sms_registration_rs.playwright_proxy", "RUST_ANYTHING_UNIT_PLAYWRIGHT_PROXY"
 )
 _NATIVE_PLAYWRIGHT_PROXY = getattr(_NATIVE_PLAYWRIGHT_PROXY_MOD, "_playwright_proxy", None)
-_NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
 
 
 def _playwright_proxy(proxy: str | None) -> dict[str, str] | None:

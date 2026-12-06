@@ -67,11 +67,18 @@ class HostedCheckoutProtocolClient:
     ) -> None:
         self.proxy = str(proxy or "").strip()
         self.timeout = max(5, int(timeout or 30))
+        self._owns_http = session is None
         self.http = session if session is not None else _new_session(self.proxy)
         self._sleep = sleep_fn or time.sleep
         headers: Any = getattr(self.http, "headers", None)
         if headers is not None and hasattr(headers, "update"):
             headers.update({"Origin": OPENAI_PAY_BASE, "Referer": f"{OPENAI_PAY_BASE}/"})
+
+    def close(self) -> None:
+        if self._owns_http:
+            closer = getattr(self.http, "close", None)
+            if callable(closer):
+                closer()
 
     def _stripe_url(self, path: str) -> str:
         clean = str(path or "").lstrip("/")
@@ -87,9 +94,16 @@ class HostedCheckoutProtocolClient:
         attempts = 1 if submitted else 3
         url = self._stripe_url(path)
         caller = getattr(self.http, method.lower())
+        req_kwargs = dict(kwargs)
+        if method.upper() == "POST" and req_kwargs.get("data") is not None:
+            # curl_cffi defaults raw str form bodies to application/octet-stream without an explicit header.
+            merged_headers = dict(req_kwargs.get("headers") or {})
+            if not any(str(k).lower() == "content-type" for k in merged_headers):
+                merged_headers["Content-Type"] = "application/x-www-form-urlencoded"
+            req_kwargs["headers"] = merged_headers
         for attempt in range(attempts):
             try:
-                response = caller(url, timeout=self.timeout, **kwargs)
+                response = caller(url, timeout=self.timeout, **req_kwargs)
             except (OSError, RuntimeError, ValueError) as exc:
                 if not submitted and attempt + 1 < attempts:
                     self._sleep(0.6 * (attempt + 1))
@@ -505,12 +519,15 @@ class HostedCheckoutProtocolClient:
         except ProtocolPaymentError as exc:
             if exc.stripe_code != "checkout_amount_mismatch":
                 return {}, self._outcome_from_confirm_error(exc)
-        refreshed = self.quote(
-            session_id=cs_id,
-            publishable_key=publishable_key,
-            billing=resolved_billing,
-            currency=resolved_currency,
-        )
+        try:
+            refreshed = self.quote(
+                session_id=cs_id,
+                publishable_key=publishable_key,
+                billing=resolved_billing,
+                currency=resolved_currency,
+            )
+        except ProtocolPaymentError as quote_exc:
+            return {}, self._outcome_from_confirm_error(quote_exc)
         ctx["amount_minor"] = refreshed["amount_minor"]
         if refreshed.get("eid"):
             ctx["eid"] = refreshed["eid"]
@@ -561,9 +578,12 @@ class HostedCheckoutProtocolClient:
                     error_code="missing_payment_method",
                     error_stage="validation",
                 )
+            tokenize_billing = dict(resolved_billing)
+            if not tokenize_billing.get("email") and ctx.get("customer_email"):
+                tokenize_billing["email"] = str(ctx["customer_email"])
             pm_id = self.tokenize_card(
                 card=card,
-                billing=resolved_billing,
+                billing=tokenize_billing,
                 publishable_key=publishable_key,
                 session_id=cs_id,
                 checkout_config_id=ctx["checkout_config_id"],

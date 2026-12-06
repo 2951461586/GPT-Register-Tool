@@ -22,7 +22,7 @@ from ..transport.http_client import request_with_retry
 from ..kernel.transport import TRANSPORT_ERRORS
 from ..accounts.account_liveness import CODEX_USAGE_URL
 from ..phone.phone_proxy import refresh_proxy_sid
-from ..proxy.entry import normalize_proxy_url, redact_proxy_url, strip_session_id
+from ..proxy.entry import normalize_proxy_url, parse_proxy, redact_proxy_url, strip_session_id
 from ..proxy.edge_probe import BLOCKED, classify_edge_response
 from ..sentinel.bundle import sentinel_version
 
@@ -123,7 +123,49 @@ def _proxy_scheme_reachable(candidate: str, url: str) -> bool:
             pass
 
 
-def _resolve_proxy_scheme(proxy, *, cfg=None):
+_SCHEME_CACHE_LOCK = threading.Lock()
+_SCHEME_CACHE: dict[tuple[str, str, int, str], tuple[float, str]] = {}
+_ORIG_PROXY_SCHEME_REACHABLE = _proxy_scheme_reachable
+
+
+def _scheme_cache_key(proxy: str, fallback_mode: str) -> tuple[str, str, int, str] | None:
+    entry = parse_proxy(proxy)
+    if entry is None:
+        return None
+    return (entry.scheme.lower(), entry.host.lower(), int(entry.port or 0), fallback_mode)
+
+
+def clear_scheme_cache() -> None:
+    with _SCHEME_CACHE_LOCK:
+        _SCHEME_CACHE.clear()
+
+
+def invalidate_scheme_cache(proxy: str | None = None) -> None:
+    if not proxy:
+        clear_scheme_cache()
+        return
+    entry = parse_proxy(proxy)
+    if entry is None:
+        return
+    host = entry.host.lower()
+    port = int(entry.port or 0)
+    with _SCHEME_CACHE_LOCK:
+        for key in [k for k in _SCHEME_CACHE if k[1] == host and k[2] == port]:
+            _SCHEME_CACHE.pop(key, None)
+
+
+def _remember_proxy_scheme(proxy: str, resolved_scheme: str, *, cfg=None) -> None:
+    ttl = _preflight_cache_ttl(cfg)
+    if ttl <= 0.0:
+        return
+    key = _scheme_cache_key(proxy, _proxy_scheme_fallback_mode(cfg))
+    if key is None:
+        return
+    with _SCHEME_CACHE_LOCK:
+        _SCHEME_CACHE[key] = (time.monotonic() + ttl, resolved_scheme)
+
+
+def _resolve_proxy_scheme(proxy, *, cfg=None, use_cache: bool | None = None):
     """Confirm the declared proxy scheme, correcting a mislabeled one only when allowed.
 
     Providers routinely hand out ``socks5h://`` URLs that are really HTTP
@@ -136,11 +178,37 @@ def _resolve_proxy_scheme(proxy, *, cfg=None):
     candidate = normalize_proxy_url(proxy)
     if not candidate or not candidate.startswith(("socks5h://", "socks5://")):
         return candidate
+    fallback_mode = _proxy_scheme_fallback_mode(cfg)
+    cache_ttl = _preflight_cache_ttl(cfg)
+    cache_enabled = cache_ttl > 0.0 and (
+        use_cache is True
+        or (
+            use_cache is None
+            and _proxy_scheme_reachable is _ORIG_PROXY_SCHEME_REACHABLE
+            and _transport_session is _ORIG_TRANSPORT_SESSION
+            and request_with_retry is _ORIG_REQUEST_WITH_RETRY
+        )
+    )
+    cache_key = _scheme_cache_key(candidate, fallback_mode) if cache_enabled else None
+    if cache_key is not None:
+        now = time.monotonic()
+        with _SCHEME_CACHE_LOCK:
+            cached = _SCHEME_CACHE.get(cache_key)
+        if cached is not None and cached[0] > now:
+            cached_scheme = cached[1]
+            return (
+                candidate
+                if cached_scheme == cache_key[0]
+                else (_with_proxy_scheme(candidate, cached_scheme) or candidate)
+            )
     probe_url = f"{_chat_base()}/robots.txt"
     if _proxy_scheme_reachable(candidate, probe_url):
+        if cache_key is not None:
+            with _SCHEME_CACHE_LOCK:
+                _SCHEME_CACHE[cache_key] = (time.monotonic() + cache_ttl, cache_key[0])
         return candidate
     label = redact_proxy_url(candidate)
-    if _proxy_scheme_fallback_mode(cfg) == "off":
+    if fallback_mode == "off":
         print(
             f"[!] Proxy {label} failed the socks5 scheme check; keeping the declared "
             "scheme (registration.proxy_scheme_fallback=off)"
@@ -148,6 +216,9 @@ def _resolve_proxy_scheme(proxy, *, cfg=None):
         return candidate
     http_candidate = _with_proxy_scheme(candidate, "http")
     if http_candidate and _proxy_scheme_reachable(http_candidate, probe_url):
+        if cache_key is not None:
+            with _SCHEME_CACHE_LOCK:
+                _SCHEME_CACHE[cache_key] = (time.monotonic() + cache_ttl, "http")
         print(
             f"[!] Proxy {label} does not answer as socks5 but does as an HTTP CONNECT "
             "proxy; downgrading the scheme to http:// for this run"
@@ -181,6 +252,7 @@ def clear_preflight_cache() -> None:
     """Clear all cached preflight verdicts (primarily for tests)."""
     with _PREFLIGHT_CACHE_LOCK:
         _PREFLIGHT_CACHE.clear()
+    clear_scheme_cache()
 
 
 def _gateway_cache_key(proxy: str | None) -> str:
@@ -194,9 +266,10 @@ def invalidate_preflight_cache(proxy: str | None = None) -> None:
     with _PREFLIGHT_CACHE_LOCK:
         if not gateway_key:
             _PREFLIGHT_CACHE.clear()
-            return
-        for key in [k for k in _PREFLIGHT_CACHE if k[0] == gateway_key]:
-            _PREFLIGHT_CACHE.pop(key, None)
+        else:
+            for key in [k for k in _PREFLIGHT_CACHE if k[0] == gateway_key]:
+                _PREFLIGHT_CACHE.pop(key, None)
+    invalidate_scheme_cache(proxy)
 
 
 def touch_preflight_cache(proxy: str | None, *, cfg=None) -> None:
@@ -390,6 +463,8 @@ def registration_network_preflight(proxy=None, *, proxy_attempts: int = 2, use_c
                     cached_verdict = {"ok": True, "profile": result["profile"]}
                     with _PREFLIGHT_CACHE_LOCK:
                         _PREFLIGHT_CACHE[store_key] = (time.monotonic() + cache_ttl, cached_verdict)
+                    if candidate.startswith(("socks5h://", "socks5://")):
+                        _remember_proxy_scheme(candidate, candidate.split("://", 1)[0].lower())
                 return result
             except Exception as exc:  # broad-except: compat
                 last_error = exc

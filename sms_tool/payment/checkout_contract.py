@@ -10,8 +10,15 @@ from typing import Any, Iterable
 from .catalog import PAYMENT_METHODS as CATALOG_PAYMENT_METHODS
 from ..kernel.payment_contract import BILLING_REGIONS, EXTRA_MARKET_PROFILES
 from ..kernel.promotion_states import TEAM_TRIAL_CAMPAIGN_ID as TEAM_TRIAL_CAMPAIGN_ID
-from .protocol_codec import billing_currency_for as billing_currency_for
+from .protocol_codec import billing_currency_for as billing_currency_for, load_native_module
 from ..transport import endpoints
+
+_NATIVE_CHECKOUT_CONTRACT = load_native_module(
+    "sms-payment-rs",
+    "sms_payment_rs.checkout_contract_parse",
+    "RUST_ANYTHING_UNIT_CHECKOUT_CONTRACT_PARSE",
+)
+_NATIVE_EXTRACT_CAPABILITY_EVIDENCE = getattr(_NATIVE_CHECKOUT_CONTRACT, "extract_stripe_capability_evidence", None)
 
 
 CHECKOUT_PATH = "/backend-api/payments/checkout"
@@ -22,6 +29,7 @@ CHATGPT_CHECKOUT_CONFIRM = endpoints.CHATGPT_CHECKOUT_CONFIRM
 CHATGPT_CHECKOUT_SESSION_ACK = endpoints.CHATGPT_CHECKOUT_SESSION_ACK
 CHATGPT_CHECKOUT_TAXES = endpoints.CHATGPT_CHECKOUT_TAXES
 CHATGPT_CHECKOUT_UPDATE_TAX_ID = endpoints.CHATGPT_CHECKOUT_UPDATE_TAX_ID
+CHATGPT_STRIPE_CLIENT_BOOTSTRAP = f"{endpoints.CHATGPT_BACKEND_API}/payments/stripe_client_bootstrap"
 CHATGPT_SUBSCRIPTIONS = endpoints.CHATGPT_SUBSCRIPTIONS
 OPENAI_PAY_BASE = endpoints.OPENAI_PAY_BASE
 STRIPE_API_BASE = endpoints.STRIPE_API_BASE
@@ -32,6 +40,8 @@ STRIPE_PAYMENT_INTENTS = endpoints.STRIPE_PAYMENT_INTENTS
 STRIPE_PAYMENT_METHODS = endpoints.STRIPE_PAYMENT_METHODS
 STRIPE_PAYMENT_PAGES = endpoints.STRIPE_PAYMENT_PAGES
 STRIPE_SETUP_INTENTS = endpoints.STRIPE_SETUP_INTENTS
+chatgpt_checkout_page = endpoints.chatgpt_checkout_page
+chatgpt_checkout_verify = endpoints.chatgpt_checkout_verify
 openai_pay_page = endpoints.openai_pay_page
 stripe_payment_page = endpoints.stripe_payment_page
 STRIPE_INIT_URL = endpoints.STRIPE_API_BASE + "/v1/payment_pages/{checkout_session_id}/init"
@@ -107,6 +117,121 @@ PAYMENT_METHOD_PROFILES: dict[str, PaymentMethodProfile] = {
 # the literal was hardcoded in 6+ modules; renaming the campaign used to be a
 # multi-file sweep with silent misses).
 PLUS_TRIAL_CAMPAIGN_ID = "plus-1-month-free"
+
+# Canonical ChatGPT subscription checkout plan mapping (short alias -> API plan_name).
+CHECKOUT_PLAN_NAMES: dict[str, str] = {
+    "plus": "chatgptplusplan",
+    "go": "chatgptgoplan",
+    "pro_lite": "chatgptprolite",
+    "pro": "chatgptpro",
+    "pro_max": "chatgptpromax",
+    "team": "chatgptteamplan",
+}
+_CHECKOUT_PLAN_REVERSE: dict[str, str] = {api: key for key, api in CHECKOUT_PLAN_NAMES.items()}
+
+
+def normalize_checkout_plan(plan: Any) -> tuple[str, str]:
+    """Return ``(canonical_key, api_plan_name)`` for Plus/Go/Pro/Team checkout creation."""
+    raw = str(plan or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw in CHECKOUT_PLAN_NAMES:
+        return raw, CHECKOUT_PLAN_NAMES[raw]
+    if raw in _CHECKOUT_PLAN_REVERSE:
+        key = _CHECKOUT_PLAN_REVERSE[raw]
+        return key, CHECKOUT_PLAN_NAMES[key]
+    raise CheckoutContractError(f"unsupported checkout plan: {plan}", error_code="unsupported_checkout_plan")
+
+
+def build_plan_checkout_payload(
+    *,
+    plan: str = "plus",
+    country: str = "US",
+    currency: str = "",
+    promo: bool = False,
+    promo_campaign_id: str = "",
+    promo_code: str = "",
+    workspace_name: str = "",
+    seat_quantity: int = 5,
+    price_interval: str = "month",
+    checkout_ui_mode: str = "",
+    entry_point: str = "",
+    purchase_attempt_id: str = "",
+) -> dict[str, Any]:
+    """Build a native ``POST /backend-api/payments/checkout`` payload for Plus/Go/Pro/Team."""
+    plan_key, plan_name = normalize_checkout_plan(plan)
+    billing_country = str(country or "US").strip().upper()
+    if not re.fullmatch(r"[A-Z]{2}", billing_country):
+        raise CheckoutContractError("country must be a two-letter country code")
+    billing_currency = str(currency or billing_currency_for(billing_country)).strip().upper()
+    if not re.fullmatch(r"[A-Z]{3}", billing_currency):
+        raise CheckoutContractError("currency must be a three-letter currency code")
+
+    if plan_key == "team":
+        seats = max(2, min(int(seat_quantity or 5), 100))
+        interval = "year" if str(price_interval or "").strip().lower() == "year" else "month"
+        code = str(promo_code or "").strip()
+        campaign = str(promo_campaign_id or "").strip()
+        if code.lower() == TEAM_TRIAL_CAMPAIGN_ID:
+            campaign = TEAM_TRIAL_CAMPAIGN_ID
+            code = ""
+        team_data = {
+            "workspace_name": (str(workspace_name or "").strip() or "Team Workspace")[:80],
+            "price_interval": interval,
+            "seat_quantity": seats,
+        }
+        billing = {"country": billing_country, "currency": billing_currency}
+        if campaign:
+            ui_mode = str(checkout_ui_mode or "hosted").strip().lower()
+            if ui_mode not in {"hosted", "redirect", "custom"}:
+                raise CheckoutContractError("checkout_ui_mode must be hosted, redirect, or custom")
+            return {
+                "entry_point": entry_point or "team_workspace_purchase_modal",
+                "plan_name": plan_name,
+                "team_plan_data": team_data,
+                "billing_details": billing,
+                "cancel_url": f"{CHATGPT_BASE}/#pricing",
+                "checkout_ui_mode": ui_mode,
+                "promo_campaign": {
+                    "promo_campaign_id": campaign[:120],
+                    "is_coupon_from_query_param": True,
+                },
+            }
+        ui_mode = str(checkout_ui_mode or "redirect").strip().lower()
+        if ui_mode not in {"hosted", "redirect", "custom"}:
+            raise CheckoutContractError("checkout_ui_mode must be hosted, redirect, or custom")
+        body: dict[str, Any] = {
+            "entry_point": entry_point or "team_workspace_purchase_modal",
+            "plan_name": plan_name,
+            "billing_details": billing,
+            "cancel_url": f"{CHATGPT_BASE}/",
+            "checkout_ui_mode": ui_mode,
+            "check_card_proxy": True,
+            "team_plan_data": team_data,
+        }
+        if code:
+            body["promo_code"] = code[:80]
+        return body
+
+    ui_mode = str(checkout_ui_mode or "custom").strip().lower()
+    if ui_mode not in {"custom", "hosted"}:
+        raise CheckoutContractError("checkout_ui_mode must be custom or hosted")
+    body = {
+        "entry_point": entry_point or "all_plans_pricing_modal",
+        "plan_name": plan_name,
+        "billing_details": {"country": billing_country, "currency": billing_currency},
+        "checkout_source": "chatgpt_web_merged",
+        "supports_saved_payment_link": True,
+        "checkout_appearance": "light",
+        "cancel_url": f"{CHATGPT_BASE}/?cta_tab=personal",
+        "purchase_attempt_id": str(purchase_attempt_id or uuid.uuid4()),
+        "checkout_ui_mode": ui_mode,
+    }
+    campaign = str(promo_campaign_id or "").strip()[:120]
+    if promo or campaign:
+        body["promo_campaign"] = {
+            "promo_campaign_id": campaign or PLUS_TRIAL_CAMPAIGN_ID,
+            "is_coupon_from_query_param": False,
+        }
+    return body
 
 
 @dataclass(frozen=True)
@@ -271,40 +396,7 @@ class StripeCapabilityEvidence:
                 error_stage="stripe_init",
                 retryable=True,
             )
-        standard = _dedupe(
-            (
-                *_collect_method_group(payload, "payment_method_types"),
-                *_collect_method_group(payload, "payment_method_specs"),
-            )
-        )
-        ordered = _collect_method_group(payload, "ordered_payment_method_types")
-        custom = _collect_method_group(payload, "custom_payment_methods")
-        custom = _dedupe((*custom, *_collect_method_group(payload, "customPaymentMethods")))
-        methods = tuple(_dedupe((*standard, *ordered, *custom)))
-        amount = _extract_amount_minor(payload)
-        raw_currency = _extract_currency(payload)
-        currency = raw_currency or str(fallback_currency or "").upper()
-        subtotal, discount, _total = discount_breakdown(payload)
-        discounted = bool(subtotal and subtotal > 0 and discount and discount > 0)
-        if amount == 0 and discounted:
-            offer_state = "discounted_zero_due"
-        elif amount == 0:
-            offer_state = "zero_due"
-        elif amount is not None:
-            offer_state = "nonzero_due"
-        else:
-            offer_state = "unknown_amount"
-        return cls(
-            amount,
-            currency,
-            bool(raw_currency),
-            methods,
-            tuple(ordered),
-            tuple(custom),
-            offer_state,
-            (subtotal, discount, _total),
-            tuple(amount_observations(payload)),
-        )
+        return cls(*extract_stripe_capability_evidence(payload, fallback_currency=fallback_currency))
 
     def classification_for(self, stripe_payment_method: str) -> tuple[str, bool | None]:
         expected = normalize_payment_method_token(stripe_payment_method)
@@ -313,6 +405,62 @@ class StripeCapabilityEvidence:
         if self.payment_method_types:
             return "ineligible", False
         return "unknown", None
+
+
+def extract_stripe_capability_evidence(
+    payload: dict[str, Any],
+    *,
+    fallback_currency: str = "",
+) -> tuple[
+    int | None,
+    str,
+    bool,
+    tuple[str, ...],
+    tuple[str, ...],
+    tuple[str, ...],
+    str,
+    tuple[int | None, int | None, int | None],
+    tuple[tuple[str, int], ...],
+]:
+    if _NATIVE_EXTRACT_CAPABILITY_EVIDENCE is not None and isinstance(payload, dict):
+        try:
+            return _NATIVE_EXTRACT_CAPABILITY_EVIDENCE(payload, str(fallback_currency or ""))
+        except (TypeError, ValueError):
+            pass
+    standard = _dedupe(
+        (
+            *_collect_method_group(payload, "payment_method_types"),
+            *_collect_method_group(payload, "payment_method_specs"),
+        )
+    )
+    ordered = _collect_method_group(payload, "ordered_payment_method_types")
+    custom = _collect_method_group(payload, "custom_payment_methods")
+    custom = _dedupe((*custom, *_collect_method_group(payload, "customPaymentMethods")))
+    methods = tuple(_dedupe((*standard, *ordered, *custom)))
+    amount = _extract_amount_minor(payload)
+    raw_currency = _extract_currency(payload)
+    currency = raw_currency or str(fallback_currency or "").upper()
+    subtotal, discount, _total = discount_breakdown(payload)
+    discounted = bool(subtotal and subtotal > 0 and discount and discount > 0)
+    if amount == 0 and discounted:
+        offer_state = "discounted_zero_due"
+    elif amount == 0:
+        offer_state = "zero_due"
+    elif amount is not None:
+        offer_state = "nonzero_due"
+    else:
+        offer_state = "unknown_amount"
+    return (
+        amount,
+        currency,
+        bool(raw_currency),
+        methods,
+        tuple(ordered),
+        tuple(custom),
+        offer_state,
+        (subtotal, discount, _total),
+        tuple(amount_observations(payload)),
+    )
 
 
 def normalize_payment_method_token(value: Any) -> str:

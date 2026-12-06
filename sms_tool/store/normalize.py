@@ -6,11 +6,13 @@ from typing import Any
 from urllib.parse import urlparse
 import json
 import logging
+import os
 import sqlite3
+import tempfile
 
 from .constants import EMAIL_RE
 from .constants import KNOWN_EMAIL_DOMAINS
-from ..kernel.native_loader import load_native_module
+from ..kernel.native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
 from ..kernel.payment_contract import normalize_payment_method
 
 _LOGGER = logging.getLogger(__name__)
@@ -21,7 +23,6 @@ _NATIVE_STORE_NORMALIZE = load_native_module(
 _NATIVE_NORMALIZE_EMAIL = getattr(_NATIVE_STORE_NORMALIZE, "_normalize_account_email", None)
 _NATIVE_LOOKS_CODEX_RT = getattr(_NATIVE_STORE_NORMALIZE, "_looks_codex_refresh_token", None)
 _NATIVE_JWT_ACCOUNT_TYPE = getattr(_NATIVE_STORE_NORMALIZE, "_jwt_account_type", None)
-_NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
 
 
 def _as_bool(value):
@@ -419,15 +420,33 @@ def _compact_session_payload(data):
 
 
 def _update_session_json(path, data):
+    tmp_path: Path | None = None
     try:
         target = Path(path)
-        if target.exists():
-            target.write_text(
-                json.dumps(_compact_session_payload(data), ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
+        if not target.exists():
+            return
+        payload = json.dumps(_compact_session_payload(data), ensure_ascii=False, indent=2)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=str(target.parent),
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(payload)
+            handle.flush()
+        os.replace(tmp_path, target)
+        tmp_path = None
     except (OSError, ValueError, TypeError) as e:
         _LOGGER.warning("Failed to update session JSON %s: %s", path, e)
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _is_http_url(value):

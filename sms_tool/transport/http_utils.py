@@ -26,14 +26,13 @@ from .auth_headers import auth_impersonate
 from .http_client import request_with_retry
 from ..observability.operator_output import emit
 from . import endpoints
-from ..kernel.native_loader import load_native_module
+from ..kernel.native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
 
 _LOGGER = logging.getLogger(__name__)
 
 _NATIVE_HTTP_UTILS = load_native_module("sms-kernel-rs", "sms_kernel_rs.http_utils", "RUST_ANYTHING_UNIT_HTTP_UTILS")
 _NATIVE_IS_ALLOWED_CALLBACK_URL = getattr(_NATIVE_HTTP_UTILS, "_is_allowed_callback_url", None)
 _NATIVE_MINIMAL_CHATGPT_COOKIE_HEADER = getattr(_NATIVE_HTTP_UTILS, "_minimal_chatgpt_cookie_header", None)
-_NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
 _SESSION_ID_RE = re.compile(r"\bus_[A-Za-z0-9]{16,}\b")
 _WORKSPACE_FIELD_RE = re.compile(r'"(?:workspace_id|workspaceId)"\s*:\s*"([^"\s]+)"')
 _WORKSPACES_FIRST_RE = re.compile(r'"workspaces"\s*:\s*\[\s*\{\s*"id"\s*:\s*"([^"\s]+)"')

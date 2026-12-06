@@ -23,7 +23,7 @@ from urllib.parse import parse_qsl, quote, urljoin, urlsplit
 from ..kernel.cross_process_gate import cross_process_write_lock
 from ..kernel.paths import runtime_file
 from ..proxy.entry import normalize_proxy_url, retarget_region, rotate_session
-from ..kernel.native_loader import load_native_module
+from ..kernel.native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
 
 
 def rotate_stage_proxy_session(proxy: str, country: str = "") -> str:
@@ -45,7 +45,6 @@ _NATIVE_PP_LINK_HELPERS = load_native_module(
 _NATIVE_NORMALIZE_PROXY_TEMPLATE = getattr(_NATIVE_PP_LINK_HELPERS, "normalize_proxy_template", None)
 _NATIVE_PROXY_FOR_COUNTRY_TEMPLATE = getattr(_NATIVE_PP_LINK_HELPERS, "proxy_for_country_template", None)
 _NATIVE_IS_PAYPAL_BA_APPROVE_URL = getattr(_NATIVE_PP_LINK_HELPERS, "is_paypal_ba_approve_url", None)
-_NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
 
 # ─── 常量 ────────────────────────────────────────────────────────────────────
 

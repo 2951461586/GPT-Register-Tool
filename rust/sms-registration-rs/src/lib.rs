@@ -4,7 +4,7 @@
 
 use pyo3::prelude::*;
 
-pub use sms_py_common::{js, pyconv, pyerr, pynum};
+pub use sms_py_common::{pyconv, pyerr};
 pub mod units;
 
 #[pymodule]

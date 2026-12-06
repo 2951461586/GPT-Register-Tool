@@ -29,7 +29,7 @@ from .capability import (
     CapabilityProbeError,
     ChatGPTStripeCapabilityTransport,
 )
-from ..kernel.native_loader import load_native_module
+from ..kernel.native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
 
 _NATIVE_CAPABILITY_BROWSER_PARSE = load_native_module(
     "sms-payment-rs",
@@ -37,7 +37,6 @@ _NATIVE_CAPABILITY_BROWSER_PARSE = load_native_module(
     "RUST_ANYTHING_UNIT_CAPABILITY_BROWSER_PARSE",
 )
 _NATIVE_PLAYWRIGHT_PROXY = getattr(_NATIVE_CAPABILITY_BROWSER_PARSE, "_playwright_proxy", None)
-_NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
 
 
 #: Route fetched from the page. Relative on purpose: it inherits the real

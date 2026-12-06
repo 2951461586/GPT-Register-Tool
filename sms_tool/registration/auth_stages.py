@@ -85,10 +85,11 @@ def password_lane_active(workflow) -> bool:
 
 
 def _prime_and_fetch_csrf(workflow):
-    """Run the stateless pre-auth prime + CSRF GETs, rotating sticky proxy once on transport drop."""
+    """Run the stateless pre-auth prime + CSRF GETs, rotating sticky proxy on transient transport drops."""
     r = workflow.r
     s = workflow.runtime
-    for attempt in range(2):
+    tried_proxies = {str(s.proxy or "")}
+    for attempt in range(3):
         try:
             if s.registration_mode == "passwordless":
                 r.request_with_retry(
@@ -135,17 +136,37 @@ def _prime_and_fetch_csrf(workflow):
                 impersonate=r.auth_impersonate(),
             )
         except TRANSPORT_ERRORS:
-            if attempt > 0 or not s.proxy:
+            if attempt >= 2 or not s.proxy:
                 raise
-            rotated = refresh_proxy_sid(str(s.proxy))
+            rotated = ""
+            for _ in range(5):
+                candidate = refresh_proxy_sid(str(s.proxy))
+                if not candidate or candidate == s.proxy:
+                    break
+                rotated = candidate
+                if rotated not in tried_proxies:
+                    break
             if not rotated or rotated == s.proxy:
                 raise
+            tried_proxies.add(rotated)
+            # Drop stale curl easy-handle connection state after TLS/TCP reset before switching proxies.
+            curl_handle = getattr(s.session, "curl", None)
+            reset_fn = getattr(curl_handle, "reset", None)
+            if callable(reset_fn):
+                try:
+                    reset_fn()
+                except (OSError, RuntimeError, ValueError):
+                    pass
             try:
                 s.session.proxies = {"http": rotated, "https": rotated}
             except (AttributeError, TypeError, ValueError):
                 raise
             s.proxy = rotated
-            _emit(_LOGGER, "  [Auth] Pre-auth transport dropped; rotated sticky proxy session and retrying once")
+            _emit(
+                _LOGGER,
+                "  [Auth] Pre-auth transport dropped; rotated sticky proxy session and retrying (%d/2)",
+                attempt + 1,
+            )
     raise RuntimeError("auth_flow_pre_auth_unreachable")
 
 

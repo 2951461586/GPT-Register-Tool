@@ -16,6 +16,7 @@ from .protocol_codec import billing_address_for, normalize_card
 
 HOSTED_API_VERSION = "2020-08-27;custom_checkout_beta=v1"
 HOSTED_ELEMENTS_VERSION = "2026-03-25.dahlia"
+CUSTOM_STRIPE_API_VERSION = "2025-03-31.basil"
 HOSTED_PAYMENT_UA = "stripe.js/2bae21f786; stripe-js-v3/2bae21f786; checkout"
 CUSTOM_PAYMENT_UA = "stripe.js/2bae21f786; stripe-js-v3/2bae21f786; payment-element"
 

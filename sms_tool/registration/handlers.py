@@ -270,6 +270,7 @@ class RegistrationEmailWorkflow:
         result["proxy_audit"] = safe_proxy_audit(getattr(self, "proxy_metadata", {}))
         result["device_identity"] = safe_device_identity(getattr(self, "device_identity", {}))
         attach_fingerprint_geo_audit(result, self._fingerprint_geo_metadata())
+        _registration_finalize.populate_failure_audit_fields(self, result)
         if cancelled:
             result["registration_state"] = "cancelled"
         elif self.runtime.existing_account:

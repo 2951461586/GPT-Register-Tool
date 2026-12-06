@@ -30,7 +30,7 @@ from .account_recovery import (
     is_permanently_deactivated,
 )
 from .promotion_batch import refresh_promotion_statuses
-from ..kernel.native_loader import load_native_module
+from ..kernel.native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
 
 DEFAULT_INSPECT_SKEW_SECONDS = 300
 
@@ -38,7 +38,9 @@ _NATIVE_ACCOUNT_INSPECTION = load_native_module(
     "sms-accounts-rs", "sms_accounts_rs.account_inspection", "RUST_ANYTHING_UNIT_ACCOUNT_INSPECTION"
 )
 _NATIVE_DECODE_JWT_EXP = getattr(_NATIVE_ACCOUNT_INSPECTION, "decode_jwt_exp", None)
-_NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
+_NATIVE_PARTITION_ACCOUNTS_BATCH = getattr(_NATIVE_ACCOUNT_INSPECTION, "_partition_accounts_batch", None)
+_ORIG_IS_PERMANENTLY_DEACTIVATED = is_permanently_deactivated
+_ORIG_IS_TOKEN_REVOKED_DROP = _is_token_revoked_drop
 
 _MARKED_INVALID_MARKERS = frozenset(
     {
@@ -118,6 +120,70 @@ def _account_marked_token_invalid(account: Mapping[str, Any]) -> bool:
     return False
 
 
+_ORIG_DECODE_JWT_EXP = decode_jwt_exp
+
+
+def _partition_accounts_batch(
+    accounts: Sequence[Mapping[str, Any]],
+    now_ts: float,
+    skew_seconds: int = DEFAULT_INSPECT_SKEW_SECONDS,
+) -> tuple[list[tuple[int, str, str]], list[dict[str, Any]], list[dict[str, Any]]]:
+    if _NATIVE_PARTITION_ACCOUNTS_BATCH is not None:
+        return _NATIVE_PARTITION_ACCOUNTS_BATCH(accounts, float(now_ts), max(0, int(skew_seconds or 0)))
+    candidate_tuples: list[tuple[int, str, str]] = []
+    skipped_valid: list[dict[str, Any]] = []
+    skipped_deactivated: list[dict[str, Any]] = []
+    for idx, row in enumerate(accounts):
+        if not isinstance(row, Mapping):
+            continue
+        account = dict(row)
+        email = str(account.get("email") or "").strip().lower()
+        if not email:
+            continue
+        if is_permanently_deactivated(account):
+            skipped_deactivated.append(
+                {
+                    "email": email,
+                    "status": "account_deactivated",
+                    "reason": "account_deactivated",
+                    "skipped": True,
+                }
+            )
+            continue
+        if _is_token_revoked_drop(account):
+            skipped_deactivated.append(
+                {
+                    "email": email,
+                    "status": "token_invalid",
+                    "reason": "token_revoked_unrecoverable",
+                    "skipped": True,
+                }
+            )
+            continue
+        needs, reason = access_token_needs_refresh(
+            account.get("access_token"),
+            now=now_ts,
+            skew_seconds=skew_seconds,
+        )
+        if not needs and _account_marked_token_invalid(account):
+            needs = True
+            reason = "marked_invalid"
+        if needs:
+            candidate_tuples.append((idx, email, reason))
+        else:
+            exp = decode_jwt_exp(account.get("access_token"))
+            skipped_valid.append(
+                {
+                    "email": email,
+                    "status": "valid",
+                    "reason": "valid_jwt",
+                    "exp": int(exp) if exp is not None else None,
+                    "skipped": True,
+                }
+            )
+    return candidate_tuples, skipped_valid, skipped_deactivated
+
+
 def partition_accounts_for_inspection(
     accounts: Sequence[Mapping[str, Any]],
     *,
@@ -126,9 +192,25 @@ def partition_accounts_for_inspection(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Split accounts into ``(candidates, skipped_valid, skipped_deactivated)``."""
     now_ts = time.time() if now is None else float(now)
-    candidates: list[dict[str, Any]] = []
-    skipped_valid: list[dict[str, Any]] = []
-    skipped_deactivated: list[dict[str, Any]] = []
+    if (
+        _NATIVE_PARTITION_ACCOUNTS_BATCH is not None
+        and is_permanently_deactivated is _ORIG_IS_PERMANENTLY_DEACTIVATED
+        and _is_token_revoked_drop is _ORIG_IS_TOKEN_REVOKED_DROP
+        and decode_jwt_exp is _ORIG_DECODE_JWT_EXP
+    ):
+        cand_tuples, skipped_valid, skipped_deactivated = _partition_accounts_batch(
+            accounts,
+            now_ts,
+            skew_seconds,
+        )
+        candidates = [
+            {"email": email, "reason": reason, "account": dict(accounts[idx])} for idx, email, reason in cand_tuples
+        ]
+        return candidates, skipped_valid, skipped_deactivated
+
+    candidates = []
+    skipped_valid = []
+    skipped_deactivated = []
 
     for row in accounts:
         if not isinstance(row, Mapping):

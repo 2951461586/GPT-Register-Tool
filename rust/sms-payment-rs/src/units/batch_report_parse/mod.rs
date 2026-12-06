@@ -11,8 +11,6 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
 
 use crate::pyerr::error;
-#[allow(unused_imports)]
-use crate::pynum::Num;
 
 pub mod port;
 

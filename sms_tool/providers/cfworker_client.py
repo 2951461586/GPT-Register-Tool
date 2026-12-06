@@ -31,6 +31,7 @@ _NATIVE_DISPLAY_TEXT = getattr(_NATIVE_CFWORKER_HTML, "_display_text", None)
 _NATIVE_STRIP_LEADING_CSS = getattr(_NATIVE_CFWORKER_HTML, "_strip_leading_css", None)
 _NATIVE_EXTRACT_EMAILS = getattr(_NATIVE_CFWORKER_HTML, "_extract_emails", None)
 _NATIVE_DECODE_RFC822_BODY = getattr(_NATIVE_CFWORKER_HTML, "_decode_rfc822_body", None)
+_NATIVE_NORMALIZE_CFWORKER_MESSAGES = getattr(_NATIVE_CFWORKER_HTML, "_normalize_cfworker_messages", None)
 
 
 EMAIL_RE = re.compile(r"(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}")
@@ -135,24 +136,30 @@ class CFWorkerMailboxClient:
                 continue
             messages = _extract_messages(result.get("data"))
             if messages:
-                filtered = _messages_for_mailbox(messages, email, allow_missing_recipient=False)
-                if filtered:
-                    return [_normalize_message(msg, email=email) for msg in filtered[:limit]]
+                normalized = _normalize_cfworker_messages(
+                    messages, email=email, allow_missing_recipient=False, filter_mailbox=True, limit=limit
+                )
+                if normalized:
+                    return normalized
             if _looks_empty_message_list(result.get("data")):
                 saw_empty_endpoint = True
                 continue
             single = _extract_single_message(result.get("data"))
             if single:
-                filtered = _messages_for_mailbox([single], email, allow_missing_recipient=False)
-                if filtered:
-                    return [_normalize_message(filtered[0], email=email)]
+                normalized = _normalize_cfworker_messages(
+                    [single], email=email, allow_missing_recipient=False, filter_mailbox=True, limit=1
+                )
+                if normalized:
+                    return normalized
         try:
             admin_messages = self._fetch_admin_messages(email, limit)
         except Exception as exc:
             admin_messages = None
             last_error = str(exc)
         if admin_messages:
-            return [_normalize_message(msg, email=email) for msg in admin_messages[:limit]]
+            return _normalize_cfworker_messages(
+                admin_messages, email=email, allow_missing_recipient=False, filter_mailbox=False, limit=limit
+            )
         if admin_messages == []:
             saw_empty_endpoint = True
         if saw_empty_endpoint:
@@ -381,6 +388,30 @@ def _looks_empty_message_list(data):
             if isinstance(value, dict) and _looks_empty_message_list(value):
                 return True
     return False
+
+
+def _normalize_cfworker_messages(messages, email="", allow_missing_recipient=False, filter_mailbox=True, limit=0):
+    if _NATIVE_NORMALIZE_CFWORKER_MESSAGES is not None:
+        try:
+            native = _NATIVE_NORMALIZE_CFWORKER_MESSAGES(
+                messages,
+                str(email or ""),
+                bool(allow_missing_recipient),
+                bool(filter_mailbox),
+                max(0, int(limit or 0)),
+            )
+            if native is not None:
+                return native
+        except (TypeError, ValueError):
+            pass
+    selected = (
+        _messages_for_mailbox(messages, email, allow_missing_recipient=allow_missing_recipient)
+        if filter_mailbox
+        else list(messages or [])
+    )
+    if limit and limit > 0:
+        selected = selected[:limit]
+    return [_normalize_message(msg, email=email) for msg in selected]
 
 
 def _normalize_message(msg, email=""):

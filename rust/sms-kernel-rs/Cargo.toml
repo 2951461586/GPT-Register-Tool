@@ -12,7 +12,6 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 aho-corasick = "1"
-base64 = "0.22"
 fancy-regex = "0.14"
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py39"] }
 regex = "1"

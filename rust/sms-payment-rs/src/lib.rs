@@ -4,7 +4,7 @@
 
 use pyo3::prelude::*;
 
-pub use sms_py_common::{js, pyconv, pyerr, pynum};
+pub use sms_py_common::{pyconv, pyerr};
 pub mod units;
 
 #[pymodule]
@@ -12,6 +12,7 @@ pub mod units;
 fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     units::batch_report_parse::register(m)?;
     units::capability_browser_parse::register(m)?;
+    units::checkout_contract_parse::register(m)?;
     units::extract_server_parse::register(m)?;
     units::pay_link_normalize::register(m)?;
     units::payment_capability_parse::register(m)?;

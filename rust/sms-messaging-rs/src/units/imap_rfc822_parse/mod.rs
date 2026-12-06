@@ -9,22 +9,26 @@ pub mod port;
 /// `_decode_header_text`.
 #[pyfunction]
 #[pyo3(name = "_decode_header_text", signature = (value))]
-fn _decode_header_text(value: String) -> Option<String> {
-    port::_decode_header_text(value)
+fn _decode_header_text(py: Python<'_>, value: String) -> Option<String> {
+    py.detach(move || port::_decode_header_text(value))
 }
 
 /// `_select_imap_folders`.
 #[pyfunction]
 #[pyo3(name = "_select_imap_folders", signature = (raw_lines, configured))]
-fn _select_imap_folders(raw_lines: Vec<String>, configured: Vec<String>) -> Vec<String> {
-    port::_select_imap_folders(raw_lines, configured)
+fn _select_imap_folders(
+    py: Python<'_>,
+    raw_lines: Vec<String>,
+    configured: Vec<String>,
+) -> Vec<String> {
+    py.detach(move || port::_select_imap_folders(raw_lines, configured))
 }
 
 /// `_parse_imap_rfc822`.
 #[pyfunction]
 #[pyo3(name = "_parse_imap_rfc822", signature = (raw_bytes))]
 fn _parse_imap_rfc822(py: Python<'_>, raw_bytes: Vec<u8>) -> PyResult<Py<PyAny>> {
-    match port::_parse_imap_rfc822(raw_bytes) {
+    match py.detach(move || port::_parse_imap_rfc822(raw_bytes)) {
         Some(v) => crate::pyconv::ToPy::to_py(&v, py),
         None => Ok(py.None()),
     }

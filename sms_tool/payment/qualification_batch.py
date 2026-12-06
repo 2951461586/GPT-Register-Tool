@@ -48,7 +48,7 @@ from .qualification_states import (
     QUALIFICATION_PROBE_FAILED,
     QUALIFICATION_UNKNOWN,
 )
-from ..kernel.native_loader import load_native_module
+from ..kernel.native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
 
 _NATIVE_QUALIFICATION_BATCH_PARSE = load_native_module(
     "sms-payment-rs",
@@ -57,7 +57,6 @@ _NATIVE_QUALIFICATION_BATCH_PARSE = load_native_module(
 )
 _NATIVE_PROXY_FINGERPRINT = getattr(_NATIVE_QUALIFICATION_BATCH_PARSE, "_proxy_fingerprint", None)
 _NATIVE_STRIPE_REASON_TEXT = getattr(_NATIVE_QUALIFICATION_BATCH_PARSE, "_stripe_reason_text", None)
-_NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
 
 logger = logging.getLogger(__name__)
 

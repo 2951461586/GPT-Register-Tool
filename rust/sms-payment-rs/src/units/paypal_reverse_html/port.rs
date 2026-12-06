@@ -189,17 +189,16 @@ pub fn extract_select_fields(form_html: String) -> Result<serde_json::Value, Str
     Ok(Value::Object(select_fields_map(&form_html)))
 }
 
-pub fn find_signup_form(
+pub fn find_form_by_fields(
     html: String,
     current_url: String,
+    field_names: Vec<String>,
 ) -> Result<Option<(String, serde_json::Value)>, String> {
+    let needles: Vec<String> = field_names.iter().map(|n| n.to_lowercase()).collect();
     for m in RE_FORM_BLOCK.find_iter(&html) {
         let form_html = m.as_str();
         let form_lower = form_html.to_lowercase();
-        if SIGNUP_FIELD_NAMES
-            .iter()
-            .any(|name| form_lower.contains(name))
-        {
+        if needles.iter().any(|name| form_lower.contains(name.as_str())) {
             let action = form_action(form_html, &current_url)?;
             let mut fields = hidden_fields_map(form_html);
             fields.extend(input_fields_map(form_html));
@@ -208,6 +207,17 @@ pub fn find_signup_form(
         }
     }
     Ok(None)
+}
+
+pub fn find_signup_form(
+    html: String,
+    current_url: String,
+) -> Result<Option<(String, serde_json::Value)>, String> {
+    find_form_by_fields(
+        html,
+        current_url,
+        SIGNUP_FIELD_NAMES.iter().map(|s| (*s).to_string()).collect(),
+    )
 }
 
 pub fn find_submit_form(
@@ -289,6 +299,18 @@ mod tests {
             Some((
                 "https://www.paypal.com/auth/verify".to_string(),
                 json!({"_csrf": "tok1"})
+            ))
+        );
+        assert_eq!(
+            find_form_by_fields(
+                html.into(),
+                "https://www.paypal.com/signin".into(),
+                vec!["CC".to_string()]
+            )
+            .unwrap(),
+            Some((
+                "https://www.paypal.com/auth/verify".to_string(),
+                json!({"_csrf": "tok1", "email": "a@b.c", "cc": "US"})
             ))
         );
     }

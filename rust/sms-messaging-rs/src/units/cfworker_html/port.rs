@@ -5,7 +5,17 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{Map, Value};
+use sms_py_common::pytext::{py_is_space, py_str_or_empty, py_trim};
+
+pub(crate) use crate::html_common::html_unescape;
+use crate::units::imap_rfc822_parse::port::decode_rfc822_body;
+use crate::units::mail_otp::port::civil_from_days;
+
+fn otp_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(^|[^0-9])([0-9]{6})([^0-9]|$)").expect("valid regex"))
+}
 
 fn email_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -38,222 +48,6 @@ fn simple_selector_re() -> &'static Regex {
 fn at_media_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"(?i)^@media\b").expect("valid regex"))
-}
-
-fn charref_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)").expect("valid regex")
-    })
-}
-
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
-}
-
-fn py_str_repr(s: &str, out: &mut String) {
-    let use_double = s.contains('\'') && !s.contains('"');
-    let quote = if use_double { '"' } else { '\'' };
-    out.push(quote);
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '\'' if !use_double => out.push_str("\\'"),
-            '"' if use_double => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
-                use std::fmt::Write;
-                let _ = write!(out, "\\x{:02x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push(quote);
-}
-
-fn py_repr_into(value: &Value, out: &mut String) {
-    match value {
-        Value::Null => out.push_str("None"),
-        Value::Bool(true) => out.push_str("True"),
-        Value::Bool(false) => out.push_str("False"),
-        Value::Number(n) => out.push_str(&n.to_string()),
-        Value::String(s) => py_str_repr(s, out),
-        Value::Array(arr) => {
-            out.push('[');
-            for (idx, item) in arr.iter().enumerate() {
-                if idx > 0 {
-                    out.push_str(", ");
-                }
-                py_repr_into(item, out);
-            }
-            out.push(']');
-        }
-        Value::Object(obj) => {
-            out.push('{');
-            for (idx, (k, v)) in obj.iter().enumerate() {
-                if idx > 0 {
-                    out.push_str(", ");
-                }
-                py_str_repr(k, out);
-                out.push_str(": ");
-                py_repr_into(v, out);
-            }
-            out.push('}');
-        }
-    }
-}
-
-fn py_str_or_empty(value: &Value) -> String {
-    match value {
-        Value::Null => String::new(),
-        Value::Bool(false) => String::new(),
-        Value::Bool(true) => "True".to_string(),
-        Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                if i == 0 { String::new() } else { i.to_string() }
-            } else if let Some(u) = n.as_u64() {
-                if u == 0 { String::new() } else { u.to_string() }
-            } else if let Some(f) = n.as_f64() {
-                if f == 0.0 {
-                    String::new()
-                } else {
-                    n.to_string()
-                }
-            } else {
-                n.to_string()
-            }
-        }
-        Value::String(s) => s.clone(),
-        Value::Array(arr) => {
-            if arr.is_empty() {
-                String::new()
-            } else {
-                let mut out = String::new();
-                py_repr_into(value, &mut out);
-                out
-            }
-        }
-        Value::Object(obj) => {
-            if obj.is_empty() {
-                String::new()
-            } else {
-                let mut out = String::new();
-                py_repr_into(value, &mut out);
-                out
-            }
-        }
-    }
-}
-
-/// Exact CPython `html.unescape` numeric-charref replacement + WHATWG HTML5 named entities.
-fn invalid_charref(num: u32) -> Option<&'static str> {
-    match num {
-        0x00 => Some("\u{fffd}"),
-        0x0d => Some("\r"),
-        0x80 => Some("\u{20ac}"),
-        0x81 => Some("\u{0081}"),
-        0x82 => Some("\u{201a}"),
-        0x83 => Some("\u{0192}"),
-        0x84 => Some("\u{201e}"),
-        0x85 => Some("\u{2026}"),
-        0x86 => Some("\u{2020}"),
-        0x87 => Some("\u{2021}"),
-        0x88 => Some("\u{02c6}"),
-        0x89 => Some("\u{2030}"),
-        0x8a => Some("\u{0160}"),
-        0x8b => Some("\u{2039}"),
-        0x8c => Some("\u{0152}"),
-        0x8d => Some("\u{008d}"),
-        0x8e => Some("\u{017d}"),
-        0x8f => Some("\u{008f}"),
-        0x90 => Some("\u{0090}"),
-        0x91 => Some("\u{2018}"),
-        0x92 => Some("\u{2019}"),
-        0x93 => Some("\u{201c}"),
-        0x94 => Some("\u{201d}"),
-        0x95 => Some("\u{2022}"),
-        0x96 => Some("\u{2013}"),
-        0x97 => Some("\u{2014}"),
-        0x98 => Some("\u{02dc}"),
-        0x99 => Some("\u{2122}"),
-        0x9a => Some("\u{0161}"),
-        0x9b => Some("\u{203a}"),
-        0x9c => Some("\u{0153}"),
-        0x9d => Some("\u{009d}"),
-        0x9e => Some("\u{017e}"),
-        0x9f => Some("\u{0178}"),
-        _ => None,
-    }
-}
-
-fn is_invalid_codepoint(num: u32) -> bool {
-    matches!(
-        num,
-        0x01..=0x08
-            | 0x0b
-            | 0x0e..=0x1f
-            | 0x7f..=0x9f
-            | 0xfdd0..=0xfdef
-    ) || ((num & 0xffff) == 0xfffe || (num & 0xffff) == 0xffff)
-}
-
-pub(crate) fn html_unescape(s: &str) -> String {
-    if !s.contains('&') {
-        return s.to_string();
-    }
-    let mut out = String::with_capacity(s.len());
-    let mut last = 0usize;
-    for caps in charref_re().captures_iter(s) {
-        let Some(m) = caps.get(0) else {
-            continue;
-        };
-        let Some(inner_m) = caps.get(1) else {
-            continue;
-        };
-        out.push_str(&s[last..m.start()]);
-        last = m.end();
-        let inner = inner_m.as_str();
-        if let Some(rest) = inner.strip_prefix('#') {
-            let parsed =
-                if let Some(hex) = rest.strip_prefix('x').or_else(|| rest.strip_prefix('X')) {
-                    u32::from_str_radix(hex.trim_end_matches(';'), 16).ok()
-                } else {
-                    rest.trim_end_matches(';').parse::<u32>().ok()
-                };
-            match parsed {
-                Some(num) => {
-                    if let Some(rep) = invalid_charref(num) {
-                        out.push_str(rep);
-                    } else if (0xd800..=0xdfff).contains(&num) || num > 0x10ffff {
-                        out.push('\u{fffd}');
-                    } else if !is_invalid_codepoint(num)
-                        && let Some(ch) = char::from_u32(num)
-                    {
-                        out.push(ch);
-                    }
-                }
-                None => {
-                    out.push('\u{fffd}');
-                }
-            }
-        } else {
-            let mut probe = String::with_capacity(inner.len() + 1);
-            probe.push('&');
-            probe.push_str(inner);
-            let decoded = html_escape::decode_html_entities(&probe);
-            out.push_str(&decoded);
-        }
-    }
-    out.push_str(&s[last..]);
-    out
 }
 
 #[inline]
@@ -643,6 +437,323 @@ pub fn _extract_emails(data: serde_json::Value, domain: String) -> Result<Vec<St
     Ok(unique)
 }
 
+// ---------------------------------------------------------------------------
+// B8: Batch CFWorker message filter + normalizer
+// ---------------------------------------------------------------------------
+
+#[inline]
+fn is_py_truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => {
+            !(n.as_i64() == Some(0) || n.as_u64() == Some(0) || n.as_f64() == Some(0.0))
+        }
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(m) => !m.is_empty(),
+    }
+}
+
+fn first_val<'a>(map: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a Value> {
+    for &key in keys {
+        if let Some(val) = map.get(key) {
+            match val {
+                Value::Null => continue,
+                Value::String(s) if s.is_empty() => continue,
+                _ => return Some(val),
+            }
+        }
+    }
+    None
+}
+
+fn emails_from_value(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(ea) = map.get("emailAddress") {
+                emails_from_value(ea, out);
+            }
+            for key in ["address", "email", "mail", "value"] {
+                if let Some(child) = map.get(key) {
+                    emails_from_value(child, out);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                emails_from_value(item, out);
+            }
+        }
+        other => {
+            let text = py_str_or_empty(other);
+            for m in email_re().find_iter(&text) {
+                out.push(m.as_str().to_ascii_lowercase());
+            }
+        }
+    }
+}
+
+fn message_recipients(msg: &Value) -> Vec<String> {
+    let Some(map) = msg.as_object() else {
+        return Vec::new();
+    };
+    let mut values = Vec::new();
+    for key in ["to_address", "recipient", "mailbox", "email", "address", "to"] {
+        if let Some(v) = map.get(key) {
+            emails_from_value(v, &mut values);
+        }
+    }
+    for key in ["toRecipients", "recipients"] {
+        if let Some(Value::Array(items)) = map.get(key) {
+            for item in items {
+                emails_from_value(item, &mut values);
+            }
+        }
+    }
+    let mut unique = Vec::with_capacity(values.len());
+    let mut seen: HashSet<String> = HashSet::with_capacity(values.len());
+    for v in values {
+        let email = py_trim(&v).to_lowercase();
+        if !email.is_empty() && seen.insert(email.clone()) {
+            unique.push(email);
+        }
+    }
+    unique
+}
+
+fn sender_of(map: &Map<String, Value>) -> String {
+    let mut chosen: Option<&Value> = None;
+    for key in ["from", "sender", "from_email", "from_address"] {
+        if let Some(v) = map.get(key)
+            && is_py_truthy(v)
+        {
+            chosen = Some(v);
+            break;
+        }
+    }
+    let Some(val) = chosen else {
+        return String::new();
+    };
+    if let Value::Object(obj) = val {
+        if let Some(Value::Object(ea)) = obj.get("emailAddress") {
+            return ea.get("address").map(py_str_or_empty).unwrap_or_default();
+        }
+        for key in ["address", "email", "name"] {
+            if let Some(v) = obj.get(key)
+                && is_py_truthy(v)
+            {
+                return py_str_or_empty(v);
+            }
+        }
+        return String::new();
+    }
+    py_str_or_empty(val)
+}
+
+fn format_unix_timestamp(raw_ts: f64) -> Option<String> {
+    if !raw_ts.is_finite() {
+        return None;
+    }
+    let mut ts = raw_ts;
+    if ts > 10_000_000_000.0 {
+        ts /= 1000.0;
+    }
+    let whole = ts.floor();
+    if whole < -62_135_596_800.0 || whole > 253_402_300_799.0 {
+        return None;
+    }
+    let secs = whole as i64;
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    if !(1..=9999).contains(&year) {
+        return None;
+    }
+    let hh = rem / 3600;
+    let mm = (rem % 3600) / 60;
+    let ss = rem % 60;
+    Some(format!(
+        "{year:04}-{month:02}-{day:02}T{hh:02}:{mm:02}:{ss:02}Z"
+    ))
+}
+
+fn format_received_time(val: Option<&Value>) -> Option<String> {
+    let Some(v) = val else {
+        return Some(String::new());
+    };
+    match v {
+        Value::Bool(b) => format_unix_timestamp(if *b { 1.0 } else { 0.0 }),
+        Value::Number(n) => {
+            let f = n.as_f64()?;
+            format_unix_timestamp(f)
+        }
+        Value::String(s) => {
+            if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) {
+                let f = s.parse::<f64>().ok()?;
+                return format_unix_timestamp(f);
+            }
+            if !s.is_ascii() && s.chars().all(|c| c.is_numeric()) {
+                return None;
+            }
+            Some(s.clone())
+        }
+        other => Some(py_str_or_empty(other)),
+    }
+}
+
+fn take_chars(s: &str, max_chars: usize) -> String {
+    match s.char_indices().nth(max_chars) {
+        Some((idx, _)) => s[..idx].to_string(),
+        None => s.to_string(),
+    }
+}
+
+fn message_body_text(map: &Map<String, Value>) -> Result<Option<String>, String> {
+    let raw_body = first_val(map, &["body", "raw_text", "text", "content", "html", "raw_html"])
+        .map(py_str_or_empty)
+        .unwrap_or_default();
+    let Some(decoded_body) = decode_rfc822_body(raw_body.clone())? else {
+        return Ok(None);
+    };
+    if !decoded_body.is_empty() {
+        return Ok(Some(decoded_body));
+    }
+    let displayed_body = _display_text(Value::String(raw_body))?;
+    let extracted = first_val(map, &["extracted_json", "results"])
+        .map(py_str_or_empty)
+        .unwrap_or_default();
+    let displayed_codes: HashSet<&str> = otp_re()
+        .captures_iter(&displayed_body)
+        .filter_map(|c| c.get(2).map(|m| m.as_str()))
+        .collect();
+    let extracted_codes: HashSet<&str> = otp_re()
+        .captures_iter(&extracted)
+        .filter_map(|c| c.get(2).map(|m| m.as_str()))
+        .collect();
+    if !displayed_codes.is_empty()
+        && !extracted_codes.is_empty()
+        && displayed_codes.iter().any(|c| extracted_codes.contains(c))
+    {
+        return Ok(Some(extracted));
+    }
+    if !displayed_codes.is_empty() {
+        return Ok(Some(displayed_body));
+    }
+    if !extracted_codes.is_empty() {
+        return Ok(Some(extracted));
+    }
+    let fallback_val = first_val(
+        map,
+        &[
+            "bodyPreview",
+            "preview",
+            "text",
+            "content",
+            "body",
+            "raw_text",
+            "html",
+            "raw_html",
+            "extracted_json",
+            "results",
+        ],
+    )
+    .cloned()
+    .unwrap_or_else(|| Value::String(String::new()));
+    Ok(Some(_display_text(fallback_val)?))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NormalizedCfworkerMessage {
+    pub id: String,
+    pub received_datetime: String,
+    pub from_address: String,
+    pub subject: String,
+    pub subject_needs_py_decode: bool,
+    pub body_preview: String,
+    pub body_content: String,
+    pub recipients: Vec<String>,
+}
+
+/// Filter (optional) and normalize a batch of CFWorker messages in one pass.
+/// Returns `Ok(None)` only when an exotic MIME charset or timestamp needs Python fallback.
+pub fn _normalize_cfworker_messages(
+    messages: &[Value],
+    email: &str,
+    allow_missing_recipient: bool,
+    filter_mailbox: bool,
+    limit: usize,
+) -> Result<Option<Vec<NormalizedCfworkerMessage>>, String> {
+    let target = py_trim(email).to_lowercase();
+    let mut out = Vec::with_capacity(if limit > 0 {
+        limit.min(messages.len())
+    } else {
+        messages.len()
+    });
+    for raw_msg in messages {
+        let recipients_for_filter = message_recipients(raw_msg);
+        if filter_mailbox {
+            let matched = recipients_for_filter.iter().any(|r| r == &target)
+                || (allow_missing_recipient && recipients_for_filter.is_empty());
+            if !matched {
+                continue;
+            }
+        }
+        let owned_map;
+        let map = match raw_msg {
+            Value::Object(m) => m,
+            other => {
+                let mut m = Map::new();
+                m.insert("body".to_string(), Value::String(py_str_or_empty(other)));
+                owned_map = m;
+                &owned_map
+            }
+        };
+        let subject_raw = first_val(map, &["subject", "title"])
+            .map(py_str_or_empty)
+            .unwrap_or_default();
+        let subject_needs_py_decode = subject_raw.contains("=?");
+        let Some(mut body_text) = message_body_text(map)? else {
+            return Ok(None);
+        };
+        if let Some(Value::Object(bmap)) = map.get("body") {
+            let chosen = bmap
+                .get("content")
+                .filter(|v| is_py_truthy(v))
+                .or_else(|| bmap.get("text").filter(|v| is_py_truthy(v)))
+                .cloned()
+                .unwrap_or_else(|| Value::String(body_text));
+            body_text = _display_text(chosen)?;
+        }
+        let from_address = sender_of(map);
+        let received_val = first_val(
+            map,
+            &["receivedDateTime", "received_at", "created_at", "date", "timestamp"],
+        );
+        let Some(received_datetime) = format_received_time(received_val) else {
+            return Ok(None);
+        };
+        let id = first_val(map, &["id", "message_id"])
+            .map(py_str_or_empty)
+            .unwrap_or_default();
+        let body_preview = take_chars(&body_text, 500);
+        out.push(NormalizedCfworkerMessage {
+            id,
+            received_datetime,
+            from_address,
+            subject: subject_raw,
+            subject_needs_py_decode,
+            body_preview,
+            body_content: body_text,
+            recipients: recipients_for_filter,
+        });
+        if limit > 0 && out.len() >= limit {
+            break;
+        }
+    }
+    Ok(Some(out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -670,5 +781,33 @@ mod tests {
         });
         let out = _extract_emails(payload, "liziai.cloud".to_string()).unwrap();
         assert_eq!(out, vec!["a@liziai.cloud", "c@liziai.cloud"]);
+    }
+
+    #[test]
+    fn normalizes_and_filters_cfworker_messages() {
+        let msgs = vec![
+            json!({
+                "id": "m1",
+                "to_address": "other@liziai.cloud",
+                "subject": "Ignore me",
+                "body": "code 111111"
+            }),
+            json!({
+                "id": "m2",
+                "to_address": "Alice@liziai.cloud",
+                "from": {"emailAddress": {"address": "noreply@openai.com"}},
+                "subject": "ChatGPT code",
+                "html": "<p>Your code is <b>482917</b></p>",
+                "timestamp": 1_712_000_000_000i64
+            }),
+        ];
+        let out = _normalize_cfworker_messages(&msgs, "alice@liziai.cloud", false, true, 10)
+            .expect("ok")
+            .expect("some");
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].id, "m2");
+        assert_eq!(out[0].from_address, "noreply@openai.com");
+        assert_eq!(out[0].received_datetime, "2024-04-01T19:33:20Z");
+        assert!(out[0].body_content.contains("482917"));
     }
 }

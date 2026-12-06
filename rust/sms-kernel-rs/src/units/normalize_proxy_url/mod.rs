@@ -5,8 +5,6 @@
 use pyo3::prelude::*;
 
 use crate::pyerr::error;
-#[allow(unused_imports)]
-use crate::pynum::Num;
 
 pub mod port;
 
@@ -133,6 +131,29 @@ fn rotate_session(proxy: String, iso_code: String, entropy: Vec<u8>) -> PyResult
     port::rotate_session(proxy, iso_code, entropy).map_err(error)
 }
 
+/// `normalize_proxy_url_batch`.
+#[pyfunction]
+#[pyo3(name = "normalize_proxy_url_batch", signature = (items, default_scheme=String::from("http")))]
+fn normalize_proxy_url_batch(
+    py: Python<'_>,
+    items: Vec<String>,
+    default_scheme: String,
+) -> PyResult<Vec<String>> {
+    py.detach(|| port::normalize_proxy_url_batch(items, default_scheme))
+        .map_err(error)
+}
+
+/// `proxy_endpoints_batch`.
+#[pyfunction]
+#[pyo3(name = "proxy_endpoints_batch", signature = (items))]
+fn proxy_endpoints_batch(
+    py: Python<'_>,
+    items: Vec<String>,
+) -> PyResult<(Vec<String>, Vec<String>)> {
+    py.detach(|| port::proxy_endpoints_batch(items))
+        .map_err(error)
+}
+
 pub fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let sub = PyModule::new(parent.py(), "normalize_proxy_url")?;
     sub.add_function(wrap_pyfunction!(normalize_proxy_url, &sub)?)?;
@@ -146,6 +167,8 @@ pub fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     sub.add_function(wrap_pyfunction!(parse_proxy, &sub)?)?;
     sub.add_function(wrap_pyfunction!(parse_proxy_list, &sub)?)?;
     sub.add_function(wrap_pyfunction!(rotate_session, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(normalize_proxy_url_batch, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(proxy_endpoints_batch, &sub)?)?;
     parent.add_submodule(&sub)?;
     Ok(())
 }

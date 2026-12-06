@@ -9,7 +9,7 @@
       "name": "cfworker-html-rs",
       "module": "sms_messaging_rs.cfworker_html",
       "unit": "sms_tool/providers/cfworker_client.py",
-      "cases": 125,
+      "cases": 127,
       "speedup": "4.0×",
       "exports": [
         {
@@ -90,6 +90,52 @@
           "is_generator": false,
           "type_params": [],
           "uses_instanceof": false
+        },
+        {
+          "name": "_normalize_cfworker_messages",
+          "file": "sms_tool/providers/cfworker_client.py",
+          "line": 395,
+          "params": [
+            {
+              "name": "messages",
+              "ts_type": "unknown[]",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "email",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            },
+            {
+              "name": "allow_missing_recipient",
+              "ts_type": "boolean",
+              "optional": true,
+              "rest": false,
+              "default": "false"
+            },
+            {
+              "name": "filter_mailbox",
+              "ts_type": "boolean",
+              "optional": true,
+              "rest": false,
+              "default": "true"
+            },
+            {
+              "name": "limit",
+              "ts_type": "number",
+              "optional": true,
+              "rest": false,
+              "default": "0"
+            }
+          ],
+          "returns": "unknown[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
         }
       ]
     },
@@ -142,7 +188,7 @@
       "name": "icloud-html-rs",
       "module": "sms_messaging_rs.icloud_html",
       "unit": "sms_tool/providers/mailbox_icloud_url.py",
-      "cases": 1316,
+      "cases": 1319,
       "speedup": "2.3×",
       "exports": [
         {
@@ -288,6 +334,68 @@
           "is_generator": false,
           "type_params": [],
           "uses_instanceof": false
+        },
+        {
+          "name": "_parse_card_messages",
+          "file": "sms_tool/providers/mailbox_icloud_url.py",
+          "line": 666,
+          "params": [
+            {
+              "name": "text",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "email",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "limit",
+              "ts_type": "number",
+              "optional": true,
+              "rest": false,
+              "default": "25"
+            }
+          ],
+          "returns": "unknown[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_parse_generic_html_messages",
+          "file": "sms_tool/providers/mailbox_icloud_url.py",
+          "line": 961,
+          "params": [
+            {
+              "name": "text",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "email",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "limit",
+              "ts_type": "number",
+              "optional": true,
+              "rest": false,
+              "default": "25"
+            }
+          ],
+          "returns": "unknown[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
         }
       ]
     },
@@ -364,7 +472,7 @@
       "name": "mail-otp-rs",
       "module": "sms_messaging_rs.mail_otp",
       "unit": "sms_tool/mailbox/mail_otp.py",
-      "cases": 353,
+      "cases": 356,
       "speedup": "6.9×",
       "exports": [
         {
@@ -416,6 +524,130 @@
             }
           ],
           "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "pick_latest_otp_candidate",
+          "file": "sms_tool/mailbox/mail_otp.py",
+          "line": 170,
+          "params": [
+            {
+              "name": "messages",
+              "ts_type": "unknown[]",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "mailbox_email",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            },
+            {
+              "name": "requires_sender_filter",
+              "ts_type": "boolean",
+              "optional": true,
+              "rest": false,
+              "default": "false"
+            },
+            {
+              "name": "keyword",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            },
+            {
+              "name": "issued_after_unix",
+              "ts_type": "number",
+              "optional": true,
+              "rest": false,
+              "default": "0"
+            },
+            {
+              "name": "seen_message_ids",
+              "ts_type": "unknown",
+              "optional": true,
+              "rest": false
+            },
+            {
+              "name": "seen_message_received_ts",
+              "ts_type": "number",
+              "optional": true,
+              "rest": false,
+              "default": "0"
+            },
+            {
+              "name": "excluded_otps",
+              "ts_type": "unknown",
+              "optional": true,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "mailbox-parsers-rs",
+      "module": "sms_messaging_rs.mailbox_parsers",
+      "unit": "sms_tool/mailbox/parsers.py",
+      "cases": 4,
+      "speedup": "9.5×",
+      "exports": [
+        {
+          "name": "_parse_mailbox_pool_text",
+          "file": "sms_tool/mailbox/parsers.py",
+          "line": 465,
+          "params": [
+            {
+              "name": "text",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "source_path",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_parse_mailbox_password_text",
+          "file": "sms_tool/mailbox/parsers.py",
+          "line": 521,
+          "params": [
+            {
+              "name": "text",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "source_path",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            }
+          ],
+          "returns": "unknown",
           "is_async": false,
           "is_generator": false,
           "type_params": [],

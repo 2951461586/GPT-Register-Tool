@@ -36,7 +36,7 @@
       "name": "account-identity-rs",
       "module": "sms_accounts_rs.account_identity",
       "unit": "sms_tool/accounts/account_identity.py",
-      "cases": 251,
+      "cases": 252,
       "speedup": "3.2×",
       "exports": [
         {
@@ -81,7 +81,7 @@
       "name": "account-inspection-rs",
       "module": "sms_accounts_rs.account_inspection",
       "unit": "sms_tool/accounts/account_inspection.py",
-      "cases": 37,
+      "cases": 39,
       "speedup": "2.1×",
       "exports": [
         {
@@ -94,6 +94,37 @@
               "ts_type": "unknown",
               "optional": false,
               "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_partition_accounts_batch",
+          "file": "sms_tool/accounts/account_inspection.py",
+          "line": 124,
+          "params": [
+            {
+              "name": "accounts",
+              "ts_type": "unknown[]",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "now_ts",
+              "ts_type": "number",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "skew_seconds",
+              "ts_type": "number",
+              "optional": true,
+              "rest": false,
+              "default": "300"
             }
           ],
           "returns": "unknown",
@@ -433,7 +464,7 @@
       "name": "desktop-read-batch-rs",
       "module": "sms_accounts_rs.desktop_read_batch",
       "unit": "sms_tool/desktop/read.py",
-      "cases": 40,
+      "cases": 42,
       "speedup": "4.9×",
       "exports": [
         {
@@ -513,6 +544,31 @@
           "is_generator": false,
           "type_params": [],
           "uses_instanceof": false
+        },
+        {
+          "name": "_extract_desktop_row_bundle_batch",
+          "file": "sms_tool/desktop/read.py",
+          "line": 445,
+          "params": [
+            {
+              "name": "raw_jsons",
+              "ts_type": "string[]",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "include_session",
+              "ts_type": "boolean",
+              "optional": true,
+              "rest": false,
+              "default": "false"
+            }
+          ],
+          "returns": "unknown[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
         }
       ]
     },
@@ -580,7 +636,7 @@
       "name": "session-converter-rs",
       "module": "sms_accounts_rs.session_converter",
       "unit": "sms_tool/session/converter.py",
-      "cases": 135,
+      "cases": 137,
       "speedup": "1.9×",
       "exports": [
         {
@@ -617,6 +673,45 @@
               "ts_type": "unknown",
               "optional": true,
               "rest": false
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "convert_sessions_json",
+          "file": "sms_tool/session/converter.py",
+          "line": 579,
+          "params": [
+            {
+              "name": "raw_json",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "fmt",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"sub2api\""
+            },
+            {
+              "name": "now_iso",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            },
+            {
+              "name": "source_name",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"pasted-json\""
             }
           ],
           "returns": "unknown",

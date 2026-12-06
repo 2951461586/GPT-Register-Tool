@@ -6,64 +6,16 @@
 
 #![forbid(unsafe_code)]
 
-use std::borrow::Cow;
-use std::collections::HashSet;
 use std::fs;
-use std::sync::OnceLock;
 use std::thread;
 
-use regex::bytes::{Regex as BytesRegex, RegexBuilder as BytesRegexBuilder};
-use regex::{Regex, RegexBuilder};
-use serde::Deserialize;
 use serde_json::{Map, Value};
+use sms_py_common::sanitize::{CompiledPolicy, compiled_policy};
 
 use crate::units::store_normalize::port::{
     _jwt_account_type, _looks_codex_refresh_token, normalize_account_type_str, py_str_or_empty,
     trim_py_whitespace,
 };
-
-const POLICY_JSON: &str = include_str!("../../../../../sensitive_policy.json");
-
-#[derive(Deserialize)]
-struct RawPattern {
-    #[serde(default)]
-    pattern: String,
-    #[serde(default)]
-    replacement: String,
-}
-
-#[derive(Deserialize)]
-struct RawPolicy {
-    #[serde(default)]
-    redacted_value: String,
-    #[serde(default)]
-    text_patterns: Vec<RawPattern>,
-    #[serde(default)]
-    sensitive_keys: Vec<String>,
-    #[serde(default)]
-    safe_key_suffixes: Vec<String>,
-    #[serde(default)]
-    sensitive_key_fragments: Vec<String>,
-    #[serde(default)]
-    safe_key_paths: Vec<String>,
-}
-
-struct TextRule {
-    re_unicode: Regex,
-    re_ascii: BytesRegex,
-    rep: String,
-    /// Optional byte that MUST appear in any matching string (sound pre-filter).
-    required_byte: Option<u8>,
-}
-
-struct CompiledPolicy {
-    redacted: String,
-    rules: Vec<TextRule>,
-    keys: HashSet<String>,
-    safe_suffixes: Vec<String>,
-    fragments: Vec<String>,
-    safe_paths: Vec<String>,
-}
 
 /// Parsed non-secret state extracted from a single session JSON file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,261 +26,13 @@ pub struct SessionFileState {
     pub at_probe_status_code: String,
 }
 
-fn compiled_policy() -> Result<&'static CompiledPolicy, String> {
-    static CACHE: OnceLock<Result<CompiledPolicy, String>> = OnceLock::new();
-    CACHE
-        .get_or_init(build_policy)
-        .as_ref()
-        .map_err(Clone::clone)
-}
-
-/// Rewrite Python `\s` (includes `\x1c-\x1f`) into an equivalent Rust regex.
-fn py_regex(pat: &str, ascii: bool) -> String {
-    let ws_in_cls = if ascii {
-        r"\t\n\x0b\x0c\r \x1c-\x1f"
-    } else {
-        r"\s\x1c-\x1f"
-    };
-    let ws_out_cls = if ascii {
-        r"[\t\n\x0b\x0c\r \x1c-\x1f]"
-    } else {
-        r"[\s\x1c-\x1f]"
-    };
-    let (mut out, mut cls, mut esc) = (String::with_capacity(pat.len() + 24), false, false);
-    if ascii {
-        out.push_str("(?-u)");
-    }
-    for ch in pat.chars() {
-        if esc {
-            esc = false;
-            if ch == 's' {
-                out.push_str(if cls { ws_in_cls } else { ws_out_cls });
-            } else {
-                out.push('\\');
-                out.push(ch);
-            }
-        } else if ch == '\\' {
-            esc = true;
-        } else {
-            if ch == '[' {
-                cls = true;
-            } else if ch == ']' {
-                cls = false;
-            }
-            out.push(ch);
-        }
-    }
-    if esc {
-        out.push('\\');
-    }
-    out
-}
-
-/// Find a single mandatory top-level literal ASCII delimiter (`@`, `://`, `:`, `_`, `-`)
-/// outside character classes, groups, and optional quantifiers.
-///
-/// Soundness: only returns a byte that appears unescaped at parenthesis depth 0,
-/// outside `[...]`, not immediately followed by `?`/`*`/`{0`, and only when the
-/// pattern contains no top-level `|` alternation.
-fn mandatory_top_level_byte(pat: &str) -> Option<u8> {
-    let bytes = pat.as_bytes();
-    let (mut i, mut depth, mut in_cls, mut esc) = (0usize, 0usize, false, false);
-    let mut best: Option<(u8, u8)> = None; // (priority, byte)
-    while i < bytes.len() {
-        let b = bytes[i];
-        if esc {
-            esc = false;
-            i += 1;
-            continue;
-        }
-        if b == b'\\' {
-            esc = true;
-            i += 1;
-            continue;
-        }
-        if in_cls {
-            if b == b']' {
-                in_cls = false;
-            }
-            i += 1;
-            continue;
-        }
-        match b {
-            b'[' => in_cls = true,
-            b'(' => depth += 1,
-            b')' => depth = depth.saturating_sub(1),
-            b'|' if depth == 0 => return None,
-            _ if depth == 0 && matches!(b, b'@' | b'/' | b'-' | b'_' | b':') => {
-                let next = bytes.get(i + 1).copied();
-                if !matches!(next, Some(b'?' | b'*' | b'{')) {
-                    let prio = match b {
-                        b'@' => 5,
-                        b'/' => 4,
-                        b':' => 3,
-                        b'_' => 2,
-                        b'-' => 1,
-                        _ => 0,
-                    };
-                    if best.is_none_or(|(p, _)| prio > p) {
-                        best = Some((prio, b));
-                    }
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    best.map(|(_, b)| b)
-}
-
-fn compile_re(pat: &str) -> Result<Regex, String> {
-    RegexBuilder::new(pat)
-        .size_limit(16 * 1024 * 1024)
-        .dfa_size_limit(16 * 1024 * 1024)
-        .build()
-        .map_err(|e| format!("ValueError: {e}"))
-}
-
-fn compile_ascii_re(pat: &str) -> Result<BytesRegex, String> {
-    BytesRegexBuilder::new(pat)
-        .unicode(false)
-        .size_limit(16 * 1024 * 1024)
-        .dfa_size_limit(16 * 1024 * 1024)
-        .build()
-        .map_err(|e| format!("ValueError: {e}"))
-}
-
-fn build_policy() -> Result<CompiledPolicy, String> {
-    let raw: RawPolicy =
-        serde_json::from_str(POLICY_JSON).map_err(|e| format!("ValueError: {e}"))?;
-    let redacted = if raw.redacted_value.is_empty() {
-        "[REDACTED]".into()
-    } else {
-        raw.redacted_value
-    };
-    let dollar = Regex::new(r"\$(\d+)").map_err(|e| format!("ValueError: {e}"))?;
-    let norm = |rep: &str| {
-        let s = if rep.is_empty() {
-            redacted.as_str()
-        } else {
-            rep
-        };
-        dollar.replace_all(s, "$${$1}").into_owned()
-    };
-    let mut rules = Vec::with_capacity(raw.text_patterns.len());
-    for item in &raw.text_patterns {
-        let re_unicode = compile_re(&py_regex(&item.pattern, false))?;
-        let re_ascii = compile_ascii_re(&py_regex(&item.pattern, true))?;
-        let required_byte = mandatory_top_level_byte(&item.pattern);
-        rules.push(TextRule {
-            re_unicode,
-            re_ascii,
-            rep: norm(&item.replacement),
-            required_byte,
-        });
-    }
-    Ok(CompiledPolicy {
-        redacted,
-        rules,
-        keys: raw
-            .sensitive_keys
-            .into_iter()
-            .map(|s| s.to_lowercase())
-            .collect(),
-        safe_suffixes: raw.safe_key_suffixes,
-        fragments: raw.sensitive_key_fragments,
-        safe_paths: raw
-            .safe_key_paths
-            .into_iter()
-            .map(|s| s.to_lowercase())
-            .collect(),
-    })
-}
-
-fn sanitize_str(text: String, policy: &CompiledPolicy) -> String {
-    if text.len() < 4 {
-        return text;
-    }
-    let is_ascii = text.is_ascii();
-    let mut cur: Cow<'_, str> = Cow::Borrowed(&text);
-    for rule in &policy.rules {
-        if let Some(byte) = rule.required_byte
-            && !cur.as_bytes().contains(&byte)
-        {
-            continue;
-        }
-        if is_ascii {
-            if let Cow::Owned(bytes) = rule.re_ascii.replace_all(cur.as_bytes(), rule.rep.as_bytes())
-                && let Ok(s) = String::from_utf8(bytes)
-            {
-                cur = Cow::Owned(s);
-            }
-        } else if let Cow::Owned(r) = rule.re_unicode.replace_all(&cur, rule.rep.as_str()) {
-            cur = Cow::Owned(r);
-        }
-    }
-    match cur {
-        Cow::Borrowed(_) => text,
-        Cow::Owned(s) => s,
-    }
-}
-
-fn is_sensitive(lowered: &str, cur_path: &str, p: &CompiledPolicy) -> bool {
-    let exempt = !cur_path.is_empty()
-        && p.safe_paths.iter().any(|e| {
-            cur_path == e
-                || (cur_path.len() > e.len()
-                    && cur_path.ends_with(e.as_str())
-                    && cur_path.as_bytes()[cur_path.len() - e.len() - 1] == b'.')
-        });
-    if exempt {
-        return false;
-    }
-    p.keys.contains(lowered)
-        || (!p
-            .safe_suffixes
-            .iter()
-            .any(|s| lowered.ends_with(s.as_str()))
-            && p.fragments.iter().any(|f| lowered.contains(f.as_str())))
-}
-
 fn sanitize_value(value: Value, key: &str, path: &str, policy: &CompiledPolicy) -> Value {
-    let lowered = key.to_lowercase();
-    let cur_path: Cow<'_, str> = match (path.is_empty(), lowered.is_empty()) {
-        (true, _) => Cow::Borrowed(&lowered),
-        (false, true) => Cow::Owned(format!("{path}.")),
-        (false, false) => Cow::Owned(format!("{path}.{lowered}")),
-    };
-    if is_sensitive(&lowered, &cur_path, policy) {
-        return match value {
-            Value::Null => Value::Null,
-            Value::String(ref s) if s.is_empty() => value,
-            _ => Value::String(policy.redacted.clone()),
-        };
-    }
-    match value {
-        Value::String(s) => Value::String(sanitize_str(s, policy)),
-        Value::Array(items) => Value::Array(
-            items
-                .into_iter()
-                .map(|x| sanitize_value(x, "", path, policy))
-                .collect(),
-        ),
-        Value::Object(map) => {
-            let mut out = Map::with_capacity(map.len());
-            for (k, v) in map {
-                let sv = sanitize_value(v, &k, &cur_path, policy);
-                out.insert(k, sv);
-            }
-            Value::Object(out)
-        }
-        other => other,
-    }
+    policy.sanitize_json_value(value, key, path)
 }
 
 fn sanitize_one_raw_json(raw: &str, policy: &CompiledPolicy) -> Value {
     let parsed = serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::Object(Map::new()));
-    sanitize_value(parsed, "", "", policy)
+    policy.sanitize_json_value(parsed, "", "")
 }
 
 fn worker_count(item_count: usize) -> usize {
@@ -365,6 +69,400 @@ pub fn _sanitize_raw_json_batch(raw_jsons: &[String]) -> Result<Vec<Value>, Stri
         handles
             .into_iter()
             .map(|h| h.join().expect("sanitize worker panicked"))
+            .collect()
+    });
+    let mut out = Vec::with_capacity(raw_jsons.len());
+    for mut part in chunks {
+        out.append(&mut part);
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// A2: Single-pass desktop row bundle extractor (projection + optional sanitize)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct DesktopRowBundle {
+    pub at_probe_status_code: String,
+    pub promotion_status: String,
+    pub promotion_state: String,
+    pub has_team_trial: bool,
+    pub team_trial_eligible: bool,
+    pub team_trial_state: String,
+    pub payment_qualification_display: String,
+    pub payment_qualification_state: String,
+    pub imported_status: String,
+    pub paypal_amount: String,
+    pub identity_subset: Map<String, Value>,
+    pub sanitized_session: Option<Value>,
+}
+
+#[inline]
+fn is_py_truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => {
+            !(n.as_i64() == Some(0) || n.as_u64() == Some(0) || n.as_f64() == Some(0.0))
+        }
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(m) => !m.is_empty(),
+    }
+}
+
+fn desktop_truthy(value: Option<&Value>) -> bool {
+    let Some(v) = value else {
+        return false;
+    };
+    if let Value::Bool(b) = v {
+        return *b;
+    }
+    let text = trim_py_whitespace(&py_str_or_empty(v)).to_lowercase();
+    matches!(text.as_str(), "1" | "true" | "yes" | "on")
+}
+
+fn imported_status(map: &Map<String, Value>) -> String {
+    let mut imported: Vec<&'static str> = Vec::with_capacity(2);
+    for (key, label) in [("cpa_import", "CPA"), ("sub2api_import", "SUB2")] {
+        if let Some(Value::Object(obj)) = map.get(key)
+            && desktop_truthy(obj.get("ok"))
+        {
+            imported.push(label);
+        }
+    }
+    if imported.is_empty() {
+        String::new()
+    } else {
+        format!("已导入{}", imported.join("/"))
+    }
+}
+
+/// Exact equivalent of `f"{Decimal(raw_amount) / Decimal('100'):.2f}"` with
+/// Python's default ROUND_HALF_EVEN rounding; returns `raw_amount` on invalid decimals.
+fn format_cents_decimal(raw_amount: &str) -> String {
+    let s = trim_py_whitespace(raw_amount);
+    if s.is_empty() {
+        return String::new();
+    }
+    let bytes = s.as_bytes();
+    let mut idx = 0usize;
+    let mut negative = false;
+    if bytes[idx] == b'-' {
+        negative = true;
+        idx += 1;
+    } else if bytes[idx] == b'+' {
+        idx += 1;
+    }
+    if idx >= bytes.len() {
+        return raw_amount.to_string();
+    }
+    let mut digits: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut seen_dot = false;
+    let mut frac_digits: i32 = 0;
+    let mut exp_start: Option<usize> = None;
+    while idx < bytes.len() {
+        let b = bytes[idx];
+        if b.is_ascii_digit() {
+            digits.push(b - b'0');
+            if seen_dot {
+                frac_digits += 1;
+            }
+        } else if b == b'.' && !seen_dot {
+            seen_dot = true;
+        } else if b == b'e' || b == b'E' {
+            exp_start = Some(idx + 1);
+            break;
+        } else {
+            return raw_amount.to_string();
+        }
+        idx += 1;
+    }
+    if digits.is_empty() {
+        return raw_amount.to_string();
+    }
+    let mut exp_val: i32 = 0;
+    if let Some(es) = exp_start {
+        let Ok(parsed_exp) = s[es..].parse::<i32>() else {
+            return raw_amount.to_string();
+        };
+        exp_val = parsed_exp;
+    }
+    // We are dividing by 100 (= 10^-2) and want 2 fractional digits -> net shift
+    // relative to the 2-decimal-place fixed-point integer is `exp_val - frac_digits`.
+    // Wait: `value = digits * 10^(exp_val - frac_digits)`.
+    // `value / 100 = digits * 10^(exp_val - frac_digits - 2)`.
+    // To format with 2 decimal places (`* 100`), the scaled hundredths integer is
+    // `digits * 10^(exp_val - frac_digits)`!!
+    let shift = exp_val - frac_digits;
+    // Strip leading zeros
+    let first_nz = digits.iter().position(|&d| d != 0);
+    let mut sig: Vec<u8> = match first_nz {
+        None => {
+            return if negative {
+                "-0.00".to_string()
+            } else {
+                "0.00".to_string()
+            };
+        }
+        Some(pos) => digits[pos..].to_vec(),
+    };
+    if shift > 0 {
+        if shift > 64 {
+            return raw_amount.to_string();
+        }
+        sig.resize(sig.len() + shift as usize, 0);
+    } else if shift < 0 {
+        let drop_cnt = (-shift) as usize;
+        if drop_cnt > sig.len() {
+            // Value < 0.005 (unless drop_cnt == sig.len() + 1 and digit == 5? No, < 0.005)
+            return if negative {
+                "-0.00".to_string()
+            } else {
+                "0.00".to_string()
+            };
+        }
+        let keep = sig.len() - drop_cnt;
+        let round_digit = sig[keep];
+        let tail_nonzero = sig[keep + 1..].iter().any(|&d| d != 0);
+        sig.truncate(keep);
+        let round_up = if round_digit > 5 {
+            true
+        } else if round_digit < 5 {
+            false
+        } else if tail_nonzero {
+            true
+        } else {
+            // Exact half: round to even
+            sig.last().copied().unwrap_or(0) % 2 == 1
+        };
+        if round_up {
+            let mut carry = 1u8;
+            for d in sig.iter_mut().rev() {
+                let sum = *d + carry;
+                if sum >= 10 {
+                    *d = 0;
+                    carry = 1;
+                } else {
+                    *d = sum;
+                    carry = 0;
+                    break;
+                }
+            }
+            if carry > 0 {
+                sig.insert(0, 1);
+            }
+        }
+    }
+    if sig.is_empty() || sig.iter().all(|&d| d == 0) {
+        return if negative {
+            "-0.00".to_string()
+        } else {
+            "0.00".to_string()
+        };
+    }
+    while sig.len() < 3 {
+        sig.insert(0, 0);
+    }
+    let split = sig.len() - 2;
+    let mut out = String::with_capacity(sig.len() + 2);
+    if negative {
+        out.push('-');
+    }
+    for &d in &sig[..split] {
+        out.push((b'0' + d) as char);
+    }
+    out.push('.');
+    for &d in &sig[split..] {
+        out.push((b'0' + d) as char);
+    }
+    out
+}
+
+fn paypal_amount(map: &Map<String, Value>) -> String {
+    let Some(Value::Object(paypal)) = map.get("paypal") else {
+        return String::new();
+    };
+    let currency = trim_py_whitespace(
+        &paypal
+            .get("currency")
+            .map(py_str_or_empty)
+            .unwrap_or_default(),
+    )
+    .to_uppercase();
+    let mut raw_amount = String::new();
+    for key in ["amount_due", "due", "expected_amount"] {
+        if let Some(v) = paypal.get(key) {
+            let owned = py_str_or_empty(v);
+            let cand = trim_py_whitespace(&owned);
+            if !cand.is_empty() {
+                raw_amount = cand.to_string();
+                break;
+            }
+        }
+    }
+    if raw_amount.is_empty() {
+        return String::new();
+    }
+    let text = format_cents_decimal(&raw_amount);
+    if currency.is_empty() {
+        text
+    } else {
+        format!("{text} {currency}")
+    }
+}
+
+fn extract_one_desktop_bundle(
+    raw: &str,
+    include_session: bool,
+    policy: &CompiledPolicy,
+) -> DesktopRowBundle {
+    let parsed = serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::Object(Map::new()));
+    let empty_map = Map::new();
+    let map = parsed.as_object().unwrap_or(&empty_map);
+
+    let at_probe_status_code = access_token_probe_status_code(&parsed);
+
+    let promo_obj = map.get("promotion").and_then(|v| v.as_object());
+    let raw_promo_status = map
+        .get("promotion_status")
+        .filter(|v| is_py_truthy(v))
+        .or_else(|| promo_obj.and_then(|p| p.get("status")).filter(|v| is_py_truthy(v)))
+        .map(py_str_or_empty)
+        .unwrap_or_default();
+    let promo_status_trimmed = trim_py_whitespace(&raw_promo_status);
+    let promotion_status = match promo_status_trimmed.split_once("｜可支付:") {
+        Some((left, _)) => trim_py_whitespace(left).to_string(),
+        None => promo_status_trimmed.to_string(),
+    };
+    let raw_promo_state = map
+        .get("promotion_state")
+        .filter(|v| is_py_truthy(v))
+        .or_else(|| promo_obj.and_then(|p| p.get("state")).filter(|v| is_py_truthy(v)))
+        .map(py_str_or_empty)
+        .unwrap_or_default();
+    let promotion_state = trim_py_whitespace(&raw_promo_state).to_string();
+
+    let promo_last = promo_obj
+        .and_then(|p| p.get("last_result"))
+        .and_then(|v| v.as_object());
+    let (has_team_trial, team_trial_eligible, team_trial_state) = if let Some(last) = promo_last {
+        let has_key = last.contains_key("team_trial_eligible")
+            || last.get("team_trial_state").is_some_and(is_py_truthy);
+        if has_key {
+            let eligible = last.get("team_trial_eligible").is_some_and(is_py_truthy);
+            let state = last
+                .get("team_trial_state")
+                .filter(|v| is_py_truthy(v))
+                .map(py_str_or_empty)
+                .unwrap_or_default();
+            (true, eligible, state)
+        } else {
+            (false, false, String::new())
+        }
+    } else {
+        (false, false, String::new())
+    };
+
+    let qual_obj = map.get("payment_qualification").and_then(|v| v.as_object());
+    let qual_status = qual_obj
+        .and_then(|q| q.get("status"))
+        .map(py_str_or_empty)
+        .map(|s| trim_py_whitespace(&s).to_string())
+        .unwrap_or_default();
+    let qual_state = qual_obj
+        .and_then(|q| q.get("state"))
+        .map(py_str_or_empty)
+        .map(|s| trim_py_whitespace(&s).to_string())
+        .unwrap_or_default();
+    let qual_last_status = qual_obj
+        .and_then(|q| q.get("last_conclusive"))
+        .and_then(|v| v.as_object())
+        .and_then(|l| l.get("status"))
+        .map(py_str_or_empty)
+        .map(|s| trim_py_whitespace(&s).to_string())
+        .unwrap_or_default();
+    let payment_qualification_display = if !qual_status.is_empty()
+        && qual_state != "eligible"
+        && qual_state != "ineligible"
+        && !qual_last_status.is_empty()
+    {
+        format!("{qual_status}（上次：{qual_last_status}）")
+    } else {
+        qual_status
+    };
+
+    let imported = imported_status(map);
+    let paypal = paypal_amount(map);
+
+    let mut identity_subset = Map::new();
+    for key in [
+        "identity_context",
+        "auth_fingerprint_profile",
+        "fingerprint_key",
+        "device_id",
+        "auth_session_logging_id",
+    ] {
+        if let Some(val) = map.get(key)
+            && !val.is_null()
+        {
+            identity_subset.insert(key.to_string(), val.clone());
+        }
+    }
+
+    let sanitized_session = if include_session {
+        Some(sanitize_value(parsed, "", "", policy))
+    } else {
+        None
+    };
+
+    DesktopRowBundle {
+        at_probe_status_code,
+        promotion_status,
+        promotion_state,
+        has_team_trial,
+        team_trial_eligible,
+        team_trial_state,
+        payment_qualification_display,
+        payment_qualification_state: qual_state,
+        imported_status: imported,
+        paypal_amount: paypal,
+        identity_subset,
+        sanitized_session,
+    }
+}
+
+/// Single-pass batched extractor for desktop account rows: parses each `raw_json`
+/// once across worker threads and returns projected UI fields + optional sanitized session.
+pub fn _extract_desktop_row_bundle_batch(
+    raw_jsons: &[String],
+    include_session: bool,
+) -> Result<Vec<DesktopRowBundle>, String> {
+    let policy = compiled_policy()?;
+    let workers = worker_count(raw_jsons.len());
+    if workers <= 1 {
+        return Ok(raw_jsons
+            .iter()
+            .map(|raw| extract_one_desktop_bundle(raw, include_session, policy))
+            .collect());
+    }
+    let chunk_size = raw_jsons.len().div_ceil(workers);
+    let chunks: Vec<Vec<DesktopRowBundle>> = thread::scope(|scope| {
+        let handles: Vec<_> = raw_jsons
+            .chunks(chunk_size)
+            .map(|chunk| {
+                scope.spawn(move || {
+                    chunk
+                        .iter()
+                        .map(|raw| extract_one_desktop_bundle(raw, include_session, policy))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("desktop bundle worker panicked"))
             .collect()
     });
     let mut out = Vec::with_capacity(raw_jsons.len());
@@ -1314,5 +1412,33 @@ mod tests {
         assert_eq!(rows[5].auth_mode, "oauth_refresh");
         assert_eq!(events.len(), 1);
         assert!(matches!(events[0], PoolParseEvent::Reject { .. }));
+    }
+
+    #[test]
+    fn extracts_desktop_row_bundle_in_single_pass() {
+        let raw = r#"{
+            "access_token": "secret_tok",
+            "account_scan": {"token_probe": {"status_code": 200}, "updated_at": 1700000000},
+            "promotion": {"status": "可领Plus｜可支付:card", "state": "eligible", "last_result": {"team_trial_eligible": true, "team_trial_state": "ready"}},
+            "payment_qualification": {"status": "超时", "state": "error", "last_conclusive": {"status": "可用"}},
+            "cpa_import": {"ok": true},
+            "sub2api_import": {"ok": "yes"},
+            "paypal": {"amount_due": "2000", "currency": "usd"},
+            "device_id": "dev-1"
+        }"#;
+        let out = _extract_desktop_row_bundle_batch(&[raw.to_string()], true).expect("ok");
+        assert_eq!(out.len(), 1);
+        let b = &out[0];
+        assert_eq!(b.at_probe_status_code, "200");
+        assert_eq!(b.promotion_status, "可领Plus");
+        assert_eq!(b.promotion_state, "eligible");
+        assert!(b.has_team_trial && b.team_trial_eligible);
+        assert_eq!(b.team_trial_state, "ready");
+        assert_eq!(b.payment_qualification_display, "超时（上次：可用）");
+        assert_eq!(b.imported_status, "已导入CPA/SUB2");
+        assert_eq!(b.paypal_amount, "20.00 USD");
+        assert_eq!(b.identity_subset.get("device_id"), Some(&json!("dev-1")));
+        let sess = b.sanitized_session.as_ref().expect("sanitized");
+        assert_eq!(sess.get("access_token"), Some(&json!("[REDACTED]")));
     }
 }

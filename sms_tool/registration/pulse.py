@@ -52,6 +52,7 @@ class PulseConfig:
         ban_pause_seconds: float = 60.0,
         max_waves: int = 0,
         canary_enabled: bool = True,
+        mailbox_no_code_threshold: int = 5,
     ) -> None:
         self.enabled = enabled
         self.wave_size = max(1, int(wave_size))
@@ -60,6 +61,7 @@ class PulseConfig:
         self.ban_pause_seconds = max(0.0, float(ban_pause_seconds))
         self.max_waves = max(0, int(max_waves))
         self.canary_enabled = bool(canary_enabled)
+        self.mailbox_no_code_threshold = max(0, int(mailbox_no_code_threshold))
 
     @classmethod
     def from_config(cls, config: Mapping[str, Any] | None = None) -> "PulseConfig":
@@ -81,6 +83,7 @@ class PulseConfig:
             ban_pause_seconds=_coerce_number(pulse.get("ban_pause_seconds"), 60.0, float),
             max_waves=_coerce_number(pulse.get("max_waves"), 0, int),
             canary_enabled=bool(pulse.get("canary_enabled", True)),
+            mailbox_no_code_threshold=_coerce_number(pulse.get("mailbox_no_code_threshold"), 5, int),
         )
 
 
@@ -178,6 +181,36 @@ def _detect_ip_ban(wave_results: list[dict[str, Any]], threshold: int) -> bool:
     return ban_signals == len(wave_results)
 
 
+def _advance_mailbox_no_code_count(consecutive: int, wave_results: list[dict[str, Any]]) -> int:
+    for r in wave_results:
+        err_lower = str(r.get("error") or "").lower()
+        if not r.get("success") and _OTP_MAILBOX_SIDE_MARKER in err_lower:
+            consecutive += 1
+        else:
+            consecutive = 0
+    return consecutive
+
+
+def _park_remaining_accounts(
+    remaining: list[int],
+    results: list[dict[str, Any] | None],
+    *,
+    error: str,
+    on_result: Callable[[int, dict[str, Any]], None] | None,
+) -> None:
+    for idx in remaining:
+        skipped = {
+            "success": False,
+            "error": error,
+            "failure_class": "skipped",
+            "dropped": False,
+            "registration_attempts": 0,
+        }
+        results[idx] = skipped
+        if on_result:
+            on_result(idx, skipped)
+
+
 def run_pulse_batch(
     count: int,
     *,
@@ -206,6 +239,7 @@ def run_pulse_batch(
     remaining = list(range(count))
     wave_number = 0
     next_wave_is_canary = pulse_config.canary_enabled
+    consecutive_mailbox_no_code = 0
 
     def cancelled() -> bool:
         from .cancel import registration_cancel_requested
@@ -238,17 +272,7 @@ def run_pulse_batch(
             # returned list, so a short list would desync account indices and
             # make the run look like it never attempted those accounts.
             print(f"[Pulse] Max waves ({max_waves}) reached; stopping with {len(remaining)} accounts unprocessed")
-            for idx in remaining:
-                skipped = {
-                    "success": False,
-                    "error": "pulse_max_waves_reached",
-                    "failure_class": "skipped",
-                    "dropped": False,
-                    "registration_attempts": 0,
-                }
-                results[idx] = skipped
-                if on_result:
-                    on_result(idx, skipped)
+            _park_remaining_accounts(remaining, results, error="pulse_max_waves_reached", on_result=on_result)
             remaining = []
             break
 
@@ -285,6 +309,21 @@ def run_pulse_batch(
         if stop_event is not None and stop_event.is_set():
             break
 
+        consecutive_mailbox_no_code = _advance_mailbox_no_code_count(consecutive_mailbox_no_code, wave_results)
+        if (
+            pulse_config.mailbox_no_code_threshold > 0
+            and consecutive_mailbox_no_code >= pulse_config.mailbox_no_code_threshold
+            and remaining
+        ):
+            print(
+                f"[Pulse] ⚠ Consecutive mailbox_side_no_code reached {consecutive_mailbox_no_code} "
+                f"(threshold={pulse_config.mailbox_no_code_threshold}); stopping with "
+                f"{len(remaining)} accounts unprocessed"
+            )
+            _park_remaining_accounts(remaining, results, error="mailbox_no_code_circuit_open", on_result=on_result)
+            remaining = []
+            break
+
         # A one-account canary exists precisely to stop a blocked route before
         # a full wave spends more mailboxes, so its single dispatch-side
         # failure is sufficient. Normal waves retain the threshold+unanimity
@@ -301,10 +340,11 @@ def run_pulse_batch(
             )
             if remaining:
                 rotated = bool(on_dispatch_block and on_dispatch_block())
-                if rotated:
-                    print("[Pulse] Proxy pool cursor rotated before the next wave")
-                else:
-                    print("[Pulse] No alternate proxy slot; applying cooldown only")
+                print(
+                    "[Pulse] Proxy pool cursor rotated before the next wave"
+                    if rotated
+                    else "[Pulse] No alternate proxy slot; applying cooldown only"
+                )
             if remaining and pulse_config.ban_pause_seconds > 0:
                 print(f"[Pulse] Cooling down for {pulse_config.ban_pause_seconds}s before the next canary")
                 # Wake early on cancellation; the loop head then emits terminal

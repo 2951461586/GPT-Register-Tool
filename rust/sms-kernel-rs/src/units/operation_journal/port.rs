@@ -3,18 +3,9 @@
 #![forbid(unsafe_code)]
 
 use sha2::{Digest, Sha256};
+use sms_py_common::pytext::py_trim;
 
 const HEX: &[u8; 16] = b"0123456789abcdef";
-
-#[inline]
-fn py_is_space(ch: char) -> bool {
-    ch.is_whitespace() || matches!(ch, '\u{001c}'..='\u{001f}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
-}
 
 pub fn _hash_public_operation_id(raw: Option<String>) -> Result<String, String> {
     let owned = raw.unwrap_or_default();

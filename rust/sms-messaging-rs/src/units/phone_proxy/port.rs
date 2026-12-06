@@ -1,15 +1,6 @@
 //! Rust port of region query/template rewriting in `sms_tool/phone/phone_proxy.py`.
 
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
-}
-
+use sms_py_common::pytext::py_trim;
 #[inline]
 fn hex_val(b: u8) -> Option<u8> {
     match b {

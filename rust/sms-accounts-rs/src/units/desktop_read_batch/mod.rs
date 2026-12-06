@@ -347,12 +347,69 @@ fn _access_token_probe_status_code(
     Ok(best.map(|(_, _, c)| c).unwrap_or_default())
 }
 
+/// `_extract_desktop_row_bundle_batch`.
+#[pyfunction]
+#[pyo3(
+    name = "_extract_desktop_row_bundle_batch",
+    signature = (raw_jsons, include_session = false)
+)]
+fn _extract_desktop_row_bundle_batch(
+    py: Python<'_>,
+    raw_jsons: Vec<String>,
+    include_session: bool,
+) -> PyResult<Py<PyAny>> {
+    let bundles = py
+        .detach(|| port::_extract_desktop_row_bundle_batch(&raw_jsons, include_session))
+        .map_err(error)?;
+
+    let k_at_probe = intern!(py, "at_probe_status_code");
+    let k_promo_status = intern!(py, "promotion_status");
+    let k_promo_state = intern!(py, "promotion_state");
+    let k_has_trial = intern!(py, "has_team_trial");
+    let k_trial_elig = intern!(py, "team_trial_eligible");
+    let k_trial_state = intern!(py, "team_trial_state");
+    let k_qual_disp = intern!(py, "payment_qualification_display");
+    let k_qual_state = intern!(py, "payment_qualification_state");
+    let k_imported = intern!(py, "imported_status");
+    let k_paypal = intern!(py, "paypal_amount");
+    let k_identity = intern!(py, "identity_subset");
+    let k_sanitized = intern!(py, "sanitized_session");
+
+    let mut items = Vec::with_capacity(bundles.len());
+    for bundle in bundles {
+        let d = PyDict::new(py);
+        d.set_item(k_at_probe, bundle.at_probe_status_code)?;
+        d.set_item(k_promo_status, bundle.promotion_status)?;
+        d.set_item(k_promo_state, bundle.promotion_state)?;
+        d.set_item(k_has_trial, bundle.has_team_trial)?;
+        d.set_item(k_trial_elig, bundle.team_trial_eligible)?;
+        d.set_item(k_trial_state, bundle.team_trial_state)?;
+        d.set_item(k_qual_disp, bundle.payment_qualification_display)?;
+        d.set_item(k_qual_state, bundle.payment_qualification_state)?;
+        d.set_item(k_imported, bundle.imported_status)?;
+        d.set_item(k_paypal, bundle.paypal_amount)?;
+        let id_dict = PyDict::new(py);
+        for (k, v) in &bundle.identity_subset {
+            id_dict.set_item(k, json_value_to_py(py, v)?)?;
+        }
+        d.set_item(k_identity, id_dict)?;
+        if let Some(ref sanitized) = bundle.sanitized_session {
+            d.set_item(k_sanitized, json_value_to_py(py, sanitized)?)?;
+        } else {
+            d.set_item(k_sanitized, py.None())?;
+        }
+        items.push(d.into_any().unbind());
+    }
+    Ok(PyList::new(py, items)?.into_any().unbind())
+}
+
 pub fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let sub = PyModule::new(parent.py(), "desktop_read_batch")?;
     sub.add_function(wrap_pyfunction!(_sanitize_raw_json_batch, &sub)?)?;
     sub.add_function(wrap_pyfunction!(_batch_read_session_file_states, &sub)?)?;
     sub.add_function(wrap_pyfunction!(_parse_mailbox_pool_text, &sub)?)?;
     sub.add_function(wrap_pyfunction!(_access_token_probe_status_code, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(_extract_desktop_row_bundle_batch, &sub)?)?;
     parent.add_submodule(&sub)?;
     Ok(())
 }

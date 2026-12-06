@@ -5,8 +5,6 @@
 use pyo3::prelude::*;
 
 use crate::pyerr::error;
-#[allow(unused_imports)]
-use crate::pynum::Num;
 
 pub mod port;
 
@@ -51,10 +49,29 @@ fn collect_session_like_objects(
         .and_then(|v| crate::pyconv::ToPy::to_py(&v, py))
 }
 
+/// `convert_sessions_json`.
+#[pyfunction]
+#[pyo3(
+    name = "convert_sessions_json",
+    signature = (raw_json, fmt = "sub2api", now_iso = "", source_name = "pasted-json", now_unix = 0)
+)]
+fn convert_sessions_json(
+    py: Python<'_>,
+    raw_json: &str,
+    fmt: &str,
+    now_iso: &str,
+    source_name: &str,
+    now_unix: i64,
+) -> PyResult<Option<String>> {
+    py.detach(|| port::convert_sessions_json(raw_json, fmt, now_iso, source_name, now_unix))
+        .map_err(error)
+}
+
 pub fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let sub = PyModule::new(parent.py(), "session_converter")?;
     sub.add_function(wrap_pyfunction!(parse_jwt_payload, &sub)?)?;
     sub.add_function(wrap_pyfunction!(collect_session_like_objects, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(convert_sessions_json, &sub)?)?;
     parent.add_submodule(&sub)?;
     Ok(())
 }

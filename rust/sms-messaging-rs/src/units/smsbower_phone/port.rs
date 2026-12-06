@@ -5,16 +5,7 @@
 use std::sync::OnceLock;
 
 use regex::Regex;
-
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
-}
+use sms_py_common::pytext::py_trim;
 
 fn non_nd_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();

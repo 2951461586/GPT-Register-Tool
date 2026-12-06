@@ -4,22 +4,14 @@
 
 use pyo3::prelude::*;
 
-use crate::pyerr::error;
-#[allow(unused_imports)]
-use crate::pynum::Num;
-
 pub mod port;
-
-fn _aggregate_progress_jsonl_inner(raw_jsonl: String) -> Result<String, String> {
-    let out = port::_aggregate_progress_jsonl(raw_jsonl);
-    Ok(out)
-}
 
 /// `_aggregate_progress_jsonl`.
 #[pyfunction]
 #[pyo3(name = "_aggregate_progress_jsonl", signature = (raw_jsonl))]
-fn _aggregate_progress_jsonl(raw_jsonl: String) -> PyResult<String> {
-    _aggregate_progress_jsonl_inner(raw_jsonl).map_err(error)
+fn _aggregate_progress_jsonl(py: Python<'_>, raw_jsonl: String) -> PyResult<String> {
+    let out = py.detach(move || port::_aggregate_progress_jsonl(raw_jsonl));
+    Ok(out)
 }
 
 pub fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {

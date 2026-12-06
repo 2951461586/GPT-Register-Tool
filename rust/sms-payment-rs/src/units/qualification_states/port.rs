@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 use serde_json::{Map, Value};
+use sms_py_common::pytext::py_trim;
 
 const AUTH_INVALID_MARKERS: &[&str] = &[
     "401",
@@ -38,16 +39,6 @@ const TRANSPORT_MARKERS: &[&str] = &[
     "proxy",
     "tls",
 ];
-
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
-}
 
 fn is_py_falsy(value: &Value) -> bool {
     match value {

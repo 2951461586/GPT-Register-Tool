@@ -15,5 +15,21 @@ infer_region = _native.infer_region
 parse_proxy = _native.parse_proxy
 parse_proxy_list = _native.parse_proxy_list
 rotate_session = _native.rotate_session
+normalize_proxy_url_batch = _native.normalize_proxy_url_batch
+proxy_endpoints_batch = _native.proxy_endpoints_batch
 
-__all__ = ['normalize_proxy_url', 'redact_proxy_url', 'strip_session_id', 'infer_proxy_country', '_mask_credentials', 'redact_proxy_text', 'retarget_region', 'infer_region', 'parse_proxy', 'parse_proxy_list', 'rotate_session']
+__all__ = [
+    'normalize_proxy_url',
+    'redact_proxy_url',
+    'strip_session_id',
+    'infer_proxy_country',
+    '_mask_credentials',
+    'redact_proxy_text',
+    'retarget_region',
+    'infer_region',
+    'parse_proxy',
+    'parse_proxy_list',
+    'rotate_session',
+    'normalize_proxy_url_batch',
+    'proxy_endpoints_batch',
+]

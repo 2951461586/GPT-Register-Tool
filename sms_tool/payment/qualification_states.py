@@ -13,14 +13,13 @@ contract tests import it alongside the batch module.
 from __future__ import annotations
 
 from typing import Any
-from ..kernel.native_loader import load_native_module
+from ..kernel.native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
 
 _NATIVE_QUALIFICATION_STATES = load_native_module(
     "sms-payment-rs", "sms_payment_rs.qualification_states", "RUST_ANYTHING_UNIT_QUALIFICATION_STATES"
 )
 _NATIVE_QUALIFICATION_STATE = getattr(_NATIVE_QUALIFICATION_STATES, "qualification_state", None)
 _NATIVE_QUALIFICATION_LABEL = getattr(_NATIVE_QUALIFICATION_STATES, "qualification_label", None)
-_NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
 
 QUALIFICATION_ELIGIBLE = "eligible"
 QUALIFICATION_INELIGIBLE = "ineligible"

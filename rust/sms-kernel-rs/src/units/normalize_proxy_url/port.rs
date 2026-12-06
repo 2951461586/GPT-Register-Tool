@@ -9,8 +9,12 @@ use std::sync::OnceLock;
 use fancy_regex::Regex as FancyRegex;
 use regex::Regex;
 use sha2::{Digest, Sha256};
+pub(crate) use sms_py_common::proxy::{
+    SplitUrl, normalize_proxy_str as normalize_str, parse_proxy_internal, proxy_to_url_internal,
+    py_urlsplit, unsplit_url,
+};
+use sms_py_common::pytext::{percent_decode, percent_encode, py_trim};
 
-const HEX: &[u8; 16] = b"0123456789ABCDEF";
 const USER_SID_PREFIXES: &[&str] = &[
     "-sid-",
     "_sid_",
@@ -32,26 +36,6 @@ const PW_SID_PREFIXES: &[&str] = &[
     "_session_",
     "_session-",
 ];
-
-struct ParsedProxy {
-    scheme: &'static str,
-    host: String,
-    port: u16,
-    username: String,
-    password: String,
-}
-
-pub(crate) struct SplitUrl {
-    pub(crate) scheme: String,
-    pub(crate) has_auth: bool,
-    pub(crate) username: String,
-    pub(crate) password: String,
-    pub(crate) hostname: String,
-    pub(crate) port: Option<u16>,
-    pub(crate) path: String,
-    pub(crate) query: String,
-    pub(crate) fragment: String,
-}
 
 struct CompiledRegexes {
     kookeey_pw: Regex,
@@ -130,404 +114,6 @@ fn regexes() -> Result<&'static CompiledRegexes, String> {
         })
         .as_ref()
         .map_err(Clone::clone)
-}
-
-#[inline]
-fn is_py_ws(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\x1c'..='\x1f')
-}
-
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(is_py_ws)
-}
-
-fn normalize_scheme(scheme: &str) -> Option<&'static str> {
-    match py_trim(scheme).to_ascii_lowercase().as_str() {
-        "socks" | "socks5" => Some("socks5"),
-        "socks4" => Some("socks4"),
-        "socks4a" => Some("socks4a"),
-        "socks5h" => Some("socks5h"),
-        "http" => Some("http"),
-        "https" => Some("https"),
-        _ => None,
-    }
-}
-
-fn is_socks(scheme: &str) -> bool {
-    matches!(scheme, "socks4" | "socks4a" | "socks5" | "socks5h")
-}
-
-fn parse_port(raw: &str) -> Option<u16> {
-    let s = py_trim(raw);
-    if s.is_empty() {
-        return None;
-    }
-    let s = s.strip_prefix('+').unwrap_or(s);
-    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let n: u32 = s.parse().ok()?;
-    (1..=65535).contains(&n).then_some(n as u16)
-}
-
-fn resolve_port(port: Option<u16>, scheme: &str) -> Option<u16> {
-    port.or_else(|| is_socks(scheme).then_some(1080))
-}
-
-fn normalize_host(host: &str) -> Option<String> {
-    let mut h = py_trim(host);
-    if h.is_empty() {
-        return None;
-    }
-    if let Some(inner) = h.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        h = inner;
-    }
-    Some(h.to_string())
-}
-
-fn split_host_port(raw: &str) -> (String, Option<u16>) {
-    let hp = py_trim(raw);
-    if let Some(after_open) = hp.strip_prefix('[') {
-        let Some(end) = after_open.find(']') else {
-            return (String::new(), None);
-        };
-        let host = &after_open[..end];
-        let tail = &after_open[end + 1..];
-        if let Some(port_s) = tail.strip_prefix(':') {
-            return (host.to_string(), parse_port(port_s));
-        }
-        return (host.to_string(), None);
-    }
-    let colons = hp.bytes().filter(|&b| b == b':').count();
-    if colons > 1 {
-        return (String::new(), None);
-    }
-    if let Some((h, p)) = hp.rsplit_once(':') {
-        return (h.to_string(), parse_port(p));
-    }
-    (hp.to_string(), None)
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-/// Exact equivalent of `urllib.parse.unquote(s)` (UTF-8 with replacement).
-fn percent_decode(s: &str) -> String {
-    if !s.contains('%') {
-        return s.to_string();
-    }
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-/// Exact equivalent of `urllib.parse.quote(s, safe="-._~")`.
-fn percent_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for &b in s.as_bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push('%');
-            out.push(HEX[(b >> 4) as usize] as char);
-            out.push(HEX[(b & 0x0f) as usize] as char);
-        }
-    }
-    out
-}
-
-fn parse_proxy_internal(raw: &str, default_scheme: &str) -> Option<ParsedProxy> {
-    let trimmed = py_trim(raw);
-    if trimmed.is_empty() {
-        return None;
-    }
-    let owned_val;
-    let value = if trimmed.contains('：') {
-        owned_val = trimmed.replace('：', ":");
-        owned_val.as_str()
-    } else {
-        trimmed
-    };
-
-    let default = normalize_scheme(default_scheme).unwrap_or("http");
-    let (scheme, rest) = if let Some((scheme_raw, after)) = value.split_once("://") {
-        (normalize_scheme(scheme_raw)?, after)
-    } else {
-        (default, value)
-    };
-
-    if let Some((userinfo, hostport)) = rest.rsplit_once('@') {
-        let (u, p) = userinfo.split_once(':').unwrap_or((userinfo, ""));
-        let (h_raw, port) = split_host_port(hostport);
-        let host = normalize_host(&h_raw)?;
-        let port = resolve_port(port, scheme)?;
-        return Some(ParsedProxy {
-            scheme,
-            host,
-            port,
-            username: percent_decode(u),
-            password: percent_decode(p),
-        });
-    }
-
-    let parts: Vec<&str> = rest.split(':').collect();
-    if parts.len() == 4
-        && let Some(port) = parse_port(parts[1])
-    {
-        let host = normalize_host(parts[0])?;
-        return Some(ParsedProxy {
-            scheme,
-            host,
-            port,
-            username: percent_decode(parts[2]),
-            password: percent_decode(parts[3]),
-        });
-    }
-
-    if let Some(after_open) = rest.strip_prefix('[') {
-        let (h_raw, port) = split_host_port(rest);
-        let host = normalize_host(&h_raw)?;
-        if port.is_none()
-            && parts.len() > 2
-            && let Some((_, tail)) = after_open.split_once("]:")
-            && let Some((port_s, creds)) = tail.split_once(':')
-            && let Some(p_num) = parse_port(port_s)
-        {
-            let (u, p) = creds.split_once(':').unwrap_or((creds, ""));
-            return Some(ParsedProxy {
-                scheme,
-                host,
-                port: p_num,
-                username: percent_decode(u),
-                password: percent_decode(p),
-            });
-        }
-        let port = resolve_port(port, scheme)?;
-        return Some(ParsedProxy {
-            scheme,
-            host,
-            port,
-            username: String::new(),
-            password: String::new(),
-        });
-    }
-
-    let (h_raw, port) = split_host_port(rest);
-    let host = normalize_host(&h_raw)?;
-    let port = resolve_port(port, scheme)?;
-    Some(ParsedProxy {
-        scheme,
-        host,
-        port,
-        username: String::new(),
-        password: String::new(),
-    })
-}
-
-fn proxy_to_url_internal(entry: &ParsedProxy) -> String {
-    let mut netloc =
-        String::with_capacity(entry.host.len() + entry.username.len() + entry.password.len() + 16);
-    if !entry.username.is_empty() {
-        netloc.push_str(&percent_encode(&entry.username));
-        if !entry.password.is_empty() {
-            netloc.push(':');
-            netloc.push_str(&percent_encode(&entry.password));
-        }
-        netloc.push('@');
-    }
-    if entry.host.contains(':') && !entry.host.starts_with('[') {
-        netloc.push('[');
-        netloc.push_str(&entry.host);
-        netloc.push(']');
-    } else {
-        netloc.push_str(&entry.host);
-    }
-    if entry.port != 0 {
-        netloc.push(':');
-        netloc.push_str(&entry.port.to_string());
-    }
-    format!("{}://{netloc}", entry.scheme)
-}
-
-fn normalize_str(raw: &str, default_scheme: &str) -> String {
-    let value = py_trim(raw);
-    if value.is_empty() {
-        return String::new();
-    }
-    if let Some(entry) = parse_proxy_internal(value, default_scheme) {
-        return proxy_to_url_internal(&entry);
-    }
-    let (scheme, rest) = value.split_once("://").unwrap_or(("", value));
-    let parts: Vec<&str> = rest.split(':').collect();
-    if !rest.contains('@')
-        && parts.len() == 4
-        && parts[0].contains('.')
-        && !parts[1].is_empty()
-        && parts[1].chars().all(|c| c.is_ascii_digit())
-    {
-        let sch = if scheme.is_empty() {
-            default_scheme
-        } else {
-            scheme
-        };
-        return format!(
-            "{sch}://{}:{}@{}:{}",
-            percent_encode(parts[2]),
-            percent_encode(parts[3]),
-            parts[0],
-            parts[1]
-        );
-    }
-    if scheme.is_empty() {
-        return format!("{default_scheme}://{rest}");
-    }
-    value.to_string()
-}
-
-/// Subset of `urllib.parse.urlsplit` matching Python's authority/hostname/port parsing.
-pub(crate) fn py_urlsplit(url: &str) -> Option<SplitUrl> {
-    let cleaned: String = url
-        .chars()
-        .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
-        .collect();
-    let s = cleaned.as_str();
-    let (scheme, rest) = if let Some(idx) = s.find(':') {
-        let cand = &s[..idx];
-        let valid_scheme = !cand.is_empty()
-            && cand.as_bytes()[0].is_ascii_alphabetic()
-            && cand
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
-        if valid_scheme {
-            (cand.to_ascii_lowercase(), &s[idx + 1..])
-        } else {
-            (String::new(), s)
-        }
-    } else {
-        (String::new(), s)
-    };
-    let (before_frag, fragment) = match rest.split_once('#') {
-        Some((a, b)) => (a, b.to_string()),
-        None => (rest, String::new()),
-    };
-    let (before_query, query) = match before_frag.split_once('?') {
-        Some((a, b)) => (a, b.to_string()),
-        None => (before_frag, String::new()),
-    };
-    let (netloc, path) = if let Some(after) = before_query.strip_prefix("//") {
-        let split_at = after.find('/').unwrap_or(after.len());
-        (&after[..split_at], after[split_at..].to_string())
-    } else {
-        ("", before_query.to_string())
-    };
-    let (has_auth, username, password, hostport) = if let Some((ui, hp)) = netloc.rsplit_once('@') {
-        let (u, p) = ui.split_once(':').unwrap_or((ui, ""));
-        (true, u.to_string(), p.to_string(), hp)
-    } else {
-        (false, String::new(), String::new(), netloc)
-    };
-    let (hostname, port) = if hostport.starts_with('[') {
-        let close = hostport.find(']')?;
-        let host = hostport[1..close].to_lowercase();
-        let tail = &hostport[close + 1..];
-        let port = if let Some(ps) = tail.strip_prefix(':') {
-            if ps.is_empty() {
-                None
-            } else {
-                if !ps.bytes().all(|b| b.is_ascii_digit()) {
-                    return None;
-                }
-                let p: u32 = ps.parse().ok()?;
-                if p > 65535 {
-                    return None;
-                }
-                Some(p as u16)
-            }
-        } else if tail.is_empty() {
-            None
-        } else {
-            return None;
-        };
-        (host, port)
-    } else if hostport.contains('[') || hostport.contains(']') {
-        return None;
-    } else if let Some((h, ps)) = hostport.rsplit_once(':') {
-        let port = if ps.is_empty() {
-            None
-        } else {
-            if !ps.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            let p: u32 = ps.parse().ok()?;
-            if p > 65535 {
-                return None;
-            }
-            Some(p as u16)
-        };
-        (h.to_lowercase(), port)
-    } else {
-        (hostport.to_lowercase(), None)
-    };
-    Some(SplitUrl {
-        scheme,
-        has_auth,
-        username,
-        password,
-        hostname,
-        port,
-        path,
-        query,
-        fragment,
-    })
-}
-
-fn unsplit_url(scheme: &str, netloc: &str, path: &str, query: &str, fragment: &str) -> String {
-    let mut out = String::with_capacity(
-        scheme.len() + netloc.len() + path.len() + query.len() + fragment.len() + 8,
-    );
-    if !scheme.is_empty() {
-        out.push_str(scheme);
-        out.push(':');
-    }
-    if !netloc.is_empty()
-        || (!scheme.is_empty() && path.starts_with('/'))
-        || matches!(
-            scheme,
-            "http" | "https" | "socks4" | "socks4a" | "socks5" | "socks5h"
-        )
-    {
-        out.push_str("//");
-        out.push_str(netloc);
-    }
-    out.push_str(path);
-    if !query.is_empty() {
-        out.push('?');
-        out.push_str(query);
-    }
-    if !fragment.is_empty() {
-        out.push('#');
-        out.push_str(fragment);
-    }
-    out
 }
 
 fn rebuild_credentials(
@@ -1120,6 +706,54 @@ pub fn parse_proxy_list_tuples(
     Ok(entries)
 }
 
+/// Deduplicated batch normalization matching `sms_tool/proxy/entry.py::normalize_proxy_url_batch`.
+pub fn normalize_proxy_url_batch(
+    items: Vec<String>,
+    default_scheme: String,
+) -> Result<Vec<String>, String> {
+    let mut out = Vec::with_capacity(items.len());
+    let mut seen: HashSet<String> = HashSet::with_capacity(items.len());
+    for raw in items {
+        let trimmed = py_trim(&raw);
+        if trimmed.is_empty() {
+            continue;
+        }
+        let proxy = normalize_str(trimmed, &default_scheme);
+        if !proxy.is_empty() && seen.insert(proxy.clone()) {
+            out.push(proxy);
+        }
+    }
+    Ok(out)
+}
+
+/// Batch extractor returning `(sorted_endpoints, sorted_credentials)` matching
+/// `sms_tool/proxy/registry.py::{endpoints_of, _credentials}`.
+pub fn proxy_endpoints_batch(items: Vec<String>) -> Result<(Vec<String>, Vec<String>), String> {
+    let mut endpoints_set: HashSet<String> = HashSet::with_capacity(items.len());
+    let mut creds_set: HashSet<String> = HashSet::with_capacity(items.len());
+    for raw in items {
+        let trimmed = py_trim(&raw);
+        if trimmed.is_empty() {
+            continue;
+        }
+        let clean = parse_raw_clean(trimmed);
+        if let Some(entry) = parse_proxy_internal(&clean, "http")
+            && !entry.host.is_empty()
+            && entry.port != 0
+        {
+            endpoints_set.insert(format!("{}:{}", entry.host.to_lowercase(), entry.port));
+            creds_set.insert(proxy_to_url_internal(&entry));
+        } else {
+            endpoints_set.insert(trimmed.to_string());
+        }
+    }
+    let mut endpoints: Vec<String> = endpoints_set.into_iter().collect();
+    endpoints.sort();
+    let mut creds: Vec<String> = creds_set.into_iter().collect();
+    creds.sort();
+    Ok((endpoints, creds))
+}
+
 /// Port of `rotate_session` (`sms_tool/proxy/entry.py:620`).
 pub fn rotate_session(
     proxy: String,
@@ -1275,5 +909,29 @@ mod tests {
                 .expect("region"),
             "DE"
         );
+        let batch_norm = normalize_proxy_url_batch(
+            vec![
+                "geo.example:2000:u1:p1".into(),
+                "http://u1:p1@geo.example:2000".into(),
+                "socks5h://u2:p2@geo2.example:3000".into(),
+            ],
+            "http".into(),
+        )
+        .expect("norm_batch");
+        assert_eq!(
+            batch_norm,
+            vec![
+                "http://u1:p1@geo.example:2000".to_string(),
+                "socks5h://u2:p2@geo2.example:3000".to_string(),
+            ]
+        );
+        let (eps, creds) = proxy_endpoints_batch(vec![
+            "socks5h://u1:p1@Geo.Example:2000".into(),
+            "socks5h://u2:p2@geo.example:2000".into(),
+            "raw-unparseable".into(),
+        ])
+        .expect("ep_batch");
+        assert_eq!(eps, vec!["geo.example:2000", "raw-unparseable"]);
+        assert_eq!(creds.len(), 2);
     }
 }

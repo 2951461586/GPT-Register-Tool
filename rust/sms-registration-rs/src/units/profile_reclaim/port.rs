@@ -1,6 +1,7 @@
 //! Rust port of browser profile command-line token matching in
 //! `sms_tool/browser/profile_reclaim.py`.
 
+use sms_py_common::pytext::py_is_space;
 const PROFILE_FLAG_PREFIXES: [&str; 6] = [
     "--user-data-dir=",
     "--profile=",
@@ -9,11 +10,6 @@ const PROFILE_FLAG_PREFIXES: [&str; 6] = [
     "--profile",
     "-profile",
 ];
-
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
 
 fn normalize_path(raw: &str) -> String {
     let trimmed = raw.trim_matches(py_is_space);

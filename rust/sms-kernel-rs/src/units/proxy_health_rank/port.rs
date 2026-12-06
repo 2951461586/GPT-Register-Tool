@@ -9,18 +9,10 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::units::normalize_proxy_url::port::{py_urlsplit, strip_session_id};
+use sms_py_common::pytext::py_trim;
 
 const SMOOTHING_PRIOR: f64 = 1.0;
 const DECAY_WINDOW_SECONDS: f64 = 86_400.0;
-
-#[inline]
-fn is_py_ws(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\x1c'..='\x1f')
-}
-
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(is_py_ws)
-}
 
 /// Parse `(hostname_lower, port_or_zero, username, password)` matching
 /// `urllib.parse.urlsplit` + `ProxyHealthTracker._endpoint_key` / `key`.

@@ -15,7 +15,9 @@ from http.cookiejar import Cookie
 from typing import Any, Callable, Mapping
 
 # 拥有 access_token 且停在这些状态上的 checkpoint 可以跳过邮箱/OTP 阶段续跑。
-RESUMABLE_STATES = frozenset({"at_probe_pending", "at_probe_transport_unknown"})
+# 包含 ``at_probe_complete``：进程若在 AT 探测 200 之后、2FA/收尾之前中止，
+# 下次重跑必须从检查点恢复而不是抹掉检查点重头注册。
+RESUMABLE_STATES = frozenset({"at_probe_pending", "at_probe_transport_unknown", "at_probe_complete"})
 SESSION_PENDING_STATE = "auth_session_pending"
 SESSION_RECOVERY_LIMIT = 2
 SESSION_RECOVERY_TTL_SECONDS = 900
@@ -102,6 +104,7 @@ def build_checkpoint_payload(runtime: Any, mailbox_snapshot: Callable[[], dict])
         "auth_session_logging_id": s.session_logging_id,
         "access_token": s.access_token,
         "id_token": s.id_token,
+        "totp_secret": str(getattr(s, "totp_secret", "") or ""),
         "cookie_header": s.auth_session.get("cookie_header", "") if isinstance(s.auth_session, dict) else "",
         "auth_session": s.auth_body,
         "mailbox": mailbox_snapshot(),
@@ -174,6 +177,8 @@ def apply_resume_payload(runtime: Any, payload: Mapping[str, Any]) -> None:
     s.session_logging_id = str(payload.get("auth_session_logging_id") or "")
     s.access_token = str(payload.get("access_token") or "")
     s.id_token = str(payload.get("id_token") or "")
+    if payload.get("totp_secret"):
+        s.totp_secret = str(payload.get("totp_secret") or "")
     s.auth_body = payload.get("auth_session") if isinstance(payload.get("auth_session"), dict) else {}
     s.auth_session = {"cookie_header": str(payload.get("cookie_header") or "")}
     s.registration_mode = str(payload.get("registration_mode") or "passwordless")

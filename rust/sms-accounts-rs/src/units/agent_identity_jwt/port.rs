@@ -3,82 +3,8 @@
 #![forbid(unsafe_code)]
 
 use serde_json::{Map, Value};
-
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
-}
-
-#[inline]
-fn b64_val(b: u8) -> Option<u8> {
-    match b {
-        b'A'..=b'Z' => Some(b - b'A'),
-        b'a'..=b'z' => Some(b - b'a' + 26),
-        b'0'..=b'9' => Some(b - b'0' + 52),
-        b'+' | b'-' => Some(62),
-        b'/' | b'_' => Some(63),
-        _ => None,
-    }
-}
-
-fn py_urlsafe_b64decode_ascii(segment: &str) -> Option<Vec<u8>> {
-    if !segment.is_ascii() {
-        return None;
-    }
-    let pad_len = (4 - (segment.len() % 4)) % 4;
-    let mut buf: Vec<u8> = Vec::with_capacity(segment.len() + pad_len);
-    buf.extend_from_slice(segment.as_bytes());
-    buf.resize(segment.len() + pad_len, b'=');
-
-    let mut out = Vec::with_capacity(buf.len() * 3 / 4);
-    let mut quad = [0u8; 4];
-    let mut qlen = 0usize;
-    let mut eq_seen = 0usize;
-
-    for &b in &buf {
-        if b == b'=' {
-            if qlen >= 2 {
-                eq_seen += 1;
-                if qlen + eq_seen >= 4 {
-                    break;
-                }
-            }
-            continue;
-        }
-        if eq_seen > 0 {
-            continue;
-        }
-        if let Some(v) = b64_val(b) {
-            quad[qlen] = v;
-            qlen += 1;
-            if qlen == 4 {
-                out.push((quad[0] << 2) | (quad[1] >> 4));
-                out.push((quad[1] << 4) | (quad[2] >> 2));
-                out.push((quad[2] << 6) | quad[3]);
-                qlen = 0;
-            }
-        }
-    }
-
-    match (qlen, eq_seen) {
-        (0, _) => Some(out),
-        (2, e) if e >= 2 => {
-            out.push((quad[0] << 2) | (quad[1] >> 4));
-            Some(out)
-        }
-        (3, e) if e >= 1 => {
-            out.push((quad[0] << 2) | (quad[1] >> 4));
-            out.push((quad[1] << 4) | (quad[2] >> 2));
-            Some(out)
-        }
-        _ => None,
-    }
-}
+use sms_py_common::jwt::py_urlsafe_b64decode_ascii;
+use sms_py_common::pytext::py_trim;
 
 fn py_str_repr(s: &str, out: &mut String) {
     let use_double = s.contains('\'') && !s.contains('"');

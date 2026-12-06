@@ -2,17 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+use sms_py_common::pytext::py_trim;
 const HEX: &[u8; 16] = b"0123456789ABCDEF";
-
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
-}
 
 #[inline]
 fn hex_val(b: u8) -> Option<u8> {

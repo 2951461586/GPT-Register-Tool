@@ -9,7 +9,21 @@ def _payment_method_choices() -> tuple[str, ...]:
     return tuple(PAYMENT_CATALOG.aliases)
 
 
-PAYMENT_PROXY_COUNTRIES = ["US", "GB", "DE", "JP", "BR", "TR", "TH", "VN", "ID", "IN", "NL", "KR", "PL", "CH", "PH"]
+def _payment_proxy_countries() -> list[str]:
+    codes: list[str] = []
+    for group in (
+        PAYMENT_CATALOG.stage_countries,
+        PAYMENT_CATALOG.checkout_countries,
+        PAYMENT_CATALOG.approve_countries,
+        tuple(method.country for method in PAYMENT_CATALOG.methods.values()),
+    ):
+        for code in group:
+            if code and code not in codes:
+                codes.append(code)
+    return codes
+
+
+PAYMENT_PROXY_COUNTRIES = _payment_proxy_countries()
 
 
 def register(parser: argparse.ArgumentParser) -> None:

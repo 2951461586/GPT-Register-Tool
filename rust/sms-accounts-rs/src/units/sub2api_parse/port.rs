@@ -4,15 +4,7 @@
 use std::collections::HashSet;
 
 use serde_json::Value;
-
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
-
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
-}
+use sms_py_common::pytext::py_trim;
 
 fn py_str_repr(s: &str, out: &mut String) {
     let use_double = s.contains('\'') && !s.contains('"');

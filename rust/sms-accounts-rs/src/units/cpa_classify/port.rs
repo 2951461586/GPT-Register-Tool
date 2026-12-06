@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 use serde_json::{Map, Value};
+use sms_py_common::pytext::py_trim;
 
 fn invalid_auth_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -28,16 +29,6 @@ fn banned_re() -> &'static Regex {
 fn transient_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"timeout|temporarily|context canceled").expect("valid regex"))
-}
-
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
 }
 
 fn py_str_repr(s: &str, out: &mut String) {

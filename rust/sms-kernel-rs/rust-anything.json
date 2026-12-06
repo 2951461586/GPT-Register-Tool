@@ -281,7 +281,7 @@
       "name": "normalize-proxy-url-rs",
       "module": "sms_kernel_rs.normalize_proxy_url",
       "unit": "sms_tool/proxy/entry.py",
-      "cases": 1875,
+      "cases": 1879,
       "speedup": "3.4×",
       "exports": [
         {
@@ -525,6 +525,49 @@
             }
           ],
           "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "normalize_proxy_url_batch",
+          "file": "sms_tool/proxy/entry.py",
+          "line": 900,
+          "params": [
+            {
+              "name": "raw",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "default_scheme",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"http\""
+            }
+          ],
+          "returns": "string[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "proxy_endpoints_batch",
+          "file": "sms_tool/proxy/entry.py",
+          "line": 915,
+          "params": [
+            {
+              "name": "raw",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "unknown",
           "is_async": false,
           "is_generator": false,
           "type_params": [],

@@ -197,6 +197,10 @@ def enroll_totp(workflow: RegistrationWorkflow) -> None:
         if s.twofa_result.get("ok"):
             s.totp_secret = s.twofa_result.get("totp_secret", "")
             s.access_token = s.twofa_result.get("access_token") or s.access_token
+            if s.totp_secret:
+                persist_fn = getattr(workflow, "_persist_checkpoint", None)
+                if callable(persist_fn):
+                    persist_fn("at_probe_complete")
             _emit(_LOGGER, "  [2FA] TOTP enrolled")
         else:
             _emit(
@@ -212,10 +216,30 @@ def enroll_totp(workflow: RegistrationWorkflow) -> None:
         _emit(_LOGGER, "  [2FA] Setup failed: %s", describe_exception(exc))
 
 
+def _sentinel_version() -> str:
+    from ..sentinel.bundle import sentinel_version
+
+    return sentinel_version()
+
+
+def populate_failure_audit_fields(workflow: RegistrationWorkflow, result: dict[str, Any]) -> None:
+    """Fill fingerprint, country, and Sentinel version on early-abort results for audit slicing."""
+    if not str(result.get("auth_fingerprint_profile") or "").strip():
+        fp = current_auth_fingerprint()
+        if isinstance(fp, dict) and fp.get("impersonate"):
+            result["auth_fingerprint_profile"] = str(fp["impersonate"])
+    if not str(result.get("registration_country") or "").strip():
+        proxy = workflow.runtime.proxy or getattr(workflow, "input_proxy", "")
+        country = _proxy_entry.infer_proxy_country(proxy) if proxy else ""
+        if country:
+            result["registration_country"] = country
+    if not str(result.get("sentinel_version") or "").strip():
+        result["sentinel_version"] = _sentinel_version()
+
+
 def finalize(workflow: RegistrationWorkflow) -> dict[str, Any]:
     r = workflow.r
     s = workflow.runtime
-    from ..sentinel.bundle import sentinel_version
 
     fingerprint = current_auth_fingerprint()
     token_telemetry = _token_telemetry.access_token_telemetry(s.access_token)
@@ -292,7 +316,7 @@ def finalize(workflow: RegistrationWorkflow) -> dict[str, Any]:
             "totp_enrolled": bool(s.totp_secret) or bool(s.twofa_result.get("already_enrolled")),
             "twofa_enrolled_at": int(time.time()) if (s.totp_secret or s.twofa_result.get("already_enrolled")) else 0,
             "access_token_telemetry": token_telemetry,
-            "sentinel_version": sentinel_version(),
+            "sentinel_version": _sentinel_version(),
             "auth_session_logging_id": s.session_logging_id,
             "timing": r._timing_summary(),
             # 方案 B（2026-09-16）：把「已创建但无 session 且无密码」的账号从普通

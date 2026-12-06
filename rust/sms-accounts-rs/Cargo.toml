@@ -11,6 +11,7 @@ name = "sms_accounts_rs"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+base64 = "0.22"
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py39"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }

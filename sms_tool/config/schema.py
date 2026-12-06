@@ -286,7 +286,14 @@ def _validate_registration_subblocks(registration: Mapping[str, Any], errors: li
             errors.append("registration.pulse.canary_enabled must be a boolean")
         _validate_positive_numbers(
             pulse,
-            ("wave_size", "wave_delay_seconds", "ban_threshold", "ban_pause_seconds", "max_waves"),
+            (
+                "wave_size",
+                "wave_delay_seconds",
+                "ban_threshold",
+                "ban_pause_seconds",
+                "max_waves",
+                "mailbox_no_code_threshold",
+            ),
             "registration.pulse",
             errors,
         )

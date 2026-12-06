@@ -37,7 +37,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
-from ..kernel.native_loader import load_native_module
+from ..kernel.native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,7 +45,8 @@ _NATIVE_DATA_SAVER = load_native_module(
     "sms-registration-rs", "sms_registration_rs.data_saver", "RUST_ANYTHING_UNIT_DATA_SAVER"
 )
 _NATIVE_IS_CACHEABLE_STATIC_ASSET = getattr(_NATIVE_DATA_SAVER, "is_cacheable_static_asset", None)
-_NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
+_NATIVE_SHOULD_ABORT_REQUEST = getattr(_NATIVE_DATA_SAVER, "should_abort_request", None)
+_NATIVE_CLASSIFY_REQUEST = getattr(_NATIVE_DATA_SAVER, "classify_request", None)
 
 _CACHE_STORE_LOCK = threading.Lock()
 
@@ -263,6 +264,14 @@ def should_abort_request(url: str, resource_type: str, config: BrowserDataSaverC
     """Return ``(abort, reason)`` for a browser request under ``config``."""
     if not config.enabled:
         return False, ""
+    if _NATIVE_SHOULD_ABORT_REQUEST is not None and isinstance(url, str) and isinstance(resource_type, str):
+        return _NATIVE_SHOULD_ABORT_REQUEST(
+            url,
+            resource_type,
+            True,
+            list(config.blocked_resource_types),
+            list(config.blocked_url_patterns),
+        )
     raw_url = str(url or "").strip()
     if not raw_url or not raw_url.lower().startswith(("http://", "https://")):
         return False, ""
@@ -276,6 +285,38 @@ def should_abort_request(url: str, resource_type: str, config: BrowserDataSaverC
         if fnmatchcase(lowered, pattern.lower()):
             return True, f"pattern:{pattern}"
     return False, ""
+
+
+def classify_request(
+    url: str,
+    resource_type: str,
+    config: BrowserDataSaverConfig,
+    *,
+    method: str = "GET",
+    cache_enabled: bool = True,
+) -> tuple[bool, str, bool]:
+    """Return ``(abort, reason, cacheable)`` in a single pass."""
+    if (
+        _NATIVE_CLASSIFY_REQUEST is not None
+        and isinstance(url, str)
+        and isinstance(resource_type, str)
+        and isinstance(method, str)
+    ):
+        return _NATIVE_CLASSIFY_REQUEST(
+            url,
+            resource_type,
+            method,
+            bool(config.enabled),
+            list(config.blocked_resource_types),
+            list(config.blocked_url_patterns),
+            bool(cache_enabled),
+        )
+    abort, reason = should_abort_request(url, resource_type, config)
+    if abort:
+        return True, reason, False
+    if not cache_enabled:
+        return False, "", False
+    return False, "", is_cacheable_static_asset(url, resource_type, method=method)
 
 
 def is_cacheable_static_asset(url: str, resource_type: str = "", *, method: str = "GET") -> bool:
@@ -470,12 +511,12 @@ def install_playwright_data_saver(
         url = str(getattr(req, "url", "") or "")
         rtype = str(getattr(req, "resource_type", "") or "")
         method = str(getattr(req, "method", "GET") or "GET").upper()
-        abort, reason = should_abort_request(url, rtype, config)
+        abort, reason, cacheable = classify_request(url, rtype, config, method=method, cache_enabled=cache is not None)
         if abort:
             handle.record_abort(reason)
             route.abort()
             return
-        if cache is not None and is_cacheable_static_asset(url, rtype, method=method):
+        if cache is not None and cacheable:
             cached = cache.get(url)
             if cached is not None:
                 route.fulfill(status=cached["status"], headers=cached["headers"], body=cached["body"])

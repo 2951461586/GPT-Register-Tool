@@ -8,5 +8,12 @@ _strip_leading_css = _native._strip_leading_css
 _display_text = _native._display_text
 _extract_emails = _native._extract_emails
 _decode_rfc822_body = _native._decode_rfc822_body
+_normalize_cfworker_messages = _native._normalize_cfworker_messages
 
-__all__ = ['_strip_leading_css', '_display_text', '_extract_emails', '_decode_rfc822_body']
+__all__ = [
+    '_strip_leading_css',
+    '_display_text',
+    '_extract_emails',
+    '_decode_rfc822_body',
+    '_normalize_cfworker_messages',
+]

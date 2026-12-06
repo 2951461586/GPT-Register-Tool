@@ -282,7 +282,15 @@ def _resolve_batch_workers_and_breaker(
         "False",
         "no",
     )
-    breaker = BatchCircuitBreaker(breaker_threshold, enabled=breaker_enabled)
+    try:
+        mailbox_no_code_threshold = max(0, int(registration_cfg.get("batch_mailbox_no_code_threshold", 5)))
+    except (TypeError, ValueError):
+        mailbox_no_code_threshold = 5
+    breaker = BatchCircuitBreaker(
+        breaker_threshold,
+        enabled=breaker_enabled,
+        mailbox_no_code_threshold=mailbox_no_code_threshold,
+    )
     resolved_workers = max(1, min(int(workers or 1), 20, int(count or 1)))
     if registration_driver != "protocol":
         raw_limit = registration_cfg.get("browser_worker_limit")
@@ -382,10 +390,11 @@ def _evaluate_batch_attempt_verdict(
             error=str(result.get("error") or ""),
             success=False,
         )
-        if breaker.record(result["failure_class"]):
+        if breaker.record(result["failure_class"], error=result.get("error", "")):
+            tripped_label = breaker.tripped_class or str(result.get("failure_class") or "")
             safe_print(
                 f"[!] Batch paused after {breaker.consecutive} consecutive "
-                f"{result['failure_class']} failures -- remaining accounts "
+                f"{tripped_label} failures -- remaining accounts "
                 f"are parked (mailboxes not consumed)."
             )
             if emit_event is not None:
@@ -397,7 +406,7 @@ def _evaluate_batch_attempt_verdict(
                             "operation": "registration",
                             "stage": "batch_paused",
                             "status": "paused",
-                            "failure_class": str(result.get("failure_class") or ""),
+                            "failure_class": tripped_label,
                             "consecutive": int(breaker.consecutive),
                             "total": int(count or 0),
                         }

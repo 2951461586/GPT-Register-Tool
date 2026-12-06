@@ -16,7 +16,15 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from ..kernel.payment_contract import PAYMENT_LEGACY_POOL_KEYS, PaymentStage, method_payment_config
-from .entry import USER_SID_RE, infer_region, normalize_proxy_url, parse_proxy_list, rebuild_proxy_credentials
+from .entry import (
+    USER_SID_RE,
+    _ROLA_SID_RE,
+    infer_region,
+    normalize_proxy_url,
+    normalize_proxy_url_batch,
+    parse_proxy_list,
+    rebuild_proxy_credentials,
+)
 
 _KOOKEEY_PASSWORD_RE = re.compile(r"^(?P<base>.+?)-(?P<cc>[A-Za-z]{2})-(?P<sid>[A-Za-z0-9]+)-(?P<ttl>\d+[smhd])$")
 
@@ -28,14 +36,7 @@ def parse_lane_proxy_pool(value: Any) -> list[str]:
         values = list(value)
     else:
         values = []
-    result: list[str] = []
-    seen: set[str] = set()
-    for item in values:
-        proxy = normalize_proxy_url(str(item or "").strip())
-        if proxy and proxy not in seen:
-            seen.add(proxy)
-            result.append(proxy)
-    return result
+    return normalize_proxy_url_batch(values)
 
 
 def _section(config: Mapping[str, Any] | None, name: str) -> Mapping[str, Any]:
@@ -371,6 +372,9 @@ def _session_parts(parsed: Any) -> tuple[str, str]:
     match = USER_SID_RE.search(username)
     if match:
         return "username_sid", match.group(0)
+    match = _ROLA_SID_RE.search(username)
+    if match:
+        return "rola_sid", match.group(0)
     match = _KOOKEEY_PASSWORD_RE.match(password)
     if match:
         return "password_sid", match.group("sid")
@@ -389,6 +393,9 @@ def _restore_session(base_proxy: str, affinity: Mapping[str, Any]) -> str:
     password = unquote(parsed.password or "")
     if session_kind == "username_sid":
         username, count = USER_SID_RE.subn(session_id, username, count=1)
+        return rebuild_proxy_credentials(parsed, username, password) if count else ""
+    if session_kind == "rola_sid":
+        username, count = _ROLA_SID_RE.subn(session_id, username, count=1)
         return rebuild_proxy_credentials(parsed, username, password) if count else ""
     if session_kind == "password_sid":
         match = _KOOKEEY_PASSWORD_RE.match(password)

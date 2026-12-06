@@ -1494,3 +1494,231 @@ def test_poll_otp_with_settle_uses_progressive_initial_ramp_for_slow_interval(mo
     )
     assert code_fixed == "654321"
     assert sleeps == [2.0, 2.0, 2.0]
+
+
+def test_rola_proxy_affinity_restore_and_egress_key_keep_distinct_sessions():
+    from sms_tool.accounts.account_identity import proxy_egress_key
+    from sms_tool.proxy.routing import _restore_session, proxy_affinity
+
+    p1 = "socks5h://SYNTHACCT7tbr_1-country-us:pw@gate.rola.vip:2000"
+    p2 = "socks5h://SYNTHACCT7tbr_10-country-us:pw@gate.rola.vip:2000"
+    aff1 = proxy_affinity(p1, pool_index=0)
+    aff2 = proxy_affinity(p2, pool_index=9)
+    assert aff1["session_kind"] == "rola_sid" and aff1["session_id"] == "1"
+    assert aff2["session_kind"] == "rola_sid" and aff2["session_id"] == "10"
+    assert _restore_session(p1, aff2) == p2
+    assert proxy_egress_key(p1) == "socks5h://gate.rola.vip:2000|sid=1"
+    assert proxy_egress_key(p2) == "socks5h://gate.rola.vip:2000|sid=10"
+    with patch("sms_tool.accounts.account_identity._NATIVE_PROXY_EGRESS_KEY", None):
+        assert proxy_egress_key(p1) == "socks5h://gate.rola.vip:2000|sid=1"
+        assert proxy_egress_key(p2) == "socks5h://gate.rola.vip:2000|sid=10"
+
+
+def test_resolve_proxy_scheme_caches_by_endpoint_and_respects_invalidation():
+    from sms_tool.registration import preflight
+
+    preflight.clear_scheme_cache()
+    calls = {"n": 0}
+
+    def fake_reachable(candidate: str, _url: str) -> bool:
+        calls["n"] += 1
+        return candidate.startswith("socks5h://")
+
+    with patch.object(preflight, "_proxy_scheme_reachable", side_effect=fake_reachable):
+        first = preflight._resolve_proxy_scheme("socks5h://u1:p@gw.rola.test:2000", use_cache=True)
+        second = preflight._resolve_proxy_scheme("socks5h://u2:p@gw.rola.test:2000", use_cache=True)
+        assert first == "socks5h://u1:p@gw.rola.test:2000"
+        assert second == "socks5h://u2:p@gw.rola.test:2000"
+        assert calls["n"] == 1
+        preflight.invalidate_scheme_cache("socks5h://u1:p@gw.rola.test:2000")
+        preflight._resolve_proxy_scheme("socks5h://u3:p@gw.rola.test:2000", use_cache=True)
+        assert calls["n"] == 2
+    preflight.clear_scheme_cache()
+
+
+def test_pre_auth_retries_twice_and_resets_curl_handle_on_transport_drop():
+    from sms_tool.registration import auth_stages
+
+    p0 = "socks5h://SYNTHACCT7tbr_1-country-us:pw@gate.rola.vip:2000"
+    resets = {"n": 0}
+    calls = {"n": 0}
+
+    class FakeCurl:
+        def reset(self) -> None:
+            resets["n"] += 1
+
+    class FakeSession:
+        def __init__(self) -> None:
+            self.proxies = {"http": p0, "https": p0}
+            self.curl = FakeCurl()
+
+    def fake_request(_session, _method, url, **_kwargs):
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise ConnectionError("curl: (35) Recv failure: Connection was reset")
+        if url.endswith("/api/auth/csrf"):
+            return SimpleNamespace(status_code=200, json=lambda: {"csrfToken": "ok"})
+        return SimpleNamespace(status_code=200, text="ok")
+
+    runtime = RegistrationRuntimeState(
+        proxy=p0,
+        session=FakeSession(),
+        chat_base="https://chatgpt.com",
+        auth_base="https://auth.openai.com",
+        registration_mode="passwordless",
+        device_id="did-1",
+        session_logging_id="log-1",
+        flow_invocation_id="flow-1",
+    )
+    ops = SimpleNamespace(
+        request_with_retry=fake_request,
+        chatgpt_headers=lambda *a, **k: {},
+        nextauth_headers=lambda *a, **k: {},
+        auth_impersonate=lambda: "chrome146",
+    )
+    wf = SimpleNamespace(r=ops, runtime=runtime, _reference_lane_active=lambda: False)
+    resp = auth_stages._prime_and_fetch_csrf(wf)
+    assert resp.status_code == 200
+    assert resets["n"] == 2
+    assert runtime.proxy != p0
+
+
+def test_mailbox_no_code_circuit_breaker_in_batch_and_pulse():
+    from sms_tool.kernel.circuit_breaker import BatchCircuitBreaker
+    from sms_tool.registration.pulse import PulseConfig, run_pulse_batch
+
+    breaker = BatchCircuitBreaker(threshold=3, mailbox_no_code_threshold=3)
+    # Bare mailbox failures still do not trip the environment breaker
+    for _ in range(5):
+        assert breaker.record("mailbox") is False
+    # Consecutive mailbox_side_no_code failures trip the dedicated counter
+    assert breaker.record("mailbox", error="email_otp_poll_timeout:mailbox_side_no_code") is False
+    assert breaker.record("mailbox", error="email_otp_poll_timeout:mailbox_side_no_code") is False
+    assert breaker.record("mailbox", error="email_otp_poll_timeout:mailbox_side_no_code") is True
+    assert breaker.tripped_class == "mailbox_no_code"
+    assert breaker.consecutive == 3
+
+    ran: list[int] = []
+    results = run_pulse_batch(
+        6,
+        run_one_fn=lambda i: (
+            ran.append(i) or i,
+            {"success": False, "error": "email_otp_poll_timeout:mailbox_side_no_code"},
+        ),
+        workers=1,
+        pulse_config=PulseConfig(
+            enabled=True,
+            wave_size=2,
+            wave_delay_seconds=0,
+            canary_enabled=False,
+            mailbox_no_code_threshold=2,
+        ),
+    )
+    assert ran == [0, 1]
+    assert all(r["error"] == "mailbox_no_code_circuit_open" for r in results[2:])
+
+
+def test_failure_audit_fields_populated_and_old_dead_end_pruned(tmp_path):
+    from sms_tool.registration import finalize
+    from sms_tool.registration.retry_guard import RegistrationRetryGuard, _STALE_DEAD_END_TTL_SECONDS
+
+    wf: Any = SimpleNamespace(
+        runtime=SimpleNamespace(proxy="socks5h://SYNTHACCT7tbr_1-country-us:pw@gate.rola.vip:2000"),
+        input_proxy="",
+    )
+    result: dict[str, Any] = {"success": False, "error": "email_otp_poll_timeout:mailbox_side_no_code"}
+    with (
+        patch.object(finalize, "current_auth_fingerprint", return_value={"impersonate": "chrome152"}),
+        patch.object(finalize, "_sentinel_version", return_value="20260810913b"),
+    ):
+        finalize.populate_failure_audit_fields(wf, result)
+    assert result["auth_fingerprint_profile"] == "chrome152"
+    assert result["registration_country"] == "US"
+    assert result["sentinel_version"] == "20260810913b"
+
+    guard = RegistrationRetryGuard({}, path=tmp_path / "guard.json")
+    now = int(time.time())
+    guard._write(
+        {
+            "ancient@example.com": {
+                "dead_end": True,
+                "dead_end_reason": "user_already_exists",
+                "last_attempt_at": now - _STALE_DEAD_END_TTL_SECONDS - 100,
+            },
+            "recent@example.com": {
+                "dead_end": True,
+                "dead_end_reason": "user_already_exists",
+                "last_attempt_at": now - 60,
+            },
+        }
+    )
+    guard.mark_dead_end("new@example.com", reason="user_already_exists")
+    rows = guard._read()
+    assert "ancient@example.com" not in rows
+    assert "recent@example.com" in rows
+    assert "new@example.com" in rows
+
+
+def test_at_probe_complete_checkpoint_resumes_and_enrolls_2fa(monkeypatch):
+    from sms_tool.registration import resume as registration_resume
+
+    saved = {
+        "email": "resume-2fa@example.test",
+        "registration_state": "at_probe_complete",
+        "access_token": "tok-live",
+        "device_id": "did-resume",
+        "auth_headers": {"user-agent": "ua"},
+        "session_cookies": [{"name": "c1", "value": "v1", "domain": "chatgpt.com", "path": "/", "secure": True}],
+    }
+
+    class FakePersistence:
+        def get_checkpoint(self, email, runtime_config=None):
+            return {"state": "at_probe_complete", "payload": dict(saved)}
+
+    loaded = checkpoint.load_resumable_checkpoint(FakePersistence(), "resume-2fa@example.test", {})
+    assert loaded is not None
+    assert loaded["access_token"] == "tok-live"
+
+    fake_session = SimpleNamespace(cookies=SimpleNamespace(jar=CookieJar()))
+    monkeypatch.setattr(registration_resume, "_new_registration_session", Mock(return_value=fake_session))
+
+    stages: list[str] = []
+    rt = RegistrationRuntimeState(
+        username="resume-2fa@example.test",
+        mailbox=SimpleNamespace(email="resume-2fa@example.test"),
+        proxy="socks5h://127.0.0.1:1080",
+    )
+
+    def _run_stage(state, _label, handler):
+        stages.append(state.value)
+        return handler()
+
+    wf: Any = SimpleNamespace(
+        runtime=rt,
+        input_mailbox=rt.mailbox,
+        persistence=FakePersistence(),
+        config={},
+        enroll_2fa=True,
+        r=SimpleNamespace(openai_auth_headers=Mock(return_value={})),
+        _install_edge_challenge_hook=Mock(),
+        _run_stage=_run_stage,
+        probe_access_token=Mock(),
+        _set_outcome=lambda: setattr(rt, "success", True),
+        post_signup_warmup=Mock(),
+        obtain_oauth_refresh_token=Mock(),
+        enroll_totp=Mock(side_effect=lambda: setattr(rt, "totp_secret", "JBSWY3DPEHPK3PXP")),
+        finalize=Mock(return_value={"success": True, "totp_secret": "JBSWY3DPEHPK3PXP"}),
+    )
+
+    res = registration_resume.resume_post_create(wf)
+    assert res == {"success": True, "totp_secret": "JBSWY3DPEHPK3PXP"}
+    assert stages == ["access_token_probe", "totp_enroll", "finalize"]
+    assert rt.session is fake_session
+    assert len(list(fake_session.cookies.jar)) == 1
+
+    # Checkpoint payload round-trips totp_secret so a crash before finalize never loses it.
+    payload_with_totp = checkpoint.build_checkpoint_payload(rt, lambda: {})
+    assert payload_with_totp["totp_secret"] == "JBSWY3DPEHPK3PXP"
+    restored = RegistrationRuntimeState()
+    checkpoint.apply_resume_payload(restored, payload_with_totp)
+    assert restored.totp_secret == "JBSWY3DPEHPK3PXP"

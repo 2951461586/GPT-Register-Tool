@@ -134,6 +134,24 @@ def resume_post_create(workflow: RegistrationWorkflow) -> dict[str, Any] | None:
     workflow._set_outcome()
     workflow.post_signup_warmup()
     workflow.obtain_oauth_refresh_token()
+    if (
+        workflow.runtime.success
+        and getattr(workflow, "enroll_2fa", False)
+        and not workflow.runtime.totp_secret
+        and callable(getattr(workflow, "enroll_totp", None))
+    ):
+        s = workflow.runtime
+        if s.session is None:
+            s.session = _new_registration_session(s.proxy)
+            workflow._install_edge_challenge_hook(s.session)
+            registration_checkpoint.restore_session_cookies(s.session, payload)
+        if not s.base_headers:
+            s.base_headers = (
+                dict(payload["auth_headers"])
+                if isinstance(payload.get("auth_headers"), dict)
+                else workflow.r.openai_auth_headers(s.device_id, accept="application/json", include_trace=True)
+            )
+        workflow._run_stage(RegistrationState.TOTP_ENROLL, "9-Resume TOTP enroll", workflow.enroll_totp)
     return workflow._run_stage(RegistrationState.FINALIZE, "10-Finalize resumed registration", workflow.finalize)
 
 

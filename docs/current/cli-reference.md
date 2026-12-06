@@ -10,7 +10,7 @@ are omitted.
 | Option | Value | Help |
 | --- | --- | --- |
 | `--approve-proxy` | value | Stage 3 proxy for ChatGPT approve (target country exit) |
-| `--approve-proxy-country` | choices: `US`, `GB`, `DE`, `JP`, `BR`, `TR`, `TH`, `VN`, `ID`, `IN`, `NL`, `KR`, `PL`, `CH`, `PH` | Rotate approve proxy credentials to this exit country |
+| `--approve-proxy-country` | choices: `US`, `GB`, `DE`, `ES`, `JP`, `BR`, `TR`, `VN`, `ID`, `IN`, `NL`, `KR`, `PL`, `CH`, `PH`, `TH` | Rotate approve proxy credentials to this exit country |
 | `--approve-proxy-pool` | value | Approve proxy pool; comma or newline separated |
 | `--at` | value | Access Token (JWT) for --generate-ba-link/--generate-upi-qr |
 | `--auto-pay` | — | Automate PayPal payment (reverse protocol first, browser fallback) |
@@ -36,7 +36,7 @@ are omitted.
 | `--check-promotion-after-registration` | — | After registration, probe saved successful accounts for Plus trial/discount eligibility |
 | `--checkout-country`, `--billing-country` | value | Hosted/UPI checkout billing country/currency, e.g. US or JP |
 | `--checkout-proxy` | value | Stage 1 proxy for checkout (JP/TH exit) |
-| `--checkout-proxy-country` | choices: `US`, `GB`, `DE`, `JP`, `BR`, `TR`, `TH`, `VN`, `ID`, `IN`, `NL`, `KR`, `PL`, `CH`, `PH` | Rotate checkout proxy credentials to this exit country |
+| `--checkout-proxy-country` | choices: `US`, `GB`, `DE`, `ES`, `JP`, `BR`, `TR`, `VN`, `ID`, `IN`, `NL`, `KR`, `PL`, `CH`, `PH`, `TH` | Rotate checkout proxy credentials to this exit country |
 | `--checkout-proxy-pool` | value | Checkout proxy pool; comma or newline separated |
 | `--checkout-url` | value | Stripe Hosted (cs_...) or ChatGPT Custom (oaics_...) checkout URL or session ID |
 | `--codex-export-dir` | value | Directory for Codex JSON exports |
@@ -112,7 +112,7 @@ are omitted.
 | `--phone-source` | choices: `smsbower`, `herosms`, `grizzly`, `nexsms` | Override the SMS provider for registration/one-click SMS |
 | `--process-paypal-ba-queue` | — | Process pending PayPal BA authorization jobs |
 | `--promotion-proxy` | value | Promotion-update proxy (promo-eligible region exit, e.g. VN/TH) for /checkout/update to make the checkout 0-due |
-| `--promotion-proxy-country`, `--update-proxy-country` | choices: `US`, `GB`, `DE`, `JP`, `BR`, `TR`, `TH`, `VN`, `ID`, `IN`, `NL`, `KR`, `PL`, `CH`, `PH` | Rotate checkout/update proxy credentials to this exit country |
+| `--promotion-proxy-country`, `--update-proxy-country` | choices: `US`, `GB`, `DE`, `ES`, `JP`, `BR`, `TR`, `VN`, `ID`, `IN`, `NL`, `KR`, `PL`, `CH`, `PH`, `TH` | Rotate checkout/update proxy credentials to this exit country |
 | `--protocol-card-pay` | — | Execute non-CAPTCHA Stripe Hosted (cs_) or Custom (oaics_) protocol card payment (card from --card-file or GPT_CARD_JSON) |
 | `--protocol-card-quote` | — | Read-only Stripe Hosted Checkout quote (init + billing/tax sync) for a cs_ checkout URL |
 | `--protocol-read-only` | — | Inspect/reconcile an existing oaics_ custom checkout without submitting payment |

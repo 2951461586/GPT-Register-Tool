@@ -117,8 +117,8 @@ Sentinel 不是纯 Python 简化实现，而是通过进程内纯 Rust `cdylib`�
 | ② 邮箱/OTP 代理 | OTP 轮询收件 | `mailbox_proxy` / `mailbox_proxy_pool` 优先；`email_registration.mailbox_proxy_fallback_to_operation_proxy=true` 时把本次 operation proxy 追加为故障回退 |
 | ③ 协议支付代理 | Checkout/Approve | **随用户选择的 checkout/approve 出口动态选择**：取 `protocol_payments.methods.<method>.checkout_proxy_pool` / `approve_proxy_pool` 持有的候选池（如 IPWO US/JP/GB），**非固定 JP/US/GB 混用** |
 
-- **按 lane 选池**：`proxy_pool_for()`（`proxy/routing.py:90`）返回 lane 专属池 + 单向回退。已知 lane：`browser_registration`、`protocol_registration`、`liveness`、`promotion`、`health_browser`。
-- **统一操作代理候选**：`select_operation_proxy()`（`proxy/routing.py:273`）按显式输入、可选 registration affinity、operation pool 和文档化回退取首项，并保留非敏感来源标签。
+- **按 lane 选池**：`proxy_pool_for()`（`proxy/routing.py:91`）返回 lane 专属池 + 单向回退。已知 lane：`browser_registration`、`protocol_registration`、`liveness`、`promotion`、`health_browser`。
+- **统一操作代理候选**：`select_operation_proxy()`（`proxy/routing.py:274`）按显式输入、可选 registration affinity、operation pool 和文档化回退取首项，并保留非敏感来源标签。
 - **统一读面 / 可选单一声明点**：`proxy/registry.py` 是三条 lane 的唯一 façade（`resolve` / `census`，凭据永不输出），提供 `scripts/proxy_census.py` 一键普查。可选段 `proxy.lanes` 存在时对匹配 lane **权威**，缺省则完全走旧键；三条实路径（`proxy_pool_for`、`mailbox._mailbox_proxy_candidates`、`PaymentRoutePlanner._named_pools`）均已接通。详见 `PROXY_GUIDE.md` 的 *Unified Proxy Registry*。
 
 > 实战含义：本地用 Clash/代理软件把 `127.0.0.1:7897` 作为 OTP 收件专用出口，注册与支付各走独立上游；不要把同一个 session 出口同时喂给注册和健康探测。
@@ -132,16 +132,16 @@ Sentinel 不是纯 Python 简化实现，而是通过进程内纯 Rust `cdylib`�
 - **单一模型**：`ProxyEntry` frozen dataclass（`proxy/entry.py:100`）—— 全项目的规范代理表示。
 - **六形式解析**：`parse_proxy()`（`proxy/entry.py:161`）处理 6 种代理 URL 写法。
 - **重建 / 重定 / 轮换**：
-  - `rebuild_proxy_credentials()`（`proxy/entry.py:560`）
-  - `retarget_region()`（`proxy/entry.py:581`）—— 重定出口地区
-  - `rotate_session()`（`proxy/entry.py:629`）—— 刷新 sticky session id
+  - `rebuild_proxy_credentials()`（`proxy/entry.py:562`）
+  - `retarget_region()`（`proxy/entry.py:583`）—— 重定出口地区
+  - `rotate_session()`（`proxy/entry.py:631`）—— 刷新 sticky session id
 - **供应商模板**：
   - **Cliproxy**：username `region-XX` + `-sid-<id>-t-<n>`
   - **9http / 9proxy**：username `geo-XX` + `-sid-<id>-ttl-<n>`。地区标签是 `geo` 而非 `region`，`_INFER_USER_REGION_RE` / `_USER_REGION_RE` 同时接受两种拼写；**重定地区时保留原标签**，否则 `geo-VN` 会被改写成供应商不认的 `region-US`。
   - **IPWO**：`custom_zone_XX`
   - **rola**：username `..._<sid>-country-XX`。地区标签是 `country`，`_REGION_TAG` 必须包含它，否则重定与会话轮换对它**静默 no-op**；`_ROLA_SID_RE` 用 lookbehind 取 `_` 与 `-country-XX` 之间的 sid。国家码**大小写不敏感**（实测 `country-US` 拿到 US 出口），重定后会被规范成大写。
   - **Kookeey**：password `BASE-CC-SESSION-TTL`，TTL 单位 `\d+[smhd]` 超集
-- **选池**：`load_proxy_pool()`（`proxy/entry.py:793`）/ `choose_proxy_entry()`（`proxy/entry.py:859`）。
+- **选池**：`load_proxy_pool()`（`proxy/entry.py:795`）/ `choose_proxy_entry()`（`proxy/entry.py:850`）。
 - **脱敏**：`masked` 去除凭据，日志/报告只显示脱敏串。
 - **池形态约束（以 `proxy.json` 为准）**：
   🔴 **2026-09-22 现状：单地区 VN、lajiao 10 条。** `proxy.registration` /
@@ -239,8 +239,8 @@ Sentinel 不是纯 Python 简化实现，而是通过进程内纯 Rust `cdylib`�
 
 注册真正开始前，先跑网络边界预检（在认领邮箱之前）：
 
-- `registration_network_preflight()`（`registration/preflight.py:268`）探测 chatgpt / auth / sentinel 边界，使用 `impersonate` 模拟。
-- `_resolve_proxy_scheme()`（`registration/preflight.py:126`）纠正被标错的 socks5↔http；并可用 `proxy_scheme_fallback=off` **钉死** scheme，避免运行时被自动回退到错误协议。
+- `registration_network_preflight()`（`registration/preflight.py:341`）探测 chatgpt / auth / sentinel 边界，使用 `impersonate` 模拟。
+- `_resolve_proxy_scheme()`（`registration/preflight.py:168`）纠正被标错的 socks5↔http；并可用 `proxy_scheme_fallback=off` **钉死** scheme，避免运行时被自动回退到错误协议。
 
 ---
 
@@ -273,16 +273,16 @@ WPF 桌面端（`SmsWorkbench/`）通过 `PythonBackendClient` 启动 `python -m
 | `OPENAI_SENTINEL_BACKEND` | `sentinel/client.py:59`（默认 `node_runner`） | Sentinel 后端选择 |
 | `_get_cached_sentinel` / `_save_sentinel_cache` | `registration/sentinel_tokens.py:94` / `:112` | 线程安全缓存 |
 | `_sentinel_device_id` / `assert_sentinel_device_id` | `registration/sentinel_tokens.py:839` / `:201` | DID 一致性 |
-| `proxy_pool_for` | `proxy/routing.py:90` | 按 lane 选池 + 单向回退 |
-| `select_operation_proxy` | `proxy/routing.py:273` | 从统一候选序列选择操作代理 |
+| `proxy_pool_for` | `proxy/routing.py:91` | 按 lane 选池 + 单向回退 |
+| `select_operation_proxy` | `proxy/routing.py:274` | 从统一候选序列选择操作代理 |
 | `ProxyEntry` | `proxy/entry.py:100` | 规范代理模型 |
 | `parse_proxy` | `proxy/entry.py:161` | 6 形式解析 |
-| `rebuild_proxy_credentials` | `proxy/entry.py:560` | 凭据重建 |
-| `retarget_region` | `proxy/entry.py:581` | 地区重定 |
-| `rotate_session` | `proxy/entry.py:629` | 会话轮换 |
-| `load_proxy_pool` / `choose_proxy_entry` | `proxy/entry.py:793` / `:859` | 选池 |
-| `registration_network_preflight` | `registration/preflight.py:268` | 边界探活 |
-| `_resolve_proxy_scheme` | `registration/preflight.py:126` | socks5↔http 纠错 |
+| `rebuild_proxy_credentials` | `proxy/entry.py:562` | 凭据重建 |
+| `retarget_region` | `proxy/entry.py:583` | 地区重定 |
+| `rotate_session` | `proxy/entry.py:631` | 会话轮换 |
+| `load_proxy_pool` / `choose_proxy_entry` | `proxy/entry.py:795` / `:850` | 选池 |
+| `registration_network_preflight` | `registration/preflight.py:341` | 边界探活 |
+| `_resolve_proxy_scheme` | `registration/preflight.py:168` | socks5↔http 纠错 |
 | `shared_fingerprint_pool` | `transport/fingerprint_pool.py:390` | 协议路径指纹池单例 |
 | `FingerprintPool` / `ProtocolEnvironmentProfile` | `transport/fingerprint_pool.py:121` / `:39` | 协议路径 TLS/UA 档案 |
 | `shared_browser_profile_pool` | `browser/fingerprint_pool.py:296` | 浏览器路径内置指纹池单例 |

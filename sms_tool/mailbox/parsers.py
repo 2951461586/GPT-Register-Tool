@@ -2,9 +2,16 @@ import logging
 import re
 from pathlib import Path
 
+from .mail_otp import load_native_module
 from .types import MailboxAccount
 from ..observability.operator_output import emit
 from ..providers import mailbox_icloud_url
+
+_NATIVE_MAILBOX_PARSERS = load_native_module(
+    "sms-messaging-rs", "sms_messaging_rs.mailbox_parsers", "RUST_ANYTHING_UNIT_MAILBOX_PARSERS"
+)
+_NATIVE_PARSE_MAILBOX_POOL_TEXT = getattr(_NATIVE_MAILBOX_PARSERS, "_parse_mailbox_pool_text", None)
+_NATIVE_PARSE_MAILBOX_PASSWORD_TEXT = getattr(_NATIVE_MAILBOX_PARSERS, "_parse_mailbox_password_text", None)
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -414,6 +421,86 @@ def parse_mailbox_pool_line(line, source_path: str | Path = "", line_no=0):
     )
 
 
+_ORIG_PARSE_MAILBOX_POOL_LINE = parse_mailbox_pool_line
+_ORIG_NORMALIZE_MAILBOX_EMAIL = _normalize_mailbox_email
+
+
+def _emit_native_parse_events(events, source_path):
+    for ev in events:
+        kind = ev[0]
+        if kind == "plain":
+            emit(_LOGGER, ev[2])
+        elif kind == "reject":
+            _, line_no, label, provider, reason, measured = ev
+            emit(
+                _LOGGER,
+                "[!] Skip %s %s:%s: refresh_token %s (len=%d)",
+                label,
+                source_path,
+                line_no,
+                reason,
+                measured,
+                extra={
+                    "event": "mailbox_refresh_token_rejected",
+                    "provider": provider,
+                    "line": line_no,
+                    "reason": reason,
+                },
+            )
+        elif kind == "warn":
+            _, line_no, label, provider, reason = ev
+            emit(
+                _LOGGER,
+                "[!] Suspicious %s %s:%s: refresh_token %s",
+                label,
+                source_path,
+                line_no,
+                reason,
+                extra={
+                    "event": "mailbox_refresh_token_suspicious",
+                    "provider": provider,
+                    "line": line_no,
+                    "reason": reason,
+                },
+            )
+
+
+def _parse_mailbox_pool_text(text: str, source_path: str | Path = ""):
+    source = str(source_path)
+    if (
+        _NATIVE_PARSE_MAILBOX_POOL_TEXT is not None
+        and isinstance(text, str)
+        and parse_mailbox_pool_line is _ORIG_PARSE_MAILBOX_POOL_LINE
+    ):
+        rows, events = _NATIVE_PARSE_MAILBOX_POOL_TEXT(text, source)
+        if events:
+            _emit_native_parse_events(events, source_path)
+        return [
+            MailboxAccount(
+                email=row[0],
+                password=row[1],
+                login_password=row[2],
+                refresh_token=row[3],
+                access_token=row[4],
+                source=source,
+                provider=row[5],
+                order_no=row[6],
+                token=row[7],
+                client_secret=row[8],
+                auth_mode=row[9],
+                sender_name=row[10],
+                purchase_id=row[11],
+            )
+            for row in rows
+        ]
+    records = []
+    for line_no, raw in enumerate(text.splitlines(), start=1):
+        account = parse_mailbox_pool_line(raw, source_path, line_no)
+        if account:
+            records.append(account)
+    return records
+
+
 def _parse_mailbox_lines(path):
     """Load one mailbox text file, dispatching each line through the shared parser.
 
@@ -424,49 +511,67 @@ def _parse_mailbox_lines(path):
     corrupt record: ``email=a``, ``password='-b'``, ``refresh_token='-c'``.
     Format detection now lives in exactly one place.
     """
-    records = []
     file_path = Path(path)
     if not file_path.exists():
-        return records
-    for line_no, raw in enumerate(file_path.read_text(encoding="utf-8-sig").splitlines(), start=1):
-        account = parse_mailbox_pool_line(raw, file_path, line_no)
-        if account:
-            records.append(account)
-    return records
+        return []
+    return _parse_mailbox_pool_text(file_path.read_text(encoding="utf-8-sig"), file_path)
 
 
 def _parse_mailbox_token_file(path):
     return _parse_mailbox_lines(path)
 
 
-def _parse_mailbox_password_file(path):
+def _parse_mailbox_password_text(text: str, source_path: str | Path = ""):
+    source = str(source_path)
+    if (
+        _NATIVE_PARSE_MAILBOX_PASSWORD_TEXT is not None
+        and isinstance(text, str)
+        and _normalize_mailbox_email is _ORIG_NORMALIZE_MAILBOX_EMAIL
+    ):
+        rows, events = _NATIVE_PARSE_MAILBOX_PASSWORD_TEXT(text, source)
+        if events:
+            _emit_native_parse_events(events, source_path)
+        return [
+            MailboxAccount(
+                email=row[0],
+                password=row[1],
+                source=source,
+                provider=row[2],
+                auth_mode=row[3],
+            )
+            for row in rows
+        ]
     records = []
-    password_path = Path(path)
-    if not password_path.exists():
-        return records
-    for line_no, raw in enumerate(password_path.read_text(encoding="utf-8-sig").splitlines(), start=1):
+    for line_no, raw in enumerate(text.splitlines(), start=1):
         line = raw.strip().lstrip("\ufeff")
         if not line or line.startswith("#"):
             continue
         if ":" not in line:
-            emit(_LOGGER, f"[!] Skip malformed mailbox line {password_path}:{line_no}")
+            emit(_LOGGER, f"[!] Skip malformed mailbox line {source_path}:{line_no}")
             continue
         email, password = (part.strip() for part in line.split(":", 1))
         email = _normalize_mailbox_email(email)
         if not email:
-            emit(_LOGGER, f"[!] Skip malformed mailbox email {password_path}:{line_no}")
+            emit(_LOGGER, f"[!] Skip malformed mailbox email {source_path}:{line_no}")
             continue
         provider = "gmail" if email.endswith(("@gmail.com", "@googlemail.com")) else "graph"
         records.append(
             MailboxAccount(
                 email=email.lower(),
                 password=password,
-                source=str(password_path),
+                source=source,
                 provider=provider,
                 auth_mode="app_password" if provider == "gmail" else "",
             )
         )
     return records
+
+
+def _parse_mailbox_password_file(path):
+    password_path = Path(path)
+    if not password_path.exists():
+        return []
+    return _parse_mailbox_password_text(password_path.read_text(encoding="utf-8-sig"), password_path)
 
 
 def _parse_chatai_mailbox_file(path):

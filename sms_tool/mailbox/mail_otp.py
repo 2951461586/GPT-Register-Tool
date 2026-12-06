@@ -167,6 +167,82 @@ def email_otp_candidate(mailbox, msg, keyword="", issued_after_unix=0):
 _email_otp_candidate = email_otp_candidate
 
 
+def pick_latest_otp_candidate(
+    messages,
+    *,
+    mailbox_email="",
+    requires_sender_filter=False,
+    keyword="",
+    issued_after_unix=0,
+    seen_message_ids=(),
+    seen_message_received_ts=0,
+    excluded_otps=(),
+):
+    """Select the newest matching OTP candidate across *messages* in one pass."""
+    native_pick = getattr(_NATIVE_MAIL_OTP, "pick_latest_otp_candidate", None) if _NATIVE_MAIL_OTP is not None else None
+    if native_pick is not None:
+        try:
+            return native_pick(
+                messages,
+                str(mailbox_email or ""),
+                bool(requires_sender_filter),
+                str(keyword or ""),
+                int(issued_after_unix or 0),
+                seen_message_ids,
+                int(seen_message_received_ts or 0),
+                excluded_otps,
+            )
+        except (TypeError, ValueError):
+            pass
+
+    seen_ids = {str(v or "").strip() for v in (seen_message_ids or ()) if str(v or "").strip()}
+    excluded = {str(v or "").strip() for v in (excluded_otps or ()) if str(v or "").strip()}
+    seen_ts = int(seen_message_received_ts or 0)
+    issued_after = int(issued_after_unix or 0)
+    mailbox_addr = str(mailbox_email or "")
+    keywords = [part.strip().lower() for part in str(keyword or "").split("|") if part.strip()]
+    latest = None
+    for msg in messages or ():
+        if message_id(msg) in seen_ids:
+            continue
+        recv_ts = message_received_ts(msg) if issued_after > 0 else None
+        if issued_after > 0 and recv_ts and recv_ts < issued_after:
+            continue
+        subject = str((msg or {}).get("subject") or "")
+        sender = _message_sender(msg)
+        if _bad_otp_sender(sender):
+            continue
+        if requires_sender_filter and _sender_has_address(sender) and not _allowed_otp_sender(sender):
+            continue
+        if keywords and not any(part in subject.lower() for part in keywords):
+            continue
+        recipients = _message_recipients(msg)
+        if recipients and not _recipient_matches_mailbox(mailbox_addr, recipients):
+            continue
+        body = subject + "\n"
+        body += str((msg or {}).get("bodyPreview") or "") + "\n"
+        body += str((((msg or {}).get("body") or {}).get("content")) or "")
+        if _message_looks_fake_otp_noise(body):
+            continue
+        otp = extract_otp_from_text(body)
+        if not otp or otp in excluded:
+            continue
+        candidate_ts = recv_ts if recv_ts is not None else message_received_ts(msg)
+        if seen_ts and candidate_ts and candidate_ts < seen_ts:
+            continue
+        candidate = {"otp": otp, "id": message_id(msg), "received_ts": candidate_ts}
+        if latest is None:
+            latest = candidate
+            continue
+        latest_ts = int(latest.get("received_ts") or 0)
+        if candidate_ts and latest_ts:
+            if candidate_ts > latest_ts:
+                latest = candidate
+        elif not latest_ts:
+            latest = candidate
+    return latest
+
+
 def candidate_is_newer(candidate, current):
     if not candidate:
         return False

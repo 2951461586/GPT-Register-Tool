@@ -5,8 +5,6 @@
 use pyo3::prelude::*;
 
 use crate::pyerr::error;
-#[allow(unused_imports)]
-use crate::pynum::Num;
 
 pub mod port;
 
@@ -107,11 +105,26 @@ fn extract_challenge_form(
         .and_then(|v| crate::pyconv::ToPy::to_py(&v, py))
 }
 
+/// `find_form_by_fields`.
+#[pyfunction]
+#[pyo3(name = "find_form_by_fields", signature = (html, current_url, field_names))]
+fn find_form_by_fields(
+    py: Python<'_>,
+    html: String,
+    current_url: String,
+    field_names: Vec<String>,
+) -> PyResult<Py<PyAny>> {
+    py.detach(|| port::find_form_by_fields(html, current_url, field_names))
+        .map_err(error)
+        .and_then(|v| crate::pyconv::ToPy::to_py(&v, py))
+}
+
 pub fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let sub = PyModule::new(parent.py(), "paypal_reverse_html")?;
     sub.add_function(wrap_pyfunction!(extract_hidden_fields, &sub)?)?;
     sub.add_function(wrap_pyfunction!(extract_input_fields, &sub)?)?;
     sub.add_function(wrap_pyfunction!(extract_select_fields, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(find_form_by_fields, &sub)?)?;
     sub.add_function(wrap_pyfunction!(find_signup_form, &sub)?)?;
     sub.add_function(wrap_pyfunction!(find_submit_form, &sub)?)?;
     sub.add_function(wrap_pyfunction!(extract_challenge_form, &sub)?)?;

@@ -70,22 +70,25 @@ pub fn from_py(obj: &Bound<'_, PyAny>) -> Result<Value, String> {
     if obj.is_instance_of::<PyDict>() {
         let dict = obj.cast::<PyDict>().map_err(|e| e.to_string())?;
         let mut map = Map::new();
-        let mut pairs = Vec::new();
-        let mut string_keys = true;
+        let mut pairs: Option<Vec<Value>> = None;
         for (k, v) in dict.iter() {
             let value = from_py(&v)?;
-            if let Ok(key) = k.extract::<String>() {
-                map.insert(key.clone(), value.clone());
-                pairs.push(json!([key, value]));
+            if let Some(p) = pairs.as_mut() {
+                p.push(json!([from_py(&k)?, value]));
+            } else if let Ok(key) = k.extract::<String>() {
+                map.insert(key, value);
             } else {
-                string_keys = false;
-                pairs.push(json!([from_py(&k)?, value]));
+                let mut p = Vec::with_capacity(map.len() + 1);
+                for (mk, mv) in std::mem::take(&mut map) {
+                    p.push(json!([mk, mv]));
+                }
+                p.push(json!([from_py(&k)?, value]));
+                pairs = Some(p);
             }
         }
-        return Ok(if string_keys {
-            Value::Object(map)
-        } else {
-            json!({"$dict": pairs})
+        return Ok(match pairs {
+            None => Value::Object(map),
+            Some(p) => json!({"$dict": p}),
         });
     }
     if obj.is_instance_of::<PySet>() || obj.is_instance_of::<PyFrozenSet>() {
@@ -141,34 +144,6 @@ impl FromPy for f64 {
 impl ToPy for f64 {
     fn to_py(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         Ok(PyFloat::new(py, *self).into_any().unbind())
-    }
-}
-
-impl FromPy for crate::pynum::Num {
-    fn from_py(obj: &Bound<'_, PyAny>) -> Result<Self, String> {
-        use crate::pynum::Num;
-        if obj.is_instance_of::<PyFloat>() {
-            return obj
-                .extract::<f64>()
-                .map(Num::Float)
-                .map_err(|_| type_error(obj));
-        }
-        if obj.is_instance_of::<PyInt>() {
-            return obj
-                .extract::<i64>()
-                .map(Num::Int)
-                .map_err(|_| "OverflowError: int too large for the port".to_string());
-        }
-        Err(type_error(obj))
-    }
-}
-
-impl ToPy for crate::pynum::Num {
-    fn to_py(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        match *self {
-            crate::pynum::Num::Int(i) => i.to_py(py),
-            crate::pynum::Num::Float(x) => x.to_py(py),
-        }
     }
 }
 

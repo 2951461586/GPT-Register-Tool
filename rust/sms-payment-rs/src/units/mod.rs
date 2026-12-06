@@ -1,5 +1,6 @@
 pub mod batch_report_parse;
 pub mod capability_browser_parse;
+pub mod checkout_contract_parse;
 pub mod extract_server_parse;
 pub mod pay_link_normalize;
 pub mod payment_capability_parse;

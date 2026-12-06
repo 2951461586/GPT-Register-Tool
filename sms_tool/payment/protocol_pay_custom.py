@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable, Mapping
 from decimal import Decimal
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 from .checkout_contract import (
     CHATGPT_CHECKOUT_API,
@@ -15,16 +15,18 @@ from .checkout_contract import (
     CHATGPT_CHECKOUT_TAXES,
     CHATGPT_CHECKOUT_UPDATE_TAX_ID,
     CHATGPT_SUBSCRIPTIONS,
-    DEFAULT_STRIPE_VERSION,
     STRIPE_CONFIRMATION_TOKENS,
     STRIPE_ELEMENTS_SESSIONS,
     STRIPE_JS_ORIGIN,
     STRIPE_PAYMENT_INTENTS,
     STRIPE_SETUP_INTENTS,
+    chatgpt_checkout_verify,
 )
 from .protocol_codec import (
     billing_locale_for,
     billing_timezone_for,
+    checkout_confirm_blocked,
+    checkout_confirm_message,
     decline_message,
     expected_amount_minor,
     minor_units_from_amount,
@@ -37,6 +39,7 @@ from .protocol_codec import (
 )
 from .protocol_pay_common import (
     CUSTOM_PAYMENT_UA,
+    CUSTOM_STRIPE_API_VERSION,
     ProtocolPaymentError,
     _CARD_SECRET_KEYS,
     _CHATGPT_HOST,
@@ -83,6 +86,7 @@ class CustomCheckoutProtocolClient:
         self.timeout = max(5, int(timeout or 30))
         self.account_id = str(account_id or "").strip()
         self.device_id = str(device_id or "").strip()
+        self._owns_stripe_http = stripe_session is None
         self.stripe_http = stripe_session if stripe_session is not None else _new_session(self.proxy)
         stripe_headers: Any = getattr(self.stripe_http, "headers", None)
         if stripe_headers is not None and hasattr(stripe_headers, "update"):
@@ -93,6 +97,12 @@ class CustomCheckoutProtocolClient:
         self._max_poll_tries = max(1, int(max_poll_tries))
         self._poll_interval_seconds = max(0.0, float(poll_interval_seconds))
         self._on_confirm_start = on_confirm_start
+
+    def close(self) -> None:
+        if self._owns_stripe_http:
+            closer = getattr(self.stripe_http, "close", None)
+            if callable(closer):
+                closer()
 
     @staticmethod
     def _ensure_device_identity(context: dict[str, Any]) -> dict[str, str]:
@@ -205,6 +215,9 @@ class CustomCheckoutProtocolClient:
                     "customer session secret changed", error_code="customer_secret_changed", error_stage="checkout"
                 )
             context["customer_session_client_secret"] = secret
+        ret_url = str(payload.get("confirm_return_url") or payload.get("return_url") or "").strip()
+        if ret_url and not context.get("confirm_return_url"):
+            context["confirm_return_url"] = ret_url
         return payload
 
     @staticmethod
@@ -240,21 +253,23 @@ class CustomCheckoutProtocolClient:
 
     def _sync_quote(self, context: dict[str, Any], billing: Mapping[str, str]) -> None:
         page_url = self._validated_page_url(context)
+        country = str(billing.get("country") or context.get("country") or "US").strip().upper() or "US"
         taxes_body = {
             "checkout_session_id": context["checkout_id"],
             "processor_entity": context["processor"],
-            "billing_details": {
-                "name": str(billing.get("name") or ""),
-                "country": str(billing.get("country") or "US").upper(),
-                "currency": str(context["currency"]).upper(),
-                "address": {
-                    "line1": str(billing.get("line1") or ""),
-                    "city": str(billing.get("city") or ""),
-                    "state": str(billing.get("state") or ""),
-                    "postal_code": str(billing.get("postal_code") or ""),
-                    "country": str(billing.get("country") or "US").upper(),
-                },
+            "billing_country": country,
+            "billing_name": str(billing.get("name") or ""),
+            "billing_address": {
+                "line1": str(billing.get("line1") or ""),
+                "line2": str(billing.get("line2") or ""),
+                "city": str(billing.get("city") or ""),
+                "country": country,
+                "postal_code": str(billing.get("postal_code") or ""),
+                "state": str(billing.get("state") or ""),
             },
+            "currency": str(context["currency"]).lower(),
+            "checkout_email": _billing_email(billing),
+            "tax_id": None,
         }
         resp = self._checkout_post(
             CHATGPT_CHECKOUT_TAXES,
@@ -296,7 +311,7 @@ class CustomCheckoutProtocolClient:
         country = str(context.get("country") or "US").strip().upper() or "US"
         params: dict[str, str] = {
             "key": str(context["publishable_key"]),
-            "_stripe_version": DEFAULT_STRIPE_VERSION,
+            "_stripe_version": CUSTOM_STRIPE_API_VERSION,
             "type": "deferred_intent",
             "stripe_js_id": dev["stripe_js_id"],
             "locale": billing_locale_for(country),
@@ -344,14 +359,14 @@ class CustomCheckoutProtocolClient:
         elements_cfg = str(context.get("elements_config_id") or "")
         form: dict[str, str] = {
             "key": str(context["publishable_key"]),
-            "_stripe_version": DEFAULT_STRIPE_VERSION,
+            "_stripe_version": CUSTOM_STRIPE_API_VERSION,
             "payment_user_agent": CUSTOM_PAYMENT_UA,
             "guid": dev["guid"],
             "muid": dev["muid"],
             "sid": dev["sid"],
             "client_attribution_metadata[client_session_id]": dev["client_session_id"],
             "client_attribution_metadata[merchant_integration_source]": "elements",
-            "client_attribution_metadata[merchant_integration_subtype]": "payment_element",
+            "client_attribution_metadata[merchant_integration_subtype]": "payment-element",
             "client_attribution_metadata[merchant_integration_version]": "2021",
             "client_attribution_metadata[payment_intent_creation_flow]": "deferred",
             "client_attribution_metadata[payment_method_selection_flow]": "merchant_specified",
@@ -363,7 +378,7 @@ class CustomCheckoutProtocolClient:
             "payment_method_data[sid]": dev["sid"],
             "payment_method_data[client_attribution_metadata][client_session_id]": dev["client_session_id"],
             "payment_method_data[client_attribution_metadata][merchant_integration_source]": "elements",
-            "payment_method_data[client_attribution_metadata][merchant_integration_subtype]": "payment_element",
+            "payment_method_data[client_attribution_metadata][merchant_integration_subtype]": "payment-element",
             "payment_method_data[client_attribution_metadata][merchant_integration_version]": "2021",
             "payment_method_data[client_attribution_metadata][payment_intent_creation_flow]": "deferred",
             "payment_method_data[client_attribution_metadata][payment_method_selection_flow]": "merchant_specified",
@@ -389,11 +404,18 @@ class CustomCheckoutProtocolClient:
             form["client_attribution_metadata[elements_session_config_id]"] = elements_cfg
             form["payment_method_data[client_attribution_metadata][elements_session_config_id]"] = elements_cfg
         if context.get("elements_session_id"):
-            form["elements_session_id"] = str(context["elements_session_id"])
+            elements_sid = str(context["elements_session_id"])
+            form["client_attribution_metadata[elements_session_id]"] = elements_sid
+            form["payment_method_data[client_attribution_metadata][elements_session_id]"] = elements_sid
         if context.get("customer_id"):
             form["client_context[customer]"] = str(context["customer_id"])
         try:
-            resp = self.stripe_http.post(STRIPE_CONFIRMATION_TOKENS, data=urlencode(form), timeout=self.timeout)
+            resp = self.stripe_http.post(
+                STRIPE_CONFIRMATION_TOKENS,
+                data=urlencode(form),
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                timeout=self.timeout,
+            )
         finally:
             for key in _CARD_SECRET_KEYS:
                 form.pop(f"payment_method_data[card][{key}]", None)
@@ -448,25 +470,31 @@ class CustomCheckoutProtocolClient:
             if 400 <= status < 500:
                 context["terminal_result"] = result
             return result
-        if str(payload.get("status") or "").lower() in {"blocked", "failed", "error"}:
+        if checkout_confirm_blocked(payload):
             result = self._outcome(
                 context,
                 "request_rejected",
                 "payment",
-                str(payload.get("message") or "checkout confirm blocked")[:240],
+                (checkout_confirm_message(payload) or "checkout confirm blocked")[:240],
             )
             context["terminal_result"] = result
             return result
         intent_id, secret, return_url = payment_intent_from_confirm(payload)
         if not intent_id.startswith(("pi_", "seti_")) or not secret.startswith(f"{intent_id}_secret_"):
             return self._outcome(context, "unknown", "payment", "checkout/confirm missing verifiable intent")
-        ret = return_url or str(context.get("confirm_return_url") or "")
+        # Persist intent coordinates before return_url validation so reconciliation stays possible.
+        context.update(intent_id=intent_id, intent_secret=secret)
+        ret = (
+            return_url
+            or str(context.get("confirm_return_url") or "")
+            or chatgpt_checkout_verify(str(context["checkout_id"]), str(context["processor"]))
+        )
         parts = urlsplit(ret)
         if parts.scheme != "https" or parts.hostname != _CHATGPT_HOST or parts.username or parts.password:
             raise ProtocolPaymentError(
                 "untrusted confirm_return_url", error_code="untrusted_return_url", error_stage="payment"
             )
-        context.update(intent_id=intent_id, intent_secret=secret, intent_return_url=ret)
+        context["intent_return_url"] = ret
         return None
 
     def _retrieve_intent(self, context: Mapping[str, Any]) -> dict[str, Any]:
@@ -476,7 +504,7 @@ class CustomCheckoutProtocolClient:
             f"{base}/{intent_id}",
             params={
                 "key": str(context["publishable_key"]),
-                "_stripe_version": DEFAULT_STRIPE_VERSION,
+                "_stripe_version": CUSTOM_STRIPE_API_VERSION,
                 "client_secret": str(context["intent_secret"]),
             },
             timeout=self.timeout,
@@ -486,9 +514,14 @@ class CustomCheckoutProtocolClient:
         return _safe_json(resp)
 
     def _subscription_active(self) -> bool:
+        url = (
+            f"{CHATGPT_SUBSCRIPTIONS}?account_id={quote(self.account_id, safe='')}"
+            if self.account_id
+            else CHATGPT_SUBSCRIPTIONS
+        )
         try:
             resp = self._checkout_get(
-                CHATGPT_SUBSCRIPTIONS,
+                url,
                 self.access_token,
                 self.cookie_header,
                 self.proxy,
@@ -577,7 +610,7 @@ class CustomCheckoutProtocolClient:
         base = STRIPE_PAYMENT_INTENTS if intent_id.startswith("pi_") else STRIPE_SETUP_INTENTS
         form: dict[str, str] = {
             "key": str(context["publishable_key"]),
-            "_stripe_version": DEFAULT_STRIPE_VERSION,
+            "_stripe_version": CUSTOM_STRIPE_API_VERSION,
             "client_secret": str(context["intent_secret"]),
             "confirmation_token": str(context["confirmation_token"]),
             "return_url": str(context["intent_return_url"]),
@@ -587,16 +620,19 @@ class CustomCheckoutProtocolClient:
             "sid": dev["sid"],
             "client_attribution_metadata[client_session_id]": dev["client_session_id"],
             "client_attribution_metadata[merchant_integration_source]": "elements",
-            "client_attribution_metadata[merchant_integration_subtype]": "payment_element",
+            "client_attribution_metadata[merchant_integration_subtype]": "payment-element",
             "client_attribution_metadata[merchant_integration_version]": "2021",
         }
         elements_cfg = str(context.get("elements_config_id") or "")
         if elements_cfg:
             form["client_attribution_metadata[elements_session_config_id]"] = elements_cfg
+        if context.get("elements_session_id"):
+            form["client_attribution_metadata[elements_session_id]"] = str(context["elements_session_id"])
         try:
             resp = self.stripe_http.post(
                 f"{base}/{intent_id}/confirm",
                 data=urlencode(form),
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
                 timeout=self.timeout,
             )
         except (OSError, RuntimeError, ValueError):
@@ -796,6 +832,8 @@ class CustomCheckoutProtocolClient:
                     status_override="read_only",
                     ok_override=True,
                 )
+            if not str(spec.get("currency") or "").strip():
+                self._populate_read_only_quote(context, original)
             target_country = (
                 str((billing or {}).get("country") or spec.get("country") or context.get("country") or "US")
                 .strip()
@@ -834,8 +872,23 @@ class CustomCheckoutProtocolClient:
             stopped = self._app_confirm(context)
             return stopped or self._reconcile_or_confirm_intent(context, read_only=False)
         except ProtocolPaymentError as exc:
-            return self._outcome(context, "unknown", exc.error_stage or stage, str(exc)[:240], code=exc.error_code)
-        except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-            return self._outcome(
-                context, "unknown", stage, f"upstream failure ({type(exc).__name__}); verify before retrying"
+            started = bool(
+                context.get("app_confirmation_started")
+                or context.get("stripe_confirmation_started")
+                or context.get("token_started")
             )
+            state = "unknown" if started else "request_rejected"
+            return self._outcome(context, state, exc.error_stage or stage, str(exc)[:240], code=exc.error_code)
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+            started = bool(
+                context.get("app_confirmation_started")
+                or context.get("stripe_confirmation_started")
+                or context.get("token_started")
+            )
+            state = "unknown" if started else "request_rejected"
+            msg = (
+                f"upstream failure ({type(exc).__name__}); verify before retrying"
+                if started
+                else f"pre-confirm failure ({type(exc).__name__})"
+            )
+            return self._outcome(context, state, stage, msg)

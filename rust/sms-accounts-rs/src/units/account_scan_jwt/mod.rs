@@ -5,8 +5,6 @@
 use pyo3::prelude::*;
 
 use crate::pyerr::error;
-#[allow(unused_imports)]
-use crate::pynum::Num;
 
 pub mod port;
 

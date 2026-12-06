@@ -22,6 +22,7 @@ _NATIVE_PAYPAL_REVERSE_HTML = load_native_module(
 _NATIVE_EXTRACT_HIDDEN_FIELDS = getattr(_NATIVE_PAYPAL_REVERSE_HTML, "extract_hidden_fields", None)
 _NATIVE_EXTRACT_INPUT_FIELDS = getattr(_NATIVE_PAYPAL_REVERSE_HTML, "extract_input_fields", None)
 _NATIVE_EXTRACT_SELECT_FIELDS = getattr(_NATIVE_PAYPAL_REVERSE_HTML, "extract_select_fields", None)
+_NATIVE_FIND_FORM_BY_FIELDS = getattr(_NATIVE_PAYPAL_REVERSE_HTML, "find_form_by_fields", None)
 _NATIVE_FIND_SIGNUP_FORM = getattr(_NATIVE_PAYPAL_REVERSE_HTML, "find_signup_form", None)
 _NATIVE_FIND_SUBMIT_FORM = getattr(_NATIVE_PAYPAL_REVERSE_HTML, "find_submit_form", None)
 _NATIVE_EXTRACT_CHALLENGE_FORM = getattr(_NATIVE_PAYPAL_REVERSE_HTML, "extract_challenge_form", None)
@@ -198,6 +199,14 @@ def extract_select_fields(form_html: str) -> dict[str, str]:
 
 def find_form_by_fields(html: str, current_url: str, field_names: list[str]) -> tuple[str, dict[str, str]] | None:
     """Find a form containing any of the specified field names."""
+    if (
+        _NATIVE_FIND_FORM_BY_FIELDS is not None
+        and isinstance(html, str)
+        and isinstance(current_url, str)
+        and isinstance(field_names, (list, tuple))
+        and all(isinstance(name, str) for name in field_names)
+    ):
+        return _NATIVE_FIND_FORM_BY_FIELDS(html, current_url, list(field_names))
     form_pattern = re.compile(r"<form[^>]*>(.*?)</form>", re.DOTALL | re.IGNORECASE)
     for match in form_pattern.finditer(html):
         form_html = match.group(0)

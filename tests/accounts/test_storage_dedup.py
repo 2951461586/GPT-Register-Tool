@@ -1,6 +1,7 @@
 import base64
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -438,6 +439,79 @@ class StorageDedupTests(unittest.TestCase):
         self.assertEqual(row["payment_method"], "upi")
         self.assertEqual(row["paypal_status"], "link_ready")
         self.assertIn("cs_live_UPI", row["paypal_url"])
+
+    def test_concurrent_marker_updates_preserve_all_blocks_and_write_session_json_atomically(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "accounts.sqlite3"
+            session_path = Path(tmp) / "concurrent.json"
+            session_path.write_text(json.dumps({"email": "race@example.com"}), encoding="utf-8")
+            with connection.database_path_override(db_path):
+                self.assertTrue(
+                    storage.upsert_account(
+                        {
+                            "email": "race@example.com",
+                            "success": True,
+                            "access_token": "at_race",
+                            "json_path": str(session_path),
+                        }
+                    )
+                )
+                errors: list[Exception] = []
+                barrier = threading.Barrier(3)
+
+                def _run(fn) -> None:
+                    try:
+                        barrier.wait(timeout=5)
+                        fn()
+                    except Exception as exc:  # pragma: no cover - surfaced by assertion below
+                        errors.append(exc)
+
+                threads = [
+                    threading.Thread(
+                        target=_run,
+                        args=(
+                            lambda: storage.mark_quota_status(
+                                "race@example.com", "正常", {"ok": True, "status_code": 200}
+                            ),
+                        ),
+                    ),
+                    threading.Thread(
+                        target=_run,
+                        args=(
+                            lambda: storage.mark_promotion_status(
+                                "race@example.com", "可领Plus优惠", {"plus_trial_eligible": True}
+                            ),
+                        ),
+                    ),
+                    threading.Thread(
+                        target=_run,
+                        args=(
+                            lambda: storage.mark_payment_qualification_status(
+                                "race@example.com", "合格", state="eligible", result={"ok": True}
+                            ),
+                        ),
+                    ),
+                ]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join(timeout=10)
+
+                self.assertEqual(errors, [])
+                conn = storage._connect()
+                try:
+                    row = conn.execute("SELECT raw_json FROM accounts WHERE email=?", ("race@example.com",)).fetchone()
+                finally:
+                    conn.close()
+                raw = json.loads(row["raw_json"])
+                disk = json.loads(session_path.read_text(encoding="utf-8"))
+                leftover_tmps = list(Path(tmp).glob("*.tmp"))
+
+        self.assertEqual(leftover_tmps, [])
+        for payload in (raw, disk):
+            self.assertEqual(payload["quota_status"], "正常")
+            self.assertEqual(payload["promotion_status"], "可领Plus优惠")
+            self.assertEqual(payload["payment_qualification"]["state"], "eligible")
 
 
 if __name__ == "__main__":

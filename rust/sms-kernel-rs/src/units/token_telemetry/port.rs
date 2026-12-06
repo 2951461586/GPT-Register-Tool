@@ -2,54 +2,12 @@
 
 #![forbid(unsafe_code)]
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use sms_py_common::jwt::py_urlsafe_b64decode_ascii as py_urlsafe_b64decode;
+use sms_py_common::pytext::py_trim;
 
 const HEX: &[u8; 16] = b"0123456789abcdef";
-
-#[inline]
-fn py_is_space(ch: char) -> bool {
-    ch.is_whitespace() || matches!(ch, '\u{001c}'..='\u{001f}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
-}
-
-fn py_urlsafe_b64decode(seg: &str) -> Option<Vec<u8>> {
-    if !seg.is_ascii() {
-        return None;
-    }
-    let pad = (4 - (seg.len() % 4)) % 4;
-    let mut cleaned = Vec::with_capacity(seg.len() + pad);
-    let mut saw_pad = false;
-    let mut pad_count = 0usize;
-    for b in seg.bytes().chain(std::iter::repeat_n(b'=', pad)) {
-        let mapped = match b {
-            b'-' => b'+',
-            b'_' => b'/',
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'+' | b'/' => b,
-            b'=' => {
-                saw_pad = true;
-                pad_count += 1;
-                cleaned.push(b'=');
-                if cleaned.len() % 4 == 0 && pad_count >= 1 {
-                    break;
-                }
-                continue;
-            }
-            _ => continue,
-        };
-        if saw_pad {
-            continue;
-        }
-        cleaned.push(mapped);
-    }
-    B64.decode(&cleaned).ok()
-}
 
 fn py_parse_int_str(raw: &str) -> i64 {
     let trimmed = py_trim(raw);

@@ -179,12 +179,61 @@ def _paypal_amount(session: Any) -> str:
     return f"{text} {currency}".strip()
 
 
+def _apply_session_bundle(
+    result: dict[str, Any],
+    record: dict[str, Any],
+    raw_json: str,
+    digest: bytes,
+    bundle: Mapping[str, Any],
+    *,
+    include_session: bool,
+) -> None:
+    result["at_probe_status_code"] = result["at_probe_status_code"] or str(bundle.get("at_probe_status_code") or "")
+    promotion_status = str(bundle.get("promotion_status") or "")
+    promotion_state = str(bundle.get("promotion_state") or "")
+    if promotion_marker_is_stale(promotion_status, promotion_state, result.get("at_probe_status_code")):
+        promotion_status = ""
+        promotion_state = ""
+    if promotion_status:
+        result["promotion_status"] = promotion_status
+        result["promotion_display"] = promotion_status
+    if promotion_state:
+        result["promotion_state"] = promotion_state
+    if bundle.get("has_team_trial"):
+        result["team_trial_eligible"] = bool(bundle.get("team_trial_eligible"))
+        if bundle.get("team_trial_state"):
+            result["team_trial_state"] = str(bundle.get("team_trial_state") or "")
+    qualification = str(bundle.get("payment_qualification_display") or "")
+    qualification_state = str(bundle.get("payment_qualification_state") or "")
+    if qualification:
+        result["payment_qualification_display"] = qualification
+    if qualification_state:
+        result["payment_qualification_state"] = qualification_state
+    result["imported_status"] = str(bundle.get("imported_status") or "")
+    result["paypal_amount"] = str(bundle.get("paypal_amount") or "")
+    result["identity"] = _identity_payload(record, bundle.get("identity_subset"))
+    if include_session:
+        cached_sanitized = bundle.get("sanitized_session")
+        public_session = (
+            dict(cached_sanitized)
+            if isinstance(cached_sanitized, dict)
+            else _sanitized_session(raw_json, _parsed_session(raw_json, _key=digest), _key=digest)
+        )
+        if isinstance(public_session, dict):
+            public_session.pop("quota", None)
+            public_session.pop("quota_status", None)
+            public_session.pop("quota_updated_at", None)
+            public_session.pop("wham_usage", None)
+        result["session"] = public_session
+
+
 def _record_payload(
     record: dict[str, Any],
     *,
     include_session: bool = True,
     _file_states: Mapping[str, dict[str, Any]] | None = None,
     _raw_digest: bytes | None = None,
+    _bundle: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     result = {key: record.get(key) for key in _PUBLIC_COLUMNS}
     if _file_states is not None:
@@ -225,45 +274,50 @@ def _record_payload(
     if isinstance(raw_json, str) and raw_json.strip():
         try:
             digest = _raw_digest if _raw_digest is not None else _session_cache_key(raw_json)
-            session = _parsed_session(raw_json, _key=digest)
-            result["at_probe_status_code"] = result["at_probe_status_code"] or _access_token_probe_status_code(session)
-            promotion_status, promotion_state = _promotion_presentation(session)
-            # A promotion probe that recorded an auth failure predates a later
-            # verified relogin (quota/account-scan token probe HTTP 200). The
-            # stale marker must not surface in the 优惠状态 column anymore.
-            if promotion_marker_is_stale(promotion_status, promotion_state, result.get("at_probe_status_code")):
-                promotion_status = ""
-                promotion_state = ""
-            if promotion_status:
-                result["promotion_status"] = promotion_status
-            if promotion_state:
-                result["promotion_state"] = promotion_state
-            if promotion_status:
-                result["promotion_display"] = promotion_status
-            _raw_promo_obj: object = session.get("promotion")
-            _promo_last = _raw_promo_obj.get("last_result") if isinstance(_raw_promo_obj, dict) else None
-            if isinstance(_promo_last, dict) and (
-                "team_trial_eligible" in _promo_last or _promo_last.get("team_trial_state")
-            ):
-                result["team_trial_eligible"] = bool(_promo_last.get("team_trial_eligible"))
-                if _promo_last.get("team_trial_state"):
-                    result["team_trial_state"] = str(_promo_last.get("team_trial_state") or "")
-            qualification, qualification_state = _payment_qualification_presentation(session)
-            if qualification:
-                result["payment_qualification_display"] = qualification
-            if qualification_state:
-                result["payment_qualification_state"] = qualification_state
-            result["imported_status"] = _imported_status(session)
-            result["paypal_amount"] = _paypal_amount(session)
-            result["identity"] = _identity_payload(record, session)
-            if include_session:
-                public_session = _sanitized_session(raw_json, session, _key=digest)
-                if isinstance(public_session, dict):
-                    public_session.pop("quota", None)
-                    public_session.pop("quota_status", None)
-                    public_session.pop("quota_updated_at", None)
-                    public_session.pop("wham_usage", None)
-                result["session"] = public_session
+            if _bundle is not None:
+                _apply_session_bundle(result, record, raw_json, digest, _bundle, include_session=include_session)
+            else:
+                session = _parsed_session(raw_json, _key=digest)
+                result["at_probe_status_code"] = result["at_probe_status_code"] or _access_token_probe_status_code(
+                    session
+                )
+                promotion_status, promotion_state = _promotion_presentation(session)
+                # A promotion probe that recorded an auth failure predates a later
+                # verified relogin (quota/account-scan token probe HTTP 200). The
+                # stale marker must not surface in the 优惠状态 column anymore.
+                if promotion_marker_is_stale(promotion_status, promotion_state, result.get("at_probe_status_code")):
+                    promotion_status = ""
+                    promotion_state = ""
+                if promotion_status:
+                    result["promotion_status"] = promotion_status
+                if promotion_state:
+                    result["promotion_state"] = promotion_state
+                if promotion_status:
+                    result["promotion_display"] = promotion_status
+                _raw_promo_obj: object = session.get("promotion")
+                _promo_last = _raw_promo_obj.get("last_result") if isinstance(_raw_promo_obj, dict) else None
+                if isinstance(_promo_last, dict) and (
+                    "team_trial_eligible" in _promo_last or _promo_last.get("team_trial_state")
+                ):
+                    result["team_trial_eligible"] = bool(_promo_last.get("team_trial_eligible"))
+                    if _promo_last.get("team_trial_state"):
+                        result["team_trial_state"] = str(_promo_last.get("team_trial_state") or "")
+                qualification, qualification_state = _payment_qualification_presentation(session)
+                if qualification:
+                    result["payment_qualification_display"] = qualification
+                if qualification_state:
+                    result["payment_qualification_state"] = qualification_state
+                result["imported_status"] = _imported_status(session)
+                result["paypal_amount"] = _paypal_amount(session)
+                result["identity"] = _identity_payload(record, session)
+                if include_session:
+                    public_session = _sanitized_session(raw_json, session, _key=digest)
+                    if isinstance(public_session, dict):
+                        public_session.pop("quota", None)
+                        public_session.pop("quota_status", None)
+                        public_session.pop("quota_updated_at", None)
+                        public_session.pop("wham_usage", None)
+                    result["session"] = public_session
         except (TypeError, ValueError):
             if include_session:
                 result["session"] = {}
@@ -387,6 +441,8 @@ _SESSION_PARSE_CACHE: "OrderedDict[bytes, Any]" = OrderedDict()
 _SESSION_PARSE_LOCK = threading.Lock()
 _SESSION_SANITIZE_CACHE: "OrderedDict[bytes, dict[str, Any]]" = OrderedDict()
 _SESSION_SANITIZE_LOCK = threading.Lock()
+_SESSION_BUNDLE_CACHE: "OrderedDict[bytes, dict[str, Any]]" = OrderedDict()
+_SESSION_BUNDLE_LOCK = threading.Lock()
 
 
 def _session_cache_key(raw_json: str) -> bytes:
@@ -432,6 +488,62 @@ _DEFAULT_SANITIZE = sanitize
 _NATIVE_DESKTOP_READ_BATCH = load_native_module(
     "sms-accounts-rs", "sms_accounts_rs.desktop_read_batch", "RUST_ANYTHING_UNIT_DESKTOP_READ_BATCH"
 )
+
+
+def _extract_desktop_row_bundle_batch(raw_jsons: list[str], include_session: bool = False) -> list[dict[str, Any]]:
+    native_fn = (
+        getattr(_NATIVE_DESKTOP_READ_BATCH, "_extract_desktop_row_bundle_batch", None)
+        if _NATIVE_DESKTOP_READ_BATCH is not None
+        else None
+    )
+    if native_fn is not None and sanitize is _DEFAULT_SANITIZE:
+        return native_fn(raw_jsons, bool(include_session))
+    out: list[dict[str, Any]] = []
+    for raw_json in raw_jsons:
+        try:
+            parsed = json.loads(raw_json)
+        except (TypeError, ValueError):
+            parsed = {}
+        session = parsed if isinstance(parsed, dict) else {}
+        promo_status, promo_state = _promotion_presentation(session)
+        _raw_promo_obj: object = session.get("promotion")
+        _promo_last = _raw_promo_obj.get("last_result") if isinstance(_raw_promo_obj, dict) else None
+        has_trial = isinstance(_promo_last, dict) and (
+            "team_trial_eligible" in _promo_last or bool(_promo_last.get("team_trial_state"))
+        )
+        qual_disp, qual_state = _payment_qualification_presentation(session)
+        identity_subset = {
+            key: session[key]
+            for key in (
+                "identity_context",
+                "auth_fingerprint_profile",
+                "fingerprint_key",
+                "device_id",
+                "auth_session_logging_id",
+            )
+            if session.get(key) is not None
+        }
+        out.append(
+            {
+                "at_probe_status_code": _access_token_probe_status_code(session),
+                "promotion_status": promo_status,
+                "promotion_state": promo_state,
+                "has_team_trial": has_trial,
+                "team_trial_eligible": bool(_promo_last.get("team_trial_eligible"))
+                if has_trial and isinstance(_promo_last, dict)
+                else False,
+                "team_trial_state": str(_promo_last.get("team_trial_state") or "")
+                if has_trial and isinstance(_promo_last, dict)
+                else "",
+                "payment_qualification_display": qual_disp,
+                "payment_qualification_state": qual_state,
+                "imported_status": _imported_status(session),
+                "paypal_amount": _paypal_amount(session),
+                "identity_subset": identity_subset,
+                "sanitized_session": sanitize(parsed) if include_session else None,
+            }
+        )
+    return out
 
 
 def _sanitize_raw_json_batch(raw_jsons: list[str]) -> list[Any]:
@@ -530,7 +642,7 @@ def _warm_desktop_read_caches(
     records: list[dict[str, Any]],
     *,
     include_session: bool,
-) -> tuple[dict[str, dict[str, Any]], list[bytes | None]]:
+) -> tuple[dict[str, dict[str, Any]], list[bytes | None], dict[bytes, dict[str, Any]]]:
     preloaded_states: dict[str, dict[str, Any]] = {}
     unique_paths: list[str] = []
     seen_paths: set[str] = set()
@@ -588,9 +700,50 @@ def _warm_desktop_read_caches(
         _session_cache_key(raw_json) if isinstance(raw_json, str) and raw_json.strip() else None
         for raw_json in (record.get("raw_json") for record in records)
     ]
-    if include_session and _NATIVE_DESKTOP_READ_BATCH is not None and sanitize is _DEFAULT_SANITIZE:
+    preloaded_bundles: dict[bytes, dict[str, Any]] = {}
+    native_bundle_fn = (
+        getattr(_NATIVE_DESKTOP_READ_BATCH, "_extract_desktop_row_bundle_batch", None)
+        if _NATIVE_DESKTOP_READ_BATCH is not None
+        else None
+    )
+    if native_bundle_fn is not None and sanitize is _DEFAULT_SANITIZE:
         missing: list[tuple[bytes, str]] = []
         seen_digests: set[bytes] = set()
+        with _SESSION_BUNDLE_LOCK, _SESSION_SANITIZE_LOCK:
+            for record, digest in zip(records, raw_digests, strict=True):
+                if digest is None or digest in seen_digests:
+                    continue
+                seen_digests.add(digest)
+                cached_bundle = _SESSION_BUNDLE_CACHE.get(digest)
+                cached_sanitized = _SESSION_SANITIZE_CACHE.get(digest) if include_session else None
+                if cached_bundle is not None and (not include_session or cached_sanitized is not None):
+                    _SESSION_BUNDLE_CACHE.move_to_end(digest)
+                    if include_session and cached_sanitized is not None:
+                        _SESSION_SANITIZE_CACHE.move_to_end(digest)
+                        preloaded_bundles[digest] = {**cached_bundle, "sanitized_session": cached_sanitized}
+                    else:
+                        preloaded_bundles[digest] = cached_bundle
+                else:
+                    missing.append((digest, record["raw_json"]))
+        if missing:
+            bundles = _extract_desktop_row_bundle_batch([raw for _, raw in missing], include_session=include_session)
+            with _SESSION_BUNDLE_LOCK, _SESSION_SANITIZE_LOCK:
+                for (digest, _), bundle in zip(missing, bundles, strict=True):
+                    sanitized = bundle.get("sanitized_session")
+                    stored_bundle = {**bundle, "sanitized_session": None}
+                    _SESSION_BUNDLE_CACHE[digest] = stored_bundle
+                    _SESSION_BUNDLE_CACHE.move_to_end(digest)
+                    while len(_SESSION_BUNDLE_CACHE) > _SESSION_CACHE_LIMIT:
+                        _SESSION_BUNDLE_CACHE.popitem(last=False)
+                    if include_session and sanitized is not None:
+                        _SESSION_SANITIZE_CACHE[digest] = sanitized
+                        _SESSION_SANITIZE_CACHE.move_to_end(digest)
+                        while len(_SESSION_SANITIZE_CACHE) > _SESSION_CACHE_LIMIT:
+                            _SESSION_SANITIZE_CACHE.popitem(last=False)
+                    preloaded_bundles[digest] = bundle
+    elif include_session and _NATIVE_DESKTOP_READ_BATCH is not None and sanitize is _DEFAULT_SANITIZE:
+        missing = []
+        seen_digests = set()
         with _SESSION_SANITIZE_LOCK:
             for record, digest in zip(records, raw_digests, strict=True):
                 if digest is None or digest in seen_digests:
@@ -609,7 +762,7 @@ def _warm_desktop_read_caches(
                     while len(_SESSION_SANITIZE_CACHE) > _SESSION_CACHE_LIMIT:
                         _SESSION_SANITIZE_CACHE.popitem(last=False)
 
-    return preloaded_states, raw_digests
+    return preloaded_states, raw_digests, preloaded_bundles
 
 
 def _session_file_state(record: dict[str, Any]) -> dict[str, Any]:
@@ -640,9 +793,15 @@ def _session_file_state(record: dict[str, Any]) -> dict[str, Any]:
 def read_accounts(runtime_config: ConfigInput = None, *, include_session: bool = True) -> list[dict[str, Any]]:
     config = resolve_runtime_config(runtime_config, workflow="storage")
     records = list_account_records(runtime_config=config)
-    file_states, raw_digests = _warm_desktop_read_caches(records, include_session=include_session)
+    file_states, raw_digests, bundles = _warm_desktop_read_caches(records, include_session=include_session)
     return [
-        _record_payload(row, include_session=include_session, _file_states=file_states, _raw_digest=digest)
+        _record_payload(
+            row,
+            include_session=include_session,
+            _file_states=file_states,
+            _raw_digest=digest,
+            _bundle=bundles.get(digest) if digest is not None else None,
+        )
         for row, digest in zip(records, raw_digests, strict=True)
     ]
 
@@ -688,10 +847,16 @@ def read_accounts_delta(
     changed = (
         records if since is None else [record for record in records if _as_epoch(record.get("updated_at")) > since]
     )
-    file_states, raw_digests = _warm_desktop_read_caches(changed, include_session=include_session)
+    file_states, raw_digests, bundles = _warm_desktop_read_caches(changed, include_session=include_session)
     return {
         "accounts": [
-            _record_payload(record, include_session=include_session, _file_states=file_states, _raw_digest=digest)
+            _record_payload(
+                record,
+                include_session=include_session,
+                _file_states=file_states,
+                _raw_digest=digest,
+                _bundle=bundles.get(digest) if digest is not None else None,
+            )
             for record, digest in zip(changed, raw_digests, strict=True)
         ],
         "ids": ids,

@@ -20,7 +20,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import quote, unquote
 
-from ..kernel.native_loader import load_native_module
+from ..kernel.native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
 from ..kernel.payment_contract import BILLING_REGIONS as BILLING_REGIONS
 
 _NATIVE_PROTOCOL_PAYMENT = load_native_module(
@@ -31,7 +31,6 @@ _NATIVE_DECODE_RV_TIMESTAMP_DICT = getattr(_NATIVE_PROTOCOL_PAYMENT, "_decode_rv
 _NATIVE_EXTRACT_RV_BUILD_FIELDS_DICT = getattr(_NATIVE_PROTOCOL_PAYMENT, "_extract_rv_build_fields_dict", None)
 _NATIVE_RV_TIMESTAMP_FROM_SCRIPT = getattr(_NATIVE_PROTOCOL_PAYMENT, "rv_timestamp_from_script", None)
 _NATIVE_QUOTE_FROM_PAYLOAD_STR = getattr(_NATIVE_PROTOCOL_PAYMENT, "_quote_from_payload_str", None)
-_NATIVE_SCALAR_TYPES = (str, type(None), bool, int, float)
 
 
 # ─── Hosted Checkout rv_timestamp codec & JS build-field extractor ────────────
@@ -348,9 +347,10 @@ def _expected_amount_from_object(payload: Mapping[str, Any]) -> int | None:
     if isinstance(total, Mapping):
         nested = total.get("total")
         if isinstance(nested, Mapping):
-            found = _as_minor_int(nested.get("minorUnitsAmount") or nested.get("due"))
-            if found is not None:
-                return found
+            for key in ("minorUnitsAmount", "due"):
+                found = _as_minor_int(nested.get(key))
+                if found is not None:
+                    return found
         for key in ("due", "minorUnitsAmount", "amount", "total"):
             found = _as_minor_int(total.get(key))
             if found is not None:
@@ -362,7 +362,9 @@ def _expected_amount_from_object(payload: Mapping[str, Any]) -> int | None:
         for item in items:
             if not isinstance(item, Mapping):
                 continue
-            found = _as_minor_int(item.get("amount") or item.get("amount_total"))
+            found = _as_minor_int(item.get("amount"))
+            if found is None:
+                found = _as_minor_int(item.get("amount_total"))
             if found is None:
                 continue
             running += found
@@ -389,7 +391,9 @@ def expected_amount_minor(payload: Any) -> int | None:
                     return found
     snapshot = payload.get("snapshot")
     if isinstance(snapshot, dict):
-        found = _as_minor_int(snapshot.get("amount_total") or snapshot.get("due"))
+        snap_total = _as_minor_int(snapshot.get("amount_total"))
+        snap_due = _as_minor_int(snapshot.get("due"))
+        found = snap_total if (snap_total is not None and (snap_total != 0 or snap_due is None)) else snap_due
         if found is not None:
             return found
     for wrapper in (
@@ -967,29 +971,45 @@ def classify_stripe_outcome(confirm: Any, poll: Any = None) -> dict[str, Any]:
 
     confirm_dict = confirm if isinstance(confirm, dict) else {}
     poll_dict = poll if isinstance(poll, dict) else {}
-    scan(confirm_dict.get("body") if "body" in confirm_dict else confirm_dict)
+    confirm_body = confirm_dict.get("body") if "body" in confirm_dict else confirm_dict
+    body_dict = confirm_body if isinstance(confirm_body, dict) else {}
+    scan(body_dict)
     scan(poll_dict)
 
     status = out["intent_status"].lower()
     raw_http = confirm_dict.get("status")
     confirm_http = raw_http if isinstance(raw_http, int) and not isinstance(raw_http, bool) else 0
     poll_state = str(poll_dict.get("state") or poll_dict.get("payment_object_status") or "").lower()
+    payment_status = str(poll_dict.get("payment_status") or body_dict.get("payment_status") or "").lower()
     err_code = out["code"].lower()
+    has_error = bool(out["decline_code"] or out["code"])
     gateway_unknown = not out["decline_code"] and (
         confirm_http in _GATEWAY_UNKNOWN_HTTP or err_code.startswith("stripe_http_5") or err_code == "stripe_http_408"
     )
-    if status in {"succeeded", "requires_capture"} or poll_state == "succeeded":
+    if (
+        status in {"succeeded", "requires_capture"}
+        or poll_state == "succeeded"
+        or (
+            not has_error
+            and confirm_http < 400
+            and (status in {"complete", "completed"} or payment_status in {"paid", "no_payment_required"})
+        )
+    ):
         out["state"] = "paid"
     elif err_code in _UNKNOWN_CONFIRM_CODES or gateway_unknown:
         out["state"] = "unknown"
+    elif "captcha" in out["message"].lower():
+        out["state"] = "challenge_required"
+    elif out["decline_code"]:
+        out["state"] = "card_declined"
     elif (
         err_code == "checkout_confirm_error"
         or confirm_http in {400, 429}
         or err_code in {"stripe_http_400", "stripe_http_429"}
     ):
         out["state"] = "confirm_error"
-    elif out["decline_code"] or out["code"]:
-        out["state"] = "challenge_required" if "captcha" in out["message"].lower() else "card_declined"
+    elif out["code"]:
+        out["state"] = "card_declined"
     elif status == "requires_action":
         out["state"] = "challenge_required"
     elif poll_state in {"failed", "canceled", "expired"}:
@@ -1027,6 +1047,14 @@ def project_elements_context(payload: Any) -> dict[str, Any]:
         customer_id = raw_customer.strip()
     elif isinstance(raw_customer, Mapping):
         candidate = str(raw_customer.get("id") or "").strip()
+        if not candidate.startswith("cus_"):
+            session_obj = raw_customer.get("customer_session")
+            if isinstance(session_obj, Mapping):
+                nested = session_obj.get("customer")
+                if isinstance(nested, str):
+                    candidate = nested.strip()
+                elif isinstance(nested, Mapping):
+                    candidate = str(nested.get("id") or "").strip()
         if candidate.startswith("cus_"):
             customer_id = candidate
 

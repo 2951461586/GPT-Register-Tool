@@ -3,20 +3,11 @@
 
 #![forbid(unsafe_code)]
 
+use sms_py_common::pytext::py_trim;
 const URL_PREFIX: &str = "https://chatgpt.com/backend-api/promo_campaign/check_coupon?coupon=";
 const URL_SUFFIX: &str = "&is_coupon_from_query_param=true";
 const DEFAULT_CAMPAIGN_ID: &str = "plus-1-month-free";
 const HEX: &[u8; 16] = b"0123456789ABCDEF";
-
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
-}
 
 #[inline]
 fn is_rfc3986_unreserved(b: u8) -> bool {

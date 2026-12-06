@@ -2,6 +2,7 @@
 //! `sms_tool/registration_drivers/data_saver.py`.
 
 use serde_json::Value;
+use sms_py_common::pytext::py_trim;
 
 const PROTECTED_KEYWORDS: &[&str] = &[
     "captcha",
@@ -43,16 +44,6 @@ const STATIC_EXTENSIONS: &[&str] = &[
     ".js", ".mjs", ".css", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".png", ".jpg", ".jpeg",
     ".gif", ".webp", ".avif", ".svg", ".ico",
 ];
-
-#[inline]
-fn py_is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001c}'..='\u{001f}' | '\u{0085}')
-}
-
-#[inline]
-fn py_trim(s: &str) -> &str {
-    s.trim_matches(py_is_space)
-}
 
 fn py_str_repr(s: &str, out: &mut String) {
     let use_double = s.contains('\'') && !s.contains('"');
@@ -312,6 +303,169 @@ pub fn is_cacheable_static_asset(
         || path.contains("/assets/"))
 }
 
+// ---------------------------------------------------------------------------
+// A6: Glob-matched request abort & combined route classifier
+// ---------------------------------------------------------------------------
+
+fn match_char_class(pat: &[char], start: usize, target: char) -> Option<(bool, usize)> {
+    // pat[start] == '['; find matching ']' following Python fnmatch rules.
+    let n = pat.len();
+    let mut j = start + 1;
+    if j < n && pat[j] == '!' {
+        j += 1;
+    }
+    if j < n && pat[j] == ']' {
+        j += 1;
+    }
+    while j < n && pat[j] != ']' {
+        j += 1;
+    }
+    if j >= n {
+        // No closing ']' -> treat '[' as a literal character.
+        return None;
+    }
+    let mut idx = start + 1;
+    let negate = if pat[idx] == '!' {
+        idx += 1;
+        true
+    } else {
+        false
+    };
+    let mut matched = false;
+    while idx < j {
+        if idx + 2 < j && pat[idx + 1] == '-' {
+            let lo = pat[idx];
+            let hi = pat[idx + 2];
+            if lo <= target && target <= hi {
+                matched = true;
+            }
+            idx += 3;
+        } else {
+            if pat[idx] == target {
+                matched = true;
+            }
+            idx += 1;
+        }
+    }
+    Some((if negate { !matched } else { matched }, j + 1))
+}
+
+/// Exact Python `fnmatch.fnmatchcase` glob matching (`*`, `?`, `[seq]`, `[!seq]`).
+pub(crate) fn fnmatchcase(name: &str, pattern: &str) -> bool {
+    let text: Vec<char> = name.chars().collect();
+    let pat: Vec<char> = pattern.chars().collect();
+    let (tn, pn) = (text.len(), pat.len());
+    let (mut ti, mut pi) = (0usize, 0usize);
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti: usize = 0;
+
+    while ti < tn {
+        if pi < pn {
+            match pat[pi] {
+                '*' => {
+                    star_pi = Some(pi);
+                    star_ti = ti;
+                    pi += 1;
+                    continue;
+                }
+                '?' => {
+                    ti += 1;
+                    pi += 1;
+                    continue;
+                }
+                '[' => {
+                    if let Some((ok, next_pi)) = match_char_class(&pat, pi, text[ti]) {
+                        if ok {
+                            ti += 1;
+                            pi = next_pi;
+                            continue;
+                        }
+                    } else if text[ti] == '[' {
+                        ti += 1;
+                        pi += 1;
+                        continue;
+                    }
+                }
+                c if c == text[ti] => {
+                    ti += 1;
+                    pi += 1;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if let Some(sp) = star_pi {
+            star_ti += 1;
+            ti = star_ti;
+            pi = sp + 1;
+        } else {
+            return false;
+        }
+    }
+    while pi < pn && pat[pi] == '*' {
+        pi += 1;
+    }
+    pi == pn
+}
+
+pub fn should_abort_request_parts(
+    url: &str,
+    resource_type: &str,
+    enabled: bool,
+    blocked_types: &[String],
+    blocked_patterns: &[String],
+) -> (bool, String) {
+    if !enabled {
+        return (false, String::new());
+    }
+    let raw_url = py_trim(url);
+    if raw_url.is_empty() {
+        return (false, String::new());
+    }
+    let lowered = raw_url.to_lowercase();
+    if !(lowered.starts_with("http://") || lowered.starts_with("https://")) {
+        return (false, String::new());
+    }
+    if PROTECTED_KEYWORDS.iter().any(|kw| lowered.contains(kw)) {
+        return (false, String::new());
+    }
+    let rtype = py_trim(resource_type).to_lowercase();
+    if !rtype.is_empty() && blocked_types.iter().any(|t| t == &rtype) {
+        return (true, format!("type:{rtype}"));
+    }
+    for pat in blocked_patterns {
+        if fnmatchcase(&lowered, &pat.to_lowercase()) {
+            return (true, format!("pattern:{pat}"));
+        }
+    }
+    (false, String::new())
+}
+
+pub fn classify_request_parts(
+    url: &str,
+    resource_type: &str,
+    method: &str,
+    enabled: bool,
+    blocked_types: &[String],
+    blocked_patterns: &[String],
+    cache_enabled: bool,
+) -> Result<(bool, String, bool), String> {
+    let (abort, reason) =
+        should_abort_request_parts(url, resource_type, enabled, blocked_types, blocked_patterns);
+    if abort {
+        return Ok((true, reason, false));
+    }
+    if !cache_enabled {
+        return Ok((false, String::new(), false));
+    }
+    let cacheable = is_cacheable_static_asset(
+        Value::String(url.to_string()),
+        Some(Value::String(resource_type.to_string())),
+        Some(Value::String(method.to_string())),
+    )?;
+    Ok((false, String::new(), cacheable))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -357,5 +511,50 @@ mod tests {
         assert_eq!(path_suffix("/a..js"), ".js");
         assert_eq!(path_suffix("/a."), "");
         assert_eq!(path_suffix("/assets/app.css/"), ".css");
+    }
+
+    #[test]
+    fn aborts_blocked_types_and_globs_while_sparing_protected_urls() {
+        let types = vec!["image".to_string(), "media".to_string()];
+        let pats = vec![
+            "*://chatgpt.com/ces/statsc/flush*".to_string(),
+            "*://analytics.tiktok.com/*".to_string(),
+        ];
+        assert_eq!(
+            should_abort_request_parts(
+                "https://chatgpt.com/ces/statsc/flush?x=1",
+                "fetch",
+                true,
+                &types,
+                &pats
+            ),
+            (true, "pattern:*://chatgpt.com/ces/statsc/flush*".to_string())
+        );
+        assert_eq!(
+            should_abort_request_parts(
+                "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/img.png",
+                "image",
+                true,
+                &types,
+                &pats
+            ),
+            (false, String::new())
+        );
+        assert_eq!(
+            classify_request_parts(
+                "https://cdn.oaistatic.com/assets/app.js",
+                "script",
+                "GET",
+                true,
+                &types,
+                &pats,
+                true
+            )
+            .unwrap(),
+            (false, String::new(), true)
+        );
+        assert!(fnmatchcase("abc1", "a[b-d]c[0-9]"));
+        assert!(!fnmatchcase("abc1", "a[!b-d]c[0-9]"));
+        assert!(fnmatchcase("a[b", "a[b"));
     }
 }

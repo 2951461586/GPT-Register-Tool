@@ -52,11 +52,18 @@ from sms_tool.payment.protocol_codec import (
     submission_failure_detail,
     submission_state,
 )
+from sms_tool.payment.checkout_contract import (
+    CHECKOUT_PLAN_NAMES,
+    build_plan_checkout_payload,
+    normalize_checkout_plan,
+)
 from sms_tool.payment.protocol_pay import (
     CUSTOM_PAYMENT_UA,
+    CUSTOM_STRIPE_API_VERSION,
     CustomCheckoutProtocolClient,
     HostedCheckoutProtocolClient,
     ProtocolPaymentError,
+    create_plan_checkout,
     execute_protocol_card_payment,
     load_card_from_env_or_file,
 )
@@ -686,8 +693,10 @@ def test_custom_checkout_forwards_country_polls_settlement_supports_team_plan_an
         },
         card=SYNTHETIC_CARD,
     )
-    assert recorded_taxes[0]["billing_details"]["country"] == "JP"
-    assert recorded_taxes[0]["billing_details"]["currency"] == "JPY"
+    assert recorded_taxes[0]["billing_country"] == "JP"
+    assert recorded_taxes[0]["currency"] == "jpy"
+    assert recorded_taxes[0]["billing_address"]["country"] == "JP"
+    assert "billing_details" not in recorded_taxes[0]
     assert sleeps == [0.25]
     assert res["ok"] is True
     assert res["state"] == "paid"
@@ -996,17 +1005,31 @@ def test_custom_checkout_sends_oaics_protocol_fields_and_consumes_confirm_respon
     assert elements_params["locale"] == "en-US"
     assert elements_params["browser_timezone"]
 
-    ctoken_form = parse_qs(stripe_a.post.call_args_list[0].kwargs["data"])
+    ctoken_call = stripe_a.post.call_args_list[0]
+    assert ctoken_call.kwargs["headers"]["Content-Type"] == "application/x-www-form-urlencoded"
+    ctoken_form = parse_qs(ctoken_call.kwargs["data"])
+    assert ctoken_form["_stripe_version"] == [CUSTOM_STRIPE_API_VERSION]
     assert ctoken_form["payment_user_agent"] == [CUSTOM_PAYMENT_UA]
-    assert ctoken_form["elements_session_id"] == ["elements_custom_1"]
+    assert "elements_session_id" not in ctoken_form
+    assert ctoken_form["client_attribution_metadata[elements_session_id]"] == ["elements_custom_1"]
+    assert ctoken_form["payment_method_data[client_attribution_metadata][elements_session_id]"] == ["elements_custom_1"]
+    assert ctoken_form["client_attribution_metadata[merchant_integration_subtype]"] == ["payment-element"]
+    assert ctoken_form["payment_method_data[client_attribution_metadata][merchant_integration_subtype]"] == [
+        "payment-element"
+    ]
     assert ctoken_form["client_attribution_metadata[elements_session_config_id]"] == ["cfg_custom_1"]
     assert ctoken_form["payment_method_data[client_attribution_metadata][elements_session_config_id]"] == [
         "cfg_custom_1"
     ]
     assert ctoken_form["guid"][0] and ctoken_form["muid"][0] and ctoken_form["sid"][0]
 
-    confirm_form = parse_qs(stripe_a.post.call_args_list[1].kwargs["data"])
+    confirm_call = stripe_a.post.call_args_list[1]
+    assert confirm_call.kwargs["headers"]["Content-Type"] == "application/x-www-form-urlencoded"
+    confirm_form = parse_qs(confirm_call.kwargs["data"])
+    assert confirm_form["_stripe_version"] == [CUSTOM_STRIPE_API_VERSION]
     assert confirm_form["payment_user_agent"] == [CUSTOM_PAYMENT_UA]
+    assert confirm_form["client_attribution_metadata[merchant_integration_subtype]"] == ["payment-element"]
+    assert confirm_form["client_attribution_metadata[elements_session_id]"] == ["elements_custom_1"]
     assert confirm_form["client_attribution_metadata[elements_session_config_id]"] == ["cfg_custom_1"]
     assert confirm_form["guid"] == ctoken_form["guid"]
     assert confirm_form["muid"] == ctoken_form["muid"]
@@ -1106,3 +1129,343 @@ def test_custom_checkout_confirm_transport_error_falls_through_to_reconcile_with
     assert res["ok"] is True
     assert res["state"] == "paid"
     assert stripe_http.post.call_count == 2  # confirmation_tokens + single confirm (never retried!)
+
+
+# ─── P0 wire, parsing, ledger, proxy, CLI country, and native plan checkout ──
+
+
+def test_p0_zero_due_amount_outcome_classification_and_nested_elements_customer() -> None:
+    # Zero-due amounts must not be dropped by falsy `or` chaining
+    assert expected_amount_minor({"snapshot": {"amount_total": 0}}) == 0
+    assert expected_amount_minor({"snapshot": {"amount_total": 0, "due": 0}}) == 0
+    assert expected_amount_minor({"snapshot": {"amount_total": 0, "due": 1500}}) == 1500
+    assert expected_amount_minor({"total": {"total": {"minorUnitsAmount": 0}}}) == 0
+    assert expected_amount_minor({"line_items": [{"amount": 0}]}) == 0
+
+    # Hosted 0-due complete / no_payment_required -> paid
+    zero_paid = classify_stripe_outcome(
+        {"status": 200, "body": {"status": "complete", "payment_status": "no_payment_required"}}
+    )
+    assert zero_paid["state"] == "paid"
+
+    # HTTP 400 with decline_code or captcha must not be masked as confirm_error
+    decline_400 = classify_stripe_outcome(
+        {
+            "status": 400,
+            "body": {"error": {"code": "card_declined", "decline_code": "generic_decline", "message": "Declined"}},
+        }
+    )
+    assert decline_400["state"] == "card_declined"
+    captcha_400 = classify_stripe_outcome(
+        {"status": 400, "body": {"error": {"code": "checkout_confirm_error", "message": "Captcha required"}}}
+    )
+    assert captcha_400["state"] == "challenge_required"
+    plain_400 = classify_stripe_outcome(
+        {"status": 400, "body": {"error": {"code": "checkout_confirm_error", "message": "Bad request"}}}
+    )
+    assert plain_400["state"] == "confirm_error"
+
+    # Live /v1/elements/sessions nests customer under customer.customer_session.customer
+    nested_str = project_elements_context({"customer": {"customer_session": {"customer": "cus_nested_str_1"}}})
+    assert nested_str["customer_id"] == "cus_nested_str_1"
+    nested_dict = project_elements_context(
+        {"customer": {"customer_session": {"customer": {"id": "cus_nested_dict_2"}}}}
+    )
+    assert nested_dict["customer_id"] == "cus_nested_dict_2"
+
+
+def test_hosted_form_content_type_customer_email_mismatch_requote_and_session_close() -> None:
+    session = MagicMock()
+    session.headers = {}
+    post_headers: list[dict[str, str]] = []
+    tokenize_emails: list[str] = []
+
+    responses = [
+        _FakeResp(
+            200,
+            {
+                "eid": "eid_1",
+                "currency": "usd",
+                "config_id": "cfg_1",
+                "customer_email": "buyer@example.test",
+                "total_summary": {"due": 2500},
+            },
+        ),
+        _FakeResp(200, {"config_id": "cfg_1", "total_summary": {"due": 2500}}),
+        _FakeResp(200, {"config_id": "cfg_1", "total_summary": {"due": 2500}}),
+        _FakeResp(200, {"config_id": "cfg_1", "total_summary": {"due": 2500}}),
+        _FakeResp(200, {"config_id": "cfg_2", "total_summary": {"due": 2500}}),
+        _FakeResp(200, {"id": "pm_tok_1"}),
+        _FakeResp(400, {"error": {"code": "checkout_amount_mismatch", "message": "Amount changed"}}),
+        # Follow-up re-quote fails with 400: must return structured confirm_error, not raise!
+        _FakeResp(400, {"error": {"code": "stripe_http_400", "message": "Session expired during requote"}}),
+    ]
+
+    def fake_post(url: str, **kwargs: Any) -> _FakeResp:
+        post_headers.append(dict(kwargs.get("headers") or {}))
+        if url.endswith("/payment_methods"):
+            tokenize_emails.append(str(kwargs["data"].get("billing_details[email]") or ""))
+        return responses.pop(0)
+
+    session.get.side_effect = [_FakeResp(200, {"session_id": "elements_h1"}), _FakeResp(200, text="")]
+    session.post.side_effect = fake_post
+
+    client = HostedCheckoutProtocolClient(session=session, sleep_fn=lambda _: None)
+    res = client.pay(
+        f"https://pay.openai.com/c/pay/{SYNTHETIC_CS}",
+        publishable_key=SYNTHETIC_PK,
+        card=SYNTHETIC_CARD,
+        country="US",
+    )
+    assert all(hdr.get("Content-Type") == "application/x-www-form-urlencoded" for hdr in post_headers)
+    assert tokenize_emails == ["buyer@example.test"]
+    assert res["ok"] is False
+    assert res["state"] == "confirm_error"
+
+    # Caller-injected session must not be closed; internally owned session must be closed
+    client.close()
+    session.close.assert_not_called()
+    owned_session = MagicMock()
+    owned_session.headers = {}
+    with patch("sms_tool.payment.protocol_pay_hosted._new_session", return_value=owned_session):
+        owned_client = HostedCheckoutProtocolClient(sleep_fn=lambda _: None)
+        owned_client.close()
+    owned_session.close.assert_called_once()
+
+
+def test_custom_checkout_p0_blocked_result_return_url_fallback_account_id_and_preconfirm_nonlocking(
+    tmp_path: Path,
+) -> None:
+    open_us = {
+        "checkout_session_id": SYNTHETIC_OAICS,
+        "publishable_key": SYNTHETIC_PK,
+        "status": "open",
+        "payment_status": "unpaid",
+        "currency": "usd",
+        "checkout_state": {"currency": "usd", "total": {"total": {"minorUnitsAmount": 2000}}},
+    }
+    complete_us = {**open_us, "status": "complete", "payment_status": "paid"}
+    spec = {
+        "checkout_url": f"https://chatgpt.com/checkout/openai_llc/{SYNTHETIC_OAICS}",
+        "checkout_id": SYNTHETIC_OAICS,
+        "publishable_key": SYNTHETIC_PK,
+        "currency": "USD",
+        "country": "US",
+        "amount_minor": 2000,
+    }
+
+    # 1. Confirm {"result": "blocked"} -> request_rejected (via checkout_confirm_blocked)
+    stripe_blk = MagicMock()
+    stripe_blk.headers = {}
+    stripe_blk.get.side_effect = [_FakeResp(200, {"session_id": "el_1"})]
+    stripe_blk.post.side_effect = [_FakeResp(200, {"id": "ctoken_blk_1"})]
+    blk_gets = [_FakeResp(200, open_us)]
+    blk_posts = [
+        _FakeResp(200, {"checkout_session": open_us}),
+        _FakeResp(200, {"ok": True}),
+        _FakeResp(200, {"result": "blocked", "reason": "risk_velocity"}),
+    ]
+    blk_client = CustomCheckoutProtocolClient(
+        access_token="at_test",
+        checkout_get_fn=lambda *_a: blk_gets.pop(0),
+        checkout_post_fn=lambda *_a: blk_posts.pop(0),
+        stripe_session=stripe_blk,
+        sleep_fn=lambda _: None,
+    )
+    blk_res = blk_client.run({}, spec, card=SYNTHETIC_CARD, billing=billing_address_for("US"))
+    assert blk_res["state"] == "request_rejected"
+    assert "risk_velocity" in blk_res["message"]
+
+    # 2. Missing confirm_return_url falls back to chatgpt_checkout_verify; /subscriptions passes ?account_id=
+    recorded_gets: list[str] = []
+    stripe_ok = MagicMock()
+    stripe_ok.headers = {}
+    stripe_ok.get.side_effect = [
+        _FakeResp(200, {"customer": {"customer_session": {"customer": "cus_ok_1"}}}),
+        _FakeResp(200, {"id": "pi_ok_1", "status": "requires_confirmation", "amount": 2000, "currency": "usd"}),
+    ]
+    stripe_ok.post.side_effect = [
+        _FakeResp(200, {"id": "ctoken_ok_1"}),
+        _FakeResp(200, {"id": "pi_ok_1", "status": "succeeded"}),
+    ]
+    ok_gets = [
+        _FakeResp(200, open_us),
+        _FakeResp(200, open_us),
+        _FakeResp(200, complete_us),
+        _FakeResp(200, {"plan_type": "plus", "is_active": True}),
+    ]
+    ok_posts = [
+        _FakeResp(200, {"checkout_session": open_us}),
+        _FakeResp(200, {"ok": True}),
+        _FakeResp(200, {"payment_intent": {"id": "pi_ok_1", "client_secret": "pi_ok_1_secret_xyz"}}),
+        _FakeResp(200, {"success": True}),
+    ]
+
+    def fake_get_track(url: str, *_args: Any) -> _FakeResp:
+        recorded_gets.append(url)
+        return ok_gets.pop(0)
+
+    ok_client = CustomCheckoutProtocolClient(
+        access_token="at_test",
+        account_id="acct_user_42",
+        checkout_get_fn=fake_get_track,
+        checkout_post_fn=lambda *_a: ok_posts.pop(0),
+        stripe_session=stripe_ok,
+        sleep_fn=lambda _: None,
+    )
+    ok_ctx: dict[str, Any] = {}
+    ok_res = ok_client.run(ok_ctx, spec, card=SYNTHETIC_CARD, billing=billing_address_for("US"))
+    assert ok_res["ok"] is True
+    assert ok_ctx["intent_return_url"].startswith("https://chatgpt.com/checkout/verify?")
+    assert any(url.endswith("/subscriptions?account_id=acct_user_42") for url in recorded_gets)
+
+    # 3. Pre-confirm error returns request_rejected and must NOT lock PaymentOperationStore
+    pre_client = CustomCheckoutProtocolClient(
+        access_token="at_test",
+        checkout_get_fn=lambda *_a: _FakeResp(401, {"detail": "expired"}),
+        checkout_post_fn=lambda *_a: _FakeResp(200, {}),
+        stripe_session=MagicMock(),
+    )
+    pre_res = pre_client.run({}, spec, card=SYNTHETIC_CARD, billing=billing_address_for("US"))
+    assert pre_res["state"] == "request_rejected"
+    assert pre_res["code"] == "checkout_read_http_401"
+
+    runtime_cfg = {"runtime_dir": str(tmp_path)}
+    with patch("sms_tool.payment.protocol_pay.pay_custom_checkout", return_value=pre_res):
+        first = execute_protocol_card_payment(
+            spec["checkout_url"],
+            publishable_key=SYNTHETIC_PK,
+            access_token="at_test",
+            card=SYNTHETIC_CARD,
+            runtime_config=runtime_cfg,
+        )
+    assert first["state"] == "request_rejected"
+    with patch(
+        "sms_tool.payment.protocol_pay.pay_custom_checkout",
+        return_value={"ok": True, "status": "completed", "state": "paid"},
+    ) as retry_mock:
+        second = execute_protocol_card_payment(
+            spec["checkout_url"],
+            publishable_key=SYNTHETIC_PK,
+            access_token="at_test",
+            card=SYNTHETIC_CARD,
+            runtime_config=runtime_cfg,
+        )
+    retry_mock.assert_called_once()
+    assert second["ok"] is True
+
+
+def test_wire_new_session_normalizes_socks5_and_disables_trust_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _FakeCurlSession:
+        def __init__(self, *, impersonate: str) -> None:
+            self.impersonate = impersonate
+            self.headers: dict[str, str] = {}
+            self.proxies: dict[str, str] = {}
+            self.trust_env = True
+
+    fake_curl = MagicMock()
+    fake_curl.Session.side_effect = lambda **kw: _FakeCurlSession(impersonate=kw["impersonate"])
+    monkeypatch.setattr(wire, "curl_requests", fake_curl)
+
+    sess = wire._new_session("socks5://user:pass@127.0.0.1:1080")
+    assert sess.trust_env is False
+    assert sess.proxies == {
+        "http": "socks5h://user:pass@127.0.0.1:1080",
+        "https": "socks5h://user:pass@127.0.0.1:1080",
+    }
+
+
+def test_native_plan_checkout_payload_and_creation_for_plus_go_pro_and_team() -> None:
+    assert normalize_checkout_plan("plus") == ("plus", "chatgptplusplan")
+    assert normalize_checkout_plan("go") == ("go", "chatgptgoplan")
+    assert normalize_checkout_plan("pro_lite") == ("pro_lite", "chatgptprolite")
+    assert normalize_checkout_plan("pro") == ("pro", "chatgptpro")
+    assert normalize_checkout_plan("pro_max") == ("pro_max", "chatgptpromax")
+    assert normalize_checkout_plan("chatgptgoplan") == ("go", "chatgptgoplan")
+    assert set(CHECKOUT_PLAN_NAMES) == {"plus", "go", "pro_lite", "pro", "pro_max", "team"}
+
+    go_payload = build_plan_checkout_payload(plan="go", country="IN", promo=False)
+    assert go_payload["plan_name"] == "chatgptgoplan"
+    assert go_payload["billing_details"] == {"country": "IN", "currency": "INR"}
+    assert go_payload["checkout_ui_mode"] == "custom"
+    assert go_payload["checkout_source"] == "chatgpt_web_merged"
+    assert "promo_campaign" not in go_payload
+
+    plus_promo = build_plan_checkout_payload(plan="plus", country="JP", promo=True)
+    assert plus_promo["plan_name"] == "chatgptplusplan"
+    assert plus_promo["billing_details"] == {"country": "JP", "currency": "JPY"}
+    assert plus_promo["promo_campaign"]["promo_campaign_id"] == "plus-1-month-free"
+
+    team_trial = build_plan_checkout_payload(plan="team", country="US", promo_code="team-1-month-free", seat_quantity=5)
+    assert team_trial["plan_name"] == "chatgptteamplan"
+    assert team_trial["checkout_ui_mode"] == "hosted"
+    assert team_trial["promo_campaign"]["promo_campaign_id"] == "team-1-month-free"
+    assert "promo_code" not in team_trial
+
+    # Native create_plan_checkout: parses oaics_ session and falls back to stripe_client_bootstrap for pk_
+    posted: list[tuple[str, dict[str, Any]]] = []
+    bootstrapped: list[str] = []
+
+    def fake_post(url: str, body: dict[str, Any], *_rest: Any) -> _FakeResp:
+        posted.append((url, body))
+        return _FakeResp(
+            200,
+            {
+                "checkout_session_id": SYNTHETIC_OAICS,
+                "processor_entity": "openai_ie",
+                "customer_session_client_secret": "cuss_test_1",
+            },
+        )
+
+    def fake_get(url: str, *_rest: Any) -> _FakeResp:
+        bootstrapped.append(url)
+        return _FakeResp(200, {"publishable_key": SYNTHETIC_PK})
+
+    created = create_plan_checkout(
+        plan="pro",
+        access_token="at_test",
+        country="JP",
+        account_id="acct_pro_1",
+        checkout_post_fn=fake_post,
+        checkout_get_fn=fake_get,
+    )
+    assert created["ok"] is True
+    assert created["plan"] == "pro"
+    assert created["plan_name"] == "chatgptpro"
+    assert created["checkout_session_id"] == SYNTHETIC_OAICS
+    assert created["processor_entity"] == "openai_ie"
+    assert created["publishable_key"] == SYNTHETIC_PK
+    assert created["checkout_url"] == f"https://chatgpt.com/checkout/openai_ie/{SYNTHETIC_OAICS}"
+    assert created["currency"] == "JPY"
+    assert posted[0][1]["plan_name"] == "chatgptpro"
+    assert bootstrapped and bootstrapped[0].endswith("/payments/stripe_client_bootstrap")
+    assert link_manager.create_plan_checkout is create_plan_checkout
+
+
+def test_cli_payment_proxy_countries_derived_from_catalog_includes_es() -> None:
+    from sms_tool.cli_parsers.payment import PAYMENT_PROXY_COUNTRIES
+    from sms_tool.payment.catalog import PAYMENT_CATALOG
+
+    assert "ES" in PAYMENT_PROXY_COUNTRIES
+    for code in PAYMENT_CATALOG.stage_countries:
+        assert code in PAYMENT_PROXY_COUNTRIES
+    for method in PAYMENT_CATALOG.methods.values():
+        assert method.country in PAYMENT_PROXY_COUNTRIES
+
+    parser = cli.build_parser()
+    args = parser.parse_args(
+        [
+            "--payment-method",
+            "bizum",
+            "--checkout-proxy-country",
+            "ES",
+            "--approve-proxy-country",
+            "ES",
+            "--promotion-proxy-country",
+            "ES",
+        ]
+    )
+    assert args.payment_method == "bizum"
+    assert args.checkout_proxy_country == "ES"
+    assert args.approve_proxy_country == "ES"
+    assert args.promotion_proxy_country == "ES"

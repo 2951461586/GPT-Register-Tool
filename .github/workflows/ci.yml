@@ -155,6 +155,7 @@ jobs:
       - run: >-
           cargo test --manifest-path native/proxy_pool_rs/Cargo.toml --release
       - run: python scripts/rust_crates_guard.py --cargo-check
+      - run: cargo test --manifest-path rust/Cargo.toml --workspace --lib --no-default-features
       # The dependency view is *generated*: this step fails when the committed
       # `docs/current/dependency-graph.md` and the source disagree, so the
       # cycle/mutual-pair numbers cannot go stale the way a hand-built review

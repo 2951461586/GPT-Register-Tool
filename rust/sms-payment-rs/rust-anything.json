@@ -150,6 +150,40 @@
       ]
     },
     {
+      "name": "checkout-contract-parse-rs",
+      "module": "sms_payment_rs.checkout_contract_parse",
+      "unit": "sms_tool/payment/checkout_contract.py",
+      "cases": 3,
+      "speedup": "7.5×",
+      "exports": [
+        {
+          "name": "extract_stripe_capability_evidence",
+          "file": "sms_tool/payment/checkout_contract.py",
+          "line": 420,
+          "params": [
+            {
+              "name": "payload",
+              "ts_type": "Record<string, unknown>",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "fallback_currency",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
       "name": "extract-server-parse-rs",
       "module": "sms_payment_rs.extract_server_parse",
       "unit": "sms_tool/pay_link/extract_server.py",
@@ -435,7 +469,7 @@
       "name": "paypal-reverse-html-rs",
       "module": "sms_payment_rs.paypal_reverse_html",
       "unit": "sms_tool/paypal/reverse_protocol.py",
-      "cases": 1459,
+      "cases": 1461,
       "speedup": "2.8×",
       "exports": [
         {
@@ -554,6 +588,36 @@
             {
               "name": "current_url",
               "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "tuple | undefined",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "find_form_by_fields",
+          "file": "sms_tool/paypal/reverse_protocol.py",
+          "line": 200,
+          "params": [
+            {
+              "name": "html",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "current_url",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "field_names",
+              "ts_type": "string[]",
               "optional": false,
               "rest": false
             }
