@@ -2366,3 +2366,114 @@ def test_mark_promotion_status_persists_machine_trial_flags(tmp_path):
     assert raw["promotion"]["team_trial_eligible"] is True
     assert raw["promotion"]["plus_trial_eligible"] is True
     assert raw["promotion"]["team_trial_state"] == "eligible"
+
+
+def test_load_seed_session_by_email_rehydrates_partial_registered_mailbox_credentials(tmp_path):
+    from sms_tool.session import refresh as session_refresh
+
+    record = {
+        "email": "half@example.invalid",
+        "status": "partial_registered",
+        "registration_state": "partial_registered",
+        "mailbox_provider": "remail",
+        "mailbox_source": "runtime\\mailbox_reclaim.txt",
+        "mailbox_token": "tok_remail_synthetic",
+        "cookie_header": "oai-did=test-did",
+        "registration_country": "US",
+        "access_token": "",
+        "oauth_refresh_token": "",
+        "password": "",
+        "json_path": "",
+        "raw_json": '{"email":"half@example.invalid","status":"pending","success":false,"mailbox":{"provider":"remail"}}',
+    }
+    with patch.object(session_refresh, "get_account_record", return_value=record):
+        data, json_path = session_refresh.load_seed_session(email="half@example.invalid")
+
+    assert json_path == ""
+    assert data["mailbox_provider"] == "remail"
+    assert data["mailbox_token"] == "tok_remail_synthetic"
+    assert data["cookie_header"] == "oai-did=test-did"
+    assert data["status"] == "partial_registered"
+    assert data["registration_state"] == "partial_registered"
+
+
+def test_mark_successful_relogin_promotes_partial_registered_to_registered_active():
+    data = {
+        "email": "half@example.invalid",
+        "success": False,
+        "status": "partial_registered",
+        "registration_state": "partial_registered",
+        "error": "existing_account_user_already_exists:continue_to_login",
+    }
+    account_recovery._mark_successful_relogin(
+        data,
+        {"ok": True, "status": "active", "status_code": 200, "quota_status": "可用"},
+        now=1_800_000_000,
+    )
+    assert data["success"] is True
+    assert data["status"] == "registered"
+    assert data["registration_state"] == "active"
+    assert "error" not in data
+
+
+def test_refresh_local_quota_relogins_partial_registered_missing_at_and_clears_guard(tmp_path):
+    from sms_tool.accounts import recovery_batch
+    from sms_tool.registration.retry_guard import RegistrationRetryGuard
+
+    guard_path = tmp_path / "registration_retry_guard.json"
+    cfg = {"chatgpt": {}, "storage": {"runtime_dir": str(tmp_path)}, "account_health": {}}
+    guard = RegistrationRetryGuard(cfg, path=guard_path)
+    guard.mark_dead_end("half@example.invalid", reason="user_already_exists")
+    assert "half@example.invalid" in guard.dead_end_emails()
+
+    accounts_by_email = {
+        "half@example.invalid": {
+            "email": "half@example.invalid",
+            "status": "partial_registered",
+            "registration_state": "partial_registered",
+            "access_token": "",
+            "mailbox_provider": "remail",
+            "mailbox_token": "tok_remail_synthetic",
+        },
+        "bare@example.invalid": {
+            "email": "bare@example.invalid",
+            "status": "partial_registered",
+            "access_token": "",
+        },
+    }
+    relogin_seen: list[str] = []
+
+    def fake_relogin(account, **_kwargs):
+        relogin_seen.append(str(account["email"]))
+        return {"ok": True, "probe": {"ok": True, "status": "active", "status_code": 200, "quota_status": "可用"}}
+
+    with (
+        patch.object(account_recovery, "CFG", cfg),
+        patch.object(account_recovery, "get_account_record", side_effect=lambda em: accounts_by_email.get(em)),
+        patch.object(
+            account_recovery,
+            "probe_account_liveness",
+            return_value={
+                "ok": False,
+                "mode": "local",
+                "status": "unknown",
+                "quota_status": "缺少AT",
+                "error": "missing_access_token",
+            },
+        ),
+        patch.object(account_recovery, "relogin_codex_account", side_effect=fake_relogin),
+        patch.object(account_recovery, "mark_quota_status", return_value=True),
+        patch.object(account_recovery, "clear_stale_promotion_at_marker", return_value=True),
+        patch.object(account_recovery, "mailbox_relogin_allowed", return_value=True),
+        patch.object(recovery_batch, "RegistrationRetryGuard", lambda _cfg: guard),
+    ):
+        summary = recovery_batch.refresh_local_quota_statuses(
+            ["half@example.invalid", "bare@example.invalid"],
+            workers=1,
+            relogin_on_401=True,
+        )
+
+    assert relogin_seen == ["half@example.invalid"]
+    assert summary["relogin_attempted"] == 1
+    assert summary["relogin_success"] == 1
+    assert "half@example.invalid" not in guard.dead_end_emails()

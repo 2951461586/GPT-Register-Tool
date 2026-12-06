@@ -33,10 +33,11 @@ from ..codex.oauth import collect_codex_oauth_tokens
 from .account_terminal import text_has_account_deactivated
 from .account_liveness import probe_account_liveness
 from .account_recovery import (
+    _has_relogin_material,
     is_permanently_deactivated,
     relogin_codex_account,
 )
-from .recovery_batch import refresh_local_quota_statuses
+from .recovery_batch import clear_retry_guard_on_recovery, refresh_local_quota_statuses
 from ..session.refresh import load_seed_session
 from ..storage import upsert_account
 from ..kernel.error_classification import classify_error
@@ -220,7 +221,8 @@ def _scan_one(
     refresh_result = {"ok": False, "mode": "none", "error": "missing_refresh_token"}
     relogin_result = {}
 
-    recovering_401 = quota_relogin_on_401 and _token_probe_is_invalid(token_probe)
+    missing_at_recoverable = not str(data.get("access_token") or "").strip() and _has_relogin_material(data)
+    recovering_401 = quota_relogin_on_401 and (_token_probe_is_invalid(token_probe) or missing_at_recoverable)
     if deep_probe and refresh_token and not recovering_401:
         refresh_result = _refresh_with_openai_oauth(data, refresh_token, proxy=proxy)
         if refresh_result.get("ok"):
@@ -530,8 +532,17 @@ def _persist_scan(data: dict[str, Any] | None, json_path: str, result: dict[str,
             "at_invalid",
             "access_token_invalid",
             "token_invalidated",
+            "partial_registered",
+            "pending",
         }:
             updated["status"] = "registered"
+        if str(updated.get("registration_state") or "").strip().lower() in {
+            "partial_registered",
+            "at_probe_pending",
+            "at_probe_transport_unknown",
+            "retry_pending",
+        }:
+            updated["registration_state"] = "active"
     elif status in {"relogin_failed", "scan_failed"} and _token_probe_is_invalid(
         (result or {}).get("token_probe") or {}
     ):
@@ -909,6 +920,8 @@ def _attempt_scan_relogin(email, data, json_path="", proxy=None, timeout=120, fa
         refreshed.setdefault("email", email)
         if str(refreshed.get("access_token") or "").strip():
             refreshed_probe = dict(relogin.get("probe") or {})
+            if refreshed_probe.get("ok"):
+                clear_retry_guard_on_recovery(email, CFG)
             return relogin, refreshed, (refreshed_json_path or json_path), refreshed_probe
         relogin = dict(relogin)
         relogin["ok"] = False

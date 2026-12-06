@@ -190,6 +190,26 @@ def save_refreshed(refreshed, json_path):
     return json_path
 
 
+def _rehydrate_seed_from_record(data: dict, record: dict, *, has_session_file: bool) -> None:
+    """Restore credential/mailbox columns stripped from safe_snapshot() back into seed data."""
+    data.setdefault("email", record.get("email", ""))
+    for key in (
+        "mailbox_provider",
+        "mailbox_source",
+        "mailbox_token",
+        "mailbox_refresh_token",
+        "cookie_header",
+        "totp_secret",
+        "registration_country",
+    ):
+        if not str(data.get(key) or "").strip() and str(record.get(key) or "").strip():
+            data[key] = record[key]
+    if not has_session_file:
+        for key in ("status", "registration_state"):
+            if str(record.get(key) or "").strip():
+                data[key] = record[key]
+
+
 def load_seed_session(email="", session_file=""):
     if session_file:
         path = Path(session_file)
@@ -204,15 +224,7 @@ def load_seed_session(email="", session_file=""):
         if lookup_email:
             record = get_account_record(lookup_email)
             if record:
-                data.setdefault("email", record.get("email", lookup_email))
-                for key in (
-                    "mailbox_provider",
-                    "mailbox_source",
-                    "mailbox_token",
-                    "mailbox_refresh_token",
-                ):
-                    if not str(data.get(key) or "").strip() and str(record.get(key) or "").strip():
-                        data[key] = record[key]
+                _rehydrate_seed_from_record(data, record, has_session_file=True)
                 if not str(data.get("password") or "").strip() and str(record.get("password") or "").strip():
                     data["password"] = record["password"]
         return data, str(path)
@@ -228,12 +240,13 @@ def load_seed_session(email="", session_file=""):
                     data.update(raw_data)
             except Exception:
                 pass
-        if json_path and Path(json_path).exists():
+        has_file = bool(json_path and Path(json_path).exists())
+        if has_file:
             file_data = _read_json(Path(json_path))
             if isinstance(file_data, dict):
                 data = {**data, **file_data}
         if record:
-            data.setdefault("email", record.get("email", ""))
+            _rehydrate_seed_from_record(data, record, has_session_file=has_file)
             data.setdefault("access_token", record.get("access_token", ""))
             data.setdefault("oauth_refresh_token", record.get("oauth_refresh_token", ""))
             db_password = str(record.get("password") or "").strip()

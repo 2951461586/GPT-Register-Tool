@@ -62,6 +62,35 @@ def _prune_liveness_snapshots(directory, keep: int = _LIVENESS_SNAPSHOT_KEEP, ex
     return removed
 
 
+def _can_relogin(
+    relogin_on_401: bool,
+    email: str,
+    liveness_401: bool,
+    probe: Any,
+    account: dict[str, Any],
+    has_relogin_material: Any,
+) -> bool:
+    """True when auto-relogin should run for a 401 token or a missing-AT partial_registered row."""
+    if not (relogin_on_401 and email) or (isinstance(probe, dict) and probe.get("terminal")):
+        return False
+    if liveness_401:
+        return True
+    return (
+        isinstance(probe, dict)
+        and str(probe.get("error") or "").strip().lower() == "missing_access_token"
+        and bool(has_relogin_material(account))
+    )
+
+
+def clear_retry_guard_on_recovery(email: str, cfg: Any) -> None:
+    if not email:
+        return
+    try:
+        RegistrationRetryGuard(cfg).record(email, success=True)
+    except (OSError, RuntimeError, ValueError, TypeError) as exc:
+        logger.debug("post-relogin retry guard cleanup skipped: %s", exc)
+
+
 def _probe_is_fresh_definitive(probe: dict[str, Any] | None) -> TypeGuard[dict[str, Any]]:
     if not isinstance(probe, dict) or not probe:
         return False
@@ -184,7 +213,7 @@ def refresh_local_quota_statuses(
             )
             initial_status = str(probe.get("quota_status") or probe.get("status") or "unknown")
             liveness_401 = _probe_is_token_invalid(probe)
-            relogin_eligible = bool(relogin_on_401 and liveness_401 and email and not probe.get("terminal"))
+            relogin_eligible = _can_relogin(relogin_on_401, email, liveness_401, probe, account, _has_relogin_material)
             if email and relogin_on_401 and liveness_401:
                 mark_quota_status(email, initial_status, quota_result=probe)
             relogin, probe, relogin_attempted, mailbox_auth_invalid, effective_deadline = _run_optional_401_relogin(
@@ -413,10 +442,10 @@ def _run_optional_401_relogin(
                             logger.debug("post-relogin cleanup skipped: %s", exc)
                         try:
                             clear_relogin_failure(email)
-                            if probe.get("ok"):
-                                RegistrationRetryGuard(cfg).record(email, success=True)
                         except (OSError, RuntimeError, ValueError, TypeError) as exc:
                             logger.debug("post-relogin cleanup skipped: %s", exc)
+                        if probe.get("ok"):
+                            clear_retry_guard_on_recovery(email, cfg)
                 elif relogin:
                     record_relogin_failure(email, relogin)
                 mailbox_auth_invalid = str(relogin.get("error") or "") == "mailbox_auth_invalid"

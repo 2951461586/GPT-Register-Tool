@@ -463,6 +463,49 @@ class ScanFailureStatusTests(unittest.TestCase):
         # A real failure still reports its reason.
         assert account_scan._oauth_error({"error": "token_invalid"}) == "token_invalid"
 
+    def test_scan_one_relogins_partial_registered_missing_at_and_promotes_status(self):
+        from sms_tool.accounts import account_scan
+
+        seed_before = {
+            "email": "half@example.invalid",
+            "status": "partial_registered",
+            "registration_state": "partial_registered",
+            "access_token": "",
+            "mailbox_provider": "remail",
+            "mailbox_token": "tok_remail_synthetic",
+        }
+        seed_after = {
+            **seed_before,
+            "access_token": "fresh_at_token",
+            "status": "partial_registered",
+            "registration_state": "partial_registered",
+        }
+        with (
+            patch(
+                "sms_tool.accounts.account_scan.load_seed_session",
+                side_effect=[(seed_before, ""), (seed_after, "sessions/half.json")],
+            ),
+            patch(
+                "sms_tool.accounts.account_scan.relogin_codex_account",
+                return_value={"ok": True, "probe": {"ok": True, "status": "active", "status_code": 200}},
+            ) as relogin_mock,
+            patch("sms_tool.accounts.account_scan.clear_retry_guard_on_recovery") as clear_guard,
+            patch("sms_tool.accounts.account_scan._openai_refresh_token", return_value=""),
+            patch("sms_tool.accounts.account_scan.collect_codex_oauth_tokens") as collect,
+            patch("sms_tool.accounts.account_scan.atomic_write_text"),
+            patch("sms_tool.accounts.account_scan.upsert_account") as mock_upsert,
+        ):
+            result = account_scan._scan_one(0, 1, "half@example.invalid", quota_relogin_on_401=True)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["scan_status"], "alive")
+        relogin_mock.assert_called_once()
+        clear_guard.assert_called_once()
+        collect.assert_not_called()
+        saved = mock_upsert.call_args.args[0]
+        self.assertEqual(saved["status"], "registered")
+        self.assertEqual(saved["registration_state"], "active")
+
 
 if __name__ == "__main__":
     unittest.main()

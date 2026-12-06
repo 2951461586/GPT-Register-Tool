@@ -88,8 +88,17 @@ def mark_successful_relogin(
         "at_invalid",
         "access_token_invalid",
         "token_invalidated",
+        "partial_registered",
+        "pending",
     }:
         data["status"] = "registered"
+    if str(data.get("registration_state") or "").strip().lower() in {
+        "partial_registered",
+        "at_probe_pending",
+        "at_probe_transport_unknown",
+        "retry_pending",
+    }:
+        data["registration_state"] = "active"
     data.pop("error", None)
     if promotion_auth_failure_fn(data):
         data["promotion_status"] = ""
