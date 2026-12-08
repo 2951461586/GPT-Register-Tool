@@ -9,6 +9,7 @@ from ..kernel.error_classification import (
     EDGE_CHALLENGE,
     EDGE_UNKNOWN,
     edge_challenge_verdict,
+    is_socket_reset_error,
     is_terminal_registration_error,
 )
 from ..kernel.native_loader import load_native_module
@@ -262,6 +263,9 @@ def request_retry_delay():
         return 2.0
 
 
+SOCKET_RESET_FAST_RETRY_DELAY = 0.25
+
+
 def is_transient_transport_error(error):
     if _NATIVE_IS_TRANSIENT_TRANSPORT_ERROR is not None:
         if error is None or isinstance(error, str):
@@ -269,6 +273,47 @@ def is_transient_transport_error(error):
         return _NATIVE_IS_TRANSIENT_TRANSPORT_ERROR(str(error or ""))
     text = str(error or "").lower()
     return any(marker in text for marker in TRANSIENT_MARKERS)
+
+
+def reset_session_transport(session) -> bool:
+    """Drop a poisoned pooled socket/Curl handle in-place while keeping cookies & TLS options."""
+    reset_fn = getattr(session, "reset_transport", None)
+    if callable(reset_fn):
+        try:
+            return bool(reset_fn())
+        except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
+            return False
+    if getattr(session, "_closed", False) or getattr(session, "_is_customized_curl", False):
+        return False
+    try:
+        if getattr(session, "_use_thread_local_curl", False):
+            local = getattr(session, "_local", None)
+            if local is None:
+                return False
+            old_curl = getattr(local, "curl", None)
+            if old_curl is None:
+                return False
+            setattr(local, "curl", None)
+            old_curl.close()
+            return True
+        old_curl = getattr(session, "_curl", None)
+        if old_curl is not None and callable(getattr(old_curl, "close", None)):
+            fresh = type(old_curl)(debug=bool(getattr(session, "debug", False)))
+            attach = getattr(session, "_attach_share", None)
+            if callable(attach):
+                attach(fresh)
+            session._curl = fresh
+            old_curl.close()
+            return True
+    except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
+        return False
+    return False
+
+
+def _retry_delay_seconds(attempt: int, base_delay: float, *, socket_reset: bool) -> float:
+    if socket_reset and attempt == 1:
+        return min(base_delay, SOCKET_RESET_FAST_RETRY_DELAY)
+    return transport_backoff(attempt, base_delay)
 
 
 def request_with_retry(session, method, url, *, label="", attempts=None, retry_delay=None, **kwargs):
@@ -336,12 +381,15 @@ def request_with_retry(session, method, url, *, label="", attempts=None, retry_d
             # Asking classification directly keeps the transport layer free of
             # any import back edge into the policy layer. Do not "restore" the
             # policy call here -- that reintroduces the layering violation.
-            if not is_transient_transport_error(error) or is_terminal_registration_error(error):
+            socket_reset = is_socket_reset_error(error)
+            if (not is_transient_transport_error(error) and not socket_reset) or is_terminal_registration_error(error):
                 raise
             if attempt >= max_attempts:
                 raise
-            # Exponential backoff: base_delay * 2^(attempt-1), capped at 15s
-            delay = transport_backoff(attempt, base_delay)
+            if socket_reset:
+                reset_session_transport(session)
+                caller = getattr(session, method.lower())
+            delay = _retry_delay_seconds(attempt, base_delay, socket_reset=socket_reset)
             prefix = f"  {label} " if label else "  "
             print(f"{prefix}transport retry {attempt}/{max_attempts}: {sanitize_text(error)}")
             if delay:

@@ -962,10 +962,26 @@ def protocol_card_payment(args: Any, context: PaymentCommandContext) -> None:
     access_token, auth_ctx = context.resolve_access_token(args)
     cookie_header = str(auth_ctx.get("cookie_header") or "") if isinstance(auth_ctx, Mapping) else ""
     account_id = str(auth_ctx.get("account_id") or "") if isinstance(auth_ctx, Mapping) else ""
-    device_id = str(getattr(args, "device_id", None) or "")
+    identity_ctx = auth_ctx.get("identity_context") if isinstance(auth_ctx, Mapping) else None
+    fingerprint_profile = (
+        str(
+            auth_ctx.get("auth_fingerprint_profile")
+            or (identity_ctx.get("fingerprint_key") if isinstance(identity_ctx, Mapping) else "")
+            or ""
+        ).strip()
+        if isinstance(auth_ctx, Mapping)
+        else ""
+    )
+    device_id = str(
+        getattr(args, "device_id", None)
+        or (auth_ctx.get("device_id") if isinstance(auth_ctx, Mapping) else "")
+        or (identity_ctx.get("device_id") if isinstance(identity_ctx, Mapping) else "")
+        or ""
+    ).strip()
     runtime_cfg = (
         None if read_only else (context.runtime_config if context.runtime_config is not None else lm._config_data())
     )
+    fp_kw = {"fingerprint_profile": fingerprint_profile} if fingerprint_profile else {}
     try:
         result = lm.execute_protocol_card_payment(
             checkout_url,
@@ -982,6 +998,7 @@ def protocol_card_payment(args: Any, context: PaymentCommandContext) -> None:
             read_only=read_only,
             quote_only=quote_only,
             runtime_config=runtime_cfg,
+            **fp_kw,
         )
     except lm.ProtocolPaymentError as exc:
         result = {

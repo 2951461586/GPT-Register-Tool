@@ -60,17 +60,13 @@ fn str_trimmed_cow<'a>(obj: &'a Option<Bound<'_, PyAny>>) -> std::borrow::Cow<'a
                 }
             };
         }
-        return std::borrow::Cow::Owned(
-            s.to_string_lossy().trim_matches(py_is_space).to_string(),
-        );
+        return std::borrow::Cow::Owned(s.to_string_lossy().trim_matches(py_is_space).to_string());
     }
     if !val.is_truthy().unwrap_or(false) {
         return std::borrow::Cow::Borrowed("");
     }
     val.str()
-        .map(|s| {
-            std::borrow::Cow::Owned(s.to_string_lossy().trim_matches(py_is_space).to_string())
-        })
+        .map(|s| std::borrow::Cow::Owned(s.to_string_lossy().trim_matches(py_is_space).to_string()))
         .unwrap_or(std::borrow::Cow::Borrowed(""))
 }
 
@@ -252,8 +248,7 @@ fn summarize_registration_funnel(
             .unwrap_or(false);
 
         // Proxy audit: egress consistency + edge challenge counters
-        let audit_opt = map_get(&row, k_proxy_audit, k_get)
-            .filter(|v| is_mapping(v, &mapping_abc));
+        let audit_opt = map_get(&row, k_proxy_audit, k_get).filter(|v| is_mapping(v, &mapping_abc));
         if let Some(ref audit) = audit_opt {
             let exp_val = map_get(audit, k_expected_country, k_get);
             let act_val = map_get(audit, k_actual_country, k_get);
@@ -285,8 +280,8 @@ fn summarize_registration_funnel(
         }
 
         // Device identity over every attempt
-        let dev_id_opt = map_get(&row, k_device_identity, k_get)
-            .filter(|v| is_mapping(v, &mapping_abc));
+        let dev_id_opt =
+            map_get(&row, k_device_identity, k_get).filter(|v| is_mapping(v, &mapping_abc));
         if let Some(ref dev) = dev_id_opt {
             match map_get(dev, k_reused, k_get) {
                 Some(flag) if flag.is_instance_of::<PyBool>() => {
@@ -308,8 +303,8 @@ fn summarize_registration_funnel(
 
         if success {
             acc.registered += 1;
-            let identity_opt = map_get(&row, k_identity_context, k_get)
-                .filter(|v| is_mapping(v, &mapping_abc));
+            let identity_opt =
+                map_get(&row, k_identity_context, k_get).filter(|v| is_mapping(v, &mapping_abc));
             let fp_val = map_get(&row, k_auth_fp, k_get);
             let dev_val = map_get(&row, k_device_id, k_get);
             let fp = str_trimmed_cow(&fp_val);
@@ -361,9 +356,8 @@ fn summarize_registration_funnel(
                 };
             if !fc_set.contains(code_cow.as_ref()) {
                 let classified = classify_fn.call1((&row,))?;
-                code_cow = std::borrow::Cow::Owned(
-                    classified.str()?.to_string_lossy().into_owned(),
-                );
+                code_cow =
+                    std::borrow::Cow::Owned(classified.str()?.to_string_lossy().into_owned());
             }
             let final_class = if fc_set.contains(code_cow.as_ref()) {
                 code_cow.as_ref()
@@ -392,11 +386,7 @@ fn summarize_registration_funnel(
                     }
                 }
             }
-            port::FunnelAccum::inc(
-                &mut acc.by_stage,
-                stage.as_deref().unwrap_or("unknown"),
-                1,
-            );
+            port::FunnelAccum::inc(&mut acc.by_stage, stage.as_deref().unwrap_or("unknown"), 1);
         }
     }
 
@@ -404,40 +394,42 @@ fn summarize_registration_funnel(
     let promo_map = promotion.filter(|p| is_mapping(p, &mapping_abc));
     let checked = promo_map.is_some();
     let mut promo_sources: BTreeMap<String, i64> = BTreeMap::new();
-    let (probe_total, probe_ok, eligible, unauthorized, transport_failed) =
-        if let Some(promo) = promo_map {
-            let total = py_int_or_zero(map_get(promo, intern!(py, "total"), k_get))?.max(0);
-            let ok = py_int_or_zero(map_get(promo, k_success, k_get))?.max(0);
-            let elig = py_int_or_zero(map_get(promo, intern!(py, "trial_eligible"), k_get))?.max(0);
-            let unauth = py_int_or_zero(map_get(promo, intern!(py, "unauthorized"), k_get))?.max(0);
-            let tf = py_int_or_zero(map_get(promo, intern!(py, "transport_failed"), k_get))?.max(0);
-            if let Some(res_any) = map_get(promo, intern!(py, "results"), k_get)
-                && let Ok(res_list) = res_any.cast::<PyList>()
-            {
-                let k_probe = intern!(py, "probe");
-                let k_proxy_source = intern!(py, "proxy_source");
-                for prow in res_list.iter() {
-                    if !is_mapping(&prow, &mapping_abc) {
-                        continue;
-                    }
-                    let src = match map_get(&prow, k_probe, k_get)
-                        .filter(|v| is_mapping(v, &mapping_abc))
-                    {
-                        Some(probe) => str_trimmed(map_get(&probe, k_proxy_source, k_get)).to_lowercase(),
+    let (probe_total, probe_ok, eligible, unauthorized, transport_failed) = if let Some(promo) =
+        promo_map
+    {
+        let total = py_int_or_zero(map_get(promo, intern!(py, "total"), k_get))?.max(0);
+        let ok = py_int_or_zero(map_get(promo, k_success, k_get))?.max(0);
+        let elig = py_int_or_zero(map_get(promo, intern!(py, "trial_eligible"), k_get))?.max(0);
+        let unauth = py_int_or_zero(map_get(promo, intern!(py, "unauthorized"), k_get))?.max(0);
+        let tf = py_int_or_zero(map_get(promo, intern!(py, "transport_failed"), k_get))?.max(0);
+        if let Some(res_any) = map_get(promo, intern!(py, "results"), k_get)
+            && let Ok(res_list) = res_any.cast::<PyList>()
+        {
+            let k_probe = intern!(py, "probe");
+            let k_proxy_source = intern!(py, "proxy_source");
+            for prow in res_list.iter() {
+                if !is_mapping(&prow, &mapping_abc) {
+                    continue;
+                }
+                let src =
+                    match map_get(&prow, k_probe, k_get).filter(|v| is_mapping(v, &mapping_abc)) {
+                        Some(probe) => {
+                            str_trimmed(map_get(&probe, k_proxy_source, k_get)).to_lowercase()
+                        }
                         None => String::new(),
                     };
-                    let key = if port::is_valid_proxy_source(&src) {
-                        src.as_str()
-                    } else {
-                        "unknown"
-                    };
-                    port::FunnelAccum::inc(&mut promo_sources, key, 1);
-                }
+                let key = if port::is_valid_proxy_source(&src) {
+                    src.as_str()
+                } else {
+                    "unknown"
+                };
+                port::FunnelAccum::inc(&mut promo_sources, key, 1);
             }
-            (Some(total), Some(ok), Some(elig), Some(unauth), Some(tf))
-        } else {
-            (None, None, None, None, None)
-        };
+        }
+        (Some(total), Some(ok), Some(elig), Some(unauth), Some(tf))
+    } else {
+        (None, None, None, None, None)
+    };
 
     let out = PyDict::new(py);
     out.set_item(intern!(py, "attempted"), attempted)?;
@@ -446,7 +438,10 @@ fn summarize_registration_funnel(
         intern!(py, "registered_per_attempted"),
         opt_rate_to_py(py, port::py_rate_4(acc.registered, attempted))?,
     )?;
-    out.set_item(intern!(py, "unreported"), (attempted - acc.row_count).max(0))?;
+    out.set_item(
+        intern!(py, "unreported"),
+        (attempted - acc.row_count).max(0),
+    )?;
     out.set_item(
         intern!(py, "registration_failures_by_class"),
         btree_to_pydict(py, &acc.by_class)?,
@@ -539,10 +534,7 @@ fn summarize_registration_funnel(
 /// `combine_registration_funnels`.
 #[pyfunction]
 #[pyo3(name = "combine_registration_funnels", signature = (funnels))]
-fn combine_registration_funnels(
-    py: Python<'_>,
-    funnels: &Bound<'_, PyAny>,
-) -> PyResult<Py<PyAny>> {
+fn combine_registration_funnels(py: Python<'_>, funnels: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let mapping_abc = py.import("collections.abc")?.getattr("Mapping")?;
     let k_get = intern!(py, "get");
     let k_items = intern!(py, "items");
@@ -603,11 +595,36 @@ fn combine_registration_funnels(
         registered += py_int_or_zero(map_get(&row, k_registered, k_get))?;
         unreported += py_int_or_zero(map_get(&row, k_unreported, k_get))?;
 
-        merge_counter_map(&mut classes, map_get(&row, k_by_class, k_get), &mapping_abc, k_items)?;
-        merge_counter_map(&mut stages, map_get(&row, k_by_stage, k_get), &mapping_abc, k_items)?;
-        merge_counter_map(&mut egress, map_get(&row, k_egress, k_get), &mapping_abc, k_items)?;
-        merge_counter_map(&mut fingerprint, map_get(&row, k_fp, k_get), &mapping_abc, k_items)?;
-        merge_counter_map(&mut devices, map_get(&row, k_dev_cons, k_get), &mapping_abc, k_items)?;
+        merge_counter_map(
+            &mut classes,
+            map_get(&row, k_by_class, k_get),
+            &mapping_abc,
+            k_items,
+        )?;
+        merge_counter_map(
+            &mut stages,
+            map_get(&row, k_by_stage, k_get),
+            &mapping_abc,
+            k_items,
+        )?;
+        merge_counter_map(
+            &mut egress,
+            map_get(&row, k_egress, k_get),
+            &mapping_abc,
+            k_items,
+        )?;
+        merge_counter_map(
+            &mut fingerprint,
+            map_get(&row, k_fp, k_get),
+            &mapping_abc,
+            k_items,
+        )?;
+        merge_counter_map(
+            &mut devices,
+            map_get(&row, k_dev_cons, k_get),
+            &mapping_abc,
+            k_items,
+        )?;
 
         if let Some(edge) = map_get(&row, k_edge, k_get).filter(|v| is_mapping(v, &mapping_abc)) {
             edge_hits += py_count(map_get(&edge, k_hits, k_get));
@@ -616,8 +633,7 @@ fn combine_registration_funnels(
             edge_rotate_failed += py_count(map_get(&edge, k_rotate_failed, k_get));
         }
 
-        if let Some(dev) =
-            map_get(&row, k_dev_ident, k_get).filter(|v| is_mapping(v, &mapping_abc))
+        if let Some(dev) = map_get(&row, k_dev_ident, k_get).filter(|v| is_mapping(v, &mapping_abc))
         {
             dev_reused += py_count(map_get(&dev, k_reused, k_get));
             dev_fresh += py_count(map_get(&dev, k_fresh, k_get));
@@ -676,14 +692,17 @@ fn combine_registration_funnels(
 
     let promo_dict = PyDict::new(py);
     promo_dict.set_item(k_checked, checked_any)?;
-    promo_dict.set_item(k_total, opt_i64_to_py(py, checked_any.then_some(probe_total))?)?;
-    promo_dict.set_item(k_successful, opt_i64_to_py(py, checked_any.then_some(probe_ok))?)?;
+    promo_dict.set_item(
+        k_total,
+        opt_i64_to_py(py, checked_any.then_some(probe_total))?,
+    )?;
+    promo_dict.set_item(
+        k_successful,
+        opt_i64_to_py(py, checked_any.then_some(probe_ok))?,
+    )?;
     promo_dict.set_item(
         intern!(py, "failed"),
-        opt_i64_to_py(
-            py,
-            checked_any.then_some((probe_total - probe_ok).max(0)),
-        )?,
+        opt_i64_to_py(py, checked_any.then_some((probe_total - probe_ok).max(0)))?,
     )?;
     promo_dict.set_item(
         intern!(py, "successful_per_registered"),

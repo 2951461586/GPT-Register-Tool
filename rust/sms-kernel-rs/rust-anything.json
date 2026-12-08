@@ -91,6 +91,42 @@
           "is_generator": false,
           "type_params": [],
           "uses_instanceof": false
+        },
+        {
+          "name": "_extract_chatgpt_client_version",
+          "file": "sms_tool/transport/auth_headers.py",
+          "line": 65,
+          "params": [
+            {
+              "name": "html",
+              "ts_type": "string | null",
+              "optional": true,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "validate_protocol_fingerprint",
+          "file": "sms_tool/transport/auth_headers.py",
+          "line": 90,
+          "params": [
+            {
+              "name": "fingerprint",
+              "ts_type": "Record<string, unknown>",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
         }
       ]
     },
@@ -657,31 +693,65 @@
       "name": "proxy-edge-probe-rs",
       "module": "sms_kernel_rs.proxy_edge_probe",
       "unit": "sms_tool/proxy/edge_probe.py",
-      "cases": 92,
+      "cases": 474,
       "speedup": "1.3×",
       "exports": [
         {
           "name": "classify_edge_response",
           "file": "sms_tool/proxy/edge_probe.py",
-          "line": 135,
+          "line": 110,
           "params": [
             {
               "name": "status_code",
-              "ts_type": "number",
+              "ts_type": "int",
               "optional": false,
               "rest": false
             },
             {
               "name": "body",
-              "ts_type": "string | undefined",
+              "ts_type": "string",
               "optional": true,
-              "rest": false
+              "rest": false,
+              "default": "\"\""
             },
             {
               "name": "headers",
-              "ts_type": "unknown",
+              "ts_type": "Record<string, unknown> | tuple[] | undefined",
               "optional": true,
+              "rest": false,
+              "default": "None"
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "classify_edge_challenge",
+          "file": "sms_tool/proxy/edge_probe.py",
+          "line": 124,
+          "params": [
+            {
+              "name": "status_code",
+              "ts_type": "int",
+              "optional": false,
               "rest": false
+            },
+            {
+              "name": "body",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            },
+            {
+              "name": "headers",
+              "ts_type": "Record<string, unknown> | tuple[] | undefined",
+              "optional": true,
+              "rest": false,
+              "default": "None"
             }
           ],
           "returns": "string",
@@ -805,6 +875,40 @@
             }
           ],
           "returns": "unknown[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "registration-policy-rs",
+      "module": "sms_kernel_rs.registration_policy",
+      "unit": "sms_tool/registration/policy.py",
+      "cases": 343,
+      "speedup": "8.0×",
+      "exports": [
+        {
+          "name": "retry_decision_fields",
+          "file": "sms_tool/registration/policy.py",
+          "line": 55,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "failure_class",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            }
+          ],
+          "returns": "tuple",
           "is_async": false,
           "is_generator": false,
           "type_params": [],
@@ -985,6 +1089,69 @@
             }
           ],
           "returns": "[string, number, number]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "geo-payload-parse-rs",
+      "module": "sms_kernel_rs.geo_payload_parse",
+      "unit": "sms_tool/geo/resolver.py",
+      "cases": 18,
+      "speedup": "5.8×",
+      "exports": [
+        {
+          "name": "_extract_asn",
+          "file": "sms_tool/geo/resolver.py",
+          "line": 165,
+          "params": [
+            {
+              "name": "data",
+              "ts_type": "Record<string, unknown>",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_parse_trace_fields",
+          "file": "sms_tool/geo/resolver.py",
+          "line": 300,
+          "params": [
+            {
+              "name": "text",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "[string, string] | undefined",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_normalize_geo_fields",
+          "file": "sms_tool/geo/resolver.py",
+          "line": 265,
+          "params": [
+            {
+              "name": "data",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "tuple | undefined",
           "is_async": false,
           "is_generator": false,
           "type_params": [],

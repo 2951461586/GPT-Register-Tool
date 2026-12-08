@@ -27,6 +27,7 @@ _NATIVE_PROXY_EDGE_PROBE = load_native_module(
     "sms-kernel-rs", "sms_kernel_rs.proxy_edge_probe", "RUST_ANYTHING_UNIT_PROXY_EDGE_PROBE"
 )
 _NATIVE_CLASSIFY_EDGE_RESPONSE = getattr(_NATIVE_PROXY_EDGE_PROBE, "classify_edge_response", None)
+_NATIVE_CLASSIFY_EDGE_CHALLENGE = getattr(_NATIVE_PROXY_EDGE_PROBE, "classify_edge_challenge", None)
 _UNSET = object()
 
 # 注册表顺序即匹配优先序（cancelled 最先）。以下公共元组名被多个模块与测试
@@ -129,6 +130,22 @@ CONFIGURATION_ERROR_MARKERS = _CONFIGURATION_CLASS.markers
 # because this is pure classification -- the transport layer needs it and must
 # not import registration policy to get it. 单一事实源在 failure_registry。
 TERMINAL_ERROR_MARKERS = _TERMINAL_MARKERS
+
+SOCKET_RESET_MARKERS: tuple[str, ...] = (
+    "curl: (35)",
+    "connection was reset",
+    "connection closed abruptly",
+    "ssl_connect",
+    "ssl_error_syscall",
+    "broken pipe",
+    "unexpected eof",
+)
+
+
+def is_socket_reset_error(error: Any) -> bool:
+    """True when the transport failed on a peer/TLS socket reset before HTTP reply."""
+    lowered = str(error or "").strip().lower()
+    return any(marker in lowered for marker in SOCKET_RESET_MARKERS)
 
 
 def error_text(value) -> str:
@@ -312,14 +329,37 @@ def _response_headers(response: Any):
     return headers if isinstance(headers, (Mapping, list, tuple)) else None
 
 
+def classify_edge_challenge(
+    status_code: int,
+    body: str = "",
+    headers: Mapping[str, Any] | Sequence[tuple[str, str]] | None = None,
+    *,
+    _native_fn: Any = _UNSET,
+) -> str:
+    """Fused pure classification of an in-flow ``403``/``429`` edge challenge."""
+    native_fn = _NATIVE_CLASSIFY_EDGE_CHALLENGE if _native_fn is _UNSET else _native_fn
+    if (
+        native_fn is not None
+        and (status_code is None or isinstance(status_code, (int, float, str, bool)))
+        and (body is None or isinstance(body, str))
+        and (headers is None or type(headers) in (dict, list, tuple))
+    ):
+        return str(native_fn(status_code, body, headers))
+    code = _as_int(status_code)
+    if code not in (403, 429):
+        return EDGE_UNKNOWN
+    text = str(body or "")
+    if text_has_account_deactivated(text):
+        return EDGE_NOT_CHALLENGE
+    if classify_edge_response(code, text, headers) == BLOCKED:
+        return EDGE_CHALLENGE
+    return EDGE_NOT_CHALLENGE
+
+
 def edge_challenge_verdict(response: Any, *, body_limit: int = 4096) -> str:
     """Decide whether an in-flow ``403``/``429`` is an exit-level CF challenge."""
     status = _response_status_code(response)
     if status not in (403, 429):
         return EDGE_UNKNOWN
     body = _response_body_text(response, max(0, int(body_limit or 0)))
-    if text_has_account_deactivated(body):
-        return EDGE_NOT_CHALLENGE
-    if classify_edge_response(status, body, _response_headers(response)) == BLOCKED:
-        return EDGE_CHALLENGE
-    return EDGE_NOT_CHALLENGE
+    return classify_edge_challenge(status, body, _response_headers(response))

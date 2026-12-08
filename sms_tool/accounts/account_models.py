@@ -76,6 +76,7 @@ class AccountSessionModel:
     pipeline_timing: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
     quota: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
     workspace: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+    prefetched_accounts_check: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
     # Payment-method enumeration written by
     # ``store.markers.mark_promotion_status``.  It has to be a declared field
     # because ``safe_snapshot()`` is a *closed* whitelist and
@@ -156,6 +157,7 @@ class AccountSessionModel:
             pipeline_timing=MappingProxyType(dict(_mapping(value.get("pipeline_timing")))),
             quota=MappingProxyType(dict(_mapping(value.get("quota")))),
             workspace=MappingProxyType(dict(_mapping(value.get("workspace_scan")))),
+            prefetched_accounts_check=MappingProxyType(dict(_mapping(value.get("prefetched_accounts_check")))),
             _raw=MappingProxyType(dict(value)),
         )
 
@@ -224,4 +226,6 @@ class AccountSessionModel:
             "workspace_scan": dict(self.workspace),
             "identity_context": dict(self.identity_context),
         }
+        if self.prefetched_accounts_check:
+            value["prefetched_accounts_check"] = dict(self.prefetched_accounts_check)
         return sanitize(value)

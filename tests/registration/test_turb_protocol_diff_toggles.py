@@ -357,32 +357,25 @@ class OtpValidateSentinelTests(unittest.TestCase):
 
 
 class OtpValidateSentinelFlowTests(unittest.TestCase):
-    """``registration.otp_validate_email_otp_validate_flow`` (D5, default off).
-
-    The 2026-10-28 HAR binds ``email_otp_validate`` -- not
-    ``authorize_continue`` -- to ``email-otp/validate``. Both readings pass
-    today, so this is a one-variable A/B: the flow name is the only difference
-    between the arms, and the arm is unreachable unless ``otp_validate_sentinel``
-    is also on (that toggle decides *whether* a pair is sent at all).
-    """
+    """``registration.otp_validate_email_otp_validate_flow`` retired after 30/arm A/B (P1-18)."""
 
     def test_default_arm_still_uses_authorize_continue(self):
         stage = _validate_stage(sentinel_enabled=True, branch_enabled=False, otp_data={"page": {"type": "about_you"}})
         self.assertEqual(stage.issued, ("authorize_continue", True))
 
-    def test_flag_switches_the_validate_flow_only(self):
+    def test_retired_flag_stays_converged_on_authorize_continue(self):
         stage = _validate_stage(
             sentinel_enabled=True,
             branch_enabled=False,
             otp_data={"page": {"type": "about_you"}},
             flow_enabled=True,
         )
-        self.assertEqual(stage.issued, ("email_otp_validate", True))
+        self.assertEqual(stage.issued, ("authorize_continue", True))
         kwargs = stage.r._validate_email_otp.call_args.kwargs
         self.assertTrue(kwargs["use_sentinel"])
         self.assertEqual(kwargs["sentinel_data"], {"sentinel_token": "tok-1", "sentinel_so_token": "so-1"})
 
-    def test_flag_without_the_sentinel_toggle_sends_nothing(self):
+    def test_retired_flag_without_the_sentinel_toggle_sends_nothing(self):
         stage = _validate_stage(
             sentinel_enabled=False,
             branch_enabled=False,

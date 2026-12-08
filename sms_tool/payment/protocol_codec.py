@@ -31,6 +31,9 @@ _NATIVE_DECODE_RV_TIMESTAMP_DICT = getattr(_NATIVE_PROTOCOL_PAYMENT, "_decode_rv
 _NATIVE_EXTRACT_RV_BUILD_FIELDS_DICT = getattr(_NATIVE_PROTOCOL_PAYMENT, "_extract_rv_build_fields_dict", None)
 _NATIVE_RV_TIMESTAMP_FROM_SCRIPT = getattr(_NATIVE_PROTOCOL_PAYMENT, "rv_timestamp_from_script", None)
 _NATIVE_QUOTE_FROM_PAYLOAD_STR = getattr(_NATIVE_PROTOCOL_PAYMENT, "_quote_from_payload_str", None)
+_NATIVE_NORMALIZE_CARD = getattr(_NATIVE_PROTOCOL_PAYMENT, "normalize_card", None)
+_NATIVE_PAYMENT_INTENT_FROM_CONFIRM = getattr(_NATIVE_PROTOCOL_PAYMENT, "payment_intent_from_confirm", None)
+_NATIVE_PROJECT_ELEMENTS_CONTEXT = getattr(_NATIVE_PROTOCOL_PAYMENT, "project_elements_context", None)
 
 
 # ─── Hosted Checkout rv_timestamp codec & JS build-field extractor ────────────
@@ -562,6 +565,12 @@ def normalize_card(card: Mapping[str, Any] | None) -> dict[str, str]:
     """Validate card fields strictly; error messages never echo PAN or CVC."""
     if not isinstance(card, Mapping):
         raise ValueError("missing card payload")
+    if _NATIVE_NORMALIZE_CARD is not None:
+        raw_card = dict(card) if not isinstance(card, dict) else card
+        try:
+            return _NATIVE_NORMALIZE_CARD(raw_card)
+        except TypeError:
+            pass
     number = str(card.get("number") or "").replace(" ", "").replace("-", "")
     cvc = str(card.get("cvc") or "").strip()
     month = str(card.get("exp_month") or "").strip()
@@ -782,6 +791,20 @@ def intent_id_from_secret(secret: str) -> str:
     return prefix if prefix.startswith(("pi_", "seti_")) else ""
 
 
+def raw_json_text_of_response(response: Any) -> str | None:
+    """Return raw HTTP JSON text when available so Rust parses without Python dict allocation."""
+    raw_text = getattr(response, "text", None)
+    if isinstance(raw_text, str) and (raw_text or type(response).__module__.startswith("curl_cffi")):
+        return raw_text
+    return None
+
+
+def raw_confirm_may_be_blocked(raw_text: str) -> bool:
+    """Fast pre-filter before skipping Python dict decoding on ``checkout/confirm``."""
+    lowered = raw_text.lower()
+    return any(marker in lowered for marker in _CONFIRM_BLOCKED)
+
+
 def checkout_confirm_blocked(payload: Mapping[str, Any]) -> bool:
     status = str(payload.get("status") or payload.get("result") or "").strip().lower()
     return status in _CONFIRM_BLOCKED
@@ -815,7 +838,26 @@ def _intent_object(payload: Any) -> dict[str, Any]:
     return {}
 
 
-def payment_intent_from_confirm(payload: Mapping[str, Any]) -> tuple[str, str, str]:
+def payment_intent_from_confirm(payload: Mapping[str, Any] | str, *, raw_json: bool = False) -> tuple[str, str, str]:
+    if raw_json and isinstance(payload, str):
+        if _NATIVE_PAYMENT_INTENT_FROM_CONFIRM is not None:
+            try:
+                return _NATIVE_PAYMENT_INTENT_FROM_CONFIRM(payload)
+            except TypeError:
+                return "", "", ""
+        try:
+            decoded = json.loads(payload)
+        except ValueError:
+            decoded = {}
+        payload = decoded if isinstance(decoded, Mapping) else {}
+    if not isinstance(payload, Mapping):
+        return "", "", ""
+    if _NATIVE_PAYMENT_INTENT_FROM_CONFIRM is not None:
+        raw_payload = dict(payload) if not isinstance(payload, dict) else payload
+        try:
+            return _NATIVE_PAYMENT_INTENT_FROM_CONFIRM(raw_payload)
+        except TypeError:
+            pass
     nested = _intent_object(dict(payload) if not isinstance(payload, dict) else payload)
     secret = str(payload.get("client_secret") or nested.get("client_secret") or "")
     intent_id = str(nested.get("id") or "")
@@ -1032,12 +1074,28 @@ def _string_list(value: Any) -> list[str]:
     return []
 
 
-def project_elements_context(payload: Any) -> dict[str, Any]:
+def project_elements_context(payload: Any, *, raw_json: bool = False) -> dict[str, Any]:
     """Project a Stripe ``/v1/elements/sessions`` JSON response into a sanitized context.
 
     Pure and total: never raises on partial payloads and never exposes raw
     ``passive_captcha.rqdata`` (only its boolean presence).
     """
+    if raw_json and isinstance(payload, str):
+        if _NATIVE_PROJECT_ELEMENTS_CONTEXT is not None:
+            return _NATIVE_PROJECT_ELEMENTS_CONTEXT(payload)
+        try:
+            decoded = json.loads(payload)
+        except ValueError:
+            decoded = {}
+        payload = decoded if isinstance(decoded, Mapping) else {}
+    if _NATIVE_PROJECT_ELEMENTS_CONTEXT is not None:
+        if not isinstance(payload, Mapping):
+            return _NATIVE_PROJECT_ELEMENTS_CONTEXT(None)
+        raw_payload = dict(payload) if not isinstance(payload, dict) else payload
+        try:
+            return _NATIVE_PROJECT_ELEMENTS_CONTEXT(raw_payload)
+        except TypeError:
+            pass
     data = payload if isinstance(payload, Mapping) else {}
     session_id = str(data.get("session_id") or "").strip()
     config_id = str(data.get("config_id") or "").strip()
@@ -1138,6 +1196,8 @@ __all__ = [
     "project_elements_context",
     "public_checkout_id",
     "quote_from_payload",
+    "raw_confirm_may_be_blocked",
+    "raw_json_text_of_response",
     "rv_timestamp_from_script",
     "scrub_card_secrets",
     "stripe_billing_details",

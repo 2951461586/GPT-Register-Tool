@@ -84,6 +84,14 @@ def test_wave19_proxy_rotate_session_preserves_contract(monkeypatch: pytest.Monk
         expected_base = proxy_entry.retarget_region(url, iso) if iso else url
         assert proxy_entry.strip_session_id(rotated) == proxy_entry.strip_session_id(expected_base)
 
+    # 1-digit Rola & short SIDs must expand to >= 8 chars identically in Rust and Python.
+    rola_short = "http://SYNTHACCT7tbr_1-country-vn:pw@gate.rola.vip:2000"
+    rust_rola = proxy_entry.rotate_session(rola_short, "")
+    parsed_rola = proxy_entry.parse_proxy(rust_rola)
+    assert parsed_rola is not None
+    rust_sid = parsed_rola.username.split("_", 1)[1].split("-country-", 1)[0]
+    assert len(rust_sid) == 8 and rust_sid.isdigit()
+
     # Noop templates must match Python identically.
     noops = ["", "http://plainuser:plainpass@host:8080", "http://SYNTHACCT7tbr_1:pw@host:2000"]
     rust_noops = [proxy_entry.rotate_session(u, "US") for u in noops]

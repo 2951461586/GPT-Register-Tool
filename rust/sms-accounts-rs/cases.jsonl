@@ -4783,3 +4783,25 @@
 {"fn": "_partition_accounts_batch", "args": [[{"email": "dead@example.com", "raw_json": "{\"error\":\"account_deactivated\"}"}], 1700000000.0, 300], "ok": {"candidates": 0, "skipped_valid": 0, "skipped_deactivated": 1}}
 {"fn": "convert_sessions_json", "args": ["{\"accounts\":[{\"email\":\"a@b.com\",\"access_token\":\"eyJhbGciOiJub25lIn0.eyJlbWFpbCI6ImFAYi5jb20iLCJleHAiOjE4OTM0NTYwMDB9.\",\"account_id\":\"acc_1\"}]}", "sub2api", "2026-04-01T12:00:00Z", "test.json"], "ok": {"converted": 1, "fmt": "sub2api"}}
 {"fn": "convert_sessions_json", "args": ["{\"email\":\"a@b.com\",\"access_token\":\"eyJhbGciOiJub25lIn0.eyJlbWFpbCI6ImFAYi5jb20iLCJleHAiOjE4OTM0NTYwMDB9.\",\"account_id\":\"acc_1\"}", "cpa", "2026-04-01T12:00:00Z", "test.json"], "ok": {"converted": 1, "fmt": "cpa"}}
+{"fn":"is_permanently_deactivated","args":[{"status":"registered","email":"a@example.test"}],"ok":false}
+{"fn":"is_permanently_deactivated","args":[{"status":"account_deactivated"}],"ok":true}
+{"fn":"is_permanently_deactivated","args":[{"status":"at_invalid","terminal_failure":{"code":"account_deatived"}}],"ok":true}
+{"fn":"is_permanently_deactivated","args":[{"status":"registered","raw_json":"{\"error\":\"Your account has been deleted\"}"}],"ok":true}
+{"fn":"is_permanently_deactivated","args":[null],"ok":false}
+{"fn":"_relogin_spent_email_code","args":[{"error":"existing_login_password_required_before_otp"}],"ok":false}
+{"fn":"_relogin_failure_shape","args":[{"error":"existing_login_password_required_before_otp"}],"ok":"=existing_login_password_required_before_otp"}
+{"fn":"_relogin_spent_email_code","args":[{"error":"email_otp_timeout"}],"ok":true}
+{"fn":"_relogin_failure_shape","args":[{"error":"email_otp_timeout"}],"ok":"=email_otp_timeout"}
+{"fn":"_relogin_spent_email_code","args":[{"attempts":[{"mode":"chatgpt_email_otp","error":"login_failed {\"status\": 403, \"code\": \"invalid_otp\"}","last_status":"403"}]}],"ok":true}
+{"fn":"_relogin_failure_shape","args":[{"attempts":[{"mode":"chatgpt_email_otp","error":"login_failed {\"status\": 403, \"code\": \"invalid_otp\"}","last_status":"403"}]}],"ok":"chatgpt_email_otp=login_failed(status=403,code=invalid_otp,last=403)"}
+{"fn":"_relogin_spent_email_code","args":[{}],"ok":false}
+{"fn":"_relogin_failure_shape","args":[{}],"ok":"="}
+{"fn":"_extract_personal_account_id","args":[{"11111111-1111-4111-8111-111111111111":{"account":{"account_id":"11111111-1111-4111-8111-111111111111","structure":"workspace","plan_type":"team"}},"default":{"account":{"account_id":"22222222-2222-4222-8222-222222222222","structure":"personal","plan_type":"free"},"entitlement":{"subscription_plan":"chatgptfreeplan"},"eligible_promo_campaigns":{"plus":{"id":"plus-1-month-free","metadata":{"discount":{"percentage":100}}}}}},""],"ok":"22222222-2222-4222-8222-222222222222"}
+{"fn":"parse_accounts_check","args":[{"accounts":{"11111111-1111-4111-8111-111111111111":{"account":{"account_id":"11111111-1111-4111-8111-111111111111","structure":"workspace","plan_type":"team"}},"default":{"account":{"account_id":"22222222-2222-4222-8222-222222222222","structure":"personal","plan_type":"free"},"entitlement":{"subscription_plan":"chatgptfreeplan"},"eligible_promo_campaigns":{"plus":{"id":"plus-1-month-free","metadata":{"discount":{"percentage":100}}}}}}},""],"ok":{"ok":true,"personal_account_id":"22222222-2222-4222-8222-222222222222","current_plan_type":"free","subscription_plan":"chatgptfreeplan","has_active_subscription":false,"is_active_subscription_gratis":false,"expires_at":null,"plus_trial_eligible":true,"plus_trial_campaign_id":"plus-1-month-free","plus_trial_title":null,"plus_trial_summary":null,"plus_trial_promotion_type_label":null,"plus_trial_discount_percentage":100,"plus_trial_duration_num_periods":null,"plus_trial_duration_period":null,"eligible_promo_campaigns":{"plus":{"id":"plus-1-month-free","metadata":{"discount":{"percentage":100}}}},"eligible_offer_ids":[]}}
+{"fn":"parse_accounts_check","args":[{},""],"ok":{"ok":false,"error":"accounts_check_missing_accounts"}}
+{"fn":"parse_coupon_check","args":[{"coupon":"plus-1-month-free","state":"eligible","redemption":{"redeemed":false}}],"ok":{"coupon":"plus-1-month-free","coupon_state":"eligible","coupon_redeemed":false,"coupon_trial_eligible":true,"coupon_ineligibility_reason":"","coupon_redeemed_at":"","coupon_expires_at":""}}
+{"fn":"parse_coupon_check","args":[{"coupon":"team-1-month-free","state":"ineligible","ineligibility_reason":"promo_ineligible"}],"ok":{"coupon":"team-1-month-free","coupon_state":"ineligible","coupon_redeemed":false,"coupon_trial_eligible":false,"coupon_ineligibility_reason":"promo_ineligible","coupon_redeemed_at":"","coupon_expires_at":""}}
+{"fn":"_is_pre_otp_proxy_retryable","args":[{"ok":false,"error":"session_circuit_open:http_429"}],"ok":true}
+{"fn":"_is_pre_otp_proxy_retryable","args":[{"ok":false,"error":"curl: (35) TLS connect error"}],"ok":true}
+{"fn":"_is_pre_otp_proxy_retryable","args":[{"ok":false,"error":"email_otp_timeout"}],"ok":false}
+{"fn":"_is_pre_otp_proxy_retryable","args":[{"ok":false,"error":"account_deactivated"}],"ok":false}

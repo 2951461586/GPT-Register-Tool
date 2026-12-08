@@ -291,7 +291,9 @@ pub fn parse_cli_args<I: IntoIterator<Item = String>>(args: I) -> Result<PoolCon
                     .parse()
                     .map_err(|_| "invalid --port")?;
             }
-            "--stats-host" => cfg.stats_host = iter.next().ok_or("missing value for --stats-host")?,
+            "--stats-host" => {
+                cfg.stats_host = iter.next().ok_or("missing value for --stats-host")?
+            }
             "--stats-port" => {
                 cfg.stats_port = iter
                     .next()
@@ -389,7 +391,8 @@ pub fn parse_cli_args<I: IntoIterator<Item = String>>(args: I) -> Result<PoolCon
         std::io::stdin()
             .read_to_string(&mut buf)
             .map_err(|e| format!("failed reading --config-stdin: {e}"))?;
-        cfg = serde_json::from_str(&buf).map_err(|e| format!("invalid --config-stdin JSON: {e}"))?;
+        cfg =
+            serde_json::from_str(&buf).map_err(|e| format!("invalid --config-stdin JSON: {e}"))?;
         if cli_print_ready {
             cfg.print_ready = true;
         }

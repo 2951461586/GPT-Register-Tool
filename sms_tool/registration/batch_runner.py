@@ -50,6 +50,7 @@ from .batch_helpers import (
     sanitize_text,
 )
 from ..kernel.native_loader import load_native_module
+from .identity_stages import draw_protocol_fingerprint_name
 from .preflight import touch_preflight_cache
 from .result import record_mailbox_purchase_for_reclaim, safe_proxy_audit
 from .retry_guard import RegistrationRetryGuard, mailbox_registration_status
@@ -61,9 +62,10 @@ _NATIVE_BATCH_PROXY = load_native_module(
     "sms-registration-rs", "sms_registration_rs.batch_proxy", "RUST_ANYTHING_UNIT_BATCH_PROXY"
 )
 _NATIVE_INTERLEAVE_PROXY_ENDPOINTS = getattr(_NATIVE_BATCH_PROXY, "_interleave_proxy_endpoints", None)
+_NATIVE_INTERLEAVE_BY_EXIT_IP = getattr(_NATIVE_BATCH_PROXY, "_interleave_by_exit_ip", None)
 
 
-def _interleave_proxy_endpoints(proxies) -> list[str]:
+def _interleave_proxy_endpoints(proxies: list[str]) -> list[str]:
     """Keep healthy endpoints represented instead of flattening them by score."""
     if (
         _NATIVE_INTERLEAVE_PROXY_ENDPOINTS is not None
@@ -92,6 +94,15 @@ def _interleave_by_exit_ip(proxies: list[str], exit_ips: Mapping[str, str]) -> l
     """Spread proxy slots sharing a measured exit IP across passes instead of clustering them."""
     if len(proxies) <= 1 or not exit_ips:
         return list(proxies)
+    if (
+        _NATIVE_INTERLEAVE_BY_EXIT_IP is not None
+        and len(proxies) >= 8
+        and isinstance(proxies, list)
+        and isinstance(exit_ips, dict)
+        and all(isinstance(p, str) for p in proxies)
+        and all(isinstance(k, str) and isinstance(v, str) for k, v in exit_ips.items())
+    ):
+        return list(_NATIVE_INTERLEAVE_BY_EXIT_IP(proxies, exit_ips))
     groups: dict[str, list[str]] = {}
     for idx, proxy in enumerate(proxies):
         key = str(exit_ips.get(proxy) or "").strip() or f"__unmeasured_{idx}"
@@ -242,19 +253,24 @@ def _select_static_registration_pool(candidates: list[str]) -> RegistrationProxy
     healthy = []
     actual_countries = {}
     measured_ips: dict[str, str] = {}
+    preprobed_sessions: dict[str, str] = {}
     for base, checked in zip(candidates, outcomes):
         ok = bool(checked.get("ok"))
         tracker.record(base, ok=ok, error="proxy_preflight_failed" if not ok else "")
         if ok:
             healthy.append(base)
+            # phone_proxy._materialize_cached_probe already clears ip when the session_hash differs.
             ip = str(checked.get("ip") or "").strip()
             if ip:
                 measured_ips[base] = ip
+            probed_proxy = str(checked.get("proxy") or base).strip()
+            if probed_proxy and not checked.get("cache"):
+                preprobed_sessions[base] = probed_proxy
             actual = str(checked.get("country_code") or "").strip().upper()
             if actual:
                 actual_countries[base] = actual
                 _remember_preflight_gateway_geo(
-                    str(checked.get("proxy") or base),
+                    probed_proxy or base,
                     actual,
                     expected_country=infer_proxy_country(base),
                     ip=ip,
@@ -275,6 +291,7 @@ def _select_static_registration_pool(candidates: list[str]) -> RegistrationProxy
     return RegistrationProxyPool(
         selected,
         actual_countries={base: actual_countries[base] for base in selected if base in actual_countries},
+        preprobed_sessions={base: preprobed_sessions[base] for base in selected if base in preprobed_sessions},
     )
 
 
@@ -316,50 +333,102 @@ def _record_attempt_proxy_outcome(
 
 
 def _hold_environment_lease(worker_proxy: str | None, *, account_ref: str, batch_id: str) -> dict:
-    """Take a time-boxed lease on the egress this attempt is about to use.
+    """Take a time-boxed lease on the egress and pre-selected fingerprint profile.
 
     Advisory, never blocking.  A registration must not be refused because of
     bookkeeping, and with ten exits a batch of fifty has to share them -- so
     ``allow_reuse`` records the sharing (holder count + reason) rather than
-    failing.  The point is that the sharing becomes visible, which it never was.
-
-    The lease covers one ATTEMPT, not the whole account: ``refresh_proxy_sid``
-    mints a new sticky session per attempt, so the exit that goes on the wire
-    differs between attempts and an account-lifetime lease would be pinned to the
-    wrong key from the second attempt on.
+    failing.  Pre-selecting ``fingerprint_key`` in memory activates the partial
+    unique index across concurrent workers without triggering a network geo probe;
+    on a live profile collision we redraw from remaining profiles and fall back to
+    an unconstrained profile lease only when the entire pool is concurrently held.
     """
     try:
-        return acquire_environment_lease(
-            exit_key=proxy_egress_key(worker_proxy),
+        exit_key = proxy_egress_key(worker_proxy)
+        if not exit_key:
+            return acquire_environment_lease(
+                exit_key="",
+                account_ref=account_ref,
+                batch_id=batch_id,
+                allow_reuse=True,
+            )
+        tried: set[str] = set()
+        for _ in range(6):
+            candidate_fp = draw_protocol_fingerprint_name(CFG, exclude=tried)
+            if not candidate_fp:
+                break
+            lease = acquire_environment_lease(
+                exit_key=exit_key,
+                fingerprint_key=candidate_fp,
+                account_ref=account_ref,
+                batch_id=batch_id,
+                allow_reuse=True,
+            )
+            if lease.get("ok"):
+                return {**lease, "fingerprint_key": candidate_fp, "_initial_proxy": worker_proxy or ""}
+            if lease.get("conflict") == "fingerprint":
+                tried.add(candidate_fp)
+                continue
+            break
+        fallback = acquire_environment_lease(
+            exit_key=exit_key,
+            fingerprint_key="",
             account_ref=account_ref,
             batch_id=batch_id,
             allow_reuse=True,
+        )
+        return (
+            {**fallback, "fingerprint_key": "", "_initial_proxy": worker_proxy or ""}
+            if isinstance(fallback, dict) and fallback
+            else fallback
         )
     except Exception:
         # The ledger is an observation channel; it must never take a batch down.
         return {}
 
 
-def _release_environment_lease(lease, result, worker_proxy: str | None) -> None:
-    """Attach what the wire actually showed, then let the egress go.
+def _extract_probe_exit_trace(payload: Mapping[str, Any]) -> tuple[str, str]:
+    response = payload.get("response")
+    at_probe = response.get("access_token_probe") if isinstance(response, Mapping) else None
+    if not isinstance(at_probe, Mapping):
+        at_probe = payload.get("at_probe") if isinstance(payload.get("at_probe"), Mapping) else None
+    if not isinstance(at_probe, Mapping):
+        return "", ""
+    return (
+        str(at_probe.get("exit_ip") or "").strip(),
+        str(at_probe.get("exit_country") or "").strip().upper(),
+    )
 
-    The profile is read from the result rather than passed in: the driver picks it
-    inside the attempt (``registration_handlers`` sets ``auth_fingerprint_profile``
-    from the bound fingerprint), so it is not knowable before the call.  Both
-    observations are best-effort -- the request has already gone out by now, so a
-    bookkeeping failure must not turn a success into a failure.
-    """
+
+def _release_environment_lease(lease, result, worker_proxy: str | None) -> None:
+    """Attach what the wire actually showed, then let the egress go."""
     if not isinstance(lease, dict) or not lease.get("lease_id"):
         return
     _raw_payload: object = result
     payload: dict = _raw_payload if isinstance(_raw_payload, dict) else {}
     lease_id = int(lease["lease_id"])
+    observed_fp = str(payload.get("auth_fingerprint_profile") or lease.get("fingerprint_key") or "")
+    initial_proxy = str(lease.get("_initial_proxy") or "")
+    measured_ip = _cached_exit_ip(worker_proxy)
+    if not measured_ip:
+        trace_ip, trace_country = _extract_probe_exit_trace(payload)
+        if trace_ip:
+            measured_ip = trace_ip
+            _remember_preflight_gateway_geo(
+                worker_proxy,
+                trace_country or str(payload.get("registration_country") or ""),
+                expected_country=infer_proxy_country(worker_proxy) if worker_proxy else "",
+                ip=trace_ip,
+            )
+    if not measured_ip and initial_proxy and initial_proxy != (worker_proxy or ""):
+        measured_ip = _cached_exit_ip(initial_proxy)
+    obs_kwargs: dict[str, Any] = {"exit_ip": measured_ip, "fingerprint_key": observed_fp}
+    if initial_proxy and worker_proxy and worker_proxy != initial_proxy:
+        rotated_key = proxy_egress_key(worker_proxy)
+        if rotated_key:
+            obs_kwargs["exit_key"] = rotated_key
     try:
-        record_environment_observations(
-            lease_id,
-            exit_ip=_cached_exit_ip(worker_proxy),
-            fingerprint_key=str(payload.get("auth_fingerprint_profile") or ""),
-        )
+        record_environment_observations(lease_id, **obs_kwargs)
     except (OSError, RuntimeError, ValueError, TypeError) as exc:
         _LOGGER.debug("batch runner bookkeeping skipped: %s", exc)
     reason = "registered" if payload.get("success") else str(payload.get("failure_class") or "failed")
@@ -582,10 +651,16 @@ def _invoke_batch_email_attempt(
     base_proxy = proxy_pool[account_proxy_index] if proxy_pool else proxy
     prewarm = first_attempt_proxies.get(account_index) if attempt == 1 else None
     use_prewarm = bool(prewarm and prewarm[0] == base_proxy and account_rotation_generation == 0)
+    take_preprobed = (
+        getattr(proxy_pool, "take_preprobed", None)
+        if (not use_prewarm and attempt == 1 and account_rotation_generation == 0)
+        else None
+    )
+    preprobed = str(take_preprobed(base_proxy) or "") if callable(take_preprobed) and base_proxy else ""
     worker_proxy = (
         prewarm[1]
         if use_prewarm and prewarm is not None
-        else (refresh_proxy_sid(base_proxy) if base_proxy else base_proxy)
+        else (preprobed or (refresh_proxy_sid(base_proxy) if base_proxy else base_proxy))
     )
     expected_country = infer_proxy_country(worker_proxy or "")
     proxy_metadata = _registration_proxy_metadata(
@@ -599,6 +674,9 @@ def _invoke_batch_email_attempt(
     proxy_metadata["rotation_generation"] = account_rotation_generation
     sentinel_data = prewarmed_sentinel_fn(account_index) if use_prewarm else None
     environment_lease = _hold_environment_lease(worker_proxy, account_ref=mailbox_email, batch_id=batch_id)
+    leased_fp = str(environment_lease.get("fingerprint_key") or "") if isinstance(environment_lease, dict) else ""
+    if leased_fp:
+        proxy_metadata["leased_fingerprint_profile"] = leased_fp
     try:
         call_kwargs: dict[str, Any] = dict(
             proxy=worker_proxy,
@@ -632,19 +710,21 @@ def _invoke_batch_email_attempt(
         }
     if not isinstance(result, dict):
         result = {"success": False, "error": "invalid_registration_result", "failure_class": "unknown"}
-    _release_environment_lease(environment_lease, result, worker_proxy)
+    rotated_proxy = str(proxy_metadata.pop("_effective_proxy", "") or "").strip()
+    effective_proxy = rotated_proxy or worker_proxy
+    _release_environment_lease(environment_lease, result, effective_proxy)
     failure_class = str(result.get("failure_class") or "").strip().lower()
     if not failure_class and not result.get("success"):
         failure_class = classify_error(result)
         result["failure_class"] = failure_class
     proxy_attributed = bool(result.get("proxy_attributed")) or failure_class == "network"
-    _record_attempt_proxy_outcome(worker_proxy, result, failure_class, proxy_attributed)
+    _record_attempt_proxy_outcome(effective_proxy, result, failure_class, proxy_attributed)
     result["registration_attempts"] = attempt
     result["proxy_rotation_count"] = account_rotation_generation
     result["proxy_session_refresh_count"] = attempt
     result.setdefault("proxy_audit", safe_proxy_audit(proxy_metadata))
     result["batch_id"] = batch_id
-    return result, base_proxy, worker_proxy
+    return result, base_proxy, effective_proxy
 
 
 def _prepare_batch_proxy_pool_and_start_event(
@@ -841,6 +921,16 @@ def _prune_stale_checkpoints_best_effort() -> None:
         _LOGGER.debug("stale checkpoint prune skipped: %s", exc)
 
 
+def _resolve_prewarmed_sentinel(prewarmed: dict[Any, Any], index: Any) -> Any:
+    future = prewarmed.get(index)
+    if future is None:
+        return None
+    try:
+        return future.result()
+    except Exception:
+        return None
+
+
 def run_batch_impl(
     count=1,
     proxy=None,
@@ -919,15 +1009,6 @@ def run_batch_impl(
     )
     proxy_rotation = _BatchProxyRotationState(proxy_pool, progress_lock)
 
-    def _prewarmed_sentinel(index):
-        future = prewarmed.get(index)
-        if future is None:
-            return None
-        try:
-            return future.result()
-        except Exception:
-            return None
-
     def _run_one(i):
         return _execute_one_batch_account(
             i,
@@ -944,7 +1025,7 @@ def run_batch_impl(
             first_attempt_proxies=first_attempt_proxies,
             pool_indices=pool_indices,
             preflight_actual_countries=preflight_actual_countries,
-            prewarmed_sentinel_fn=_prewarmed_sentinel,
+            prewarmed_sentinel_fn=lambda idx: _resolve_prewarmed_sentinel(prewarmed, idx),
             phone_pool=phone_pool,
             codex_oauth=codex_oauth,
             registration_mode=registration_mode,
@@ -1003,5 +1084,6 @@ def run_batch_impl(
         emit_event=emit_event,
         batch_id=batch_id,
         config=CFG,
+        batch_proxies=(list(proxy_pool) if proxy_pool else ([proxy] if proxy else [])),
     )
     return _reclaim_unsubmitted_parked_mailboxes(breaker, mailboxes, results)

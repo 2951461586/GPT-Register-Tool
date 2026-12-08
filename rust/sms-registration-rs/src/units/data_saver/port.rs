@@ -528,7 +528,10 @@ mod tests {
                 &types,
                 &pats
             ),
-            (true, "pattern:*://chatgpt.com/ces/statsc/flush*".to_string())
+            (
+                true,
+                "pattern:*://chatgpt.com/ces/statsc/flush*".to_string()
+            )
         );
         assert_eq!(
             should_abort_request_parts(

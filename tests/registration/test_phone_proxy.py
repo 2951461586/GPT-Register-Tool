@@ -225,6 +225,38 @@ class PhoneReuseProxyGateTests(unittest.TestCase):
             self.assertNotIn("alice", rewritten)
             self.assertEqual(list(json.loads(rewritten).keys()), [fresh_key])
 
+    def test_probe_proxy_live_uses_cloudflare_trace_and_isolates_sticky_session_ips(self):
+        import tempfile
+        from pathlib import Path
+        from sms_tool.geo.resolver import ProxyGeo
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_file = Path(tmp) / "phone_proxy_probe_cache.json"
+            s1 = "socks5h://SYNTHACCT1_aaaaaaaa-country-us:pw@gate.rola.example:2000"
+            s2 = "socks5h://SYNTHACCT1_bbbbbbbb-country-us:pw@gate.rola.example:2000"
+            with (
+                patch.object(phone_proxy, "_cache_path", return_value=cache_file),
+                patch.object(phone_proxy, "_TRANSIENT_CACHE", {}),
+                patch(
+                    "sms_tool.geo.resolver.probe_exit_geo",
+                    return_value=ProxyGeo(ip="198.51.100.42", country="US", source="probe"),
+                ) as trace_mock,
+            ):
+                first = phone_proxy.probe_proxy(s1, "US", use_cache=True)
+                same = phone_proxy.probe_proxy(s1, "US", use_cache=True)
+                other = phone_proxy.probe_proxy(s2, "US", use_cache=True)
+
+            self.assertEqual(trace_mock.call_count, 1)
+            self.assertTrue(first["ok"])
+            self.assertEqual(first["ip"], "198.51.100.42")
+            self.assertFalse(first["cache"])
+            self.assertTrue(same["cache"])
+            self.assertEqual(same["ip"], "198.51.100.42")
+            self.assertTrue(other["ok"])
+            self.assertTrue(other["cache"])
+            self.assertEqual(other["ip"], "")
+            self.assertEqual(other["country_code"], "US")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -169,5 +169,68 @@
     "auth_session_recovery_exhausted",
     "auth_session_recovery_expired",
     "auth_session_recovery_context_missing"
+  ],
+  "retryable_classes": [
+    "auth_state",
+    "network"
+  ],
+  "dead_end_markers": [
+    "user_already_exists",
+    "identity_provider_mismatch",
+    "signup_routed_to_login",
+    "auth_session_recovery_expired",
+    "auth_session_recovery_exhausted",
+    "auth_session_recovery_context_missing",
+    "password_claimed_unfinished"
+  ],
+  "advice": [
+    {
+      "code": "manual_challenge_required",
+      "text": "需要人工验证，已停止自动重试。"
+    },
+    {
+      "code": "browser_proxy_blocked",
+      "text": "目标拒绝了当前连接，停止重试并检查服务访问政策。"
+    },
+    {
+      "code": "browser_email_field_missing",
+      "text": "未找到邮箱框，请检查页面结构和登录状态。"
+    },
+    {
+      "code": "browser_email_field_not_editable",
+      "text": "邮箱框尚不可编辑，请检查页面加载或人工验证状态。"
+    },
+    {
+      "code": "browser_registration_state_unknown",
+      "text": "页面状态未知，请保留脱敏诊断并人工检查。"
+    },
+    {
+      "code": "browser_email_verification_stuck",
+      "text": "邮箱验证后的页面未跳转，请检查验证状态，勿重复创建账号。"
+    },
+    {
+      "code": "browser_unexpected_identity_provider",
+      "text": "跳转到了意外身份提供方，已停止自动化。"
+    },
+    {
+      "code": "mailbox_auth_invalid",
+      "text": "邮箱凭据已隔离，请修复邮箱池后再试。"
+    },
+    {
+      "code": "mailbox_endpoint_unavailable",
+      "text": "邮箱端点不可用，暂停五分钟后可重新检查。"
+    },
+    {
+      "code": "remail_api_auth_invalid",
+      "text": "邮箱服务认证失败，请检查服务配置。"
+    },
+    {
+      "code": "registration_retry_cooldown",
+      "text": "该邮箱处于冷却期，请等待后重试。"
+    },
+    {
+      "code": "stage_budget_exceeded",
+      "text": "阶段超过预算，请检查耗时和阻塞点。"
+    }
   ]
 }

@@ -74,16 +74,26 @@ def _fetch_bootstrap_publishable_key(
     timeout: int,
     extra_headers: Mapping[str, str],
     get_fn: Callable[..., Any],
+    session: Any | None = None,
+    profile_name: str = "",
+    device_id: str = "",
 ) -> str:
     try:
-        resp = get_fn(
-            CHATGPT_STRIPE_CLIENT_BOOTSTRAP,
-            access_token,
-            cookie_header,
-            proxy,
-            timeout,
-            dict(extra_headers) if extra_headers else None,
-        )
+        hdrs = dict(extra_headers) if extra_headers else None
+        if get_fn is _checkout_get:
+            resp = get_fn(
+                CHATGPT_STRIPE_CLIENT_BOOTSTRAP,
+                access_token,
+                cookie_header,
+                proxy,
+                timeout,
+                hdrs,
+                session=session,
+                profile_name=profile_name,
+                device_id=device_id,
+            )
+        else:
+            resp = get_fn(CHATGPT_STRIPE_CLIENT_BOOTSTRAP, access_token, cookie_header, proxy, timeout, hdrs)
     except (OSError, RuntimeError, ValueError):
         return ""
     if int(getattr(resp, "status_code", 0) or 0) >= 400:
@@ -109,8 +119,10 @@ def create_plan_checkout(
     cookie_header: str = "",
     account_id: str = "",
     device_id: str = "",
+    fingerprint_profile: str = "",
     proxy: str = "",
     timeout: int = 30,
+    session: Any | None = None,
     checkout_post_fn: Callable[..., Any] | None = None,
     checkout_get_fn: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
@@ -150,6 +162,7 @@ def create_plan_checkout(
     }
     clean_account_id = str(account_id or "").strip()
     clean_device_id = str(device_id or "").strip()
+    clean_fp = str(fingerprint_profile or "").strip()
     if clean_account_id:
         headers["Chatgpt-Account-Id"] = clean_account_id
     if clean_device_id:
@@ -158,9 +171,23 @@ def create_plan_checkout(
     poster = checkout_post_fn or _checkout_post
     getter = checkout_get_fn or _checkout_get
     try:
-        resp = poster(
-            CHATGPT_CHECKOUT_API, payload, token, str(cookie_header or ""), str(proxy or ""), req_timeout, headers
-        )
+        if poster is _checkout_post:
+            resp = poster(
+                CHATGPT_CHECKOUT_API,
+                payload,
+                token,
+                str(cookie_header or ""),
+                str(proxy or ""),
+                req_timeout,
+                headers,
+                session=session,
+                profile_name=clean_fp,
+                device_id=clean_device_id,
+            )
+        else:
+            resp = poster(
+                CHATGPT_CHECKOUT_API, payload, token, str(cookie_header or ""), str(proxy or ""), req_timeout, headers
+            )
     except (OSError, RuntimeError, ValueError) as exc:
         raise ProtocolPaymentError(
             f"checkout create transport failed ({type(exc).__name__})",
@@ -181,13 +208,13 @@ def create_plan_checkout(
             status_code=status,
         )
     try:
-        session = CheckoutSessionContract.from_payload(body, billing_country=billing_country)
+        contract = CheckoutSessionContract.from_payload(body, billing_country=billing_country)
     except CheckoutContractError as exc:
         raise ProtocolPaymentError(
             str(exc), error_code=exc.error_code, error_stage=exc.error_stage, retryable=exc.retryable
         ) from exc
 
-    publishable_key = session.publishable_key
+    publishable_key = contract.publishable_key
     if not publishable_key:
         bootstrap_headers = {k: v for k, v in headers.items() if k in {"Chatgpt-Account-Id", "OAI-Device-Id"}}
         publishable_key = _fetch_bootstrap_publishable_key(
@@ -197,14 +224,17 @@ def create_plan_checkout(
             timeout=req_timeout,
             extra_headers=bootstrap_headers,
             get_fn=getter,
+            session=session,
+            profile_name=clean_fp,
+            device_id=clean_device_id,
         )
-    checkout_url = _resolve_plan_checkout_url(body, session)
+    checkout_url = _resolve_plan_checkout_url(body, contract)
     return {
         "ok": True,
         "plan": plan_key,
         "plan_name": str(payload["plan_name"]),
-        "checkout_session_id": session.checkout_session_id,
-        "processor_entity": session.processor_entity,
+        "checkout_session_id": contract.checkout_session_id,
+        "processor_entity": contract.processor_entity,
         "publishable_key": publishable_key,
         "checkout_url": checkout_url,
         "country": billing_country,
@@ -226,9 +256,17 @@ def quote_team_hosted_checkout(
     proxy: str = "",
     timeout: int = 30,
     session: Any | None = None,
+    device_id: str = "",
+    fingerprint_profile: str = "",
 ) -> dict[str, Any]:
     """Read-only quote helper for a Stripe Hosted Checkout (``cs_...``) URL/ID."""
-    client = HostedCheckoutProtocolClient(proxy=proxy, timeout=timeout, session=session)
+    client = HostedCheckoutProtocolClient(
+        proxy=proxy,
+        timeout=timeout,
+        session=session,
+        device_id=device_id,
+        fingerprint_profile=fingerprint_profile,
+    )
     resolved_billing = _resolve_billing(billing, country=country) if (billing or country) else None
     resolved_currency = str(currency or billing_currency_for(country or "US")).upper()
     try:
@@ -257,10 +295,18 @@ def pay_team_hosted_checkout(
     poll_interval_seconds: float = 1.0,
     fetch_timing: bool = True,
     session: Any | None = None,
+    device_id: str = "",
+    fingerprint_profile: str = "",
     on_confirm_start: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Execute a non-CAPTCHA Stripe Hosted Checkout card payment."""
-    client = HostedCheckoutProtocolClient(proxy=proxy, timeout=timeout, session=session)
+    client = HostedCheckoutProtocolClient(
+        proxy=proxy,
+        timeout=timeout,
+        session=session,
+        device_id=device_id,
+        fingerprint_profile=fingerprint_profile,
+    )
     try:
         return client.pay(
             checkout_url,
@@ -292,6 +338,7 @@ def pay_custom_checkout(
     cookie_header: str = "",
     account_id: str = "",
     device_id: str = "",
+    fingerprint_profile: str = "",
     proxy: str = "",
     timeout: int = 30,
     read_only: bool = False,
@@ -309,6 +356,7 @@ def pay_custom_checkout(
         timeout=timeout,
         account_id=account_id,
         device_id=device_id,
+        fingerprint_profile=fingerprint_profile,
         sleep_fn=sleep_fn,
         max_poll_tries=max_poll_tries,
         poll_interval_seconds=poll_interval_seconds,
@@ -449,6 +497,7 @@ def execute_protocol_card_payment(
     cookie_header: str = "",
     account_id: str = "",
     device_id: str = "",
+    fingerprint_profile: str = "",
     country: str = "US",
     currency: str = "",
     billing: Mapping[str, str] | None = None,
@@ -472,6 +521,8 @@ def execute_protocol_card_payment(
                 billing=billing,
                 proxy=proxy,
                 timeout=timeout,
+                device_id=device_id,
+                fingerprint_profile=fingerprint_profile,
             )
         return _run_with_operation_journal(
             cs_id,
@@ -490,6 +541,8 @@ def execute_protocol_card_payment(
                 billing=billing,
                 proxy=proxy,
                 timeout=timeout,
+                device_id=device_id,
+                fingerprint_profile=fingerprint_profile,
                 on_confirm_start=on_confirm,
             ),
         )
@@ -520,6 +573,7 @@ def execute_protocol_card_payment(
                 cookie_header=cookie_header,
                 account_id=account_id,
                 device_id=device_id,
+                fingerprint_profile=fingerprint_profile,
                 proxy=proxy,
                 timeout=timeout,
                 read_only=True,
@@ -542,6 +596,7 @@ def execute_protocol_card_payment(
                 cookie_header=cookie_header,
                 account_id=account_id,
                 device_id=device_id,
+                fingerprint_profile=fingerprint_profile,
                 proxy=proxy,
                 timeout=timeout,
                 read_only=False,

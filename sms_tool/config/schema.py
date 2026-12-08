@@ -393,9 +393,11 @@ def _validate_registration_section(config: Mapping[str, Any], errors: list[str])
         "prime_password_page_fatal",
         "otp_navigation_headers",
         "otp_validate_sentinel",
+        "otp_validate_email_otp_validate_flow",
         "otp_external_url_branch",
         "device_identity_seeded_by_email",
         "passwordless_explicit_send_otp",
+        "protocol_proxy_pool_bridge",
         "reference_lane",
     ):
         if key in registration and not isinstance(registration.get(key), bool):

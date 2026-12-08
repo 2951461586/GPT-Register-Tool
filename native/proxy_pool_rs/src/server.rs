@@ -1,5 +1,6 @@
+use base64::Engine;
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,12 +14,56 @@ use tokio::time::timeout;
 use crate::config::{host_matches_blocked, PoolConfig, UpstreamSpec};
 use crate::protocol::{
     build_socks5_reply, connect_through_chain, format_utc_iso8601, read_socks5_target,
-    read_userpass_session_key, TargetAddr, AUTH_NO_AUTH, AUTH_SUCCESS, AUTH_USERPASS, CMD_CONNECT,
+    read_userpass_credentials, TargetAddr, AUTH_NO_AUTH, AUTH_SUCCESS, AUTH_USERPASS, CMD_CONNECT,
     REP_ADDR_NOT_SUPPORTED, REP_CMD_NOT_SUPPORTED, REP_CONN_REFUSED, REP_GENERAL_FAILURE,
     REP_NOT_ALLOWED, REP_SUCCEEDED, SOCKS5_VER, USERPASS_VER,
 };
 
 const MAX_DEST_STATS: usize = 512;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedUpstream {
+    pub idx: usize,
+    pub username: Option<String>,
+    pub password: Option<String>,
+}
+
+fn decode_pin_token(token: &str) -> Option<String> {
+    if token == "~" {
+        return Some(String::new());
+    }
+    if token.is_empty() {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(token.as_bytes())
+        .ok()?;
+    String::from_utf8(bytes).ok()
+}
+
+/// Parse a deterministic upstream slot pin (`"pin-0"` or `"pin-0.<b64url>"` + optional `"p.<b64url>"`).
+pub fn parse_pinned_upstream(sticky_key: &str, sticky_pwd: &str) -> Option<PinnedUpstream> {
+    let rest = sticky_key.strip_prefix("pin-")?;
+    let (idx_str, username) = match rest.split_once('.') {
+        Some((idx_part, user_token)) => (idx_part, Some(decode_pin_token(user_token)?)),
+        None => (rest, None),
+    };
+    let idx = idx_str.parse::<usize>().ok()?;
+    let password = match sticky_pwd.strip_prefix("p.") {
+        Some(pwd_token) => Some(decode_pin_token(pwd_token)?),
+        None => None,
+    };
+    Some(PinnedUpstream {
+        idx,
+        username,
+        password,
+    })
+}
+
+/// Parse a deterministic upstream slot pin (`"pin-0"`, `"pin-1"`, ...) from a SOCKS5 sticky key.
+pub fn parse_pinned_upstream_index(sticky_key: &str) -> Option<usize> {
+    parse_pinned_upstream(sticky_key, "").map(|pin| pin.idx)
+}
 
 pub type UpstreamIdentity = (String, String, u16, String, String);
 
@@ -133,11 +178,14 @@ pub struct PoolStatsDto {
     pub upstreams: Vec<UpstreamStatsDto>,
 }
 
-struct MutablePool {
+struct RoutingPool {
     upstreams: Vec<UpstreamRuntime>,
     rr_idx: usize,
     sticky_sessions: HashMap<String, (usize, Instant)>,
-    dest_order: Vec<String>,
+}
+
+struct TrafficPool {
+    dest_order: VecDeque<String>,
     dest_stats: HashMap<String, DestTraffic>,
 }
 
@@ -148,7 +196,8 @@ pub struct ProxyPoolState {
     total_connections: AtomicU64,
     total_errors: AtomicU64,
     blocked_connections: AtomicU64,
-    inner: Mutex<MutablePool>,
+    routing: Mutex<RoutingPool>,
+    traffic: Mutex<TrafficPool>,
 }
 
 impl ProxyPoolState {
@@ -166,27 +215,30 @@ impl ProxyPoolState {
             total_connections: AtomicU64::new(0),
             total_errors: AtomicU64::new(0),
             blocked_connections: AtomicU64::new(0),
-            inner: Mutex::new(MutablePool {
+            routing: Mutex::new(RoutingPool {
                 upstreams,
                 rr_idx: 0,
                 sticky_sessions: HashMap::new(),
-                dest_order: Vec::new(),
+            }),
+            traffic: Mutex::new(TrafficPool {
+                dest_order: VecDeque::new(),
                 dest_stats: HashMap::new(),
             }),
         }
     }
 
     fn update_dest<F: FnOnce(&mut DestTraffic)>(&self, target: &str, f: F) {
-        let mut guard = self.inner.lock().expect("pool mutex poisoned");
+        let mut guard = self.traffic.lock().expect("traffic mutex poisoned");
         if !guard.dest_stats.contains_key(target) {
             if guard.dest_stats.len() >= MAX_DEST_STATS {
-                if let Some(oldest) = guard.dest_order.first().cloned() {
-                    guard.dest_order.remove(0);
+                if let Some(oldest) = guard.dest_order.pop_front() {
                     guard.dest_stats.remove(&oldest);
                 }
             }
-            guard.dest_order.push(target.to_string());
-            guard.dest_stats.insert(target.to_string(), DestTraffic::default());
+            guard.dest_order.push_back(target.to_string());
+            guard
+                .dest_stats
+                .insert(target.to_string(), DestTraffic::default());
         }
         if let Some(entry) = guard.dest_stats.get_mut(target) {
             f(entry);
@@ -194,7 +246,7 @@ impl ProxyPoolState {
     }
 
     pub fn traffic_snapshot(&self) -> TrafficSnapshotDto {
-        let guard = self.inner.lock().expect("pool mutex poisoned");
+        let guard = self.traffic.lock().expect("traffic mutex poisoned");
         let mut items: Vec<DestTrafficDto> = guard
             .dest_stats
             .iter()
@@ -211,8 +263,11 @@ impl ProxyPoolState {
             })
             .collect();
         items.sort_by(|a, b| {
-            (b.total_bytes, b.blocked_connections, b.connections)
-                .cmp(&(a.total_bytes, a.blocked_connections, a.connections))
+            (b.total_bytes, b.blocked_connections, b.connections).cmp(&(
+                a.total_bytes,
+                a.blocked_connections,
+                a.connections,
+            ))
         });
         let upload: u64 = items.iter().map(|r| r.upload_bytes).sum();
         let download: u64 = items.iter().map(|r| r.download_bytes).sum();
@@ -229,12 +284,44 @@ impl ProxyPoolState {
         }
     }
 
+    pub fn pick_pinned_upstream(
+        &self,
+        sticky_key: &str,
+        sticky_pwd: &str,
+    ) -> Option<(usize, UpstreamSpec, UpstreamIdentity)> {
+        let pin = parse_pinned_upstream(sticky_key, sticky_pwd)?;
+        let guard = self.routing.lock().expect("routing mutex poisoned");
+        let u = guard.upstreams.get(pin.idx)?;
+        let mut spec = u.spec.clone();
+        if let Some(username) = pin.username {
+            spec.username = username;
+        }
+        if let Some(password) = pin.password {
+            spec.password = password;
+        }
+        let ident = (
+            spec.scheme.clone(),
+            spec.host.to_ascii_lowercase(),
+            spec.port,
+            spec.username.clone(),
+            spec.password.clone(),
+        );
+        Some((pin.idx, spec, ident))
+    }
+
     pub fn pick_upstream(
         &self,
         exclude: &HashSet<UpstreamIdentity>,
         sticky_key: &str,
     ) -> Option<(usize, UpstreamSpec, UpstreamIdentity)> {
-        let mut guard = self.inner.lock().expect("pool mutex poisoned");
+        if sticky_key.starts_with("pin-") {
+            let (idx, spec, ident) = self.pick_pinned_upstream(sticky_key, "")?;
+            if exclude.contains(&ident) {
+                return None;
+            }
+            return Some((idx, spec, ident));
+        }
+        let mut guard = self.routing.lock().expect("routing mutex poisoned");
         if guard.upstreams.is_empty() {
             return None;
         }
@@ -253,7 +340,9 @@ impl ProxyPoolState {
                     }
                 }) {
                     let new_exp = now + Duration::from_secs_f64(sticky_ttl);
-                    guard.sticky_sessions.insert(sticky_key.to_string(), (idx, new_exp));
+                    guard
+                        .sticky_sessions
+                        .insert(sticky_key.to_string(), (idx, new_exp));
                     return Some((idx, spec, ident));
                 }
                 guard.sticky_sessions.remove(sticky_key);
@@ -290,7 +379,10 @@ impl ProxyPoolState {
                 .map(|(i, _)| i)
                 .collect();
             candidates.sort_by_key(|&i| {
-                (guard.upstreams[i].fail_count, guard.upstreams[i].spec.priority)
+                (
+                    guard.upstreams[i].fail_count,
+                    guard.upstreams[i].spec.priority,
+                )
             });
             if candidates.is_empty() {
                 None
@@ -303,7 +395,9 @@ impl ProxyPoolState {
 
         if sticky_enabled {
             let exp = now + Duration::from_secs_f64(sticky_ttl);
-            guard.sticky_sessions.insert(sticky_key.to_string(), (selected_idx, exp));
+            guard
+                .sticky_sessions
+                .insert(sticky_key.to_string(), (selected_idx, exp));
             guard.sticky_sessions.retain(|_, (_, e)| *e > now);
         }
 
@@ -311,8 +405,13 @@ impl ProxyPoolState {
         Some((selected_idx, u.spec.clone(), u.identity()))
     }
 
-    pub fn apply_health(&self, idx: usize, success: bool, count_connection: bool) -> (bool, bool, u32) {
-        let mut guard = self.inner.lock().expect("pool mutex poisoned");
+    pub fn apply_health(
+        &self,
+        idx: usize,
+        success: bool,
+        count_connection: bool,
+    ) -> (bool, bool, u32) {
+        let mut guard = self.routing.lock().expect("routing mutex poisoned");
         let threshold = self.config.health_check_fail_threshold.max(1);
         let u = &mut guard.upstreams[idx];
         let was_healthy = u.healthy;
@@ -341,19 +440,19 @@ impl ProxyPoolState {
         if sticky_key.is_empty() {
             return;
         }
-        let mut guard = self.inner.lock().expect("pool mutex poisoned");
+        let mut guard = self.routing.lock().expect("routing mutex poisoned");
         if guard.sticky_sessions.get(sticky_key).map(|(i, _)| *i) == Some(idx) {
             guard.sticky_sessions.remove(sticky_key);
         }
     }
 
     pub fn any_healthy(&self) -> bool {
-        let guard = self.inner.lock().expect("pool mutex poisoned");
+        let guard = self.routing.lock().expect("routing mutex poisoned");
         guard.upstreams.iter().any(|u| u.healthy)
     }
 
     pub fn stats_dto(&self) -> PoolStatsDto {
-        let guard = self.inner.lock().expect("pool mutex poisoned");
+        let guard = self.routing.lock().expect("routing mutex poisoned");
         let uptime = (self.started_at.elapsed().as_secs_f64() * 10.0).round() / 10.0;
         PoolStatsDto {
             status: "running",
@@ -365,16 +464,24 @@ impl ProxyPoolState {
             blocked_connections: self.blocked_connections.load(Ordering::Relaxed),
             sticky_sessions: guard.sticky_sessions.len(),
             health_probe: "tunnel",
-            upstreams: guard.upstreams.iter().map(UpstreamRuntime::to_stats).collect(),
+            upstreams: guard
+                .upstreams
+                .iter()
+                .map(UpstreamRuntime::to_stats)
+                .collect(),
         }
     }
 
     pub fn upstream_count(&self) -> usize {
-        self.inner.lock().expect("pool mutex poisoned").upstreams.len()
+        self.routing
+            .lock()
+            .expect("routing mutex poisoned")
+            .upstreams
+            .len()
     }
 
     pub fn snapshot_upstreams(&self) -> Vec<(usize, UpstreamSpec)> {
-        let guard = self.inner.lock().expect("pool mutex poisoned");
+        let guard = self.routing.lock().expect("routing mutex poisoned");
         guard
             .upstreams
             .iter()
@@ -423,15 +530,16 @@ impl ProxyPoolServer {
     }
 
     pub async fn serve(self, mut shutdown: watch::Receiver<bool>) -> io::Result<()> {
-        let health_handle = if self.state.upstream_count() > 0 && self.state.config.health_check_interval > 0.0 {
-            let st = Arc::clone(&self.state);
-            let sd = shutdown.clone();
-            Some(tokio::spawn(async move {
-                health_check_loop(st, sd).await;
-            }))
-        } else {
-            None
-        };
+        let health_handle =
+            if self.state.upstream_count() > 0 && self.state.config.health_check_interval > 0.0 {
+                let st = Arc::clone(&self.state);
+                let sd = shutdown.clone();
+                Some(tokio::spawn(async move {
+                    health_check_loop(st, sd).await;
+                }))
+            } else {
+                None
+            };
 
         let stats_handle = if let Some(listener) = self.stats_listener {
             let st = Arc::clone(&self.state);
@@ -511,22 +619,23 @@ async fn handle_socks_client(mut client: TcpStream, state: Arc<ProxyPoolState>) 
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "methods timeout"))??;
 
-    let session_key = if state.config.sticky_session_ttl > 0.0 && methods.contains(&AUTH_USERPASS) {
-        client.write_all(&[SOCKS5_VER, AUTH_USERPASS]).await?;
-        client.flush().await?;
-        match read_userpass_session_key(&mut client, handshake_timeout).await {
-            Some(key) => {
-                client.write_all(&[USERPASS_VER, AUTH_SUCCESS]).await?;
-                client.flush().await?;
-                key
+    let (session_key, session_pwd) =
+        if state.config.sticky_session_ttl > 0.0 && methods.contains(&AUTH_USERPASS) {
+            client.write_all(&[SOCKS5_VER, AUTH_USERPASS]).await?;
+            client.flush().await?;
+            match read_userpass_credentials(&mut client, handshake_timeout).await {
+                Some(creds) => {
+                    client.write_all(&[USERPASS_VER, AUTH_SUCCESS]).await?;
+                    client.flush().await?;
+                    creds
+                }
+                None => return Ok(()),
             }
-            None => return Ok(()),
-        }
-    } else {
-        client.write_all(&[SOCKS5_VER, AUTH_NO_AUTH]).await?;
-        client.flush().await?;
-        String::new()
-    };
+        } else {
+            client.write_all(&[SOCKS5_VER, AUTH_NO_AUTH]).await?;
+            client.flush().await?;
+            (String::new(), String::new())
+        };
 
     // Phase 2: CONNECT request
     let mut req_hdr = [0u8; 4];
@@ -537,15 +646,24 @@ async fn handle_socks_client(mut client: TcpStream, state: Arc<ProxyPoolState>) 
         return Ok(());
     }
     if req_hdr[1] != CMD_CONNECT {
-        client.write_all(&build_socks5_reply(REP_CMD_NOT_SUPPORTED)).await?;
+        client
+            .write_all(&build_socks5_reply(REP_CMD_NOT_SUPPORTED))
+            .await?;
         client.flush().await?;
         return Ok(());
     }
 
-    let (target, dest_port) = match timeout(handshake_timeout, read_socks5_target(&mut client, req_hdr[3])).await {
+    let (target, dest_port) = match timeout(
+        handshake_timeout,
+        read_socks5_target(&mut client, req_hdr[3]),
+    )
+    .await
+    {
         Ok(Ok(parsed)) => parsed,
         _ => {
-            client.write_all(&build_socks5_reply(REP_ADDR_NOT_SUPPORTED)).await?;
+            client
+                .write_all(&build_socks5_reply(REP_ADDR_NOT_SUPPORTED))
+                .await?;
             client.flush().await?;
             return Ok(());
         }
@@ -558,7 +676,9 @@ async fn handle_socks_client(mut client: TcpStream, state: Arc<ProxyPoolState>) 
     {
         state.blocked_connections.fetch_add(1, Ordering::Relaxed);
         state.update_dest(&dest_label, |d| d.blocked_connections += 1);
-        client.write_all(&build_socks5_reply(REP_NOT_ALLOWED)).await?;
+        client
+            .write_all(&build_socks5_reply(REP_NOT_ALLOWED))
+            .await?;
         client.flush().await?;
         return Ok(());
     }
@@ -569,14 +689,21 @@ async fn handle_socks_client(mut client: TcpStream, state: Arc<ProxyPoolState>) 
     let connect_timeout = Duration::from_secs_f64(state.config.connect_timeout.max(0.5));
     let hop = state.config.hop_proxy.as_ref();
     let upstream_total = state.upstream_count();
+    let is_pinned = session_key.starts_with("pin-");
     let mut connected: Option<(usize, TcpStream)> = None;
 
-    if upstream_total == 1 {
+    if upstream_total == 1 || is_pinned {
         let max_attempts = 1 + state.config.connect_retries;
-        let empty_tried = HashSet::new();
-        if let Some((idx, upstream, _ident)) = state.pick_upstream(&empty_tried, &session_key) {
+        let selected = if is_pinned {
+            state.pick_pinned_upstream(&session_key, &session_pwd)
+        } else {
+            let empty_tried = HashSet::new();
+            state.pick_upstream(&empty_tried, &session_key)
+        };
+        if let Some((idx, upstream, _ident)) = selected {
             for attempt in 0..max_attempts {
-                match connect_through_chain(hop, &upstream, &target, dest_port, connect_timeout).await
+                match connect_through_chain(hop, &upstream, &target, dest_port, connect_timeout)
+                    .await
                 {
                     Ok(up_stream) => {
                         if attempt > 0 {
@@ -621,7 +748,7 @@ async fn handle_socks_client(mut client: TcpStream, state: Arc<ProxyPoolState>) 
 
     let Some((idx, upstream_stream)) = connected else {
         state.update_dest(&dest_label, |d| d.failed_connections += 1);
-        let rep = if upstream_total == 1 || hop.is_some() {
+        let rep = if upstream_total == 1 || is_pinned || hop.is_some() {
             REP_CONN_REFUSED
         } else {
             REP_GENERAL_FAILURE
@@ -843,7 +970,9 @@ mod tests {
                             break;
                         }
                         if let Some(exp) = expected_auth {
-                            if line.to_ascii_lowercase().starts_with("proxy-authorization:")
+                            if line
+                                .to_ascii_lowercase()
+                                .starts_with("proxy-authorization:")
                                 && line.contains(exp)
                             {
                                 auth_ok = true;
@@ -893,7 +1022,9 @@ mod tests {
             s.read_exact(&mut ar).await.unwrap();
             assert_eq!(ar, [USERPASS_VER, AUTH_SUCCESS]);
         } else {
-            s.write_all(&[SOCKS5_VER, 0x01, AUTH_NO_AUTH]).await.unwrap();
+            s.write_all(&[SOCKS5_VER, 0x01, AUTH_NO_AUTH])
+                .await
+                .unwrap();
             let mut g = [0u8; 2];
             s.read_exact(&mut g).await.unwrap();
             assert_eq!(g, [SOCKS5_VER, AUTH_NO_AUTH]);
@@ -948,7 +1079,8 @@ mod tests {
             let _ = server.serve(rx).await;
         });
 
-        let echoed = socks5_echo_via_pool(pool_addr, echo_addr, Some("acct-1"), b"hello-rust-pool").await;
+        let echoed =
+            socks5_echo_via_pool(pool_addr, echo_addr, Some("acct-1"), b"hello-rust-pool").await;
         assert_eq!(echoed, b"hello-rust-pool");
 
         let stats = state.stats_dto();
@@ -1104,7 +1236,8 @@ mod tests {
                     if client.read_exact(&mut req_hdr).await.is_err() {
                         return;
                     }
-                    let Ok((target, port)) = read_socks5_target(&mut client, req_hdr[3]).await else {
+                    let Ok((target, port)) = read_socks5_target(&mut client, req_hdr[3]).await
+                    else {
                         return;
                     };
                     if let Ok(mut remote) =
@@ -1113,7 +1246,9 @@ mod tests {
                         let _ = client.write_all(&build_socks5_reply(REP_SUCCEEDED)).await;
                         let _ = tokio::io::copy_bidirectional(&mut client, &mut remote).await;
                     } else {
-                        let _ = client.write_all(&build_socks5_reply(REP_CONN_REFUSED)).await;
+                        let _ = client
+                            .write_all(&build_socks5_reply(REP_CONN_REFUSED))
+                            .await;
                     }
                 });
             }
@@ -1121,13 +1256,11 @@ mod tests {
         (addr, handle)
     }
 
-    async fn socks5_connect_domain_reply(
-        pool_addr: SocketAddr,
-        host: &str,
-        port: u16,
-    ) -> u8 {
+    async fn socks5_connect_domain_reply(pool_addr: SocketAddr, host: &str, port: u16) -> u8 {
         let mut s = TcpStream::connect(pool_addr).await.unwrap();
-        s.write_all(&[SOCKS5_VER, 0x01, AUTH_NO_AUTH]).await.unwrap();
+        s.write_all(&[SOCKS5_VER, 0x01, AUTH_NO_AUTH])
+            .await
+            .unwrap();
         let mut g = [0u8; 2];
         s.read_exact(&mut g).await.unwrap();
         let mut req = vec![SOCKS5_VER, CMD_CONNECT, 0x00, 0x03, host.len() as u8];
@@ -1239,7 +1372,10 @@ mod tests {
         assert!(host_matches_blocked("dl.google.com", &cfg.blocked_hosts));
         assert!(host_matches_blocked("rr1.gvt1.com", &cfg.blocked_hosts));
         assert!(!host_matches_blocked("notgvt1.com", &cfg.blocked_hosts));
-        assert!(!host_matches_blocked("gvt1.com.evil.test", &cfg.blocked_hosts));
+        assert!(!host_matches_blocked(
+            "gvt1.com.evil.test",
+            &cfg.blocked_hosts
+        ));
 
         let server = ProxyPoolServer::bind(cfg).await.unwrap();
         let pool_addr = server.socks_local_addr().unwrap();
@@ -1260,6 +1396,186 @@ mod tests {
         let snap = state.traffic_snapshot();
         assert_eq!(snap.blocked_connections, 2);
         assert_eq!(snap.connections, 0);
+
+        let _ = tx.send(true);
+        let _ = srv_h.await;
+    }
+
+    #[tokio::test]
+    async fn pinned_session_key_routes_strictly_to_target_upstream_without_cross_leak() {
+        let (echo_addr, _echo_h) = spawn_echo_server().await;
+        let (up1_addr, _u1_h) = spawn_socks5_proxy(Some(("acct1", "pass1"))).await;
+
+        let mut cfg = PoolConfig {
+            listen_port: 0,
+            stats_port: 0,
+            health_check_interval: 0.0,
+            sticky_session_ttl: 3600.0,
+            connect_timeout: 1.5,
+            connect_retries: 1,
+            ..Default::default()
+        };
+        // Slot 0 is dead; slot 1 is live. `pin-0` must NOT leak onto slot 1, while `pin-1` hits slot 1.
+        cfg.upstreams.push(UpstreamSpec {
+            host: "127.0.0.1".to_string(),
+            port: 9,
+            username: String::new(),
+            password: String::new(),
+            label: "dead-slot-0".to_string(),
+            priority: 0,
+            scheme: "socks5".to_string(),
+        });
+        cfg.upstreams.push(UpstreamSpec {
+            host: up1_addr.ip().to_string(),
+            port: up1_addr.port(),
+            username: "acct1".to_string(),
+            password: "pass1".to_string(),
+            label: "live-slot-1".to_string(),
+            priority: 0,
+            scheme: "socks5".to_string(),
+        });
+
+        let server = ProxyPoolServer::bind(cfg).await.unwrap();
+        let pool_addr = server.socks_local_addr().unwrap();
+        let state = server.state();
+        let (tx, rx) = watch::channel(false);
+        let srv_h = tokio::spawn(async move {
+            let _ = server.serve(rx).await;
+        });
+
+        let echoed =
+            socks5_echo_via_pool(pool_addr, echo_addr, Some("pin-1"), b"slot-1-only").await;
+        assert_eq!(echoed, b"slot-1-only");
+
+        // `pin-0` must fail with REP_CONN_REFUSED instead of leaking onto live slot 1.
+        let mut s = TcpStream::connect(pool_addr).await.unwrap();
+        s.write_all(&[SOCKS5_VER, 0x01, AUTH_USERPASS])
+            .await
+            .unwrap();
+        let mut g = [0u8; 2];
+        s.read_exact(&mut g).await.unwrap();
+        assert_eq!(g, [SOCKS5_VER, AUTH_USERPASS]);
+        s.write_all(&[
+            USERPASS_VER,
+            5,
+            b'p',
+            b'i',
+            b'n',
+            b'-',
+            b'0',
+            6,
+            b's',
+            b't',
+            b'i',
+            b'c',
+            b'k',
+            b'y',
+        ])
+        .await
+        .unwrap();
+        let mut a = [0u8; 2];
+        s.read_exact(&mut a).await.unwrap();
+        assert_eq!(a, [USERPASS_VER, AUTH_SUCCESS]);
+        let ip = match echo_addr.ip() {
+            std::net::IpAddr::V4(v4) => v4.octets(),
+            _ => unreachable!(),
+        };
+        let mut req = vec![SOCKS5_VER, CMD_CONNECT, 0x00, 0x01];
+        req.extend_from_slice(&ip);
+        req.extend_from_slice(&echo_addr.port().to_be_bytes());
+        s.write_all(&req).await.unwrap();
+        let mut rep = [0u8; 10];
+        s.read_exact(&mut rep).await.unwrap();
+        assert_eq!(rep[1], REP_CONN_REFUSED);
+
+        let snap = state.stats_dto();
+        assert_eq!(snap.upstreams[0].success_count, 0);
+        assert_eq!(snap.upstreams[1].success_count, 1);
+
+        let _ = tx.send(true);
+        let _ = srv_h.await;
+    }
+
+    #[tokio::test]
+    async fn dynamic_pinned_credentials_override_template_slot_without_changing_host() {
+        let (echo_addr, _echo_h) = spawn_echo_server().await;
+        // Upstream requires rotated credentials ("user-sid-rotated", "pw-sid-rotated"),
+        // whereas pool slot 0 is configured with template ("user-sid-init", "pw-sid-init").
+        let (up_addr, _up_h) =
+            spawn_socks5_proxy(Some(("user-sid-rotated", "pw-sid-rotated"))).await;
+
+        let cfg = PoolConfig {
+            listen_port: 0,
+            stats_port: 0,
+            health_check_interval: 0.0,
+            sticky_session_ttl: 3600.0,
+            connect_timeout: 2.0,
+            connect_retries: 0,
+            upstreams: vec![UpstreamSpec {
+                host: up_addr.ip().to_string(),
+                port: up_addr.port(),
+                username: "user-sid-init".to_string(),
+                password: "pw-sid-init".to_string(),
+                label: "template-slot-0".to_string(),
+                priority: 0,
+                scheme: "socks5".to_string(),
+            }],
+            ..Default::default()
+        };
+
+        let server = ProxyPoolServer::bind(cfg).await.unwrap();
+        let pool_addr = server.socks_local_addr().unwrap();
+        let (tx, rx) = watch::channel(false);
+        let srv_h = tokio::spawn(async move {
+            let _ = server.serve(rx).await;
+        });
+
+        let b64_u = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"user-sid-rotated");
+        let b64_p = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b"pw-sid-rotated");
+        let uname = format!("pin-0.{b64_u}");
+        let pwd = format!("p.{b64_p}");
+        assert_eq!(
+            parse_pinned_upstream(&uname, &pwd),
+            Some(PinnedUpstream {
+                idx: 0,
+                username: Some("user-sid-rotated".to_string()),
+                password: Some("pw-sid-rotated".to_string()),
+            })
+        );
+        assert_eq!(parse_pinned_upstream("pin-0.%%%bad%%%", "sticky"), None);
+
+        let mut s = TcpStream::connect(pool_addr).await.unwrap();
+        s.write_all(&[SOCKS5_VER, 0x01, AUTH_USERPASS])
+            .await
+            .unwrap();
+        let mut g = [0u8; 2];
+        s.read_exact(&mut g).await.unwrap();
+        assert_eq!(g, [SOCKS5_VER, AUTH_USERPASS]);
+        let mut auth = vec![USERPASS_VER, uname.len() as u8];
+        auth.extend_from_slice(uname.as_bytes());
+        auth.push(pwd.len() as u8);
+        auth.extend_from_slice(pwd.as_bytes());
+        s.write_all(&auth).await.unwrap();
+        let mut ar = [0u8; 2];
+        s.read_exact(&mut ar).await.unwrap();
+        assert_eq!(ar, [USERPASS_VER, AUTH_SUCCESS]);
+
+        let ip = match echo_addr.ip() {
+            std::net::IpAddr::V4(v4) => v4.octets(),
+            _ => unreachable!(),
+        };
+        let mut req = vec![SOCKS5_VER, CMD_CONNECT, 0x00, 0x01];
+        req.extend_from_slice(&ip);
+        req.extend_from_slice(&echo_addr.port().to_be_bytes());
+        s.write_all(&req).await.unwrap();
+        let mut rep = [0u8; 10];
+        s.read_exact(&mut rep).await.unwrap();
+        assert_eq!(rep[1], REP_SUCCEEDED);
+
+        s.write_all(b"rotated-sid-ok").await.unwrap();
+        let mut out = vec![0u8; 14];
+        s.read_exact(&mut out).await.unwrap();
+        assert_eq!(&out, b"rotated-sid-ok");
 
         let _ = tx.send(true);
         let _ = srv_h.await;

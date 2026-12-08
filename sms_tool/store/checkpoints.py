@@ -101,7 +101,7 @@ def clear_registration_checkpoint(email, *, runtime_config: ConfigInput = None):
 
 
 _PRE_CREATE_CHECKPOINT_STATES = ("mailbox_ready", "identity_ready", "auth_flow")
-DEFAULT_PRE_CREATE_CHECKPOINT_TTL_SECONDS = 7 * 86400
+DEFAULT_PRE_CREATE_CHECKPOINT_TTL_SECONDS = 2 * 3600
 DEFAULT_POST_CREATE_CHECKPOINT_TTL_SECONDS = 30 * 86400
 
 
@@ -116,7 +116,7 @@ def prune_stale_registration_checkpoints(
 
     Pre-create states (``mailbox_ready`` / ``identity_ready`` / ``auth_flow``) are
     non-resumable after a short window and are pruned after ``pre_create_max_age_seconds``
-    (default 7 days); post-create states survive longer (default 30 days) before expiry.
+    (default 2 hours); post-create states survive longer (default 30 days) before expiry.
     """
     stamp = int(now or time.time())
     pre_cutoff = stamp - max(60, int(pre_create_max_age_seconds))

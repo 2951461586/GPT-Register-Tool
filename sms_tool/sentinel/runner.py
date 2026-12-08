@@ -9,6 +9,7 @@ from typing import Any, Mapping
 from ..kernel.native_loader import load_native_module
 from .bundle import SentinelBundleError, sentinel_version, validate_runtime_bundle
 from .native_ffi import SentinelNativeError, native_version, solve_challenge
+from .surface import random_probes
 
 _NATIVE_SENTINEL_RUNNER_PARSE = load_native_module(
     "sms-registration-rs",
@@ -136,19 +137,24 @@ def _build_native_opts(
         for item in str(profile.get("lang_full") or language).split(",")
         if item.split(";", 1)[0].strip()
     ]
-    impersonate = str(profile.get("impersonate") or "firefox144")
+    impersonate = str(profile.get("impersonate") or "firefox155")
     family = _impersonate_family(impersonate)
-    major = _impersonate_version(impersonate) or "144"
+    major = _impersonate_version(impersonate) or "155"
     user_agent = str(profile.get("user_agent") or "Mozilla/5.0")
     platform = _platform_for_family(family, profile)
     chrome_full = str(profile.get("full_version") or "").strip() or (
         user_agent.split("Chrome/", 1)[1].split(" ", 1)[0] if "Chrome/" in user_agent else f"{major}.0.0.0"
     )
+    probe_seed = str(device_id or profile.get("session_id") or "").strip()
+    nav_probe, doc_probe, win_probe = random_probes(probe_seed, profile)
     return {
         "flow": flow,
         "device_id": device_id,
         "challenge_proof": challenge_proof,
         "session_id": str(profile.get("session_id") or ""),
+        "nav_probe": nav_probe,
+        "doc_probe": doc_probe,
+        "win_probe": win_probe,
         "page_url": str(page_url or ""),
         "script_src": str(
             profile.get("script_src") or f"https://sentinel.openai.com/sentinel/{sentinel_version()}/sdk.js"

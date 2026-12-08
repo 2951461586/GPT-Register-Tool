@@ -364,8 +364,9 @@ impl CompiledPolicy {
                 continue;
             }
             if is_ascii {
-                if let Cow::Owned(bytes) =
-                    rule.re_ascii.replace_all(cur.as_bytes(), rule.rep.as_bytes())
+                if let Cow::Owned(bytes) = rule
+                    .re_ascii
+                    .replace_all(cur.as_bytes(), rule.rep.as_bytes())
                     && let Ok(s) = String::from_utf8(bytes)
                 {
                     cur = Cow::Owned(s);
@@ -405,7 +406,9 @@ impl CompiledPolicy {
                 .safe_paths
                 .iter()
                 .zip(&self.safe_path_suffixes)
-                .any(|(entry, dotted)| cur_path == entry.as_str() || cur_path.ends_with(dotted.as_str()));
+                .any(|(entry, dotted)| {
+                    cur_path == entry.as_str() || cur_path.ends_with(dotted.as_str())
+                });
         if exempt {
             return false;
         }

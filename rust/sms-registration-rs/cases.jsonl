@@ -5720,3 +5720,158 @@
 {"fn": "should_abort_request", "args": ["https://challenges.cloudflare.com/cdn-cgi/challenge-platform/img.png", "image", true, ["image"], []], "ok": [false, ""]}
 {"fn": "classify_request", "args": ["https://cdn.oaistatic.com/assets/app.js", "script", "GET", true, ["image"], [], true], "ok": [false, "", true]}
 {"fn": "classify_request", "args": ["https://cdn.example/pic.png", "image", "GET", true, ["image"], [], true], "ok": [true, "type:image", false]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["a.b.c", "hello world"], {"a.b": "a:b:c", "2": "a😀b😀c"}], "ok": ["a.b.c", "hello world"]}
+{"fn": "_interleave_by_exit_ip", "args": [["a..b", "a..b"], []], "ok": ["a..b", "a..b"]}
+{"fn": "_interleave_by_exit_ip", "args": [[":", "hellosrc/a/b.ts", "./x/**/*.json"], {"a": "", "2": "key_name-1ünïcödé"}], "ok": [":", "hellosrc/a/b.ts", "./x/**/*.json"]}
+{"fn": "_interleave_by_exit_ip", "args": [["line1\nline2", ""], true], "error": "AttributeError: 'bool' object has no attribute 'get'"}
+{"fn": "_interleave_by_exit_ip", "args": [["tab\tseparated"], {"nav": "a..b", "ünï": "a.b.c"}], "ok": ["tab\tseparated"]}
+{"fn": "_interleave_by_exit_ip", "args": [["İstanbulns:key.path"], {"10": "  padded  ", "title": "{name} has {count} items", "ünï": "hello world"}], "ok": ["İstanbulns:key.path"]}
+{"fn": "_interleave_by_exit_ip", "args": [["Hello World", "aemoji 👍🏽 mix"], {}], "ok": ["Hello World", "aemoji 👍🏽 mix"]}
+{"fn": "_interleave_by_exit_ip", "args": [["{name} has {count} itemsa😀b😀c", "ünïcödé", "ΣΊΣΥΦΟΣHello World"], {"b": "hellotab\tseparated"}], "ok": ["{name} has {count} itemsa😀b😀c", "ünïcödé", "ΣΊΣΥΦΟΣHello World"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"title": "ΣΊΣΥΦΟΣİstanbul", "a": ":"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["a😀b😀c", "ünïcödé", "a😀b😀csrc/a/b.ts"], {"title": "tab\tseparated", "nav": "é😀"}], "ok": ["a😀b😀c", "ünïcödé", "a😀b😀csrc/a/b.ts"]}
+{"fn": "_interleave_by_exit_ip", "args": [[":"], {}], "ok": [":"]}
+{"fn": "_interleave_by_exit_ip", "args": [["abc", "日本語のテキスト"], {"10": "key_name-1", "a": "{name} has {count} items", "home": "ΣΊΣΥΦΟΣ"}], "ok": ["abc", "日本語のテキスト"]}
+{"fn": "_interleave_by_exit_ip", "args": [["a:b:c", "key_name-1a😀b😀c"], {"😀": "ünïcödé"}], "ok": ["a:b:c", "key_name-1a😀b😀c"]}
+{"fn": "_interleave_by_exit_ip", "args": [["日本語のテキスト", "ünïcödé", "abtrailing."], {"a": "b"}], "ok": ["日本語のテキスト", "ünïcödé", "abtrailing."]}
+{"fn": "_interleave_by_exit_ip", "args": [["HELLO{name} has {count} items"], {}], "ok": ["HELLO{name} has {count} items"]}
+{"fn": "_interleave_by_exit_ip", "args": [["trailing.Hello World"], {}], "ok": ["trailing.Hello World"]}
+{"fn": "_interleave_by_exit_ip", "args": [["key_name-1", "Hello World", "line1\nline2"], {"home": "Hello World"}], "ok": ["key_name-1", "Hello World", "line1\nline2"]}
+{"fn": "_interleave_by_exit_ip", "args": [["HELLO"], {}], "ok": ["HELLO"]}
+{"fn": "_interleave_by_exit_ip", "args": [["tab\tseparated", "HELLO"], {"a": "straße"}], "ok": ["tab\tseparated", "HELLO"]}
+{"fn": "_interleave_by_exit_ip", "args": [["Hello World", ":", "ns:key.path"], "x"], "error": "AttributeError: 'str' object has no attribute 'get'"}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"title": ".leading"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["src/a/b.ts", "a..b", "line1\nline2"], {}], "ok": ["src/a/b.ts", "a..b", "line1\nline2"]}
+{"fn": "_interleave_by_exit_ip", "args": [["ab", "hello", "ns:key.path"], {"2": "İstanbul", "10": "a"}], "ok": ["ab", "hello", "ns:key.path"]}
+{"fn": "_interleave_by_exit_ip", "args": [["ns:key.path"], {"nav": "trailing.", "b": "hello world"}], "ok": ["ns:key.path"]}
+{"fn": "_interleave_by_exit_ip", "args": [["a😀b😀c"], {}], "ok": ["a😀b😀c"]}
+{"fn": "_interleave_by_exit_ip", "args": [["ab", "key_name-1abc", ":"], {"a": ":", "a.b": "é"}], "ok": ["ab", "key_name-1abc", ":"]}
+{"fn": "_interleave_by_exit_ip", "args": [["emoji 👍🏽 mix", "a.b.c", "tab\tseparated"], {}], "ok": ["emoji 👍🏽 mix", "a.b.c", "tab\tseparated"]}
+{"fn": "_interleave_by_exit_ip", "args": [["a😀b😀c"], {"a": {"b": "c"}}], "ok": ["a😀b😀c"]}
+{"fn": "_interleave_by_exit_ip", "args": [["./x/**/*.json", "./x/**/*.json"], {"a.b": "a:b:cabc", "home": "İstanbul"}], "ok": ["./x/**/*.json", "./x/**/*.json"]}
+{"fn": "_interleave_by_exit_ip", "args": [["tab\tseparated", "a.b.c", ".leading"], {"home": "ns:key.path😀", "b": "trailing."}], "ok": ["tab\tseparated", "a.b.c", ".leading"]}
+{"fn": "_interleave_by_exit_ip", "args": [["日本語のテキスト{name} has {count} items", "a.b.c  padded  "], {"a": "a:b:c"}], "ok": ["日本語のテキスト{name} has {count} items", "a.b.c  padded  "]}
+{"fn": "_interleave_by_exit_ip", "args": [["a..b", "tab\tseparated.leading", "helloΣΊΣΥΦΟΣ"], {"a": "b"}], "ok": ["a..b", "tab\tseparated.leading", "helloΣΊΣΥΦΟΣ"]}
+{"fn": "_interleave_by_exit_ip", "args": [["ünïcödé"], {"nav": ".leading", "😀": "日本語のテキスト"}], "ok": ["ünïcödé"]}
+{"fn": "_interleave_by_exit_ip", "args": [["ünïcödé"], {"2": ":"}], "ok": ["ünïcödé"]}
+{"fn": "_interleave_by_exit_ip", "args": [["hello"], null], "ok": ["hello"]}
+{"fn": "_interleave_by_exit_ip", "args": [["﻿bom", "a..ba:b:c", "ns:key.path"], {}], "ok": ["﻿bom", "a..ba:b:c", "ns:key.path"]}
+{"fn": "_interleave_by_exit_ip", "args": [["ΣΊΣΥΦΟΣ"], {"a.b": "aİstanbul"}], "ok": ["ΣΊΣΥΦΟΣ"]}
+{"fn": "_interleave_by_exit_ip", "args": [["😀"], {"b": "emoji 👍🏽 mix"}], "ok": ["😀"]}
+{"fn": "_interleave_by_exit_ip", "args": [["straße", "  padded  "], {"a": "b"}], "ok": ["straße", "  padded  "]}
+{"fn": "_interleave_by_exit_ip", "args": [["hello world😀", "İstanbul"], {}], "ok": ["hello world😀", "İstanbul"]}
+{"fn": "_interleave_by_exit_ip", "args": [["HELLO", "emoji 👍🏽 mixΣΊΣΥΦΟΣ", "a😀b😀c"], {"nav": "a.b.ca:b:c", "b": "ab"}], "ok": ["HELLO", "emoji 👍🏽 mixΣΊΣΥΦΟΣ", "a😀b😀c"]}
+{"fn": "_interleave_by_exit_ip", "args": [[".leading.leading"], {}], "ok": [".leading.leading"]}
+{"fn": "_interleave_by_exit_ip", "args": [["a", "a.b.cline1\nline2"], {"nav": "😀"}], "ok": ["a", "a.b.cline1\nline2"]}
+{"fn": "_interleave_by_exit_ip", "args": [["abcsrc/a/b.ts", "😀", "﻿bom.leading"], {"ünï": "ab", "title": "ns:key.pathhello"}], "ok": ["abcsrc/a/b.ts", "😀", "﻿bom.leading"]}
+{"fn": "_interleave_by_exit_ip", "args": [["abc", "tab\tseparated", "ab"], {"😀": "aemoji 👍🏽 mix", "b": "﻿bomline1\nline2", "2": "emoji 👍🏽 mix"}], "ok": ["abc", "tab\tseparated", "ab"]}
+{"fn": "_interleave_by_exit_ip", "args": [["tab\tseparated", "", "a😀b😀c"], {"😀": "", "ünï": "src/a/b.ts"}], "ok": ["tab\tseparated", "", "a😀b😀c"]}
+{"fn": "_interleave_by_exit_ip", "args": [["trailing.", "é", ":"], {"2": "{name} has {count} items"}], "ok": ["trailing.", "é", ":"]}
+{"fn": "_interleave_by_exit_ip", "args": [["a:b:c", "abc"], {"2": "ns:key.path"}], "ok": ["a:b:c", "abc"]}
+{"fn": "_interleave_by_exit_ip", "args": [["trailing."], {"nav": "HELLO"}], "ok": ["trailing."]}
+{"fn": "_interleave_by_exit_ip", "args": [["HELLO", "a😀b😀c", "abcsrc/a/b.ts"], []], "ok": ["HELLO", "a😀b😀c", "abcsrc/a/b.ts"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"10": "😀", "a.b": "abcab", "ünï": "Hello World"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["ünïcödé", "helloabc"], {"nav": "HELLO", "b": ":"}], "ok": ["ünïcödé", "helloabc"]}
+{"fn": "_interleave_by_exit_ip", "args": [["a:b:c", "hello world", "line1\nline2"], {}], "ok": ["a:b:c", "hello world", "line1\nline2"]}
+{"fn": "_interleave_by_exit_ip", "args": [["ns:key.pathé", "{name} has {count} items😀"], {"a": "trailing.{name} has {count} items", "a.b": "Hello World"}], "ok": ["ns:key.pathé", "{name} has {count} items😀"]}
+{"fn": "_interleave_by_exit_ip", "args": [[".leading"], {"title": "hello world", "nav": "İstanbul", "10": ":"}], "ok": [".leading"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"home": "abc"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["  padded  "], {}], "ok": ["  padded  "]}
+{"fn": "_interleave_by_exit_ip", "args": [["😀", "é"], {}], "ok": ["😀", "é"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"home": "a..b", "😀": "İstanbul"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"2": "HELLO"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["{name} has {count} items", "src/a/b.ts"], {}], "ok": ["{name} has {count} items", "src/a/b.ts"]}
+{"fn": "_interleave_by_exit_ip", "args": [[".leading", "emoji 👍🏽 mix"], {"nav": "a.b.ctab\tseparated"}], "ok": [".leading", "emoji 👍🏽 mix"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"ünï": "😀straße", "title": "src/a/b.ts"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"2": "a", "home": "line1\nline2", "ünï": "Hello World"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["HELLO"], {"a": {"b": "c"}}], "ok": ["HELLO"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], []], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["Hello World"], {"a.b": "emoji 👍🏽 mix"}], "ok": ["Hello World"]}
+{"fn": "_interleave_by_exit_ip", "args": [["key_name-1"], {"😀": "hello world"}], "ok": ["key_name-1"]}
+{"fn": "_interleave_by_exit_ip", "args": [["./x/**/*.json", "﻿bom", "😀a..b"], {"title": "tab\tseparated", "10": "Hello World"}], "ok": ["./x/**/*.json", "﻿bom", "😀a..b"]}
+{"fn": "_interleave_by_exit_ip", "args": [["ΣΊΣΥΦΟΣ", "./x/**/*.json", ":"], {}], "ok": ["ΣΊΣΥΦΟΣ", "./x/**/*.json", ":"]}
+{"fn": "_interleave_by_exit_ip", "args": [["ab", ".leading"], {"😀": "tab\tseparatedé", "a.b": "😀"}], "ok": ["ab", ".leading"]}
+{"fn": "_interleave_by_exit_ip", "args": [["{name} has {count} items", ".leading"], {"title": "ünïcödé"}], "ok": ["{name} has {count} items", ".leading"]}
+{"fn": "_interleave_by_exit_ip", "args": [["a", "a..b", "straße"], {"home": "", "ünï": "abc", "a.b": "straße"}], "ok": ["a", "a..b", "straße"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"a": "key_name-1", "a.b": "😀ünïcödé"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"10": "😀", "2": "é"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["ünïcödé", "{name} has {count} items", "Hello World"], {"😀": "a..b", "home": "trailing."}], "ok": ["ünïcödé", "{name} has {count} items", "Hello World"]}
+{"fn": "_interleave_by_exit_ip", "args": [[":", "a.b.c", "é"], {}], "ok": [":", "a.b.c", "é"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"home": "😀"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"2": "Hello World"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["😀"], {"home": "abtab\tseparated", "b": "ünïcödé"}], "ok": ["😀"]}
+{"fn": "_interleave_by_exit_ip", "args": [["line1\nline2"], {"a": "hello world"}], "ok": ["line1\nline2"]}
+{"fn": "_interleave_by_exit_ip", "args": [["hello worldns:key.path", "{name} has {count} items"], {}], "ok": ["hello worldns:key.path", "{name} has {count} items"]}
+{"fn": "_interleave_by_exit_ip", "args": [["a:b:c", "﻿bom  padded  ", "hello world"], "x"], "error": "AttributeError: 'str' object has no attribute 'get'"}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"ünï": "İstanbul", "2": "İstanbul"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["a..bns:key.path", "tab\tseparated"], {"nav": "😀a😀b😀c", "home": "a😀b😀c"}], "ok": ["a..bns:key.path", "tab\tseparated"]}
+{"fn": "_interleave_by_exit_ip", "args": [["ab"], {"2": "Hello World", "😀": "ns:key.path"}], "ok": ["ab"]}
+{"fn": "_interleave_by_exit_ip", "args": [["﻿bom"], {"nav": "  padded  "}], "ok": ["﻿bom"]}
+{"fn": "_interleave_by_exit_ip", "args": [["ns:key.path"], {}], "ok": ["ns:key.path"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"😀": "😀key_name-1", "a": "a"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["trailing."], {"title": "a:b:c", "a": "emoji 👍🏽 mix"}], "ok": ["trailing."]}
+{"fn": "_interleave_by_exit_ip", "args": [["{name} has {count} items", ".leading"], {"a": "a😀b😀c", "home": "Hello Worlda.b.c"}], "ok": ["{name} has {count} items", ".leading"]}
+{"fn": "_interleave_by_exit_ip", "args": [["straße"], {"😀": "Hello World", "a": "a😀b😀ca:b:c"}], "ok": ["straße"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"b": "emoji 👍🏽 mix", "😀": "ns:key.path", "a": "﻿bom"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["hello world", "a:b:c", "a😀b😀c"], {}], "ok": ["hello world", "a:b:c", "a😀b😀c"]}
+{"fn": "_interleave_by_exit_ip", "args": [["src/a/b.ts", "straße", "straße"], {"b": "İstanbul", "10": "é.leading"}], "ok": ["src/a/b.ts", "straße", "straße"]}
+{"fn": "_interleave_by_exit_ip", "args": [["é", "line1\nline2"], {"😀": "key_name-1İstanbul"}], "ok": ["é", "line1\nline2"]}
+{"fn": "_interleave_by_exit_ip", "args": [["a..b"], {"title": ".leading", "😀": ".leading"}], "ok": ["a..b"]}
+{"fn": "_interleave_by_exit_ip", "args": [["abc", ".leading", "a..b"], {}], "ok": ["abc", ".leading", "a..b"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"b": "ünïcödé"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["key_name-1", "a:b:c", "a.b.c"], {"b": "line1\nline2ΣΊΣΥΦΟΣ", "nav": "  padded  line1\nline2"}], "ok": ["key_name-1", "a:b:c", "a.b.c"]}
+{"fn": "_interleave_by_exit_ip", "args": [["trailing.", "ΣΊΣΥΦΟΣ", "hello"], {"10": "a😀b😀c", "home": "İstanbul"}], "ok": ["trailing.", "ΣΊΣΥΦΟΣ", "hello"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"home": "😀ns:key.path", "nav": "İstanbul  padded  "}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["ΣΊΣΥΦΟΣ", "line1\nline2"], {"10": "{name} has {count} items", "2": "ab"}], "ok": ["ΣΊΣΥΦΟΣ", "line1\nline2"]}
+{"fn": "_interleave_by_exit_ip", "args": [["trailing.straße"], {"a.b": "emoji 👍🏽 mix", "title": ":", "ünï": "aba"}], "ok": ["trailing.straße"]}
+{"fn": "_interleave_by_exit_ip", "args": [["﻿bom", "HELLO"], {"a": "abc"}], "ok": ["﻿bom", "HELLO"]}
+{"fn": "_interleave_by_exit_ip", "args": [["ΣΊΣΥΦΟΣ", "ns:key.path"], []], "ok": ["ΣΊΣΥΦΟΣ", "ns:key.path"]}
+{"fn": "_interleave_by_exit_ip", "args": [["ns:key.path", "emoji 👍🏽 mix", "a😀b😀c"], {"home": ".leading", "a.b": "a:b:c😀"}], "ok": ["ns:key.path", "emoji 👍🏽 mix", "a😀b😀c"]}
+{"fn": "_interleave_by_exit_ip", "args": [["tab\tseparatedΣΊΣΥΦΟΣ", "a.b.c", "éstraße"], {"ünï": "😀"}], "ok": ["tab\tseparatedΣΊΣΥΦΟΣ", "a.b.c", "éstraße"]}
+{"fn": "_interleave_by_exit_ip", "args": [["hello worldemoji 👍🏽 mix", "HELLO"], {"a.b": "emoji 👍🏽 mix"}], "ok": ["hello worldemoji 👍🏽 mix", "HELLO"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"ünï": "ünïcödé", "b": "a..b"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["a..b", "ΣΊΣΥΦΟΣ./x/**/*.json"], {}], "ok": ["a..b", "ΣΊΣΥΦΟΣ./x/**/*.json"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"a.b": "ab"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["Hello World", "ΣΊΣΥΦΟΣ", "{name} has {count} itemsİstanbul"], {"nav": "abc:"}], "ok": ["Hello World", "ΣΊΣΥΦΟΣ", "{name} has {count} itemsİstanbul"]}
+{"fn": "_interleave_by_exit_ip", "args": [["./x/**/*.json", "tab\tseparated", "trailing."], {"ünï": "line1\nline2", "10": "éa:b:c"}], "ok": ["./x/**/*.json", "tab\tseparated", "trailing."]}
+{"fn": "_interleave_by_exit_ip", "args": [["{name} has {count} items", "hello", "﻿bom"], {}], "ok": ["{name} has {count} items", "hello", "﻿bom"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"a.b": "hello world", "title": ":./x/**/*.json", "😀": "İstanbul"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["İstanbul", "{name} has {count} items"], {"a.b": "{name} has {count} items"}], "ok": ["İstanbul", "{name} has {count} items"]}
+{"fn": "_interleave_by_exit_ip", "args": [["a.b.c", "src/a/b.ts", "a.b.c"], {}], "ok": ["a.b.c", "src/a/b.ts", "a.b.c"]}
+{"fn": "_interleave_by_exit_ip", "args": [["./x/**/*.json", "hello world", "ns:key.path"], {"a": "a..b"}], "ok": ["./x/**/*.json", "hello world", "ns:key.path"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], "x"], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"😀": "hello"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"b": "ab", "😀": ".leading"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["HELLOHELLO", "emoji 👍🏽 mix", "src/a/b.tsns:key.path"], {"b": "straße", "10": "ns:key.patha.b.c", "a": "trailing."}], "ok": ["HELLOHELLO", "emoji 👍🏽 mix", "src/a/b.tsns:key.path"]}
+{"fn": "_interleave_by_exit_ip", "args": [["HELLO", "Hello World", "日本語のテキスト"], {}], "ok": ["HELLO", "Hello World", "日本語のテキスト"]}
+{"fn": "_interleave_by_exit_ip", "args": [["a"], {"😀": "hello world"}], "ok": ["a"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"a": "Hello World", "b": ":"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["./x/**/*.json", "é", "HELLO"], ["a", 1]], "error": "AttributeError: 'list' object has no attribute 'get'"}
+{"fn": "_interleave_by_exit_ip", "args": [["abcabc"], {"2": "a😀b😀ca:b:c", "ünï": "😀", "title": "a:b:c"}], "ok": ["abcabc"]}
+{"fn": "_interleave_by_exit_ip", "args": [["日本語のテキスト", "tab\tseparated"], {}], "ok": ["日本語のテキスト", "tab\tseparated"]}
+{"fn": "_interleave_by_exit_ip", "args": [["a:b:c", "﻿bom"], {"ünï": "ΣΊΣΥΦΟΣ"}], "ok": ["a:b:c", "﻿bom"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"title": "HELLOa", "2": "tab\tseparated", "ünï": "日本語のテキスト"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"😀": "", "a": "trailing.", "nav": "ünïcödé"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [[".leading"], {"b": "src/a/b.ts", "nav": "{name} has {count} items", "10": "key_name-1"}], "ok": [".leading"]}
+{"fn": "_interleave_by_exit_ip", "args": [["a.b.c"], {"title": "İstanbul", "ünï": "a..b"}], "ok": ["a.b.c"]}
+{"fn": "_interleave_by_exit_ip", "args": [["a.b.c", "日本語のテキスト", ".leading"], {"b": "😀", "title": "ΣΊΣΥΦΟΣabc"}], "ok": ["a.b.c", "日本語のテキスト", ".leading"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"nav": "ns:key.path", "title": "hello world", "10": "a"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [[".leading"], true], "ok": [".leading"]}
+{"fn": "_interleave_by_exit_ip", "args": [["tab\tseparated", "日本語のテキスト", "{name} has {count} items"], {}], "ok": ["tab\tseparated", "日本語のテキスト", "{name} has {count} items"]}
+{"fn": "_interleave_by_exit_ip", "args": [["hello"], {"nav": "key_name-1"}], "ok": ["hello"]}
+{"fn": "_interleave_by_exit_ip", "args": [["İstanbul", "a😀b😀c"], {"😀": "hello world", "title": ":a"}], "ok": ["İstanbul", "a😀b😀c"]}
+{"fn": "_interleave_by_exit_ip", "args": [["aabc", "😀İstanbul", "hello world./x/**/*.json"], {"b": "ab"}], "ok": ["aabc", "😀İstanbul", "hello world./x/**/*.json"]}
+{"fn": "_interleave_by_exit_ip", "args": [["😀"], {}], "ok": ["😀"]}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"a": "日本語のテキスト", "title": "😀"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [[], 0], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [[], {"title": "é", "😀": "abc", "a": "😀"}], "ok": []}
+{"fn": "_interleave_by_exit_ip", "args": [["hello world", "tab\tseparatedns:key.path", "straße"], {"2": "hello world", "a.b": "hello world"}], "ok": ["hello world", "tab\tseparatedns:key.path", "straße"]}
+{"fn": "_interleave_by_exit_ip", "args": [["HELLO", "{name} has {count} items", "abc"], {"a": "a.b.c", "title": "İstanbul"}], "ok": ["HELLO", "{name} has {count} items", "abc"]}
+{"fn": "_interleave_by_exit_ip", "args": [["日本語のテキスト  padded  ", "😀", ".leading"], 0], "ok": ["日本語のテキスト  padded  ", "😀", ".leading"]}
+{"fn": "_interleave_by_exit_ip", "args": [["😀", "a:b:c"], {"2": "straße", "a.b": "straße"}], "ok": ["😀", "a:b:c"]}
+{"fn": "_interleave_by_exit_ip", "args": [["b", "a", "B", "é", "10", "9", "a"], {}], "ok": ["b", "a", "B", "é", "10", "9", "a"]}
+{"fn": "_interleave_by_exit_ip", "args": [["socks5h://u0:p@gate0.synth.invalid:2000", "socks5h://u1:p@gate1.synth.invalid:2001", "socks5h://u2:p@gate2.synth.invalid:2002", "socks5h://u3:p@gate3.synth.invalid:2000", "socks5h://u4:p@gate4.synth.invalid:2001", "socks5h://u5:p@gate0.synth.invalid:2002", "socks5h://u6:p@gate1.synth.invalid:2000", "socks5h://u7:p@gate2.synth.invalid:2001", "socks5h://u8:p@gate3.synth.invalid:2002", "socks5h://u9:p@gate4.synth.invalid:2000", "socks5h://u10:p@gate0.synth.invalid:2001", "socks5h://u11:p@gate1.synth.invalid:2002", "socks5h://u12:p@gate2.synth.invalid:2000", "socks5h://u13:p@gate3.synth.invalid:2001", "socks5h://u14:p@gate4.synth.invalid:2002", "socks5h://u15:p@gate0.synth.invalid:2000", "socks5h://u16:p@gate1.synth.invalid:2001", "socks5h://u17:p@gate2.synth.invalid:2002", "socks5h://u18:p@gate3.synth.invalid:2000", "socks5h://u19:p@gate4.synth.invalid:2001", "socks5h://u20:p@gate0.synth.invalid:2002", "socks5h://u21:p@gate1.synth.invalid:2000", "socks5h://u22:p@gate2.synth.invalid:2001", "socks5h://u23:p@gate3.synth.invalid:2002", "socks5h://u24:p@gate4.synth.invalid:2000", "socks5h://u25:p@gate0.synth.invalid:2001", "socks5h://u26:p@gate1.synth.invalid:2002", "socks5h://u27:p@gate2.synth.invalid:2000", "socks5h://u28:p@gate3.synth.invalid:2001", "socks5h://u29:p@gate4.synth.invalid:2002", "socks5h://u30:p@gate0.synth.invalid:2000", "socks5h://u31:p@gate1.synth.invalid:2001", "socks5h://u32:p@gate2.synth.invalid:2002", "socks5h://u33:p@gate3.synth.invalid:2000", "socks5h://u34:p@gate4.synth.invalid:2001", "socks5h://u35:p@gate0.synth.invalid:2002", "socks5h://u36:p@gate1.synth.invalid:2000", "socks5h://u37:p@gate2.synth.invalid:2001", "socks5h://u38:p@gate3.synth.invalid:2002", "socks5h://u39:p@gate4.synth.invalid:2000", "socks5h://u40:p@gate0.synth.invalid:2001", "socks5h://u41:p@gate1.synth.invalid:2002", "socks5h://u42:p@gate2.synth.invalid:2000", "socks5h://u43:p@gate3.synth.invalid:2001", "socks5h://u44:p@gate4.synth.invalid:2002", "socks5h://u45:p@gate0.synth.invalid:2000", "socks5h://u46:p@gate1.synth.invalid:2001", "socks5h://u47:p@gate2.synth.invalid:2002"], {"socks5h://u0:p@gate0.synth.invalid:2000": "", "socks5h://u1:p@gate1.synth.invalid:2001": "198.51.100.2", "socks5h://u2:p@gate2.synth.invalid:2002": "198.51.100.3", "socks5h://u3:p@gate3.synth.invalid:2000": "198.51.100.4", "socks5h://u4:p@gate4.synth.invalid:2001": "198.51.100.5", "socks5h://u5:p@gate0.synth.invalid:2002": "198.51.100.6", "socks5h://u6:p@gate1.synth.invalid:2000": "198.51.100.1", "socks5h://u7:p@gate2.synth.invalid:2001": "", "socks5h://u8:p@gate3.synth.invalid:2002": "198.51.100.3", "socks5h://u9:p@gate4.synth.invalid:2000": "198.51.100.4", "socks5h://u10:p@gate0.synth.invalid:2001": "198.51.100.5", "socks5h://u11:p@gate1.synth.invalid:2002": "198.51.100.6", "socks5h://u12:p@gate2.synth.invalid:2000": "198.51.100.1", "socks5h://u13:p@gate3.synth.invalid:2001": "198.51.100.2", "socks5h://u14:p@gate4.synth.invalid:2002": "", "socks5h://u15:p@gate0.synth.invalid:2000": "198.51.100.4", "socks5h://u16:p@gate1.synth.invalid:2001": "198.51.100.5", "socks5h://u17:p@gate2.synth.invalid:2002": "198.51.100.6", "socks5h://u18:p@gate3.synth.invalid:2000": "198.51.100.1", "socks5h://u19:p@gate4.synth.invalid:2001": "198.51.100.2", "socks5h://u20:p@gate0.synth.invalid:2002": "198.51.100.3", "socks5h://u21:p@gate1.synth.invalid:2000": "", "socks5h://u22:p@gate2.synth.invalid:2001": "198.51.100.5", "socks5h://u23:p@gate3.synth.invalid:2002": "198.51.100.6", "socks5h://u24:p@gate4.synth.invalid:2000": "198.51.100.1", "socks5h://u25:p@gate0.synth.invalid:2001": "198.51.100.2", "socks5h://u26:p@gate1.synth.invalid:2002": "198.51.100.3", "socks5h://u27:p@gate2.synth.invalid:2000": "198.51.100.4", "socks5h://u28:p@gate3.synth.invalid:2001": "", "socks5h://u29:p@gate4.synth.invalid:2002": "198.51.100.6", "socks5h://u30:p@gate0.synth.invalid:2000": "198.51.100.1", "socks5h://u31:p@gate1.synth.invalid:2001": "198.51.100.2", "socks5h://u32:p@gate2.synth.invalid:2002": "198.51.100.3", "socks5h://u33:p@gate3.synth.invalid:2000": "198.51.100.4", "socks5h://u34:p@gate4.synth.invalid:2001": "198.51.100.5", "socks5h://u35:p@gate0.synth.invalid:2002": "", "socks5h://u36:p@gate1.synth.invalid:2000": "198.51.100.1", "socks5h://u37:p@gate2.synth.invalid:2001": "198.51.100.2", "socks5h://u38:p@gate3.synth.invalid:2002": "198.51.100.3", "socks5h://u39:p@gate4.synth.invalid:2000": "198.51.100.4", "socks5h://u40:p@gate0.synth.invalid:2001": "198.51.100.5", "socks5h://u41:p@gate1.synth.invalid:2002": "198.51.100.6", "socks5h://u42:p@gate2.synth.invalid:2000": "", "socks5h://u43:p@gate3.synth.invalid:2001": "198.51.100.2", "socks5h://u44:p@gate4.synth.invalid:2002": "198.51.100.3", "socks5h://u45:p@gate0.synth.invalid:2000": "198.51.100.4", "socks5h://u46:p@gate1.synth.invalid:2001": "198.51.100.5", "socks5h://u47:p@gate2.synth.invalid:2002": "198.51.100.6"}], "ok": ["socks5h://u0:p@gate0.synth.invalid:2000", "socks5h://u1:p@gate1.synth.invalid:2001", "socks5h://u2:p@gate2.synth.invalid:2002", "socks5h://u3:p@gate3.synth.invalid:2000", "socks5h://u4:p@gate4.synth.invalid:2001", "socks5h://u5:p@gate0.synth.invalid:2002", "socks5h://u6:p@gate1.synth.invalid:2000", "socks5h://u7:p@gate2.synth.invalid:2001", "socks5h://u14:p@gate4.synth.invalid:2002", "socks5h://u21:p@gate1.synth.invalid:2000", "socks5h://u28:p@gate3.synth.invalid:2001", "socks5h://u35:p@gate0.synth.invalid:2002", "socks5h://u42:p@gate2.synth.invalid:2000", "socks5h://u13:p@gate3.synth.invalid:2001", "socks5h://u8:p@gate3.synth.invalid:2002", "socks5h://u9:p@gate4.synth.invalid:2000", "socks5h://u10:p@gate0.synth.invalid:2001", "socks5h://u11:p@gate1.synth.invalid:2002", "socks5h://u12:p@gate2.synth.invalid:2000", "socks5h://u19:p@gate4.synth.invalid:2001", "socks5h://u20:p@gate0.synth.invalid:2002", "socks5h://u15:p@gate0.synth.invalid:2000", "socks5h://u16:p@gate1.synth.invalid:2001", "socks5h://u17:p@gate2.synth.invalid:2002", "socks5h://u18:p@gate3.synth.invalid:2000", "socks5h://u25:p@gate0.synth.invalid:2001", "socks5h://u26:p@gate1.synth.invalid:2002", "socks5h://u27:p@gate2.synth.invalid:2000", "socks5h://u22:p@gate2.synth.invalid:2001", "socks5h://u23:p@gate3.synth.invalid:2002", "socks5h://u24:p@gate4.synth.invalid:2000", "socks5h://u31:p@gate1.synth.invalid:2001", "socks5h://u32:p@gate2.synth.invalid:2002", "socks5h://u33:p@gate3.synth.invalid:2000", "socks5h://u34:p@gate4.synth.invalid:2001", "socks5h://u29:p@gate4.synth.invalid:2002", "socks5h://u30:p@gate0.synth.invalid:2000", "socks5h://u37:p@gate2.synth.invalid:2001", "socks5h://u38:p@gate3.synth.invalid:2002", "socks5h://u39:p@gate4.synth.invalid:2000", "socks5h://u40:p@gate0.synth.invalid:2001", "socks5h://u41:p@gate1.synth.invalid:2002", "socks5h://u36:p@gate1.synth.invalid:2000", "socks5h://u43:p@gate3.synth.invalid:2001", "socks5h://u44:p@gate4.synth.invalid:2002", "socks5h://u45:p@gate0.synth.invalid:2000", "socks5h://u46:p@gate1.synth.invalid:2001", "socks5h://u47:p@gate2.synth.invalid:2002"]}
+{"fn": "_interleave_by_exit_ip", "args": [["socks5h://u0:p@gate0.synth.invalid:2000", "socks5h://u1:p@gate1.synth.invalid:2001", "socks5h://u2:p@gate2.synth.invalid:2002", "socks5h://u3:p@gate3.synth.invalid:2000", "socks5h://u4:p@gate4.synth.invalid:2001", "socks5h://u5:p@gate0.synth.invalid:2002", "socks5h://u6:p@gate1.synth.invalid:2000", "socks5h://u7:p@gate2.synth.invalid:2001", "socks5h://u8:p@gate3.synth.invalid:2002", "socks5h://u9:p@gate4.synth.invalid:2000", "socks5h://u10:p@gate0.synth.invalid:2001", "socks5h://u11:p@gate1.synth.invalid:2002"], {}], "ok": ["socks5h://u0:p@gate0.synth.invalid:2000", "socks5h://u1:p@gate1.synth.invalid:2001", "socks5h://u2:p@gate2.synth.invalid:2002", "socks5h://u3:p@gate3.synth.invalid:2000", "socks5h://u4:p@gate4.synth.invalid:2001", "socks5h://u5:p@gate0.synth.invalid:2002", "socks5h://u6:p@gate1.synth.invalid:2000", "socks5h://u7:p@gate2.synth.invalid:2001", "socks5h://u8:p@gate3.synth.invalid:2002", "socks5h://u9:p@gate4.synth.invalid:2000", "socks5h://u10:p@gate0.synth.invalid:2001", "socks5h://u11:p@gate1.synth.invalid:2002"]}
+{"fn": "_interleave_by_exit_ip", "args": [["socks5h://u0:p@gate0.synth.invalid:2000", "socks5h://u1:p@gate1.synth.invalid:2001", "socks5h://u2:p@gate2.synth.invalid:2002", "socks5h://u3:p@gate3.synth.invalid:2000", "socks5h://u4:p@gate4.synth.invalid:2001", "socks5h://u5:p@gate0.synth.invalid:2002"], {"socks5h://u0:p@gate0.synth.invalid:2000": "198.51.100.0", "socks5h://u1:p@gate1.synth.invalid:2001": "198.51.100.1", "socks5h://u2:p@gate2.synth.invalid:2002": "198.51.100.2", "socks5h://u3:p@gate3.synth.invalid:2000": "198.51.100.3", "socks5h://u4:p@gate4.synth.invalid:2001": "198.51.100.4", "socks5h://u5:p@gate0.synth.invalid:2002": "198.51.100.5"}], "ok": ["socks5h://u0:p@gate0.synth.invalid:2000", "socks5h://u1:p@gate1.synth.invalid:2001", "socks5h://u2:p@gate2.synth.invalid:2002", "socks5h://u3:p@gate3.synth.invalid:2000", "socks5h://u4:p@gate4.synth.invalid:2001", "socks5h://u5:p@gate0.synth.invalid:2002"]}
+{"fn": "_interleave_by_exit_ip", "args": [["socks5h://u0:p@gate0.synth.invalid:2000", "socks5h://u1:p@gate1.synth.invalid:2001", "socks5h://u2:p@gate2.synth.invalid:2002", "socks5h://u3:p@gate3.synth.invalid:2000", "socks5h://u4:p@gate4.synth.invalid:2001", "socks5h://u5:p@gate0.synth.invalid:2002", "socks5h://u6:p@gate1.synth.invalid:2000", "socks5h://u7:p@gate2.synth.invalid:2001", "socks5h://u8:p@gate3.synth.invalid:2002", "socks5h://u9:p@gate4.synth.invalid:2000"], {"socks5h://u0:p@gate0.synth.invalid:2000": "198.51.100.99", "socks5h://u1:p@gate1.synth.invalid:2001": "198.51.100.99", "socks5h://u2:p@gate2.synth.invalid:2002": "198.51.100.99", "socks5h://u3:p@gate3.synth.invalid:2000": "198.51.100.99", "socks5h://u4:p@gate4.synth.invalid:2001": "198.51.100.99", "socks5h://u5:p@gate0.synth.invalid:2002": "198.51.100.99", "socks5h://u6:p@gate1.synth.invalid:2000": "198.51.100.99", "socks5h://u7:p@gate2.synth.invalid:2001": "198.51.100.99", "socks5h://u8:p@gate3.synth.invalid:2002": "198.51.100.99", "socks5h://u9:p@gate4.synth.invalid:2000": "198.51.100.99"}], "ok": ["socks5h://u0:p@gate0.synth.invalid:2000", "socks5h://u1:p@gate1.synth.invalid:2001", "socks5h://u2:p@gate2.synth.invalid:2002", "socks5h://u3:p@gate3.synth.invalid:2000", "socks5h://u4:p@gate4.synth.invalid:2001", "socks5h://u5:p@gate0.synth.invalid:2002", "socks5h://u6:p@gate1.synth.invalid:2000", "socks5h://u7:p@gate2.synth.invalid:2001", "socks5h://u8:p@gate3.synth.invalid:2002", "socks5h://u9:p@gate4.synth.invalid:2000"]}

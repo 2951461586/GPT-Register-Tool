@@ -16,6 +16,7 @@ from ..kernel.account_terminal import (
     _NATIVE_ACCOUNT_TERMINAL as _NATIVE_ACCOUNT_TERMINAL,
     _NATIVE_TEXT_HAS_ACCOUNT_DEACTIVATED as _NATIVE_TEXT_HAS_ACCOUNT_DEACTIVATED,
     is_terminal_account_status as is_terminal_account_status,
+    load_native_module as load_native_module,
     text_has_account_deactivated as _kernel_text_has_account_deactivated,
 )
 

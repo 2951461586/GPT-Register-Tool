@@ -390,3 +390,143 @@ def test_a_failed_attempt_still_releases_its_lease():
         assert rows[0]["state"] == "released"
         assert rows[0]["active_holders"] == 0
         assert environment_ledger_stats()["live"] == 0
+
+
+def test_hold_prebinds_distinct_fingerprint_keys_across_concurrent_leases():
+    with _TempDb():
+        first = _hold_environment_lease(POOL_A, account_ref="a@x.test", batch_id="b1")
+        second = _hold_environment_lease(POOL_B, account_ref="b@x.test", batch_id="b1")
+
+        assert first["ok"] is True
+        assert second["ok"] is True
+        assert first["fingerprint_key"] != ""
+        assert second["fingerprint_key"] != ""
+        assert first["fingerprint_key"] != second["fingerprint_key"]
+
+        rows = list_environment_leases(state="leased")
+        assert {row["fingerprint_key"] for row in rows} == {first["fingerprint_key"], second["fingerprint_key"]}
+
+
+def test_mid_flow_sid_rotation_updates_released_exit_key_and_exit_ip():
+    from types import SimpleNamespace
+
+    with _TempDb():
+        remember_proxy_geo(POOL_B, ProxyGeo(ip="203.0.113.42", country="VN"))
+        mailbox = SimpleNamespace(email="rot@x.test")
+
+        def run_email(**kwargs):
+            meta = kwargs.get("proxy_metadata")
+            assert isinstance(meta, dict)
+            meta["_effective_proxy"] = POOL_B
+            return {"success": True, "email": "rot@x.test", "auth_fingerprint_profile": "firefox155"}
+
+        results = _run_batch_over(proxy_pool=[POOL_A], mailboxes=[mailbox], run_email=run_email, workers=1, count=1)
+        assert len(results) == 1
+        assert "_effective_proxy" not in results[0].get("proxy_audit", {})
+        row = list_environment_leases(limit=5)[0]
+        assert row["state"] == "released"
+        assert row["exit_key"] == "http://us.lajiaohttp.net:2000|sid=BBBBBBBB"
+        assert row["exit_ip"] == "203.0.113.42"
+        assert row["observed_fingerprint_key"] == "firefox155"
+
+
+def test_single_template_sticky_pool_backfills_exit_ip_from_warm_trace_and_lightweight_prime(monkeypatch):
+    from types import SimpleNamespace
+    from typing import Any
+    from sms_tool.registration import auth_stages, warmup
+    from sms_tool.registration.batch_helpers import _cached_exit_ip
+    from sms_tool.transport import auth_headers
+
+    with _TempDb():
+        seen_worker_proxies: list[str] = []
+
+        def run_email(**kwargs):
+            worker_proxy = str(kwargs.get("proxy") or "")
+            seen_worker_proxies.append(worker_proxy)
+
+            class _WarmTraceSession:
+                curl_options: dict = {}
+
+                def get(self, url, **_k):
+                    if "cdn-cgi/trace" in url:
+                        idx = len(seen_worker_proxies)
+                        return SimpleNamespace(status_code=200, text=f"ip=198.51.100.{10 + idx}\nloc=US\n")
+                    if "accounts/check" in url:
+                        return SimpleNamespace(
+                            status_code=200,
+                            json=lambda: {
+                                "accounts": {
+                                    "default": {
+                                        "account": {"plan_type": "free"},
+                                        "entitlement": {"has_active_subscription": False},
+                                    }
+                                }
+                            },
+                        )
+                    return SimpleNamespace(status_code=200, json=lambda: {"state": "ineligible"})
+
+            runtime = SimpleNamespace(
+                access_token="at_ok",
+                session=_WarmTraceSession(),
+                chat_base="https://chatgpt.com",
+                device_id="did-1",
+                proxy=worker_proxy,
+                at_probe={"status_code": 200},
+            )
+            wf: Any = SimpleNamespace(runtime=runtime, fingerprint_country="US")
+            warmup.prefetch_accounts_check_on_warm_session(wf)
+            return {
+                "success": True,
+                "email": kwargs["mailbox"].email,
+                "auth_fingerprint_profile": "firefox155",
+                "registration_country": "US",
+                "response": {"access_token_probe": runtime.at_probe},
+            }
+
+        mailboxes = [SimpleNamespace(email="s1@x.test"), SimpleNamespace(email="s2@x.test")]
+        results = _run_batch_over(proxy_pool=[POOL_A], mailboxes=mailboxes, run_email=run_email, workers=1, count=2)
+        assert len(results) == 2
+        rows = list_environment_leases(limit=10)
+        assert {row["exit_ip"] for row in rows} == {"198.51.100.11", "198.51.100.12"}
+        assert _cached_exit_ip(seen_worker_proxies[0]) == "198.51.100.11"
+        assert _cached_exit_ip(seen_worker_proxies[1]) == "198.51.100.12"
+
+    # Also verify P1-19 lightweight_chatgpt_prime: first account primes & observes HTML, second skips GET /
+    monkeypatch.setattr(auth_headers, "_OBSERVED_CHATGPT_CLIENT_VERSION", "")
+    hit_labels: list[str] = []
+
+    def fake_request(_sess, _method, _url, *, label="", **_kw):
+        hit_labels.append(label)
+        if label == "ChatGPT prime":
+            return SimpleNamespace(status_code=200, text='<html data-seq="26.1208.77777"></html>')
+        return SimpleNamespace(status_code=200, json=lambda: {"csrfToken": "csrf-ok"})
+
+    ops = SimpleNamespace(
+        request_with_retry=fake_request,
+        chatgpt_headers=lambda *_a, **_k: {},
+        nextauth_headers=lambda *_a, **_k: {},
+        auth_impersonate=lambda: "firefox155",
+    )
+    rt = SimpleNamespace(
+        registration_mode="passwordless",
+        proxy="",
+        session=object(),
+        chat_base="https://chatgpt.com",
+        auth_base="https://auth.openai.com",
+        device_id="did-1",
+        session_logging_id="sid-1",
+        flow_invocation_id="fid-1",
+    )
+    wf_prime: Any = SimpleNamespace(
+        r=ops,
+        runtime=rt,
+        config={"registration": {"lightweight_chatgpt_prime": True}},
+        _reference_lane_active=lambda: False,
+    )
+    auth_stages._prime_and_fetch_csrf(wf_prime)
+    assert hit_labels == ["ChatGPT prime", "Auth csrf"]
+    assert auth_headers.chatgpt_client_version() == "26.1208.77777"
+
+    hit_labels.clear()
+    auth_stages._prime_and_fetch_csrf(wf_prime)
+    assert hit_labels == ["Auth csrf"]

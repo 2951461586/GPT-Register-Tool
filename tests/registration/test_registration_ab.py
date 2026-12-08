@@ -178,13 +178,14 @@ class OtpValidateFlowExperimentTests(unittest.TestCase):
         self.assertIn("not enforced", report["reason"])
 
     def test_the_marker_names_the_flow_the_code_actually_mints(self):
-        """设计表的机制行必须与 otp_stages 实际发出的行、与 flow 常量三者一致。"""
+        """历史实验机制行与 EMAIL_OTP_VALIDATE_FLOW 一致，且开关已在台账中结项下线 (retired)。"""
+        import json
         from sms_tool.sentinel import EMAIL_OTP_VALIDATE_FLOW
 
         marker = ab.EXPERIMENTS[self.EXPERIMENT]["mechanism"]
         self.assertEqual(marker, f"OTP validate sentinel flow={EMAIL_OTP_VALIDATE_FLOW}")
-        source = (ROOT / "sms_tool" / "registration" / "otp_stages.py").read_text(encoding="utf-8")
-        self.assertIn('"  OTP validate sentinel flow=%s"', source)
+        ledger = json.loads((ROOT / "scripts" / "experiment_ledger.json").read_text(encoding="utf-8"))
+        self.assertEqual(ledger["toggles"]["otp_validate_email_otp_validate_flow"]["status"], "retired")
 
     def test_the_carrier_toggle_must_not_be_the_variable(self):
         """两臂都必须开 `otp_validate_sentinel`，否则对照组根本不带 token。"""

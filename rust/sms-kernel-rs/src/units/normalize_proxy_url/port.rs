@@ -527,6 +527,7 @@ pub type ProxyTuple = (String, u16, String, String, String, String);
 
 const DIGITS: &[u8] = b"0123456789";
 const ALNUM: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+const MIN_STICKY_SID_LENGTH: usize = 8;
 
 struct EntropyStream {
     buf: Vec<u8>,
@@ -755,11 +756,7 @@ pub fn proxy_endpoints_batch(items: Vec<String>) -> Result<(Vec<String>, Vec<Str
 }
 
 /// Port of `rotate_session` (`sms_tool/proxy/entry.py:620`).
-pub fn rotate_session(
-    proxy: String,
-    iso_code: String,
-    entropy: Vec<u8>,
-) -> Result<String, String> {
+pub fn rotate_session(proxy: String, iso_code: String, entropy: Vec<u8>) -> Result<String, String> {
     if proxy.is_empty() {
         return Ok(proxy);
     }
@@ -799,7 +796,7 @@ pub fn rotate_session(
     if let Some((start, end)) = find_first_sid_span(&username, USER_SID_PREFIXES) {
         let old = username[start..end].to_string();
         let digits_only = !old.is_empty() && old.bytes().all(|b| b.is_ascii_digit());
-        let next = rng.session_id(old.len(), digits_only, &old);
+        let next = rng.session_id(old.len().max(MIN_STICKY_SID_LENGTH), digits_only, &old);
         username.replace_range(start..end, &next);
         changed = true;
     }
@@ -807,7 +804,7 @@ pub fn rotate_session(
     if let Some((start, end)) = find_first_rola_sid_span(&username) {
         let old = username[start..end].to_string();
         let digits_only = !old.is_empty() && old.bytes().all(|b| b.is_ascii_digit());
-        let next = rng.session_id(old.len(), digits_only, &old);
+        let next = rng.session_id(old.len().max(MIN_STICKY_SID_LENGTH), digits_only, &old);
         username.replace_range(start..end, &next);
         changed = true;
     }
@@ -820,7 +817,11 @@ pub fn rotate_session(
         };
         let old_sid = &caps["sid"];
         let digits_only = !old_sid.is_empty() && old_sid.bytes().all(|b| b.is_ascii_digit());
-        let next = rng.session_id(old_sid.len(), digits_only, old_sid);
+        let next = rng.session_id(
+            old_sid.len().max(MIN_STICKY_SID_LENGTH),
+            digits_only,
+            old_sid,
+        );
         password = format!("{}-{}-{}-{}", &caps["base"], country, next, &caps["ttl"]);
         changed = true;
     } else {
@@ -840,7 +841,7 @@ pub fn rotate_session(
         if let Some((start, end)) = find_first_sid_span(&password, PW_SID_PREFIXES) {
             let old = password[start..end].to_string();
             let digits_only = !old.is_empty() && old.bytes().all(|b| b.is_ascii_digit());
-            let next = rng.session_id(old.len(), digits_only, &old);
+            let next = rng.session_id(old.len().max(MIN_STICKY_SID_LENGTH), digits_only, &old);
             password.replace_range(start..end, &next);
             changed = true;
         }
@@ -933,5 +934,16 @@ mod tests {
         .expect("ep_batch");
         assert_eq!(eps, vec!["geo.example:2000", "raw-unparseable"]);
         assert_eq!(creds.len(), 2);
+
+        let rola_rotated = rotate_session(
+            "http://SYNTHACCT7tbr_1-country-vn:pw@gate.rola.vip:2000".into(),
+            "".into(),
+            (0u8..32u8).collect(),
+        )
+        .expect("rola_rotate");
+        assert_eq!(
+            rola_rotated,
+            "http://SYNTHACCT7tbr_62840628-country-vn:pw@gate.rola.vip:2000"
+        );
     }
 }

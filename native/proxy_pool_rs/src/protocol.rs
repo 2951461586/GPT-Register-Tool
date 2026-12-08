@@ -101,10 +101,10 @@ pub async fn read_socks5_target<R: AsyncRead + Unpin>(
     Ok((target, u16::from_be_bytes(port_buf)))
 }
 
-pub async fn read_userpass_session_key<R: AsyncRead + Unpin>(
+pub async fn read_userpass_credentials<R: AsyncRead + Unpin>(
     reader: &mut R,
     step_timeout: Duration,
-) -> Option<String> {
+) -> Option<(String, String)> {
     let fut = async {
         let mut hdr = [0u8; 2];
         reader.read_exact(&mut hdr).await.ok()?;
@@ -119,13 +119,25 @@ pub async fn read_userpass_session_key<R: AsyncRead + Unpin>(
         let mut plen_buf = [0u8; 1];
         reader.read_exact(&mut plen_buf).await.ok()?;
         let plen = plen_buf[0] as usize;
+        let mut pwd = vec![0u8; plen];
         if plen > 0 {
-            let mut pwd = vec![0u8; plen];
             reader.read_exact(&mut pwd).await.ok()?;
         }
-        Some(String::from_utf8_lossy(&uname).trim().to_string())
+        Some((
+            String::from_utf8_lossy(&uname).trim().to_string(),
+            String::from_utf8_lossy(&pwd).trim().to_string(),
+        ))
     };
     timeout(step_timeout, fut).await.ok().flatten()
+}
+
+pub async fn read_userpass_session_key<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    step_timeout: Duration,
+) -> Option<String> {
+    read_userpass_credentials(reader, step_timeout)
+        .await
+        .map(|(u, _)| u)
 }
 
 pub async fn socks5_upstream_handshake<S: AsyncRead + AsyncWrite + Unpin>(
@@ -385,7 +397,14 @@ pub async fn connect_through_chain(
 
     if let Some(hop_spec) = hop {
         let up_target = TargetAddr::from_host(&upstream.host);
-        tunnel_on_stream(&mut stream, hop_spec, &up_target, upstream.port, connect_timeout).await?;
+        tunnel_on_stream(
+            &mut stream,
+            hop_spec,
+            &up_target,
+            upstream.port,
+            connect_timeout,
+        )
+        .await?;
     }
     tunnel_on_stream(&mut stream, upstream, target, dest_port, connect_timeout).await?;
     Ok(stream)

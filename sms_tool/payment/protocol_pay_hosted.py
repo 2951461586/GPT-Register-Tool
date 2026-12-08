@@ -27,6 +27,7 @@ from .protocol_codec import (
     normalize_card,
     payment_page_settled,
     project_elements_context,
+    raw_json_text_of_response,
     rv_timestamp_from_script,
     scrub_card_secrets,
     stripe_checkout_id,
@@ -63,12 +64,25 @@ class HostedCheckoutProtocolClient:
         proxy: str = "",
         timeout: int = 30,
         session: Any | None = None,
+        device_id: str = "",
+        fingerprint_profile: str = "",
         sleep_fn: Callable[[float], None] | None = None,
     ) -> None:
         self.proxy = str(proxy or "").strip()
         self.timeout = max(5, int(timeout or 30))
+        self.device_id = str(device_id or "").strip()
+        self.fingerprint_profile = str(fingerprint_profile or "").strip()
         self._owns_http = session is None
-        self.http = session if session is not None else _new_session(self.proxy)
+        if session is not None:
+            self.http = session
+        elif self.fingerprint_profile or self.device_id:
+            self.http = _new_session(
+                self.proxy,
+                profile_name=self.fingerprint_profile,
+                device_id=self.device_id,
+            )
+        else:
+            self.http = _new_session(self.proxy)
         self._sleep = sleep_fn or time.sleep
         headers: Any = getattr(self.http, "headers", None)
         if headers is not None and hasattr(headers, "update"):
@@ -122,6 +136,32 @@ class HostedCheckoutProtocolClient:
                     retryable=True,
                 ) from exc
             return self._parse_response(response, stage=stage)
+        raise ProtocolPaymentError("Stripe request loop exhausted", error_stage=stage)
+
+    def _request_elements_context(self, params: Mapping[str, str]) -> dict[str, Any]:
+        """Fetch Stripe ``elements/sessions`` and project directly from raw JSON text when available."""
+        stage = _hosted_stage("elements/sessions")
+        url = self._stripe_url("elements/sessions")
+        for attempt in range(3):
+            try:
+                response = self.http.get(url, timeout=self.timeout, params=params)
+            except (OSError, RuntimeError, ValueError) as exc:
+                if attempt + 1 < 3:
+                    self._sleep(0.6 * (attempt + 1))
+                    continue
+                raise ProtocolPaymentError(
+                    f"Stripe {stage} transport failed ({type(exc).__name__})",
+                    error_code="stripe_transport_error",
+                    error_stage=stage,
+                    retryable=True,
+                ) from exc
+            status = int(getattr(response, "status_code", 0) or 0)
+            if status >= 400:
+                return self._parse_response(response, stage=stage)
+            raw_text = raw_json_text_of_response(response)
+            if raw_text is not None:
+                return project_elements_context(raw_text, raw_json=True)
+            return project_elements_context(_safe_json(response))
         raise ProtocolPaymentError("Stripe request loop exhausted", error_stage=stage)
 
     @staticmethod
@@ -221,19 +261,16 @@ class HostedCheckoutProtocolClient:
         )
         eid = str(init.get("eid") or "NA")
         tax = init
-        if isinstance(billing, Mapping) and billing.get("country"):
-            self._request("POST", prefix, data=urlencode({"key": key, "eid": eid, "tax_region[country]": country}))
-            self._request(
-                "POST",
-                prefix,
-                data=urlencode({"key": key, "eid": eid, "tax_id_collection[purchasing_as_business]": "false"}),
-            )
-            address: dict[str, str] = {"key": key, "eid": eid}
-            for field in ("country", "state", "postal_code", "line1", "city"):
-                val = str(billing.get(field) or "").strip()
-                if val:
-                    address[f"tax_region[{field}]"] = val
-            tax = self._request("POST", prefix, data=urlencode(address))
+        synced_address = self._normalized_tax_address(billing)
+        if synced_address:
+            tax_update: dict[str, str] = {
+                "key": key,
+                "eid": eid,
+                "tax_id_collection[purchasing_as_business]": "false",
+            }
+            for field, val in synced_address.items():
+                tax_update[f"tax_region[{field}]"] = val
+            tax = self._request("POST", prefix, data=urlencode(tax_update))
         amount = expected_amount_minor(tax)
         if amount is None:
             amount = expected_amount_minor(init)
@@ -255,7 +292,21 @@ class HostedCheckoutProtocolClient:
             "billing": dict(billing or {}),
             "checkout_config_id": str(tax.get("config_id") or init.get("config_id") or ""),
             "customer_email": str((billing or {}).get("email") or init.get("customer_email") or ""),
+            "_synced_tax_address": synced_address,
         }
+
+    @staticmethod
+    def _normalized_tax_address(billing: Mapping[str, str] | None) -> dict[str, str]:
+        if not isinstance(billing, Mapping) or not str(billing.get("country") or "").strip():
+            return {}
+        normalized: dict[str, str] = {
+            "country": str(billing.get("country") or "").strip().upper(),
+        }
+        for field in ("state", "postal_code", "line1", "city"):
+            val = str(billing.get(field) or "").strip()
+            if val:
+                normalized[field] = val
+        return normalized
 
     def prepare(
         self,
@@ -285,10 +336,8 @@ class HostedCheckoutProtocolClient:
         code = quoted["currency"]
         eid = quoted["eid"]
         js_id = str(uuid.uuid4())
-        elements = self._request(
-            "GET",
-            "elements/sessions",
-            params={
+        elements_ctx = self._request_elements_context(
+            {
                 "key": publishable_key,
                 "type": "deferred_intent",
                 "checkout_session_id": cs_id,
@@ -307,15 +356,13 @@ class HostedCheckoutProtocolClient:
                 "client_betas[1]": "disable_deferred_intent_client_validation_beta_1",
                 "client_betas[2]": "blocked_card_brands_beta_2",
                 "_stripe_version": HOSTED_ELEMENTS_VERSION,
-            },
+            }
         )
-        elements_ctx = project_elements_context(elements)
-        if billing.get("country"):
+        desired_address = self._normalized_tax_address(billing)
+        if desired_address and desired_address != quoted.get("_synced_tax_address"):
             refresh: dict[str, str] = {"key": publishable_key, "eid": eid}
-            for field in ("country", "state", "postal_code", "line1", "city"):
-                val = str(billing.get(field) or "").strip()
-                if val:
-                    refresh[f"tax_region[{field}]"] = val
+            for field, val in desired_address.items():
+                refresh[f"tax_region[{field}]"] = val
             refreshed = self._request("POST", f"payment_pages/{cs_id}", data=urlencode(refresh))
             latest_cfg = str(refreshed.get("config_id") or "")
             if latest_cfg:
@@ -538,6 +585,28 @@ class HostedCheckoutProtocolClient:
         except ProtocolPaymentError as retry_exc:
             return {}, self._outcome_from_confirm_error(retry_exc)
 
+    def _passive_captcha_stop(self, ctx: dict[str, Any], *, pm_id: str, ekey: str) -> dict[str, Any] | None:
+        token = str(ekey or ctx.get("passive_captcha_ekey") or "").strip()
+        if token:
+            ctx["passive_captcha_ekey"] = token
+            return None
+        if not ctx.get("passive_captcha_present"):
+            return None
+        return self._format_hosted_result(
+            ctx,
+            pm_id,
+            {
+                "state": "challenge_required",
+                "code": "passive_captcha_required",
+                "challenge_type": "passive_captcha",
+                "message": (
+                    "Stripe elements session requires passive CAPTCHA verification; "
+                    "complete payment directly at checkout_url"
+                ),
+            },
+            confirm_payload={},
+        )
+
     def pay(
         self,
         checkout_url: str,
@@ -551,6 +620,7 @@ class HostedCheckoutProtocolClient:
         max_poll_tries: int = 10,
         poll_interval_seconds: float = 1.0,
         fetch_timing: bool = True,
+        passive_captcha_ekey: str = "",
         on_confirm_start: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Run the full non-CAPTCHA Hosted Checkout card payment flow."""
@@ -571,6 +641,9 @@ class HostedCheckoutProtocolClient:
             fetch_timing=fetch_timing,
         )
         pm_id = str(payment_method_id or "").strip()
+        stopped = self._passive_captcha_stop(ctx, pm_id=pm_id, ekey=passive_captcha_ekey)
+        if stopped is not None:
+            return stopped
         if not pm_id:
             if card is None:
                 raise ProtocolPaymentError(

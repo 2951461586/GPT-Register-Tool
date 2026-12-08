@@ -705,6 +705,57 @@ def _hydrate_result_metadata(args, data: dict[str, Any], pipeline_timing: Any) -
     return batch_id
 
 
+def _audit_registration_once(
+    audit_fn: Any,
+    data: dict[str, Any],
+    marker: dict[str, Any],
+    *,
+    key: str,
+    batch_id: str,
+    state: str,
+    runtime_config: Any,
+) -> None:
+    if not marker.get(key):
+        audit_fn(data, batch_id=batch_id, state=state, runtime_config=runtime_config)
+        marker[key] = True
+
+
+def _write_session_file_atomic(out_path: str, session_data: dict[str, Any]) -> None:
+    temp_path = f"{out_path}.{os.getpid()}.tmp"
+    try:
+        with open(temp_path, "w", encoding="utf-8") as file_handle:
+            json.dump(session_data, file_handle, ensure_ascii=False, indent=2)
+        os.replace(temp_path, out_path)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
+def _audit_pending_on_persist_failure(
+    audit_fn: Any,
+    data: dict[str, Any],
+    marker: dict[str, Any],
+    *,
+    batch_id: str,
+    partial_registered: bool,
+    runtime_config: Any,
+) -> None:
+    if marker.get("active_audited") or marker.get("failure_audited"):
+        return
+    try:
+        _audit_registration_once(
+            audit_fn,
+            data,
+            marker,
+            key="pending_audited",
+            batch_id=batch_id,
+            state="partial_registered" if partial_registered else "pending",
+            runtime_config=runtime_config,
+        )
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError):
+        pass
+
+
 def _persist_registration_result_core(
     args,
     data,
@@ -718,12 +769,7 @@ def _persist_registration_result_core(
     from ..storage import record_registration_audit
 
     if not isinstance(data, dict):
-        return {
-            "status": "complete",
-            "session_saved": 0,
-            "db_saved": 0,
-            "import_email": "",
-        }
+        return {"status": "complete", "session_saved": 0, "db_saved": 0, "import_email": ""}
 
     _raw_marker: object = data.get(_PERSISTENCE_KEY)
     marker = _raw_marker if isinstance(_raw_marker, dict) else {}
@@ -787,17 +833,17 @@ def _persist_registration_result_core(
         data["registration_state"] = (
             "at_probe_pending" if deferred_probe else ("partial_registered" if partial_registered else "pending")
         )
-        if not marker.get("pending_audited"):
-            record_registration_audit(
+        session_data = ctx.build_session_file(data)
+        if not session_data.get("access_token"):
+            _audit_registration_once(
+                record_registration_audit,
                 data,
+                marker,
+                key="pending_audited",
                 batch_id=batch_id,
                 state="partial_registered" if partial_registered else "pending",
                 runtime_config=ctx.runtime_config,
             )
-            marker["pending_audited"] = True
-
-        session_data = ctx.build_session_file(data)
-        if not session_data.get("access_token"):
             if partial_registered:
                 # No session exists to save, but the account row must still land:
                 # that row is exactly what the UI's "半注册" guard reads.
@@ -849,14 +895,7 @@ def _persist_registration_result_core(
         out_path = marker["session_path"]
 
         if not marker.get("session_written"):
-            temp_path = f"{out_path}.{os.getpid()}.tmp"
-            try:
-                with open(temp_path, "w", encoding="utf-8") as file_handle:
-                    json.dump(session_data, file_handle, ensure_ascii=False, indent=2)
-                os.replace(temp_path, out_path)
-            finally:
-                if os.path.exists(temp_path):
-                    os.remove(temp_path)
+            _write_session_file_atomic(out_path, session_data)
             marker["session_written"] = True
             marker["session_saved"] = 1
 
@@ -887,14 +926,15 @@ def _persist_registration_result_core(
             and not marker.get("promotion_checked")
         ):
             _dispatch_post_save_promotion(args, ctx, str(session_data.get("email") or ""), marker, promotion_queue)
-        if not marker.get("active_audited"):
-            record_registration_audit(
-                data,
-                batch_id=batch_id,
-                state="at_probe_pending" if deferred_probe else "active",
-                runtime_config=ctx.runtime_config,
-            )
-            marker["active_audited"] = True
+        _audit_registration_once(
+            record_registration_audit,
+            data,
+            marker,
+            key="active_audited",
+            batch_id=batch_id,
+            state="partial_registered" if partial_registered else ("at_probe_pending" if deferred_probe else "active"),
+            runtime_config=ctx.runtime_config,
+        )
         marker["import_email"] = str(session_data.get("email") or "")
         if not marker.get("saved_reported"):
             safe_print(f"[*] {SAVED_SESSION_MARKER} {out_path}")
@@ -903,6 +943,14 @@ def _persist_registration_result_core(
         marker.pop("error_type", None)
         return marker
     except Exception as exc:
+        _audit_pending_on_persist_failure(
+            record_registration_audit,
+            data,
+            marker,
+            batch_id=batch_id,
+            partial_registered=bool(locals().get("partial_registered")),
+            runtime_config=ctx.runtime_config,
+        )
         marker["status"] = "failed"
         marker["error_type"] = type(exc).__name__
         safe_print(

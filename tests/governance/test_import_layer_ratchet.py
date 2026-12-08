@@ -718,7 +718,20 @@ def test_summary_facts_are_pinned():
         # module-scope `..kernel` import would grow the frozen
         # `importers -> sms_tool/kernel` and `providers -> sms_tool/kernel` pairs,
         # which is the remedy this ratchet's own failure text names.
-        "delayed_cross_dir_edges": 305,
+        # 2026-12-07 (phone_proxy HTTPS trace probe): 305 -> 306 (+1, reviewed
+        # increase). `phone/phone_proxy._probe_proxy_live` replaces cleartext
+        # `http://ip-api.com/json` with `geo.resolver.probe_exit_geo` against
+        # `https://cloudflare.com/cdn-cgi/trace`; keeping the import function-local
+        # keeps the frozen `sms_tool/phone -> sms_tool/geo` module pair at 0, with
+        # reason recorded in `scripts/delayed_import_reasons.json`.
+        # 2026-12-07 (payment/wire TLS extension permutation): 306 -> 307 (+1,
+        # reviewed increase). `payment/wire._apply_checkout_tls_fingerprint`
+        # applies per-account TLS extension permutation via `transport.tls_fingerprint`
+        # without growing the frozen `sms_tool/payment -> sms_tool/transport`
+        # module-scope pair.
+        # 2026-12-08 (retire P1-18 otp_validate_email_otp_validate_flow): 307 -> 306
+        # (-1) after removing `registration/otp_stages -> sentinel` delayed import.
+        "delayed_cross_dir_edges": 306,
         # Imports under `if TYPE_CHECKING:` never run, so they are not runtime
         # edges. 1 here since 2026-10-23: `payment/link_manager.py` declares its
         # `pay_link` re-exports type-only (the module is not a package, so the

@@ -164,6 +164,10 @@
       "reason": "deferred",
       "why": "Stage-proxy decoupling (2026-11-28): proxy_state_from_config moved out of paypal.proxy into neutral proxy.stage_health and is imported only when a caller does not inject proxy_state, keeping payment.routing module-scope imports unchanged."
     },
+    "sms_tool/payment/wire.py -> sms_tool.transport.tls_fingerprint": {
+      "reason": "deferred",
+      "why": "Phase 2 checkout fingerprint parity (2026-12-07): _apply_checkout_tls_fingerprint installs per-account TLS extension order permutation when a device seed is present while keeping the frozen module-scope payment -> transport edge count unchanged."
+    },
     "sms_tool/providers/mailbox_cfworker.py -> sms_tool.kernel.env_loader": {
       "reason": "deferred",
       "why": "Credential rotation (2026-12-03): the admin token may now arrive from CFWORKER_ADMIN_TOKEN, imported inside `_cfworker_cfg` so the provider layer does not grow a module-scope kernel edge."
@@ -299,6 +303,10 @@
     "sms_tool/session/refresh.py -> time": {
       "reason": "deferred",
       "why": "the refresh/decode helpers import the stdlib helper where the token body is parsed, so account-health callers that only probe a token never pay for the decode path"
+    },
+    "sms_tool/phone/phone_proxy.py -> sms_tool.geo.resolver": {
+      "reason": "deferred",
+      "why": "Live proxy preflight delegates to geo.resolver.probe_exit_geo (cloudflare.com/cdn-cgi/trace) instead of cleartext ip-api.com; kept function-local inside _probe_proxy_live so importing phone_proxy for URL normalization/cache helpers does not add a module-level phone -> geo edge."
     },
     "sms_tool/transport/fingerprint_pool.py -> sms_tool.proxy.entry": {
       "reason": "deferred",

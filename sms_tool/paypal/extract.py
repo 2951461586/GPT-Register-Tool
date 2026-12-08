@@ -91,6 +91,7 @@ from ..payment.wire import (
     _checkout_post,
     _compact_diagnostic,
     _new_session,
+    _normalize_curl_proxy,
 )
 
 # 只为**外部**消费者保留的再导出（本模块自身不再引用它们）：
@@ -138,6 +139,7 @@ class PPLinkExtractor:
         stage_proxy_countries: dict[str, str] | None = None,
         device_id: str = "",
         billing_variant: int | None = None,
+        fingerprint_profile: str = "",
     ):
         self.access_token = access_token
         self.checkout_proxy = normalize_proxy_url(checkout_proxy)
@@ -180,10 +182,12 @@ class PPLinkExtractor:
         self.max_stage_retries = max(1, int(max_stage_retries or RETRY_ATTEMPTS))
         self.max_checkout_retries = max(1, int(max_checkout_retries or RETRY_ATTEMPTS))
         self.device_id = str(device_id or uuid.uuid4())
+        self.fingerprint_profile = str(fingerprint_profile or "").strip()
         self.last_retry_error: dict[str, Any] = {}
         self.workflow_attempt = 0
         self.promotion_applied = False
-        self._chatgpt_session = None
+        self._stripe_session: Any = None
+        self._chatgpt_session: Any = None
         self.proxy_state = proxy_state or PayPalProxyState(
             Path(PROJECT_ROOT) / "runtime" / "paypal_proxy_state.json",
             enabled=False,
@@ -209,6 +213,42 @@ class PPLinkExtractor:
     def _log(self, step: str, msg: str, **kw):
         self.emit(step, msg, **kw)
 
+    @staticmethod
+    def _close_session_handle(session: Any) -> None:
+        if session is None:
+            return
+        close_fn = getattr(session, "close", None)
+        if callable(close_fn):
+            try:
+                close_fn()
+            except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
+                pass
+
+    def close(self) -> None:
+        """Close owned Stripe and ChatGPT libcurl sessions idempotently."""
+        stripe_sess, self._stripe_session = getattr(self, "_stripe_session", None), None
+        chat_sess, self._chatgpt_session = getattr(self, "_chatgpt_session", None), None
+        self._close_session_handle(stripe_sess)
+        if chat_sess is not stripe_sess:
+            self._close_session_handle(chat_sess)
+
+    def __enter__(self) -> "PPLinkExtractor":
+        return self
+
+    def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> None:
+        self.close()
+
+    def _build_stage_session(self, proxy: str) -> Any:
+        normalized = _normalize_curl_proxy(normalize_proxy_url(proxy))
+        try:
+            return _new_session(
+                normalized,
+                profile_name=self.fingerprint_profile,
+                device_id=self.device_id,
+            )
+        except TypeError:
+            return _new_session(normalized)
+
     def _reset_stripe_context(self) -> None:
         self.stripe_js_id = str(uuid.uuid4())
         self.elements_session_id = f"elements_session_{uuid.uuid4().hex[:11]}"
@@ -216,19 +256,20 @@ class PPLinkExtractor:
 
     def _reset_workflow_context(self) -> None:
         self._reset_stripe_context()
-        self._stripe_session = None
-        self._chatgpt_session = None
+        self.close()
         self.proxy_exits = {}
         self.promotion_applied = False
         self._active_stage = ""
 
     def _approve_session(self) -> Any:
+        normalized_proxy = _normalize_curl_proxy(normalize_proxy_url(self.approve_proxy))
+        self.approve_proxy = normalized_proxy
         session = self._chatgpt_session
         if session is None:
-            session = _new_session(self.approve_proxy)
+            session = self._build_stage_session(normalized_proxy)
             self._chatgpt_session = session
         elif hasattr(session, "proxies"):
-            session.proxies = {"http": self.approve_proxy, "https": self.approve_proxy} if self.approve_proxy else {}
+            session.proxies = {"http": normalized_proxy, "https": normalized_proxy} if normalized_proxy else {}
         session.headers.update(
             {
                 "Authorization": f"Bearer {self.access_token}",
@@ -263,12 +304,13 @@ class PPLinkExtractor:
             return {}
 
     def _set_stripe_proxy(self, proxy: str) -> Any:
+        normalized_proxy = _normalize_curl_proxy(normalize_proxy_url(proxy))
         stripe = getattr(self, "_stripe_session", None)
         if stripe is None:
-            stripe = _new_session(proxy)
+            stripe = self._build_stage_session(normalized_proxy)
             self._stripe_session = stripe
         elif hasattr(stripe, "proxies"):
-            stripe.proxies = {"http": proxy, "https": proxy} if proxy else {}
+            stripe.proxies = {"http": normalized_proxy, "https": normalized_proxy} if normalized_proxy else {}
         return stripe
 
     def _prepare_stage_proxy(self, stage: str, proxy: str, attempt: int = 1) -> str:
@@ -746,7 +788,7 @@ class PPLinkExtractor:
     def _poll_payment_page(self, cs_id: str, timeout_seconds: float = 45) -> str:
         """轮询 Stripe payment page 获取 redirect URL。"""
         self._log("poll", f"轮询 payment page (超时 {timeout_seconds}s)")
-        stripe = getattr(self, "_stripe_session", None) or _new_session(self.provider_proxy)
+        stripe = getattr(self, "_stripe_session", None) or self._set_stripe_proxy(self.provider_proxy)
         deadline = time.time() + timeout_seconds
         params = {
             "elements_session_client[client_betas][0]": "custom_checkout_server_updates_1",
@@ -809,7 +851,8 @@ class PPLinkExtractor:
                     )
                 prep_stage = ""
                 self._reset_stripe_context()
-                self._stripe_session = _new_session(self.stripe_init_proxy)
+                self._close_session_handle(getattr(self, "_stripe_session", None))
+                self._stripe_session = self._build_stage_session(self.stripe_init_proxy)
                 try:
                     init = self._stripe_init(cs_id, enforce_zero=False)
                 except TypeError as exc:
@@ -1048,26 +1091,29 @@ class PPLinkExtractor:
 
     def extract(self) -> dict:
         """Run the complete workflow, rebuilding Checkout after an explicit block."""
-        for attempt in range(1, self.max_checkout_retries + 1):
-            self.workflow_attempt = attempt
-            self._reset_workflow_context()
-            try:
-                result = self._extract_once()
-                result["workflow_attempt"] = self.workflow_attempt
-                result["last_retry_error"] = dict(self.last_retry_error or {})
-                return result
-            except CheckoutApprovalBlockedError as exc:
-                self.last_retry_error = {
-                    "error_code": exc.error_code,
-                    "error_stage": exc.error_stage,
-                    "retryable": True,
-                    **exc.diagnostic(),
-                }
-                self._log(
-                    "approve",
-                    f"checkout approval blocked; rebuilding OpenAI Checkout ({attempt}/{self.max_checkout_retries})",
-                    **self.last_retry_error,
-                )
-                if attempt >= self.max_checkout_retries:
-                    raise
-        raise RuntimeError("paypal checkout workflow exhausted")
+        try:
+            for attempt in range(1, self.max_checkout_retries + 1):
+                self.workflow_attempt = attempt
+                self._reset_workflow_context()
+                try:
+                    result = self._extract_once()
+                    result["workflow_attempt"] = self.workflow_attempt
+                    result["last_retry_error"] = dict(self.last_retry_error or {})
+                    return result
+                except CheckoutApprovalBlockedError as exc:
+                    self.last_retry_error = {
+                        "error_code": exc.error_code,
+                        "error_stage": exc.error_stage,
+                        "retryable": True,
+                        **exc.diagnostic(),
+                    }
+                    self._log(
+                        "approve",
+                        f"checkout approval blocked; rebuilding OpenAI Checkout ({attempt}/{self.max_checkout_retries})",
+                        **self.last_retry_error,
+                    )
+                    if attempt >= self.max_checkout_retries:
+                        raise
+            raise RuntimeError("paypal checkout workflow exhausted")
+        finally:
+            self.close()

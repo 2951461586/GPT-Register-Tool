@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 import os
@@ -39,12 +40,13 @@ import subprocess
 import threading
 import time
 import urllib.request
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ..kernel.native_loader import load_native_module
-from .entry import ProxyEntry, _SOCKS_DEFAULT_PORT, _normalize_scheme, parse_proxy
+from .entry import ProxyEntry, _SOCKS_DEFAULT_PORT, _normalize_scheme, parse_proxy, strip_session_id
 from .pool import (
     _ATYP_DOMAIN,
     _ATYP_IPV4,
@@ -1147,3 +1149,300 @@ def _noop() -> None:
 
 async def _noop_async() -> None:
     """No-op async closer (no bridge was started)."""
+
+
+_PROTOCOL_POOL_LOCK = threading.Lock()
+_ACTIVE_PROTOCOL_POOLS: list[ProtocolProxyPoolBridge] = []
+
+
+def _encode_pin_token(value: str) -> str:
+    if not value:
+        return "~"
+    return base64.urlsafe_b64encode(value.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _schemes_share_pool_transport(left: str, right: str) -> bool:
+    if left == right:
+        return True
+    socks = {"socks5", "socks5h"}
+    return left in socks and right in socks
+
+
+@dataclass
+class ProtocolProxyPoolBridge:
+    """Batch-scoped shared ``proxy-pool-rs`` listener with strict per-upstream ``pin-<idx>`` routing.
+
+    One Tokio listener multiplexes every protocol worker over loopback ``127.0.0.1:<port>`` while
+    ``socks5h://pin-<idx>:sticky@127.0.0.1:<port>`` pins each account strictly to its own leased
+    upstream slot (never leaking traffic across accounts) with bounded Tokio connect retries.
+    """
+
+    proxies: tuple[str, ...] = ()
+    hop_proxy: ProxyEntry | str | None = None
+    listen_host: str = "127.0.0.1"
+    listen_port: int = 0
+    connect_timeout: float = 10.0
+    connect_retries: int = 2
+    sticky_session_ttl: float = 3600.0
+    engine: str = "auto"
+
+    _entries: list[ProxyEntry] = field(default_factory=list, init=False, repr=False)
+    _index_by_key: dict[str, int] = field(default_factory=dict, init=False, repr=False)
+    _template_index_by_key: dict[str, int] = field(default_factory=dict, init=False, repr=False)
+    _native_proc: subprocess.Popen[bytes] | None = field(default=None, init=False, repr=False)
+    _port: int = field(default=0, init=False, repr=False)
+    _native_stats_port: int = field(default=0, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.connect_retries = max(0, min(int(self.connect_retries or 0), 3))
+        self.hop_proxy = _resolve_hop_proxy(self.hop_proxy, allow_env=True)
+        seen_urls: dict[str, int] = {}
+        for raw in self.proxies or ():
+            text = str(raw or "").strip()
+            if not text:
+                continue
+            entry = parse_proxy(text)
+            if entry is None:
+                continue
+            scheme = _normalize_scheme(entry.scheme) or "http"
+            if scheme == "https":
+                # TLS-to-proxy upstreams fall back to per-session Python LocalProxyBridge.
+                continue
+            canonical = entry.url
+            idx = seen_urls.get(canonical)
+            if idx is None:
+                idx = len(self._entries)
+                self._entries.append(entry)
+                seen_urls[canonical] = idx
+            self._index_by_key[canonical] = idx
+            self._index_by_key[text] = idx
+            template_key = strip_session_id(canonical)
+            if template_key and template_key not in self._template_index_by_key:
+                self._template_index_by_key[template_key] = idx
+
+    @property
+    def is_running(self) -> bool:
+        return self._native_proc is not None and self._native_proc.poll() is None and self._port > 0
+
+    @property
+    def port(self) -> int:
+        return self._port
+
+    def start(self) -> int:
+        if self.is_running:
+            return self._port
+        if not self._entries or str(self.engine or "auto").strip().lower() == "python":
+            return 0
+        if isinstance(self.hop_proxy, ProxyEntry) and (_normalize_scheme(self.hop_proxy.scheme) or "http") == "https":
+            return 0
+        binary = _find_rust_bridge_binary()
+        if binary is None:
+            if str(self.engine or "").strip().lower() == "rust":
+                raise RuntimeError("proxy_bridge: native/proxy_pool_rs binary not built")
+            return 0
+        payload: dict[str, Any] = {
+            "listen_host": self.listen_host,
+            "listen_port": int(self.listen_port),
+            "stats_host": "127.0.0.1",
+            "stats_port": 0,
+            "enable_stats": True,
+            "health_check_interval": 0.0,
+            "connect_timeout": float(self.connect_timeout),
+            "connect_retries": int(self.connect_retries),
+            "sticky_session_ttl": max(60.0, float(self.sticky_session_ttl)),
+            "print_ready": True,
+            "upstreams": [_upstream_spec_dict(entry) for entry in self._entries],
+        }
+        if isinstance(self.hop_proxy, ProxyEntry):
+            payload["hop_proxy"] = _upstream_spec_dict(self.hop_proxy)
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        proc = subprocess.Popen(
+            [str(binary), "--config-stdin", "--print-ready"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            creationflags=creationflags,
+        )
+        assert proc.stdin is not None and proc.stdout is not None
+        try:
+            proc.stdin.write(json.dumps(payload).encode("utf-8"))
+            proc.stdin.close()
+        except OSError:
+            proc.kill()
+            proc.wait(timeout=3)
+            raise
+        ready_line: list[bytes] = []
+
+        def _read_ready() -> None:
+            assert proc.stdout is not None
+            try:
+                ready_line.append(proc.stdout.readline())
+            except OSError:
+                pass
+
+        reader = threading.Thread(target=_read_ready, daemon=True)
+        reader.start()
+        reader.join(timeout=10.0)
+        try:
+            proc.stdout.close()
+        except OSError:
+            pass
+        line = ready_line[0].decode("utf-8", errors="replace").strip() if ready_line else ""
+        parts = line.split()
+        port = _parse_addr_port(parts[1]) if len(parts) >= 2 and parts[0] == "READY" else 0
+        if port <= 0:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            raise RuntimeError(f"proxy_bridge: protocol pool rust binary did not report READY ({line!r})")
+        self._native_proc = proc
+        self._port = port
+        self._native_stats_port = _parse_addr_port(parts[2]) if len(parts) >= 3 else 0
+        logger.info(
+            "protocol proxy_pool_rs bridge listening on %s:%s (upstreams=%d, retries=%d)",
+            self.listen_host,
+            self._port,
+            len(self._entries),
+            self.connect_retries,
+        )
+        return self._port
+
+    def endpoint_for(self, proxy: Any) -> str:
+        """Return ``socks5h://pin-<idx>[@override]:...@127.0.0.1:<port>`` when ``proxy`` is hosted here."""
+        if not self.is_running:
+            return ""
+        raw = str(proxy or "").strip()
+        if not raw:
+            return ""
+        host = (
+            f"[{self.listen_host}]"
+            if ":" in self.listen_host and not self.listen_host.startswith("[")
+            else self.listen_host
+        )
+        idx = self._index_by_key.get(raw)
+        parsed: ProxyEntry | None = None
+        if idx is None:
+            parsed = parse_proxy(raw)
+            if parsed is not None:
+                idx = self._index_by_key.get(parsed.url)
+        if idx is not None:
+            return f"socks5h://pin-{idx}:sticky@{host}:{self._port}"
+        if parsed is None:
+            return ""
+        scheme = _normalize_scheme(parsed.scheme) or "http"
+        if scheme == "https":
+            return ""
+        template_idx = self._template_index_by_key.get(strip_session_id(parsed.url))
+        if template_idx is None:
+            return ""
+        template = self._entries[template_idx]
+        t_scheme = _normalize_scheme(template.scheme) or "http"
+        if (
+            not _schemes_share_pool_transport(t_scheme, scheme)
+            or template.host.lower() != parsed.host.lower()
+            or int(template.port or _default_port_for_scheme(t_scheme))
+            != int(parsed.port or _default_port_for_scheme(scheme))
+        ):
+            return ""
+        if scheme in {"socks5", "socks5h"} and (
+            len(parsed.username.encode("utf-8")) > 255 or len(parsed.password.encode("utf-8")) > 255
+        ):
+            return ""
+        uname_token = (
+            f"pin-{template_idx}"
+            if parsed.username == template.username
+            else f"pin-{template_idx}.{_encode_pin_token(parsed.username)}"
+        )
+        pwd_token = "sticky" if parsed.password == template.password else f"p.{_encode_pin_token(parsed.password)}"
+        if len(uname_token) > 255 or len(pwd_token) > 255:
+            return ""
+        return f"socks5h://{uname_token}:{pwd_token}@{host}:{self._port}"
+
+    def stop(self) -> None:
+        proc = self._native_proc
+        if proc is None:
+            return
+        try:
+            proc.terminate()
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=3)
+        except OSError:
+            pass
+        self._native_proc = None
+        self._native_stats_port = 0
+        self._port = 0
+
+    def __enter__(self) -> ProtocolProxyPoolBridge:
+        self.start()
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        self.stop()
+
+
+@contextlib.contextmanager
+def protocol_proxy_pool_scope(
+    proxies: Iterable[str] | None,
+    *,
+    hop_proxy: Any = None,
+    connect_retries: int = 2,
+    engine: str = "auto",
+):
+    """Run a batch-scoped ``ProtocolProxyPoolBridge`` shared across protocol worker threads."""
+    candidates = tuple(str(item or "").strip() for item in (proxies or ()) if str(item or "").strip())
+    if not candidates:
+        yield None
+        return
+    pool = ProtocolProxyPoolBridge(
+        proxies=candidates,
+        hop_proxy=hop_proxy,
+        connect_retries=connect_retries,
+        engine=engine,
+    )
+    started = 0
+    try:
+        started = pool.start()
+    except (OSError, RuntimeError, ValueError) as exc:
+        logger.warning("protocol proxy_pool_rs batch listener unavailable, falling back per session: %s", exc)
+    if started <= 0:
+        pool.stop()
+        yield None
+        return
+    with _PROTOCOL_POOL_LOCK:
+        _ACTIVE_PROTOCOL_POOLS.append(pool)
+    try:
+        yield pool
+    finally:
+        with _PROTOCOL_POOL_LOCK:
+            if pool in _ACTIVE_PROTOCOL_POOLS:
+                _ACTIVE_PROTOCOL_POOLS.remove(pool)
+        pool.stop()
+
+
+def resolve_protocol_proxy_bridge(
+    proxy: Any,
+    *,
+    hop_proxy: Any = None,
+    connect_retries: int = 2,
+) -> tuple[str, Callable[[], None], Any]:
+    """Route ``proxy`` through an active batch ``ProtocolProxyPoolBridge`` or a per-session ``LocalProxyBridge``."""
+    value = str(proxy or "").strip()
+    if not value:
+        return "", _noop, None
+    if hop_proxy is None:
+        with _PROTOCOL_POOL_LOCK:
+            pools = list(reversed(_ACTIVE_PROTOCOL_POOLS))
+        for pool in pools:
+            pinned = pool.endpoint_for(value)
+            if pinned:
+                return pinned, _noop, pool
+    return open_browser_proxy_bridge(
+        value,
+        hop_proxy=hop_proxy,
+        connect_retries=connect_retries,
+        force_bridge=True,
+    )

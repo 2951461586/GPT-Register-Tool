@@ -207,6 +207,80 @@
           "is_generator": false,
           "type_params": [],
           "uses_instanceof": false
+        },
+        {
+          "name": "_scrub_secret_text",
+          "file": "sms_tool/pay_link/extract_server.py",
+          "line": 160,
+          "params": [
+            {
+              "name": "text",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "cdk",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            },
+            {
+              "name": "access_token",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_parse_server_body",
+          "file": "sms_tool/pay_link/extract_server.py",
+          "line": 405,
+          "params": [
+            {
+              "name": "method",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "status_code",
+              "ts_type": "number",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "raw_body",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "cdk",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "access_token",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "Record<string, unknown>",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
         }
       ]
     },
@@ -455,6 +529,87 @@
               "ts_type": "string",
               "optional": false,
               "rest": false
+            }
+          ],
+          "returns": "string[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "paypal-proxy-rank-rs",
+      "module": "sms_payment_rs.paypal_proxy_rank",
+      "unit": "sms_tool/proxy/stage_health.py",
+      "cases": 142,
+      "speedup": "1.6×",
+      "exports": [
+        {
+          "name": "rank_stage_proxies_json",
+          "file": "sms_tool/proxy/stage_health.py",
+          "line": 392,
+          "params": [
+            {
+              "name": "state_json",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "stage",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "proxies",
+              "ts_type": "string[]",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "country",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            },
+            {
+              "name": "checkout_proxy",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            },
+            {
+              "name": "now",
+              "ts_type": "int",
+              "optional": true,
+              "rest": false,
+              "default": "0"
+            },
+            {
+              "name": "fail_skip_after",
+              "ts_type": "int",
+              "optional": true,
+              "rest": false,
+              "default": "2"
+            },
+            {
+              "name": "fail_cooldown_seconds",
+              "ts_type": "int",
+              "optional": true,
+              "rest": false,
+              "default": "180"
+            },
+            {
+              "name": "zero_cache_ttl_seconds",
+              "ts_type": "int",
+              "optional": true,
+              "rest": false,
+              "default": "1800"
             }
           ],
           "returns": "string[]",
@@ -809,6 +964,60 @@
             }
           ],
           "returns": "[string | null, string]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "normalize_card",
+          "file": "sms_tool/payment/protocol_codec.py",
+          "line": 564,
+          "params": [
+            {
+              "name": "card",
+              "ts_type": "Record<string, unknown>",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "Record<string, string>",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "payment_intent_from_confirm",
+          "file": "sms_tool/payment/protocol_codec.py",
+          "line": 825,
+          "params": [
+            {
+              "name": "payload",
+              "ts_type": "Record<string, unknown>",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "[string, string, string]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "project_elements_context",
+          "file": "sms_tool/payment/protocol_codec.py",
+          "line": 1050,
+          "params": [
+            {
+              "name": "payload",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "Record<string, unknown>",
           "is_async": false,
           "is_generator": false,
           "type_params": [],

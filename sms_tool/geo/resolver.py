@@ -37,14 +37,23 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from ..proxy.entry import normalize_proxy_url, strip_session_id
+from ..proxy.entry import load_native_module, normalize_proxy_url, strip_session_id
+
+_NATIVE_GEO_PAYLOAD_PARSE = load_native_module(
+    "sms-kernel-rs",
+    "sms_kernel_rs.geo_payload_parse",
+    "RUST_ANYTHING_UNIT_GEO_PAYLOAD_PARSE",
+)
+_NATIVE_EXTRACT_ASN = getattr(_NATIVE_GEO_PAYLOAD_PARSE, "_extract_asn", None)
+_NATIVE_PARSE_TRACE_FIELDS = getattr(_NATIVE_GEO_PAYLOAD_PARSE, "_parse_trace_fields", None)
+_NATIVE_NORMALIZE_GEO_FIELDS = getattr(_NATIVE_GEO_PAYLOAD_PARSE, "_normalize_geo_fields", None)
 
 logger = logging.getLogger(__name__)
 
-# Chrome desktop UA used only for the geo probe request headers.
+# Chrome desktop UA used only for the geo probe request headers (aligned with AUTH_FINGERPRINT_PROFILES["chrome150"]).
 CHROME_UA = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36"
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
 )
 
 DEFAULT_TIMEOUT = 6.0
@@ -157,6 +166,11 @@ _ASN_BARE_RE = re.compile(r"^\s*(\d+)\s*$")
 
 def _extract_asn(data: Mapping[str, Any]) -> str:
     """Return ``AS<digits>`` from any of the three providers' field names."""
+    if _NATIVE_EXTRACT_ASN is not None and isinstance(data, dict):
+        try:
+            return str(_NATIVE_EXTRACT_ASN(data))
+        except TypeError:
+            pass
     connection = data.get("connection")
     candidates: list[Any] = []
     if isinstance(connection, Mapping):
@@ -252,6 +266,56 @@ def _extract_country_code(data: Mapping[str, Any]) -> str:
     return ""
 
 
+def _normalize_geo_fields(data: Any) -> tuple[Any, ...] | None:
+    if _NATIVE_NORMALIZE_GEO_FIELDS is not None and isinstance(data, (dict, str)):
+        try:
+            out = _NATIVE_NORMALIZE_GEO_FIELDS(data)
+            if isinstance(out, tuple) and len(out) == 13:
+                return out
+        except TypeError:
+            pass
+    return None
+
+
+def _proxy_geo_from_fields(native_fields: tuple[Any, ...]) -> ProxyGeo:
+    (
+        ip,
+        country,
+        rejected,
+        region,
+        city,
+        timezone,
+        org,
+        asn,
+        isp,
+        reverse_dns,
+        is_proxy,
+        is_vpn,
+        is_hosting,
+    ) = native_fields
+    if rejected:
+        logger.warning(
+            "geo answer carried a country that is not an ISO alpha-2 code (%r); "
+            "ignoring it — the locale profile lookup is keyed on codes",
+            rejected,
+        )
+    return ProxyGeo(
+        ip=ip,
+        country=country,
+        region=region,
+        city=city,
+        timezone=timezone,
+        org=org,
+        source="probe",
+        asn=asn,
+        isp=isp,
+        reverse_dns=reverse_dns,
+        is_proxy=is_proxy,
+        is_vpn=is_vpn,
+        is_hosting=is_hosting,
+    )
+
+
 def normalize_geo_response(data: Any) -> ProxyGeo:
     """Normalize ipinfo / ipapi / ipwho.is JSON into a :class:`ProxyGeo`.
 
@@ -260,6 +324,9 @@ def normalize_geo_response(data: Any) -> ProxyGeo:
     """
     if not isinstance(data, Mapping):
         return _EMPTY
+    native_fields = _normalize_geo_fields(data)
+    if native_fields is not None:
+        return _proxy_geo_from_fields(native_fields)
     timezone = data.get("timezone")
     if isinstance(timezone, Mapping):
         timezone = timezone.get("id") or timezone.get("name")
@@ -289,18 +356,23 @@ def normalize_geo_response(data: Any) -> ProxyGeo:
     )
 
 
-def _parse_trace(text: str) -> ProxyGeo:
-    """Parse ``cloudflare.com/cdn-cgi/trace`` plain text."""
+def _parse_trace_fields(text: str) -> tuple[str, str] | None:
+    if _NATIVE_PARSE_TRACE_FIELDS is not None and (text is None or isinstance(text, str)):
+        return _NATIVE_PARSE_TRACE_FIELDS(text)
     body = str(text or "")
     loc = _LOC_RE.search(body)
     if not loc:
-        return _EMPTY
+        return None
     ip_match = _TRACE_IP_RE.search(body)
-    return ProxyGeo(
-        ip=str(ip_match.group(1) if ip_match else ""),
-        country=str(loc.group(1)).strip().upper(),
-        source="probe",
-    )
+    return str(ip_match.group(1) if ip_match else ""), str(loc.group(1)).strip().upper()
+
+
+def _parse_trace(text: str) -> ProxyGeo:
+    """Parse ``cloudflare.com/cdn-cgi/trace`` plain text."""
+    fields = _parse_trace_fields(text)
+    if fields is None:
+        return _EMPTY
+    return ProxyGeo(ip=fields[0], country=fields[1], source="probe")
 
 
 def _http_get(url: str, proxy: str, timeout: float) -> tuple[int, str]:
@@ -379,6 +451,9 @@ def probe_exit_geo(
 
 
 def _parse_json(body: str) -> ProxyGeo:
+    if isinstance(body, str) and _NATIVE_NORMALIZE_GEO_FIELDS is not None:
+        native_fields = _normalize_geo_fields(body)
+        return _proxy_geo_from_fields(native_fields) if native_fields is not None else _EMPTY
     try:
         return normalize_geo_response(json.loads(body))
     except (ValueError, TypeError):

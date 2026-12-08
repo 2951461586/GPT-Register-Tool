@@ -212,6 +212,15 @@ def permute_extension_order(base: str, seed: str) -> str:
     return "-".join(head + middle + tail)
 
 
+def _preset_order_reason(family: str) -> str:
+    """Distinguish BoringSSL per-handshake extension shuffling from fixed Safari presets."""
+    if family in {"chrome", "edge"}:
+        return "native-per-handshake"
+    if family == "safari":
+        return "static-preset"
+    return "family-not-verifiable"
+
+
 def build(*, profile: str = "", seed: str = "", config: Mapping[str, Any] | None = None) -> TlsFingerprint:
     """Build the override for one account. Never raises."""
     settings = TlsFingerprintConfig.from_config(config)
@@ -220,7 +229,7 @@ def build(*, profile: str = "", seed: str = "", config: Mapping[str, Any] | None
         return TlsFingerprint(profile=profile, family=family, reason="disabled")
     base = VERIFIED_EXTENSION_ORDERS.get(family, "")
     if not base:
-        return TlsFingerprint(profile=profile, family=family, reason="family-not-verifiable")
+        return TlsFingerprint(profile=profile, family=family, reason=_preset_order_reason(family))
     if not settings.rotate_extensions:
         return TlsFingerprint(profile=profile, family=family, reason="rotate-off")
     if not seed:

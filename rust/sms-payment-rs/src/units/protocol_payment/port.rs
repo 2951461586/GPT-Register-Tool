@@ -753,6 +753,350 @@ pub fn _quote_from_payload_str(
     Ok((None, currency))
 }
 
+// ─── Card normalization, intent extraction, and Elements session projection ──
+
+fn py_val_truthy(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(Value::Object(o)) => !o.is_empty(),
+    }
+}
+
+fn py_val_str_or_empty(v: Option<&Value>) -> String {
+    if !py_val_truthy(v) {
+        return String::new();
+    }
+    match v.expect("truthy") {
+        Value::Bool(true) => "True".to_string(),
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn py_val_or<'a>(candidates: &[Option<&'a Value>]) -> Option<&'a Value> {
+    for item in candidates {
+        if py_val_truthy(*item) {
+            return *item;
+        }
+    }
+    None
+}
+
+pub fn normalize_card(card: Value) -> Result<Value, String> {
+    let Value::Object(map) = card else {
+        return Err("ValueError: missing card payload".to_string());
+    };
+    let number = py_val_str_or_empty(map.get("number"))
+        .replace([' ', '-'], "");
+    let cvc = py_trim(&py_val_str_or_empty(map.get("cvc"))).to_string();
+    let month = py_trim(&py_val_str_or_empty(map.get("exp_month"))).to_string();
+    let mut year = py_trim(&py_val_str_or_empty(map.get("exp_year"))).to_string();
+
+    if !number.is_ascii()
+        || !number.bytes().all(|b| b.is_ascii_digit())
+        || !(12..=19).contains(&number.len())
+    {
+        return Err("ValueError: invalid card number format".to_string());
+    }
+    if !cvc.is_ascii()
+        || !cvc.bytes().all(|b| b.is_ascii_digit())
+        || !(3..=4).contains(&cvc.len())
+    {
+        return Err("ValueError: invalid card CVC format".to_string());
+    }
+    if !month.is_ascii() || month.is_empty() || !month.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("ValueError: invalid card expiry month".to_string());
+    }
+    let Ok(month_int) = month.parse::<u32>() else {
+        return Err("ValueError: invalid card expiry month".to_string());
+    };
+    if !(1..=12).contains(&month_int) {
+        return Err("ValueError: invalid card expiry month".to_string());
+    }
+    if !year.is_ascii()
+        || !year.bytes().all(|b| b.is_ascii_digit())
+        || !matches!(year.len(), 2 | 4)
+    {
+        return Err("ValueError: invalid card expiry year".to_string());
+    }
+    if year.len() == 2 {
+        year = format!("20{year}");
+    }
+    Ok(json!({
+        "number": number,
+        "cvc": cvc,
+        "exp_month": month_int.to_string(),
+        "exp_year": year,
+    }))
+}
+
+fn intent_id_from_secret_str(secret: &str) -> String {
+    let trimmed = py_trim(secret);
+    let Some((prefix, _)) = trimmed.split_once("_secret_") else {
+        return String::new();
+    };
+    if prefix.starts_with("pi_") || prefix.starts_with("seti_") {
+        prefix.to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn find_intent_object(payload: &serde_json::Map<String, Value>) -> Option<&serde_json::Map<String, Value>> {
+    for key in ["payment_intent", "setup_intent"] {
+        if let Some(Value::Object(sub)) = payload.get(key)
+            && (py_val_truthy(sub.get("id"))
+                || py_val_truthy(sub.get("client_secret"))
+                || py_val_truthy(sub.get("status")))
+        {
+            return Some(sub);
+        }
+    }
+    for holder_key in ["submission_attempt", "elements_session"] {
+        if let Some(Value::Object(holder)) = payload.get(holder_key)
+            && let Some(nested) = find_intent_object(holder)
+        {
+            return Some(nested);
+        }
+    }
+    None
+}
+
+pub fn payment_intent_from_confirm(payload: Value) -> Result<(String, String, String), String> {
+    let Value::Object(map) = payload else {
+        return Err("TypeError: payload must be a mapping".to_string());
+    };
+    let nested = find_intent_object(&map);
+    let secret = py_val_str_or_empty(py_val_or(&[
+        map.get("client_secret"),
+        nested.and_then(|n| n.get("client_secret")),
+    ]));
+    let mut intent_id = py_val_str_or_empty(nested.and_then(|n| n.get("id")));
+    if intent_id.is_empty()
+        && let Some(Value::String(raw_pi)) = map.get("payment_intent")
+        && (raw_pi.starts_with("pi_") || raw_pi.starts_with("seti_"))
+    {
+        intent_id = raw_pi.clone();
+    }
+    if intent_id.starts_with("cs_") {
+        intent_id.clear();
+    }
+    if intent_id.is_empty() {
+        intent_id = intent_id_from_secret_str(&secret);
+    }
+    let return_url = py_val_str_or_empty(py_val_or(&[
+        map.get("confirm_return_url"),
+        map.get("return_url"),
+    ]));
+    Ok((intent_id, secret, return_url))
+}
+
+fn string_list_from_value(v: Option<&Value>) -> Vec<String> {
+    match v {
+        Some(Value::String(s)) => s
+            .split(|c: char| c.is_whitespace() || matches!(c, '\x1c'..='\x1f'))
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect(),
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .filter_map(|item| {
+                let text = py_trim(&py_val_str_or_empty(Some(item))).to_string();
+                if text.is_empty() { None } else { Some(text) }
+            })
+            .collect(),
+        Some(Value::Object(obj)) if obj.len() == 1 && obj.contains_key("$tuple") => {
+            if let Some(Value::Array(arr)) = obj.get("$tuple") {
+                arr.iter()
+                    .filter_map(|item| {
+                        let text = py_trim(&py_val_str_or_empty(Some(item))).to_string();
+                        if text.is_empty() { None } else { Some(text) }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn dedup_preserve_order(items: Vec<String>) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        if seen.insert(item.clone()) {
+            out.push(Value::String(item));
+        }
+    }
+    out
+}
+
+pub fn project_elements_context(payload: Value) -> Result<Value, String> {
+    let empty_map = serde_json::Map::new();
+    let data = payload.as_object().unwrap_or(&empty_map);
+    let session_id = py_trim(&py_val_str_or_empty(data.get("session_id"))).to_string();
+    let config_id = py_trim(&py_val_str_or_empty(data.get("config_id"))).to_string();
+
+    let mut customer_id = String::new();
+    match data.get("customer") {
+        Some(Value::String(s)) => {
+            let trimmed = py_trim(s);
+            if trimmed.starts_with("cus_") {
+                customer_id = trimmed.to_string();
+            }
+        }
+        Some(Value::Object(cust_map)) => {
+            let mut cand = py_trim(&py_val_str_or_empty(cust_map.get("id"))).to_string();
+            if !cand.starts_with("cus_")
+                && let Some(Value::Object(sess_obj)) = cust_map.get("customer_session")
+            {
+                match sess_obj.get("customer") {
+                    Some(Value::String(ns)) => cand = py_trim(ns).to_string(),
+                    Some(Value::Object(nm)) => {
+                        cand = py_trim(&py_val_str_or_empty(nm.get("id"))).to_string()
+                    }
+                    _ => {}
+                }
+            }
+            if cand.starts_with("cus_") {
+                customer_id = cand;
+            }
+        }
+        _ => {}
+    }
+
+    let mut assignments = serde_json::Map::new();
+    if let Some(Value::Object(exp_data)) = data.get("experiments_data")
+        && let Some(Value::Object(raw_assign)) = exp_data.get("experiment_assignments")
+    {
+        for (k, v) in raw_assign {
+            let name = py_trim(k);
+            if let Value::String(val_s) = v
+                && !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            {
+                assignments.insert(name.to_string(), Value::String(py_trim(val_s).to_string()));
+            }
+        }
+    }
+
+    let mut methods = string_list_from_value(data.get("ordered_payment_method_types_and_wallets"));
+    if methods.is_empty()
+        && let Some(Value::Array(specs)) = data.get("payment_method_specs")
+    {
+        for item in specs {
+            if let Value::Object(spec_map) = item {
+                let mtype_owned = py_val_str_or_empty(spec_map.get("type"));
+                let mtype = py_trim(&mtype_owned);
+                if !mtype.is_empty() {
+                    methods.push(mtype.to_string());
+                }
+            }
+        }
+    }
+    let methods_val = dedup_preserve_order(methods);
+
+    let raw_strategies = match data.get("browser_storage_strategies") {
+        None | Some(Value::Null) => data
+            .get("link_settings")
+            .and_then(Value::as_object)
+            .and_then(|ls| ls.get("browser_storage_strategies")),
+        other => other,
+    };
+    let filtered_strategies: Vec<String> = string_list_from_value(raw_strategies)
+        .into_iter()
+        .filter(|s| {
+            !s.is_empty()
+                && s.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+        })
+        .collect();
+    let storage_strategies = dedup_preserve_order(filtered_strategies);
+
+    let passive_map = data
+        .get("passive_captcha")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty_map);
+    let site_key_owned = py_val_str_or_empty(py_val_or(&[
+        passive_map.get("site_key"),
+        passive_map.get("sitekey"),
+    ]));
+    let site_key = py_trim(&site_key_owned).to_string();
+    let rqdata_present = !py_trim(&py_val_str_or_empty(passive_map.get("rqdata"))).is_empty();
+
+    let object_id_raw = if py_val_truthy(data.get("id")) {
+        py_val_str_or_empty(data.get("id"))
+    } else {
+        session_id.clone()
+    };
+    let object_kind_raw = if py_val_truthy(data.get("object")) {
+        py_val_str_or_empty(data.get("object"))
+    } else {
+        "elements_session".to_string()
+    };
+
+    let mut out = serde_json::Map::new();
+    out.insert("session_id".into(), Value::String(session_id));
+    out.insert("config_id".into(), Value::String(config_id));
+    out.insert("customer_id".into(), Value::String(customer_id));
+    out.insert(
+        "object_id".into(),
+        Value::String(py_trim(&object_id_raw).to_string()),
+    );
+    out.insert(
+        "object_kind".into(),
+        Value::String(py_trim(&object_kind_raw).to_string()),
+    );
+    out.insert(
+        "object_type".into(),
+        Value::String(py_trim(&py_val_str_or_empty(data.get("type"))).to_string()),
+    );
+    out.insert(
+        "livemode".into(),
+        Value::Bool(py_val_truthy(data.get("livemode"))),
+    );
+    out.insert(
+        "merchant_id".into(),
+        Value::String(py_trim(&py_val_str_or_empty(data.get("merchant_id"))).to_string()),
+    );
+    out.insert(
+        "merchant_country".into(),
+        Value::String(
+            py_trim(&py_val_str_or_empty(data.get("merchant_country"))).to_uppercase(),
+        ),
+    );
+    out.insert(
+        "merchant_currency".into(),
+        Value::String(
+            py_trim(&py_val_str_or_empty(data.get("merchant_currency"))).to_lowercase(),
+        ),
+    );
+    out.insert("experiment_assignments".into(), Value::Object(assignments));
+    out.insert("payment_method_types".into(), Value::Array(methods_val));
+    out.insert(
+        "browser_storage_strategies".into(),
+        Value::Array(storage_strategies),
+    );
+    out.insert(
+        "passive_captcha_present".into(),
+        Value::Bool(!site_key.is_empty() || rqdata_present),
+    );
+    out.insert("passive_captcha_site_key".into(), Value::String(site_key));
+    out.insert(
+        "passive_captcha_rqdata_present".into(),
+        Value::Bool(rqdata_present),
+    );
+    Ok(Value::Object(out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

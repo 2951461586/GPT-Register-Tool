@@ -5,6 +5,7 @@
 use std::sync::OnceLock;
 
 use regex::Regex;
+use serde_json::Value;
 
 const ACCEPT_ENCODING_ZSTD: &str = "gzip, deflate, br, zstd";
 const ACCEPT_ENCODING_NO_ZSTD: &str = "gzip, deflate, br";
@@ -305,6 +306,236 @@ pub fn origin_from_referer(referer: String) -> Result<String, String> {
     }
     let scheme = cand.to_ascii_lowercase();
     Ok(format!("{scheme}://{netloc}"))
+}
+
+fn chatgpt_doc_version_regexes() -> &'static [Regex; 3] {
+    static RES: OnceLock<[Regex; 3]> = OnceLock::new();
+    RES.get_or_init(|| {
+        [
+            Regex::new(r#"(?i)data-seq=["']([0-9]+\.[0-9]+\.[0-9]+)["']"#).expect("seq re"),
+            Regex::new(r#"(?i)"clientVersion"\s*:\s*"([0-9]+\.[0-9]+\.[0-9]+)""#)
+                .expect("clientVersion re"),
+            Regex::new(r#"(?i)data-build=["']([A-Za-z0-9._-]{6,64})["']"#).expect("build re"),
+        ]
+    })
+}
+
+/// Extract ChatGPT web client version from login/prime HTML without touching Python state.
+pub fn extract_chatgpt_client_version_str(text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    for re in chatgpt_doc_version_regexes() {
+        if let Some(cap) = re.captures(text)
+            && let Some(m) = cap.get(1)
+        {
+            let version = m.as_str().trim_matches(is_py_ws);
+            if !version.is_empty() {
+                return version.to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+pub fn _extract_chatgpt_client_version(html: Option<String>) -> Result<String, String> {
+    Ok(extract_chatgpt_client_version_str(
+        html.as_deref().unwrap_or(""),
+    ))
+}
+
+fn py_val_truthy(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(Value::Object(o)) => !o.is_empty(),
+    }
+}
+
+fn py_val_str_or_empty(v: Option<&Value>) -> String {
+    if !py_val_truthy(v) {
+        return String::new();
+    }
+    match v.expect("truthy") {
+        Value::Bool(true) => "True".to_string(),
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn py_repr_str(s: &str) -> String {
+    let use_double = s.contains('\'') && !s.contains('"');
+    let quote = if use_double { '"' } else { '\'' };
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push(quote);
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if (c as u32) < 0x20 || (c as u32) == 0x7f => {
+                out.push_str(&format!("\\x{:02x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
+}
+
+fn platform_class_inner(impersonate: &str) -> &'static str {
+    let token = impersonate.to_lowercase();
+    if token.ends_with("_ios") {
+        "ios"
+    } else if token.ends_with("_android") {
+        "android"
+    } else if token.ends_with("_macos")
+        || matches!(
+            token.as_str(),
+            "chrome150" | "chrome150_macos" | "chrome151_macos" | "chrome152_macos"
+        )
+        || browser_family_inner(&token) == "safari"
+    {
+        "macos"
+    } else {
+        "windows"
+    }
+}
+
+pub fn validate_protocol_fingerprint(fingerprint: Value) -> Result<Vec<String>, String> {
+    let Value::Object(map) = fingerprint else {
+        return Err("TypeError: fingerprint must be a mapping".to_string());
+    };
+    let impersonate = py_val_str_or_empty(map.get("impersonate"));
+    let platform_class = platform_class_inner(&impersonate);
+    let mut issues: Vec<String> = Vec::new();
+
+    // 1) Platform block
+    let platform = py_val_str_or_empty(map.get("navigator_platform"));
+    let expected_platform = match platform_class {
+        "windows" => "Win32",
+        "macos" => "MacIntel",
+        "ios" => "iPhone",
+        _ => "",
+    };
+    if !expected_platform.is_empty() && platform != expected_platform {
+        issues.push(format!(
+            "navigator_platform {} does not match '{}' profile",
+            py_repr_str(&platform),
+            platform_class
+        ));
+    }
+    let touch_str = if py_val_truthy(map.get("max_touch_points")) {
+        py_val_str_or_empty(map.get("max_touch_points"))
+    } else {
+        "0".to_string()
+    };
+    match parse_py_int_base10(&touch_str) {
+        None => {
+            issues.push("max_touch_points must be an integer".to_string());
+        }
+        Some((neg, opt_val)) => {
+            let touch = opt_val.unwrap_or(if neg { -1 } else { 1 });
+            if platform_class == "ios" && touch <= 0 {
+                issues.push("iOS profile reports max_touch_points=0".to_string());
+            } else if matches!(platform_class, "windows" | "macos") && touch != 0 {
+                issues.push(format!("desktop profile reports max_touch_points={touch}"));
+            }
+        }
+    }
+
+    // 2) Screen block
+    let screen = py_val_str_or_empty(map.get("screen"));
+    let parsed_wh = screen.split_once('x').and_then(|(w, h)| {
+        let (_, wv) = parse_py_int_base10(w)?;
+        let (_, hv) = parse_py_int_base10(h)?;
+        Some((wv?, hv?))
+    });
+    match parsed_wh {
+        None => {
+            issues.push(format!("screen {} is not WxH", py_repr_str(&screen)));
+        }
+        Some((width, height)) => {
+            let bounds = match platform_class {
+                "windows" => Some(((1024i128, 5120i128), (600i128, 2880i128))),
+                "macos" => Some(((1280, 3840), (720, 2400))),
+                "ios" => Some(((320, 500), (480, 1000))),
+                "android" => Some(((320, 520), (480, 1000))),
+                _ => None,
+            };
+            if let Some(((wl, wh), (hl, hh))) = bounds
+                && (!(wl..=wh).contains(&width) || !(hl..=hh).contains(&height))
+            {
+                issues.push(format!(
+                    "screen {screen} is implausible for a {platform_class} profile"
+                ));
+            }
+        }
+    }
+    let dpr_raw = if py_val_truthy(map.get("device_pixel_ratio")) {
+        py_val_str_or_empty(map.get("device_pixel_ratio"))
+    } else {
+        "0".to_string()
+    };
+    let dpr = dpr_raw.trim_matches(is_py_ws).parse::<f64>().unwrap_or(0.0);
+    let dpr = if dpr.is_nan() { 0.0 } else { dpr };
+    if dpr <= 0.0 {
+        issues.push("device_pixel_ratio must be positive".to_string());
+    } else if platform_class == "ios" && dpr < 2.0 {
+        let dpr_fmt = if dpr.fract() == 0.0 && dpr.abs() < 1e16 {
+            format!("{dpr:.1}")
+        } else {
+            format!("{dpr}")
+        };
+        issues.push(format!("iOS profile reports device_pixel_ratio={dpr_fmt}"));
+    }
+
+    // 3) Locale block
+    let lang_owned = py_val_str_or_empty(map.get("lang"));
+    let lang = lang_owned.trim_matches(is_py_ws);
+    let lang_full_owned = py_val_str_or_empty(map.get("lang_full"));
+    let lang_full = lang_full_owned.trim_matches(is_py_ws);
+    if lang.is_empty() {
+        issues.push("lang must not be blank".to_string());
+    } else if !lang_full.is_empty() && !lang_full.to_lowercase().starts_with(&lang.to_lowercase()) {
+        issues.push(format!(
+            "lang_full {} does not start with lang {}",
+            py_repr_str(lang_full),
+            py_repr_str(lang)
+        ));
+    }
+    let tz_owned = py_val_str_or_empty(map.get("timezone"));
+    let timezone = tz_owned.trim_matches(is_py_ws);
+    if timezone.is_empty() {
+        issues.push("timezone must not be blank".to_string());
+    } else if !timezone.contains('/') && !timezone.eq_ignore_ascii_case("UTC") {
+        issues.push(format!(
+            "timezone {} is not an IANA name",
+            py_repr_str(timezone)
+        ));
+    }
+    let off_raw = if py_val_truthy(map.get("timezone_offset_minutes")) {
+        py_val_str_or_empty(map.get("timezone_offset_minutes"))
+    } else {
+        "0".to_string()
+    };
+    let offset = parse_py_int_base10(&off_raw)
+        .and_then(|(_, v)| v)
+        .unwrap_or(0);
+    if !(-720..=840).contains(&offset) {
+        issues.push(format!("timezone_offset_minutes={offset} is out of range"));
+    }
+
+    Ok(issues)
 }
 
 #[cfg(test)]

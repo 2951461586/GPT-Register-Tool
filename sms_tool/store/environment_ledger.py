@@ -159,6 +159,18 @@ def _live_conflicts(conn, exit_key: str, fingerprint_key: str, now: int) -> tupl
     return exit_holder, fingerprint_holder
 
 
+def _resolve_lease_conflict(
+    exit_holder: dict, fingerprint_holder: dict, *, allow_reuse: bool, default: str = ""
+) -> tuple[dict, str]:
+    if allow_reuse and exit_holder and fingerprint_holder:
+        return fingerprint_holder, "fingerprint"
+    if exit_holder:
+        return exit_holder, "exit"
+    if fingerprint_holder:
+        return fingerprint_holder, "fingerprint"
+    return {}, default
+
+
 def _share_live_lease(conn, holder, *, expires_at: int) -> None:
     """Add one holder to a live lease and record why.
 
@@ -238,8 +250,7 @@ def acquire_environment_lease(
     conn = _ledger_connect(runtime_config)
     try:
         exit_holder, fingerprint_holder = _live_conflicts(conn, exit_key, fingerprint_key, now)
-        holder = exit_holder or fingerprint_holder
-        conflict = "exit" if exit_holder else ("fingerprint" if fingerprint_holder else "")
+        holder, conflict = _resolve_lease_conflict(exit_holder, fingerprint_holder, allow_reuse=allow_reuse)
 
         if conflict and allow_reuse and exit_holder and not fingerprint_holder:
             # Saturated pool, not a profile clash: share the exit and say so.
@@ -315,11 +326,13 @@ def acquire_environment_lease(
                     "expires_at": max(int(exit_holder.get("expires_at") or 0), expires_at),
                     "swept": swept,
                 }
-            holder = exit_holder or fingerprint_holder
+            holder, conflict_kind = _resolve_lease_conflict(
+                exit_holder, fingerprint_holder, allow_reuse=allow_reuse, default="unknown"
+            )
             return {
                 "ok": False,
                 "state": "conflict",
-                "conflict": "exit" if exit_holder else ("fingerprint" if fingerprint_holder else "unknown"),
+                "conflict": conflict_kind,
                 "lease_id": 0,
                 "holder": holder,
                 "reused": False,
@@ -399,6 +412,7 @@ def record_environment_observations(
     *,
     exit_ip: str = "",
     fingerprint_key: str = "",
+    exit_key: str = "",
     runtime_config: ConfigInput = None,
 ) -> dict:
     """Attach what the wire actually showed, and report any live collision.
@@ -413,11 +427,12 @@ def record_environment_observations(
     """
     ip = str(exit_ip or "").strip()
     fingerprint = str(fingerprint_key or "").strip()
+    rotated_exit_key = str(exit_key or "").strip()
     try:
         lease = int(lease_id or 0)
     except (TypeError, ValueError):
         return {"ok": False, "recorded": False, "exit_ip_collisions": [], "fingerprint_collisions": []}
-    if lease <= 0 or (not ip and not fingerprint):
+    if lease <= 0 or (not ip and not fingerprint and not rotated_exit_key):
         return {"ok": False, "recorded": False, "exit_ip_collisions": [], "fingerprint_collisions": []}
 
     now = _now()
@@ -457,8 +472,16 @@ def record_environment_observations(
             # live leases, so recording a real collision there would raise.
             assignments.append("observed_fingerprint_key=?")
             params.append(fingerprint)
-        params.append(lease)
-        conn.execute(f"UPDATE environment_ledger SET {', '.join(assignments)} WHERE id=?", params)
+        if assignments:
+            conn.execute(f"UPDATE environment_ledger SET {', '.join(assignments)} WHERE id=?", [*params, lease])
+        if rotated_exit_key:
+            try:
+                conn.execute(
+                    "UPDATE environment_ledger SET exit_key=? WHERE id=? AND active_holders <= 1",
+                    (rotated_exit_key, lease),
+                )
+            except sqlite3.IntegrityError:
+                pass
         conn.commit()
         return {
             "ok": True,

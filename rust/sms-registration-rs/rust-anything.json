@@ -193,17 +193,41 @@
       "name": "batch-proxy-rs",
       "module": "sms_registration_rs.batch_proxy",
       "unit": "sms_tool/registration/batch_runner.py",
-      "cases": 208,
+      "cases": 363,
       "speedup": "2.1×",
       "exports": [
         {
           "name": "_interleave_proxy_endpoints",
           "file": "sms_tool/registration/batch_runner.py",
-          "line": 55,
+          "line": 68,
           "params": [
             {
               "name": "proxies",
               "ts_type": "string[]",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_interleave_by_exit_ip",
+          "file": "sms_tool/registration/batch_runner.py",
+          "line": 93,
+          "params": [
+            {
+              "name": "proxies",
+              "ts_type": "string[]",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "exit_ips",
+              "ts_type": "Record<string, string>",
               "optional": false,
               "rest": false
             }

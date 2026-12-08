@@ -8,28 +8,48 @@ and credential redaction guarantees.
 
 Routing modes
 -------------
-* ``off`` (default): Never calls the external server; all extraction stays on
-  the local in-process / direct_card adapters.
+* ``only`` (default when unconfigured and not explicitly disabled): Strictly
+  routes eligible methods to the external server and fails closed
+  (``extract_server_not_configured``, HTTP 501 semantics) whenever ``api_base``
+  or ``cdk`` is absent or invalid.
+* ``off`` (active when ``mode="off"`` or ``enabled=False`` without env
+  credentials): Never calls the external server; all extraction stays on the
+  local in-process / direct_card adapters.
 * ``prefer``: Routes eligible methods to the external server when configured
   and falls back to the local adapter on transport / timeout / 5xx / 429 /
   not-configured failures.
-* ``only``: Strictly routes eligible methods to the external server and fails
-  closed (``extract_server_not_configured``, HTTP 501 semantics) whenever
-  ``api_base`` or ``cdk`` is absent or invalid.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 from urllib.parse import urlparse
 
 import requests
+from requests.adapters import HTTPAdapter
 
 from ..kernel.native_loader import load_native_module
 from .base import _LOGGER, _as_bool, _config_data, _protocol_cfg, _redact_sensitive_text, safe_int
+
+_REAL_REQUESTS_POST = requests.post
+_HTTP_SESSION_LOCAL = threading.local()
+
+
+def _pooled_http_session() -> requests.Session:
+    session = getattr(_HTTP_SESSION_LOCAL, "session", None)
+    if isinstance(session, requests.Session):
+        return session
+    created = requests.Session()
+    adapter = HTTPAdapter(pool_connections=8, pool_maxsize=16)
+    created.mount("https://", adapter)
+    created.mount("http://", adapter)
+    _HTTP_SESSION_LOCAL.session = created
+    return created
+
 
 _NATIVE_EXTRACT_SERVER_PARSE = load_native_module(
     "sms-payment-rs",
@@ -37,6 +57,9 @@ _NATIVE_EXTRACT_SERVER_PARSE = load_native_module(
     "RUST_ANYTHING_UNIT_EXTRACT_SERVER_PARSE",
 )
 _NATIVE_VALIDATE_API_BASE = getattr(_NATIVE_EXTRACT_SERVER_PARSE, "_validate_api_base", None)
+_NATIVE_SCRUB_SECRET_TEXT = getattr(_NATIVE_EXTRACT_SERVER_PARSE, "_scrub_secret_text", None)
+_NATIVE_PARSE_SERVER_BODY = getattr(_NATIVE_EXTRACT_SERVER_PARSE, "_parse_server_body", None)
+_ORIG_REDACT_SENSITIVE_TEXT = _redact_sensitive_text
 
 DEFAULT_EXTRACT_SERVER_ENDPOINT = "/api/v1/extract"
 DEFAULT_EXTRACT_SERVER_TIMEOUT_SECONDS = 60
@@ -95,7 +118,7 @@ _LIST_KEYS: tuple[str, ...] = ("extracted_links", "links")
 class ExtractLinkServerConfig:
     """Resolved runtime configuration for the external paylink server."""
 
-    mode: str = "off"
+    mode: str = "only"
     api_base: str = ""
     cdk: str = ""
     endpoint: str = DEFAULT_EXTRACT_SERVER_ENDPOINT
@@ -156,6 +179,14 @@ def _validate_api_base(api_base: str) -> bool:
 
 
 def _scrub_secret_text(text: str, *, cdk: str = "", access_token: str = "") -> str:
+    if (
+        _NATIVE_SCRUB_SECRET_TEXT is not None
+        and _redact_sensitive_text is _ORIG_REDACT_SENSITIVE_TEXT
+        and (text is None or isinstance(text, str))
+        and isinstance(cdk, str)
+        and isinstance(access_token, str)
+    ):
+        return str(_NATIVE_SCRUB_SECRET_TEXT(text, cdk=cdk, access_token=access_token))
     cleaned = str(text or "")
     for secret in (cdk, access_token):
         if secret and secret in cleaned:
@@ -401,6 +432,26 @@ def _parse_server_body(
     cdk: str,
     access_token: str,
 ) -> dict[str, Any]:
+    if (
+        _NATIVE_PARSE_SERVER_BODY is not None
+        and _redact_sensitive_text is _ORIG_REDACT_SENSITIVE_TEXT
+        and isinstance(method, str)
+        and isinstance(status_code, int)
+        and not isinstance(status_code, bool)
+        and isinstance(cdk, str)
+        and isinstance(access_token, str)
+    ):
+        body_arg = dict(raw_body) if isinstance(raw_body, Mapping) and not isinstance(raw_body, dict) else raw_body
+        try:
+            return _NATIVE_PARSE_SERVER_BODY(
+                method,
+                status_code,
+                body_arg,
+                cdk=cdk,
+                access_token=access_token,
+            )
+        except TypeError:
+            pass
     if isinstance(raw_body, Mapping):
         parsed: Any = raw_body
     elif isinstance(raw_body, str):
@@ -564,7 +615,8 @@ def extract_link_via_server(
                 cfg.verify_tls,
             )
         else:
-            response = requests.post(
+            poster = _pooled_http_session().post if requests.post is _REAL_REQUESTS_POST else requests.post
+            response = poster(
                 url,
                 json=payload,
                 headers=headers,
@@ -572,10 +624,13 @@ def extract_link_via_server(
                 verify=cfg.verify_tls,
             )
             status_code = int(response.status_code)
-            try:
-                body = response.json()
-            except ValueError:
+            if _NATIVE_PARSE_SERVER_BODY is not None and _redact_sensitive_text is _ORIG_REDACT_SENSITIVE_TEXT:
                 body = response.text
+            else:
+                try:
+                    body = response.json()
+                except ValueError:
+                    body = response.text
     except (requests.Timeout, TimeoutError) as exc:
         safe_msg = _scrub_secret_text(str(exc), cdk=cfg.cdk, access_token=token)
         return {

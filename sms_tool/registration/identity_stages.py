@@ -17,11 +17,17 @@ from __future__ import annotations
 import logging
 import time
 import uuid
-from typing import TYPE_CHECKING, Any, Mapping
+from typing import TYPE_CHECKING, Any, Collection, Mapping
 
 from ..transport import fingerprint_pool as _fingerprint_pool
 from ..transport.tls_fingerprint import apply_to_session as _apply_tls_fingerprint
-from ..transport.auth_headers import sentinel_fingerprint, set_auth_fingerprint, validate_protocol_fingerprint
+from ..transport.auth_headers import (
+    has_observed_chatgpt_client_version as has_observed_chatgpt_client_version,
+    observe_chatgpt_document as observe_chatgpt_document,
+    sentinel_fingerprint,
+    set_auth_fingerprint,
+    validate_protocol_fingerprint,
+)
 from ..observability.operator_output import emit as _emit
 from ..proxy import entry as _proxy_entry
 from .flags import registration_flag
@@ -42,12 +48,22 @@ _LOGGER = logging.getLogger(__name__)
 __all__ = [
     "device_context",
     "device_identity_seeded_by_email_enabled",
+    "draw_protocol_fingerprint_name",
     "extract_sentinel",
     "fingerprint_geo_metadata",
     "prepare_identity",
     "verify_identity_context",
     "_apply_protocol_fingerprint",
 ]
+
+
+def draw_protocol_fingerprint_name(config: Any = None, *, exclude: Collection[str] = ()) -> str:
+    """Pre-select an active pooled fingerprint name without triggering geo I/O."""
+    try:
+        pool = _fingerprint_pool.shared_fingerprint_pool(config)
+        return pool.draw_name(exclude=exclude)
+    except (AttributeError, KeyError, RuntimeError, TypeError, ValueError):
+        return ""
 
 
 def _apply_protocol_fingerprint(ops: Any, config: Any, proxy: str, metadata: dict[str, Any] | None = None) -> str:
@@ -70,10 +86,14 @@ def _apply_protocol_fingerprint(ops: Any, config: Any, proxy: str, metadata: dic
     distinguishable from one that never needed the fallback.
     """
     profile = None
+    leased_name = str(metadata.get("leased_fingerprint_profile") or "").strip() if isinstance(metadata, Mapping) else ""
     try:
         pool = _fingerprint_pool.shared_fingerprint_pool(config)
         if pool.size > 0:
-            profile = pool.next(proxy)
+            if leased_name:
+                profile = pool.select(leased_name, proxy)
+            if profile is None:
+                profile = pool.next(proxy)
     except Exception as exc:  # broad-except: compat
         profile = None
         sanitize = getattr(ops, "_sanitize_text", None)

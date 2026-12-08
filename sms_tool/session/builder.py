@@ -63,6 +63,30 @@ def compact_auth_session(auth_session):
     return {k: v for k, v in auth_session.items() if k not in _UNUSED_AUTH_SESSION_KEYS}
 
 
+def _build_purchase_summary(mailbox):
+    purchase = {
+        "source": mailbox.get("source", ""),
+        "provider": mailbox.get("provider", ""),
+        "email": mailbox.get("email", ""),
+        "purchase_id": mailbox.get("purchase_id", ""),
+        "project_name": mailbox.get("project_name", ""),
+        "price": mailbox.get("price", ""),
+        "total_cost": mailbox.get("purchase_total_cost", ""),
+        "balance_after": mailbox.get("balance_after", ""),
+    }
+    return {key: value for key, value in purchase.items() if value}
+
+
+def _attach_prefetched_accounts_check(built, data, response):
+    at_probe = response.get("access_token_probe") if isinstance(response, dict) else None
+    prefetched = data.get("prefetched_accounts_check") or (
+        at_probe.get("accounts_check") if isinstance(at_probe, dict) else None
+    )
+    if isinstance(prefetched, dict) and isinstance(prefetched.get("body"), dict):
+        built["prefetched_accounts_check"] = prefetched
+    return built
+
+
 def build_session_file(data):
     """Build the canonical session-file dict from a registration result.
 
@@ -135,83 +159,78 @@ def build_session_file(data):
         "oauth_present" if oauth_refresh_token else ("legacy_present" if refresh_token else "no_rt")
     )
 
-    purchase = {
-        "source": mailbox.get("source", ""),
-        "provider": mailbox.get("provider", ""),
-        "email": mailbox.get("email", ""),
-        "purchase_id": mailbox.get("purchase_id", ""),
-        "project_name": mailbox.get("project_name", ""),
-        "price": mailbox.get("price", ""),
-        "total_cost": mailbox.get("purchase_total_cost", ""),
-        "balance_after": mailbox.get("balance_after", ""),
-    }
-    purchase = {key: value for key, value in purchase.items() if value}
-
-    return {
-        "email": data.get("email") or mailbox.get("email") or "",
-        "success": bool(data.get("success")) if "success" in data else bool(access_token),
-        "status": data.get("status") or ("registered" if access_token else "pending"),
-        "registration_state": data.get("registration_state") or ("active" if access_token else "failed"),
-        "phone": data.get("phone", ""),
-        "password": data.get("password", ""),
-        "session_token": session_token or "",
-        "access_token": access_token or "",
-        "id_token": id_token or "",
-        "refresh_token": refresh_token or "",
-        "device_id": data.get("device_id") or response.get("device_id") or "",
-        "identity_context": data.get("identity_context") or {},
-        "auth_session_logging_id": data.get("auth_session_logging_id") or "",
-        "cookie_header": data.get("cookie_header") or response.get("cookie_header") or "",
-        "auth_session": compact_auth_session(auth_session),
-        "paypal": paypal,
-        "payment_method": payment_method,
-        "paypal_status": paypal_status,
-        "registration_mode": data.get("registration_mode", ""),
-        "registration_driver": data.get("registration_driver", ""),
-        # Both registration paths emit these on the result contract
-        # (registration_result.build_registration_result); dropping them here
-        # made every stored account default to register_method/session_type
-        # "unknown" in accounts.sqlite3.
-        "register_method": data.get("register_method", ""),
-        "session_type": data.get("session_type", ""),
-        "plan_type": data.get("plan_type", ""),
-        "proxy_audit": data.get("proxy_audit") or {},
-        "oauth_refresh_token": oauth_refresh_token or "",
-        "refresh_token_status": refresh_token_status,
-        "quota_status": data.get("quota_status", ""),
-        "quota": data.get("quota") or {},
-        "registration_success_basis": data.get("registration_success_basis", ""),
-        "registration_warning": data.get("registration_warning", ""),
-        "registration_country": data.get("registration_country", ""),
-        "auth_fingerprint_profile": data.get("auth_fingerprint_profile", ""),
-        "sentinel_version": data.get("sentinel_version", ""),
-        "access_token_telemetry": data.get("access_token_telemetry") or {},
-        "post_registration_ready": data.get("post_registration_ready"),
-        "timing": data.get("timing") or {},
-        "pipeline_timing": data.get("pipeline_timing") or {},
-        "totp_secret": data.get("totp_secret", ""),
-        "twofa_enrolled_at": data.get("twofa_enrolled_at", 0),
-        "twofa_enroll_error": (
-            data.get("twofa_enrollment", {}).get("error", "") if isinstance(data.get("twofa_enrollment"), dict) else ""
-        ),
-        "browser_diagnostics": data.get("browser_diagnostics") or {},
-        "purchase": data.get("purchase") or purchase,
-        "mailbox": {
-            "email": mailbox.get("email", ""),
-            "password": mailbox.get("password", ""),
-            "refresh_token": mailbox.get("refresh_token", ""),
-            "access_token": mailbox.get("access_token", ""),
-            "source": mailbox.get("source", ""),
-            "provider": mailbox.get("provider", ""),
-            "order_no": mailbox.get("order_no", ""),
-            "token": mailbox.get("token", ""),
-            "purchase_id": mailbox.get("purchase_id", ""),
-            "project_name": mailbox.get("project_name", ""),
-            "price": mailbox.get("price", ""),
-            "purchase_total_cost": mailbox.get("purchase_total_cost", ""),
-            "balance_after": mailbox.get("balance_after", ""),
-        }
-        if mailbox
-        else {},
-        "created_at": int(time.time()),
-    }
+    purchase = _build_purchase_summary(mailbox)
+    return _attach_prefetched_accounts_check(
+        {
+            "email": data.get("email") or mailbox.get("email") or "",
+            "success": bool(data.get("success")) if "success" in data else bool(access_token),
+            "status": data.get("status") or ("registered" if access_token else "pending"),
+            "registration_state": data.get("registration_state") or ("active" if access_token else "failed"),
+            "phone": data.get("phone", ""),
+            "password": data.get("password", ""),
+            "session_token": session_token or "",
+            "access_token": access_token or "",
+            "id_token": id_token or "",
+            "refresh_token": refresh_token or "",
+            "device_id": data.get("device_id") or response.get("device_id") or "",
+            "identity_context": data.get("identity_context") or {},
+            "auth_session_logging_id": data.get("auth_session_logging_id") or "",
+            "cookie_header": data.get("cookie_header") or response.get("cookie_header") or "",
+            "auth_session": compact_auth_session(auth_session),
+            "paypal": paypal,
+            "payment_method": payment_method,
+            "paypal_status": paypal_status,
+            "registration_mode": data.get("registration_mode", ""),
+            "registration_driver": data.get("registration_driver", ""),
+            # Both registration paths emit these on the result contract
+            # (registration_result.build_registration_result); dropping them here
+            # made every stored account default to register_method/session_type
+            # "unknown" in accounts.sqlite3.
+            "register_method": data.get("register_method", ""),
+            "session_type": data.get("session_type", ""),
+            "plan_type": data.get("plan_type", ""),
+            "proxy_audit": data.get("proxy_audit") or {},
+            "oauth_refresh_token": oauth_refresh_token or "",
+            "refresh_token_status": refresh_token_status,
+            "quota_status": data.get("quota_status", ""),
+            "quota": data.get("quota") or {},
+            "registration_success_basis": data.get("registration_success_basis", ""),
+            "registration_warning": data.get("registration_warning", ""),
+            "registration_country": data.get("registration_country", ""),
+            "auth_fingerprint_profile": data.get("auth_fingerprint_profile", ""),
+            "sentinel_version": data.get("sentinel_version", ""),
+            "access_token_telemetry": data.get("access_token_telemetry") or {},
+            "post_registration_ready": data.get("post_registration_ready"),
+            "timing": data.get("timing") or {},
+            "pipeline_timing": data.get("pipeline_timing") or {},
+            "totp_secret": data.get("totp_secret", ""),
+            "twofa_enrolled_at": data.get("twofa_enrolled_at", 0),
+            "twofa_enroll_error": (
+                data.get("twofa_enrollment", {}).get("error", "")
+                if isinstance(data.get("twofa_enrollment"), dict)
+                else ""
+            ),
+            "browser_diagnostics": data.get("browser_diagnostics") or {},
+            "purchase": data.get("purchase") or purchase,
+            "mailbox": {
+                "email": mailbox.get("email", ""),
+                "password": mailbox.get("password", ""),
+                "refresh_token": mailbox.get("refresh_token", ""),
+                "access_token": mailbox.get("access_token", ""),
+                "source": mailbox.get("source", ""),
+                "provider": mailbox.get("provider", ""),
+                "order_no": mailbox.get("order_no", ""),
+                "token": mailbox.get("token", ""),
+                "purchase_id": mailbox.get("purchase_id", ""),
+                "project_name": mailbox.get("project_name", ""),
+                "price": mailbox.get("price", ""),
+                "purchase_total_cost": mailbox.get("purchase_total_cost", ""),
+                "balance_after": mailbox.get("balance_after", ""),
+            }
+            if mailbox
+            else {},
+            "created_at": int(time.time()),
+        },
+        data,
+        response,
+    )

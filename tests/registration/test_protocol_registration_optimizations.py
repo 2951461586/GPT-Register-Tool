@@ -1101,13 +1101,15 @@ def test_prune_stale_registration_checkpoints_respects_stage_ttls(tmp_path):
         "storage": {"sqlite_path": str(tmp_path / "accounts.sqlite3")},
         "runtime": {"directory": str(tmp_path)},
     }
+    assert checkpoints.DEFAULT_PRE_CREATE_CHECKPOINT_TTL_SECONDS == 2 * 3600
     now = int(time.time())
     checkpoints.init_database(runtime_config=config)
     conn = checkpoints._connect(runtime_config=config)
     try:
         rows = [
-            ("old-pre@example.test", "mailbox_ready", now - 10 * 86400),
-            ("fresh-pre@example.test", "mailbox_ready", now - 2 * 86400),
+            ("old-pre@example.test", "mailbox_ready", now - 3 * 3600),
+            ("stale-auth-flow@example.test", "auth_flow", now - 2 * 86400),
+            ("fresh-pre@example.test", "identity_ready", now - 30 * 60),
             ("old-post@example.test", "at_probe_pending", now - 40 * 86400),
             ("mid-post@example.test", "at_probe_pending", now - 10 * 86400),
         ]
@@ -1124,7 +1126,7 @@ def test_prune_stale_registration_checkpoints_respects_stage_ttls(tmp_path):
         conn.close()
 
     pruned = checkpoints.prune_stale_registration_checkpoints(runtime_config=config)
-    assert pruned == 2
+    assert pruned == 3
 
     conn = checkpoints._connect(runtime_config=config)
     try:

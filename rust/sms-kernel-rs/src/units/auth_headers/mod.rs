@@ -56,12 +56,28 @@ fn origin_from_referer(referer: String) -> PyResult<String> {
     origin_from_referer_inner(referer).map_err(error)
 }
 
+#[pyfunction]
+#[pyo3(name = "_extract_chatgpt_client_version", signature = (html = None))]
+fn _extract_chatgpt_client_version(py: Python<'_>, html: Option<String>) -> PyResult<String> {
+    let raw = html.unwrap_or_default();
+    Ok(py.detach(|| port::extract_chatgpt_client_version_str(&raw)))
+}
+
+#[pyfunction]
+#[pyo3(name = "validate_protocol_fingerprint", signature = (fingerprint))]
+fn validate_protocol_fingerprint(fingerprint: Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+    let val = crate::pyconv::from_py(&fingerprint).map_err(error)?;
+    port::validate_protocol_fingerprint(val).map_err(error)
+}
+
 pub fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let sub = PyModule::new(parent.py(), "auth_headers")?;
     sub.add_function(wrap_pyfunction!(_browser_version, &sub)?)?;
     sub.add_function(wrap_pyfunction!(_full_version_list, &sub)?)?;
     sub.add_function(wrap_pyfunction!(accept_encoding_for, &sub)?)?;
     sub.add_function(wrap_pyfunction!(origin_from_referer, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(_extract_chatgpt_client_version, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(validate_protocol_fingerprint, &sub)?)?;
     parent.add_submodule(&sub)?;
     Ok(())
 }

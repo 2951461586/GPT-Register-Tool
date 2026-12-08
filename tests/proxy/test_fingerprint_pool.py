@@ -74,3 +74,24 @@ def test_a_multi_timezone_market_is_seeded_by_the_device():
     set_fingerprint_device("device-b")
     other = pool.next(proxy)
     assert other.timezone in valid
+
+
+def test_legacy_2024_profiles_are_zero_weighted_and_excluded_from_pool_draws():
+    from sms_tool.transport.auth_headers import (
+        AUTH_FINGERPRINT_PROFILES,
+        _LEGACY_DEFAULT_ROTATION_EXCLUDED,
+        fingerprint_profile_weights,
+    )
+
+    weights = fingerprint_profile_weights(list(AUTH_FINGERPRINT_PROFILES))
+    for legacy in _LEGACY_DEFAULT_ROTATION_EXCLUDED:
+        assert weights[legacy] == 0.0
+    assert any(w > 0.0 for w in weights.values())
+
+    pool = FingerprintPool(mode="round_robin", verify_hint=False)
+    assert not (_LEGACY_DEFAULT_ROTATION_EXCLUDED & set(pool.names))
+    drawn = {pool.draw_name() for _ in range(pool.size)}
+    assert not (_LEGACY_DEFAULT_ROTATION_EXCLUDED & drawn)
+    # Persisted legacy accounts remain addressable by explicit name lookup.
+    assert pool.select("chrome136") is not None
+    assert pool.select("safari17_0") is not None

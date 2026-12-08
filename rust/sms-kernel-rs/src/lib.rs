@@ -14,6 +14,7 @@ fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     units::auth_wire::register(m)?;
     units::env_loader::register(m)?;
     units::error_classification::register(m)?;
+    units::geo_payload_parse::register(m)?;
     units::http_client_parse::register(m)?;
     units::http_utils::register(m)?;
     units::normalize_proxy_url::register(m)?;
@@ -22,6 +23,7 @@ fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     units::proxy_edge_probe::register(m)?;
     units::proxy_health_rank::register(m)?;
     units::proxy_screening::register(m)?;
+    units::registration_policy::register(m)?;
     units::sanitize_text::register(m)?;
     units::stage_proxy_key::register(m)?;
     units::tls_fingerprint::register(m)?;

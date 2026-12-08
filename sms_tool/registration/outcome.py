@@ -18,7 +18,10 @@ from typing import Any
 from ..accounts.account_liveness import probe_account_liveness
 from ..config import CFG
 from .cancel import RegistrationCancelled, cancellable_sleep
-from .policy import registration_retry_decision
+from .policy import (
+    is_socket_reset_error as _is_socket_reset_error,
+    registration_retry_decision,
+)
 from .preflight import refresh_proxy_sid
 from .progress import registration_stage
 from .result import build_registration_failure_result
@@ -79,17 +82,6 @@ def _existing_account_error(create_data):
     return "existing_account_user_already_exists" + (f":{action}" if action else "")
 
 
-_SOCKET_RESET_MARKERS = (
-    "curl: (35)",
-    "connection was reset",
-    "connection closed abruptly",
-    "ssl_connect",
-    "ssl_error_syscall",
-    "broken pipe",
-    "unexpected eof",
-)
-
-
 def _probe_fn_accepts_session(probe_fn: Any) -> bool:
     if probe_fn is probe_account_liveness:
         return True
@@ -98,11 +90,6 @@ def _probe_fn_accepts_session(probe_fn: Any) -> bool:
     except (TypeError, ValueError):
         return False
     return any(param.kind is inspect.Parameter.VAR_KEYWORD or param.name == "session" for param in params)
-
-
-def _is_socket_reset_error(error: Any) -> bool:
-    lowered = str(error or "").strip().lower()
-    return any(marker in lowered for marker in _SOCKET_RESET_MARKERS)
 
 
 def _cancellable_probe_sleep(seconds: float) -> None:

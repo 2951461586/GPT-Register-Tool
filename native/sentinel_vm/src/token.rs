@@ -859,6 +859,8 @@ pub struct Profile {
     /// `time.time()*1000 - random.uniform(8, 40)` 或由调用方注入的 `time_origin`
     pub page_time_origin_ms: f64,
     pub time_origin_explicit: bool,
+    /// 可选：由调用方按账户设备种子确定性采样的 `(nav_probe, doc_probe, win_probe)`。
+    pub probes: Option<(String, String, String)>,
 }
 
 /// `_profile(**kw)` 的参数（对应 Python 关键字参数）。
@@ -990,6 +992,7 @@ impl Profile {
             cookie: String::new(),
             page_time_origin_ms: now_ms - rng.uniform(8.0, 40.0),
             time_origin_explicit: false,
+            probes: None,
         }
     }
 
@@ -1111,6 +1114,15 @@ impl Profile {
         };
         let js_heap_size_limit = int_field(fp, "js_heap_size_limit", 4_294_967_296);
 
+        let probes = match (
+            non_empty(fp, "nav_probe"),
+            non_empty(fp, "doc_probe"),
+            non_empty(fp, "win_probe"),
+        ) {
+            (Some(nav), Some(doc), Some(win)) => Some((nav, doc, win)),
+            _ => None,
+        };
+
         Ok(Profile {
             browser_family,
             user_agent,
@@ -1144,6 +1156,7 @@ impl Profile {
             cookie: str_or_empty(fp, "cookie"),
             page_time_origin_ms,
             time_origin_explicit,
+            probes,
         })
     }
 }
@@ -1460,12 +1473,26 @@ pub fn build_config(profile: &Profile, sid: &str, now_ms: f64, rng: &mut Rng) ->
     let time_origin = profile.page_time_origin_ms;
     let perf_now = (now_ms - time_origin).max(0.0);
 
-    let nav_key = NAV_KEYS[rng.choice_index(NAV_KEYS.len())];
-    let nav_val = nav_probe_value(nav_key, profile);
-    let v3 = py_round_17(rng.next_f64());
-    let v9 = py_round_17(rng.next_f64());
-    let doc = DOC_KEYS[rng.choice_index(DOC_KEYS.len())];
-    let win = WIN_KEYS[rng.choice_index(WIN_KEYS.len())];
+    let (nav_rendered, doc_rendered, win_rendered, v3, v9) =
+        if let Some((nav, doc, win)) = &profile.probes {
+            let v3 = py_round_17(rng.next_f64());
+            let v9 = py_round_17(rng.next_f64());
+            (nav.clone(), doc.clone(), win.clone(), v3, v9)
+        } else {
+            let nav_key = NAV_KEYS[rng.choice_index(NAV_KEYS.len())];
+            let nav_val = nav_probe_value(nav_key, profile);
+            let v3 = py_round_17(rng.next_f64());
+            let v9 = py_round_17(rng.next_f64());
+            let doc = DOC_KEYS[rng.choice_index(DOC_KEYS.len())];
+            let win = WIN_KEYS[rng.choice_index(WIN_KEYS.len())];
+            (
+                format!("{}\u{2212}{}", nav_key, nav_val),
+                doc.to_string(),
+                win.to_string(),
+                v3,
+                v9,
+            )
+        };
     let family = profile.browser_family.as_str();
     let is_chromium = family != "firefox" && family != "safari";
     let is_firefox = family == "firefox";
@@ -1495,9 +1522,9 @@ pub fn build_config(profile: &Profile, sid: &str, now_ms: f64, rng: &mut Rng) ->
         CfgVal::Str(profile.language.clone()),
         CfgVal::Str(profile.languages.join(",")),
         CfgVal::Float(v9),
-        CfgVal::Str(format!("{}\u{2212}{}", nav_key, nav_val)),
-        CfgVal::Str(doc.to_string()),
-        CfgVal::Str(win.to_string()),
+        CfgVal::Str(nav_rendered),
+        CfgVal::Str(doc_rendered),
+        CfgVal::Str(win_rendered),
         elapsed_slot,
         CfgVal::Str(sid.to_string()),
         CfgVal::Str(String::new()),

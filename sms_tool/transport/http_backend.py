@@ -29,6 +29,7 @@ still look identical in the logs while answering a different ClientHello.  So:
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import logging
 import os
@@ -48,6 +49,9 @@ DEFAULT_BACKEND = "curl_cffi"
 BACKEND_ENV = "PROTOCOL_HTTP_CLIENT"
 #: Config key inside ``email_registration``.
 BACKEND_KEY = "protocol_http_backend"
+#: Optional small-traffic ``wreq`` vs ``curl_cffi`` canary percentage (0..100).
+CANARY_ENV = "PROTOCOL_HTTP_CLIENT_CANARY_PCT"
+CANARY_KEY = "protocol_http_backend_canary_percent"
 #: ``wreq`` is Rust; its wheels start at CPython 3.11.
 MIN_PYTHON = (3, 11)
 
@@ -82,6 +86,55 @@ def configured_backend() -> str:
     if raw not in BACKENDS:
         raise ProtocolBackendError(f"protocol_http_backend_unknown:{raw}")
     return raw
+
+
+def configured_canary_percent() -> int:
+    """Return the ``0..100`` ``wreq`` canary percentage (0 = disabled)."""
+    raw = str(os.environ.get(CANARY_ENV) or "").strip()
+    if not raw:
+        cfg_val: object = _section().get(CANARY_KEY)
+        if cfg_val in (None, "") or cfg_val is False:
+            return 0
+        if cfg_val is True:
+            raise ProtocolBackendError("protocol_http_backend_canary_invalid:True")
+        raw = str(cfg_val).strip()
+    if not raw:
+        return 0
+    if raw.lower() in {"true", "false"}:
+        raise ProtocolBackendError(f"protocol_http_backend_canary_invalid:{raw}")
+    try:
+        pct = int(raw)
+    except ValueError as exc:
+        raise ProtocolBackendError(f"protocol_http_backend_canary_invalid:{raw}") from exc
+    if pct < 0 or pct > 100:
+        raise ProtocolBackendError(f"protocol_http_backend_canary_invalid:{raw}")
+    return pct
+
+
+def select_backend(*, impersonate: str = "", canary_seed: str = "") -> tuple[str, str]:
+    """Resolve ``(backend, reason)`` for one session, honoring opt-in ``wreq`` canary sampling.
+
+    Explicit ``PROTOCOL_HTTP_CLIENT=wreq`` remains strictly fail-closed. Canary
+    sampling only activates when the base backend is ``curl_cffi`` and ``wreq``
+    is both installed and supports the active impersonation profile.
+    """
+    base = configured_backend()
+    if base == "wreq":
+        return "wreq", "configured"
+    pct = configured_canary_percent()
+    if pct <= 0:
+        return "curl_cffi", "default"
+    if wreq_client_class() is None:
+        return "curl_cffi", "canary-wreq-unavailable"
+    requested = impersonate or _auth_headers.auth_impersonate()
+    if wreq_profile(requested) is None:
+        return "curl_cffi", "canary-profile-unsupported"
+    seed = str(canary_seed or _auth_headers._device_seed() or os.urandom(8).hex())
+    digest = hashlib.sha256(f"http-backend-canary/v1/{seed}".encode("utf-8")).digest()
+    bucket = int.from_bytes(digest[:4], "big") % 100
+    if bucket < pct:
+        return "wreq", "canary"
+    return "curl_cffi", "canary-control"
 
 
 def wreq_module() -> Any:
@@ -230,18 +283,28 @@ def capabilities() -> dict[str, object]:
     """One flat report for ``doctor``/logs; never raises."""
     try:
         backend = configured_backend()
+        canary_pct = configured_canary_percent()
     except ProtocolBackendError as exc:
-        return {"backend": "", "available": False, "reason": str(exc), "profiles": 0}
+        return {"backend": "", "available": False, "reason": str(exc), "profiles": 0, "canary_percent": 0}
     profiles = len(supported_impersonations())
+    installed = wreq_module() is not None
     if backend == "wreq":
-        installed = wreq_module() is not None
         return {
             "backend": backend,
             "available": installed and profiles > 0,
             "reason": "" if installed else "wreq_not_installed",
             "profiles": profiles,
+            "canary_percent": canary_pct,
+            "wreq_installed": installed,
         }
-    return {"backend": backend, "available": profiles > 0, "reason": "", "profiles": profiles}
+    return {
+        "backend": backend,
+        "available": profiles > 0,
+        "reason": "",
+        "profiles": profiles,
+        "canary_percent": canary_pct,
+        "wreq_installed": installed,
+    }
 
 
 def _new_curl_session(proxy: str = "") -> Any:
@@ -254,18 +317,21 @@ def _new_curl_session(proxy: str = "") -> Any:
     return session
 
 
-def new_session(*, proxy: str = "") -> Any:
-    """Build the protocol session for the configured backend.
+def new_session(*, proxy: str = "", canary_seed: str = "") -> Any:
+    """Build the protocol session for the configured (or canary-sampled) backend.
 
     ``curl_cffi`` keeps the historical shape (bare session + explicit proxies)
     so callers that install extra options afterwards keep working; ``wreq``
     returns the adapter below, which mimics the subset of the ``requests``
     surface this lane uses.
     """
-    backend = configured_backend()
-    if backend == "wreq":
-        return WreqSession(proxy=proxy)
-    return _new_curl_session(proxy=proxy)
+    backend, reason = select_backend(canary_seed=canary_seed)
+    session: Any = WreqSession(proxy=proxy) if backend == "wreq" else _new_curl_session(proxy=proxy)
+    try:
+        setattr(session, "_sms_http_backend_reason", reason)
+    except (AttributeError, TypeError):
+        pass
+    return session
 
 
 class WreqCookies:
@@ -488,6 +554,25 @@ class WreqSession:
     def post(self, url: str, **kwargs: Any) -> Any:
         return self.request("POST", url, **kwargs)
 
+    def reset_transport(self) -> bool:
+        """Rebuild the underlying blocking wreq client while preserving cookies and proxy."""
+        if self._client is None:
+            return False
+        client_class = wreq_client_class()
+        profile = wreq_profile(self.impersonate)
+        if client_class is None or profile is None:
+            return False
+        old, self._client = self._client, None
+        old.__exit__(None, None, None)
+        proxy = self.proxies.get("https") or self.proxies.get("http") or ""
+        self._client = client_class(
+            emulation=profile,
+            cookie_provider=self._jar,
+            default_headers=False,
+            no_proxy=not proxy,
+        )
+        return True
+
     def close(self) -> None:
         client, self._client = getattr(self, "_client", None), None
         if client is not None:
@@ -560,10 +645,14 @@ def _translate_response(session: WreqSession, raw: Any, timeout: float) -> Any:
     return response
 
 
+from . import auth_headers as _auth_headers  # noqa: E402
+
 __all__ = [
     "BACKENDS",
     "BACKEND_ENV",
     "BACKEND_KEY",
+    "CANARY_ENV",
+    "CANARY_KEY",
     "DEFAULT_BACKEND",
     "MIN_PYTHON",
     "ProtocolBackendError",
@@ -571,7 +660,9 @@ __all__ = [
     "WreqSession",
     "capabilities",
     "configured_backend",
+    "configured_canary_percent",
     "new_session",
+    "select_backend",
     "supported_impersonations",
     "wreq_module",
     "wreq_profile",

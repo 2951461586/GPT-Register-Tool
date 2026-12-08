@@ -31,6 +31,7 @@ from ..observability.operator_output import emit as _emit
 from ..proxy.edge_probe import EDGE_UNKNOWN
 from ..proxy.entry import rotate_session
 from .flags import registration_flag
+from .protocol_helpers import rebind_registration_session_proxy
 from ..kernel.sanitizer import describe_exception
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle guard for type checkers only
@@ -102,7 +103,7 @@ def on_edge_challenge(workflow: RegistrationWorkflow, session: Any, verdict: str
         workflow._count_edge_challenge_rotate_failure("single_slot")
         return False
     try:
-        session.proxies = {"http": rotated, "https": rotated}
+        rebind_registration_session_proxy(session, rotated, config=getattr(workflow, "config", None))
     except Exception as exc:  # broad-except: compat
         workflow._count_edge_challenge_rotate_failure("rebind_failed")
         _LOGGER.warning("Edge-challenge exit rotation could not rebind the session: %s", describe_exception(exc))
@@ -115,6 +116,7 @@ def on_edge_challenge(workflow: RegistrationWorkflow, session: Any, verdict: str
     metadata = getattr(workflow, "proxy_metadata", None)
     if isinstance(metadata, dict):
         metadata["edge_challenge_rotations"] = int(metadata.get("edge_challenge_rotations") or 0) + 1
+        metadata["_effective_proxy"] = rotated
     _emit(
         _LOGGER,
         "  [Edge] Cloudflare challenge on this exit; rotated to a new session in the same pool and retrying once",

@@ -23,8 +23,9 @@ rate; see [Validation limits](#validation-limits).
 | `registration.*` boolean toggle parsing (one `Mapping`-safe, two-sided owner) | `sms_tool/registration/flags.py` — `auth_flow.steps._registration_flag` keeps a deliberate copy, because importing the leaf module from `auth_flow` would grow the import-layer ratchet |
 | Account creation and OTP validate wire calls | `sms_tool/registration/account_creation.py` |
 | Sentinel token issuance | `sms_tool/sentinel/` (facade `sms_tool/registration/sentinel_tokens.py`) |
-| AT probe, result contract, funnel | `sms_tool/registration/outcome.py`, `registration/result.py`, `registration/funnel.py` |
+| AT probe, warm-session promotion/trace piggyback, result contract, funnel | `sms_tool/registration/outcome.py`, `sms_tool/registration/warmup.py`, `registration/result.py`, `registration/funnel.py` |
 | Protocol entry points: `run_email` / `run_batch` dispatch, runtime-config and driver selection, and the per-invocation `RegistrationOperations` binding | `sms_tool/registration/orchestrator.py` (a module, not a package — stage order and stage bodies live in `registration/handlers.py` and the sibling stage modules) |
+| Optional local `proxy-pool-rs` sticky listener bridge (`registration.protocol_proxy_pool_bridge` / `GPT_PROTOCOL_PROXY_BRIDGE=1`) & `wreq` transport canary (`registration.protocol_http_backend_canary_percent`) | `sms_tool/proxy/bridge.py::ProtocolProxyPoolBridge` (`pin-<idx>.<b64url>` dynamic sticky SID credential override with bounded Tokio connect retries) + `sms_tool/transport/http_backend.py` |
 
 `registration/handlers.py` owns stage order (the bootstrap/identity/auth/register
 bodies sit in their own modules behind delegates); the `auth_flow/` package owns only the step
@@ -69,7 +70,7 @@ are relative to those hosts.
 | Step | Method | Path | Owner |
 | --- | --- | --- | --- |
 | Prime (signup) | GET | `{auth_base}/create-account` | `registration_handlers.auth_flow` |
-| Prime (passwordless) | GET | `{chat_base}/` | `registration_handlers.auth_flow` |
+| Prime (passwordless) | GET | `{chat_base}/` | `registration_handlers.auth_flow` (harvests live `oai-client-version` via `observe_chatgpt_document`; skippable on subsequent workers when `registration.lightweight_chatgpt_prime` is enabled) |
 | CSRF | GET | `{chat_base}/api/auth/csrf` | `registration_handlers.auth_flow` |
 | Signin | POST | `{chat_base}/api/auth/signin/openai` | `auth_flow` (`_prepare_signup_auth_state`, `_existing_login_signin`) |
 | Authorize | GET | `{auth_base}/api/accounts/authorize` | `auth_flow` |
@@ -153,19 +154,17 @@ Registration flows registered there are `username_password_create`
   that request's `openai-sentinel-token` **and** `openai-sentinel-so-token`
   carrying `flow=email_otp_validate`, while `passwordless/send-otp` in the same
   transaction carries `authorize_continue` and `create_account` carries
-  `oauth_create_account`. It is therefore **not** a rename of the lane. This repo
-  still sends `authorize_continue` on validate by default
-  (`registration.otp_validate_email_otp_validate_flow`, default `false`); the
-  name previously appeared only as a *challenge probe* in
-  `PASSWORD_PAGE_BUNDLE_FLOWS`, which mints nothing and so never needed the map
-  entry. Evidence and the A/B that would settle it:
-  `docs/audits/scans/scan-2026-10-31-har-passwordless-codex-webview.md`.
+  `oauth_create_account`. After the 2026-10-31 powered A/B (`P1-18`, 30/arm,
+  `29/30` vs `30/30`, Δ=0.0333 < 0.05) confirmed the endpoint does not enforce
+  the flow name, `registration.otp_validate_email_otp_validate_flow` was
+  **retired** onto `authorize_continue` (see
+  `docs/audits/scans/scan-2026-10-31-har-passwordless-codex-webview.md`).
 
 Registered there are both checkout flows, and they are
 **not** interchangeable:
 
-- **Checkout create** mints `chatgpt_checkout` — `CHECKOUT_SENTINEL_FLOW` at `sms_tool/sentinel/client.py:62`, issued by `issue_checkout_sentinel` at `sms_tool/sentinel/client.py:806`.
-- **Checkout approve** mints `checkout_session_approval` — `PPLinkExtractor._fresh_approval_sentinel` mints it at `sms_tool/paypal/extract.py:245` (the retired UPI approve lane previously used the same flow).
+- **Checkout create** mints `chatgpt_checkout` — `CHECKOUT_SENTINEL_FLOW` at `sms_tool/sentinel/client.py:63`, issued by `issue_checkout_sentinel` at `sms_tool/sentinel/client.py:835`.
+- **Checkout approve** mints `checkout_session_approval` — `PPLinkExtractor._fresh_approval_sentinel` mints it at `sms_tool/paypal/extract.py:286` (the retired UPI approve lane previously used the same flow).
 
   🔴 **How to write a guardable pointer here** — two rules, both learned the hard
   way by watching this pair drift by 13 lines when an unrelated `paypal/extract.py`
@@ -806,10 +805,12 @@ matching Gecko/WebKit (enforced in `native/sentinel_vm/` and verified by
 
 ## Requirements-token parity (2026-11-12)
 
-The requirements token (`p`) is the one proof this repo builds in Python instead
-of letting the SDK build it — it is what the challenge is *fetched with*, so the
-SDK cannot produce it. `client._requirements_token` therefore has to be a
-byte-faithful copy of `sdk.js getConfig()`, and five divergences were closed:
+The requirements token (`p`) fetches the Sentinel challenge before `sdk.js` runs;
+`client._requirements_token` delegates directly to `native/sentinel_vm/`
+(`RequirementsToken` via `sms_tool/sentinel/native_ffi.py`) so Rust owns a single
+canonical implementation of `sdk.js getConfig()` (retaining the Python builder
+only as an offline fallback when `sentinel_vm.dll` is unloaded). Five divergences
+were closed and remain pinned:
 
 | Slot | Real SDK (`getConfig()`) | Was | Now |
 | --- | --- | --- | --- |

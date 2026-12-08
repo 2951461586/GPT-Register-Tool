@@ -324,6 +324,10 @@ class TestRolaCountryTemplate(unittest.TestCase):
         self.assertNotEqual(rotated, self.PROXY)
         self.assertIn("country-vn", rotated)
         self.assertEqual(infer_region(rotated), "VN")
+        entry = _parsed(rotated)
+        sid = entry.username.split("_", 1)[1].split("-country-", 1)[0]
+        self.assertGreaterEqual(len(sid), 8)
+        self.assertTrue(sid.isalnum())
 
     def test_rotation_with_country_changes_both(self):
         rotated = rotate_session(self.PROXY, "US")

@@ -21,6 +21,7 @@ fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     units::paypal_config_picker::register(m)?;
     units::paypal_dom::register(m)?;
     units::paypal_proxy_parse::register(m)?;
+    units::paypal_proxy_rank::register(m)?;
     units::paypal_reverse_html::register(m)?;
     units::pp_link_helpers::register(m)?;
     units::protocol_payment::register(m)?;

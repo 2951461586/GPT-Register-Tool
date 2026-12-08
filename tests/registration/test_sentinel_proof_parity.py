@@ -195,3 +195,18 @@ def test_rust_vm_formats_date_in_profile_timezone_without_host_cjk_leak():
         date_str = str(vm[1])
         assert expected_fragment in date_str, (country, date_str)
         assert not re.search(r"[\u4e00-\u9fff]", date_str), (country, date_str)
+
+
+def test_requirements_and_enforcement_proofs_share_account_probe_triplet_and_dual_mode_parity(monkeypatch):
+    for impersonate in ("chrome146", "firefox144", "safari18_0_ios"):
+        profile = _profile(impersonate)
+        monkeypatch.setenv("RUST_ANYTHING_UNIT_SENTINEL_REQUIREMENTS", "new")
+        native_cfg = _python_config(profile, device_id=DEVICE_ID)
+        vm_cfg = _vm_config(profile)
+        assert [native_cfg[i] for i in (10, 11, 12)] == [vm_cfg[i] for i in (10, 11, 12)]
+
+        monkeypatch.setenv("RUST_ANYTHING_UNIT_SENTINEL_REQUIREMENTS", "old")
+        fallback_cfg = _python_config(profile, device_id=DEVICE_ID)
+        for index in _EXACT_SLOTS:
+            assert native_cfg[index] == fallback_cfg[index], (impersonate, index)
+        assert [native_cfg[i] for i in (10, 11, 12)] == [fallback_cfg[i] for i in (10, 11, 12)]

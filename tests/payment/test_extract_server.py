@@ -268,6 +268,68 @@ class ExtractServerManagerRoutingTests(unittest.TestCase):
         self.assertEqual(result["error_code"], "extract_server_disabled")
         self.assertEqual(result["manager_state"], "failed")
 
+    def test_default_dataclass_mode_and_pooled_session_reuse(self):
+        from types import SimpleNamespace
+        from sms_tool.pay_link import extract_server as srv
+        from sms_tool.paypal.extract import PPLinkExtractor
+
+        self.assertEqual(ExtractLinkServerConfig().mode, "only")
+        s1 = srv._pooled_http_session()
+        s2 = srv._pooled_http_session()
+        self.assertIs(s1, s2)
+
+        cfg = ExtractLinkServerConfig(mode="only", api_base="https://paylink.example.test", cdk="cdk-1")
+        with patch.object(
+            s1,
+            "post",
+            return_value=SimpleNamespace(
+                status_code=200,
+                text='{"ok":true,"url":"https://pay.example.test/1"}',
+                json=lambda: {"ok": True, "url": "https://pay.example.test/1"},
+            ),
+        ) as pooled_post:
+            res = extract_link_via_server("paypal", "tok-1", config=cfg)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["url"], "https://pay.example.test/1")
+        pooled_post.assert_called_once()
+
+        # Also verify PPLinkExtractor forwards device_id + fingerprint_profile, normalizes socks5h, and closes handles
+        seen_new_session: list[tuple[str, dict[str, Any]]] = []
+        closed_handles: list[str] = []
+
+        class _TrackedSession:
+            def __init__(self, label: str):
+                self.label = label
+                self.headers: dict[str, str] = {}
+                self.proxies: dict[str, str] = {}
+
+            def close(self):
+                closed_handles.append(self.label)
+
+        def fake_new_session(proxy: str = "", **kwargs: Any):
+            seen_new_session.append((proxy, kwargs))
+            return _TrackedSession(f"sess-{len(seen_new_session)}")
+
+        with patch("sms_tool.paypal.extract._new_session", side_effect=fake_new_session):
+            ext = PPLinkExtractor(
+                "at-pp",
+                approve_proxy="socks5://user:pw@exit.example.test:1080",
+                stripe_init_proxy="socks5://user:pw@stripe.example.test:1080",
+                device_id="did-pp-123",
+                fingerprint_profile="firefox155",
+            )
+            approve_sess = ext._approve_session()
+            ext.approve_proxy = "socks5://user:pw@rotated.example.test:1080"
+            ext._approve_session()
+            self.assertEqual(approve_sess.proxies["https"], "socks5h://user:pw@rotated.example.test:1080")
+            ext._set_stripe_proxy("socks5://user:pw@stripe2.example.test:1080")
+            ext._reset_workflow_context()
+
+        self.assertEqual(seen_new_session[0][0], "socks5h://user:pw@exit.example.test:1080")
+        self.assertEqual(seen_new_session[0][1]["device_id"], "did-pp-123")
+        self.assertEqual(seen_new_session[0][1]["profile_name"], "firefox155")
+        self.assertEqual(sorted(closed_handles), ["sess-1", "sess-2"])
+
 
 if __name__ == "__main__":
     unittest.main()

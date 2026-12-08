@@ -72,6 +72,25 @@ class AuthHeadersAndClassificationTests(unittest.TestCase):
         self.assertEqual(chat["oai-session-id"], "sid")
 
     def test_auth_browser_fingerprint_versions_are_consistent(self):
+        from sms_tool import geo
+        from sms_tool.browser import fingerprint_pool as browser_fp
+        from sms_tool.sentinel import runner as sentinel_runner
+
+        self.assertEqual(AUTH_IMPERSONATE, "firefox155")
+        self.assertEqual(
+            geo.CHROME_UA,
+            auth_headers.AUTH_FINGERPRINT_PROFILES["chrome150"]["user_agent"],
+        )
+        self.assertEqual(browser_fp.CHROME_UA, geo.CHROME_UA)
+        native_opts = sentinel_runner._build_native_opts(
+            flow="username_password_create",
+            device_id="did-pin",
+            profile={},
+            cookie="",
+            page_url="",
+            challenge_proof="",
+        )
+        self.assertEqual(native_opts["impersonate"], AUTH_IMPERSONATE)
         if AUTH_IMPERSONATE.startswith("firefox"):
             version = AUTH_IMPERSONATE.removeprefix("firefox")
             self.assertIn(f"Firefox/{version}.", DEFAULT_USER_AGENT)

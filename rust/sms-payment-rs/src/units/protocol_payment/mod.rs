@@ -104,6 +104,42 @@ fn _quote_from_payload_str(
         .and_then(|v| crate::pyconv::ToPy::to_py(&v, py))
 }
 
+fn value_or_json_str(py: Python<'_>, obj: &Bound<'_, PyAny>) -> Result<serde_json::Value, String> {
+    if let Ok(raw_json) = obj.extract::<String>() {
+        Ok(py
+            .detach(|| serde_json::from_str::<serde_json::Value>(&raw_json))
+            .unwrap_or(serde_json::Value::Null))
+    } else {
+        crate::pyconv::FromPy::from_py(obj)
+    }
+}
+
+#[pyfunction]
+#[pyo3(name = "normalize_card", signature = (card))]
+fn normalize_card(py: Python<'_>, card: Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+    let val = crate::pyconv::FromPy::from_py(&card).unwrap_or(serde_json::Value::Null);
+    let out = port::normalize_card(val).map_err(error)?;
+    crate::pyconv::to_py(py, &out)
+}
+
+#[pyfunction]
+#[pyo3(name = "payment_intent_from_confirm", signature = (payload))]
+fn payment_intent_from_confirm(
+    py: Python<'_>,
+    payload: Bound<'_, PyAny>,
+) -> PyResult<(String, String, String)> {
+    let val = value_or_json_str(py, &payload).map_err(error)?;
+    port::payment_intent_from_confirm(val).map_err(error)
+}
+
+#[pyfunction]
+#[pyo3(name = "project_elements_context", signature = (payload))]
+fn project_elements_context(py: Python<'_>, payload: Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+    let val = value_or_json_str(py, &payload).unwrap_or(serde_json::Value::Null);
+    let out = port::project_elements_context(val).map_err(error)?;
+    crate::pyconv::to_py(py, &out)
+}
+
 pub fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let sub = PyModule::new(parent.py(), "protocol_payment")?;
     sub.add_function(wrap_pyfunction!(encode_rv_timestamp, &sub)?)?;
@@ -111,6 +147,9 @@ pub fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     sub.add_function(wrap_pyfunction!(_extract_rv_build_fields_dict, &sub)?)?;
     sub.add_function(wrap_pyfunction!(rv_timestamp_from_script, &sub)?)?;
     sub.add_function(wrap_pyfunction!(_quote_from_payload_str, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(normalize_card, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(payment_intent_from_confirm, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(project_elements_context, &sub)?)?;
     parent.add_submodule(&sub)?;
     Ok(())
 }

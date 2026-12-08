@@ -111,7 +111,10 @@ def test_the_real_ledger_satisfies_every_rule():
 def test_the_ledger_covers_every_toggle_the_code_reads():
     reads, _dynamic = ratchet.code_reads(ROOT)
     ledger = json.loads((ROOT / "scripts" / "experiment_ledger.json").read_text(encoding="utf-8"))
-    assert set(reads) == set(ledger["toggles"])
+    active_toggles = {key for key, entry in ledger["toggles"].items() if entry.get("status") != "retired"}
+    retired_toggles = {key for key, entry in ledger["toggles"].items() if entry.get("status") == "retired"}
+    assert set(reads) == active_toggles
+    assert not (set(reads) & retired_toggles)
 
 
 # --------------------------------------------------------------------------

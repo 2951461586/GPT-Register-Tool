@@ -121,11 +121,12 @@ impl BatchCounters {
                 self.completed += 1;
             }
         }
-        let dec_lower: Cow<'_, str> = if decision.bytes().any(|b| b.is_ascii_uppercase()) || !decision.is_ascii() {
-            Cow::Owned(decision.to_lowercase())
-        } else {
-            Cow::Borrowed(decision)
-        };
+        let dec_lower: Cow<'_, str> =
+            if decision.bytes().any(|b| b.is_ascii_uppercase()) || !decision.is_ascii() {
+                Cow::Owned(decision.to_lowercase())
+            } else {
+                Cow::Borrowed(decision)
+            };
         if dec_lower.contains("trial_ineligible") {
             self.trial_ineligible += 1;
         }
@@ -138,7 +139,8 @@ impl BatchCounters {
         if ok && url_present_or_url {
             self.link_ready += 1;
         }
-        if ok && decision == "ready_with_qr" && (qr_path_or_present_or_url_present || url_has_momo) {
+        if ok && decision == "ready_with_qr" && (qr_path_or_present_or_url_present || url_has_momo)
+        {
             self.qr_ready += 1;
         }
         if auth_terminal {

@@ -23,7 +23,8 @@ from ..transport.auth_headers import (
 from ..transport.http_client import request_with_retry
 from ..kernel.native_loader import load_native_module
 from ..proxy.entry import normalize_proxy_url, redact_proxy_text
-from .bundle import sentinel_version
+from .bundle import SentinelBundleError, sentinel_version
+from .native_ffi import SentinelNativeError, requirements_token as _native_requirements_token
 from .runner import SentinelRunnerError, run_sentinel_sdk
 from .surface import random_probes
 
@@ -265,18 +266,18 @@ _CHROMIUM_FAMILIES = frozenset({"chrome", "edge"})
 _INSTALL_TRIGGER_FAMILIES = frozenset({"firefox"})
 
 
-def _requirements_date_string(tz_name: str, tz_label: str) -> str:
-    """``p[1]``: ``Date.prototype.toString()`` in the profile's own zone.
-
-    Single authority for the clock (P1-4): the old inline ``ZoneInfo`` here raised
-    ``ZoneInfoNotFoundError`` on any host without the IANA database -- Windows
-    included -- and the ``except`` branch then stamped the *local machine's*
-    clock into a proof claiming New York.  ``geo.clock`` logs the root cause once
-    instead of silently substituting a different timezone.
-    """
+def _timezone_now_and_offset(tz_name: str) -> tuple[Any, int]:
     from ..geo.clock import now_in_timezone
 
     now = now_in_timezone(tz_name)
+    offset = now.utcoffset()
+    minutes = int(offset.total_seconds() // 60) if offset is not None else 0
+    return now, minutes
+
+
+def _requirements_date_string(tz_name: str, tz_label: str) -> str:
+    """``p[1]``: ``Date.prototype.toString()`` in the profile's own zone."""
+    now, _ = _timezone_now_and_offset(tz_name)
     text = now.strftime("%a %b %d %Y %H:%M:%S GMT%z")
     return f"{text} ({tz_label})" if tz_label else text
 
@@ -312,35 +313,23 @@ def _page_age_ms(profile: Mapping[str, Any]) -> float:
         return 12345.67
 
 
-def _requirements_token(device_id: str, profile: Mapping[str, Any]) -> str:
-    """Generate the SDK-compatible initial requirements proof.
+def _native_requirements_enabled() -> bool:
+    for key in ("RUST_ANYTHING_UNIT_SENTINEL_REQUIREMENTS", "RUST_ANYTHING_MODE"):
+        mode = str(os.getenv(key) or "").strip().lower()
+        if mode in {"old", "python", "py"}:
+            return False
+    return True
 
-    Field-for-field this is ``sdk.js getConfig()`` with the two
-    ``_generateRequirementsTokenAnswerBlocking`` overwrites (``[3]`` = 1, ``[9]``
-    = elapsed).  Three of the slots are *random per page load* in the SDK, so
-    they come from :mod:`sms_tool.sentinel.surface` rather than from literals;
-    ``p[2]``/``p[24]`` are family-gated because the SDK derives them from APIs
-    and globals that only some engines have.  ``tests/registration/
-    test_sentinel_proof_parity.py`` compares this tuple against the real SDK's
-    output for the same profile.
-    """
+
+def _requirements_token_python(device_id: str, profile: Mapping[str, Any]) -> str:
+    """Pure-Python fallback requirements proof when ``sentinel_vm`` is disabled or absent."""
     import base64
 
     screen = str(profile.get("screen") or "1920x1080")
     width, _, height = screen.partition("x")
     tz_name = str(profile.get("timezone") or "UTC")
-    # ``Date.prototype.toString()`` ends in the OS-style zone label, never ``%Z``:
-    # "... GMT+0900 (Japan Standard Time)".  ``%Z`` yields "JST", and the JS-side
-    # ``Date`` mock (``sentinel/runtime/sentinel-runner.js``) rewrites that same
-    # suffix from ``timezoneName`` — so formatting ``%Z`` here made the two
-    # proofs of one registration disagree with each other *and* with a real
-    # browser.  ``auth_headers.sentinel_fingerprint`` now supplies the label.
     tz_label = str(profile.get("timezone_name") or tz_name)
     family = browser_family(str(profile.get("impersonate") or ""))
-    # Seeded from the *account's* device id, never from ``session_id``: the
-    # session id is a thread-local uuid, so a batch worker reuses one value for
-    # every account it handles and all of them would draw the same triplet —
-    # the constant this module exists to remove, in a less obvious place.
     seed = str(device_id or profile.get("session_id") or "").strip()
     nav_probe, doc_probe, win_probe = random_probes(seed, profile)
     time_origin = float(profile.get("time_origin") or (time.time() * 1000 - 12345.67))
@@ -348,8 +337,6 @@ def _requirements_token(device_id: str, profile: Mapping[str, Any]) -> str:
     config = [
         _safe_screen_dimension(width, 1920) + _safe_screen_dimension(height, 1080),
         _requirements_date_string(tz_name, tz_label),
-        # [2] performance.memory.jsHeapSizeLimit — Chromium only.  ``None``
-        # serialises to the ``null`` a real Firefox/Safari produces.
         heap_limit if family in _CHROMIUM_FAMILIES else None,
         1,
         str(profile.get("user_agent") or "Mozilla/5.0"),
@@ -358,9 +345,6 @@ def _requirements_token(device_id: str, profile: Mapping[str, Any]) -> str:
         str(profile.get("lang") or "en-US"),
         _requirements_languages(profile),
         1,
-        # [10..12] sampled per account (see ``sentinel/surface.py``): the SDK
-        # randomises all three on every page load, so constants here were a
-        # free server-side cluster signal.
         nav_probe,
         doc_probe,
         win_probe,
@@ -381,6 +365,51 @@ def _requirements_token(device_id: str, profile: Mapping[str, Any]) -> str:
         "ascii"
     )
     return f"gAAAAAC{encoded}~S"
+
+
+def _requirements_token(device_id: str, profile: Mapping[str, Any]) -> str:
+    """Generate the SDK-compatible initial requirements proof via ``sentinel_vm`` FFI."""
+    if _native_requirements_enabled():
+        tz_name = str(profile.get("timezone") or "UTC")
+        tz_label = str(profile.get("timezone_name") or tz_name)
+        raw_offset = profile.get("timezone_offset_minutes")
+        try:
+            tz_offset = int(raw_offset) if raw_offset is not None else _timezone_now_and_offset(tz_name)[1]
+        except (TypeError, ValueError):
+            tz_offset = _timezone_now_and_offset(tz_name)[1]
+        seed = str(device_id or profile.get("session_id") or "").strip()
+        nav_probe, doc_probe, win_probe = random_probes(seed, profile)
+        langs = [part for part in _requirements_languages(profile).split(",") if part] or ["en-US"]
+        try:
+            origin = float(profile.get("time_origin") or 0.0)
+        except (TypeError, ValueError):
+            origin = 0.0
+        if origin <= 0.0:
+            origin = time.time() * 1000 - _page_age_ms(profile)
+        native_profile = {
+            **dict(profile),
+            "timezone": tz_name,
+            "timezone_name": tz_label,
+            "timezone_offset_minutes": tz_offset,
+            "user_agent": str(profile.get("user_agent") or "Mozilla/5.0"),
+            "script_src": str(
+                profile.get("script_src") or f"https://sentinel.openai.com/sentinel/{sentinel_version()}/sdk.js"
+            ),
+            "lang": str(profile.get("lang") or "en-US"),
+            "languages": langs,
+            "session_id": str(profile.get("session_id") or device_id),
+            "hardware_concurrency": _safe_screen_dimension(str(profile.get("hardware_concurrency") or ""), 8),
+            "js_heap_size_limit": _safe_screen_dimension(str(profile.get("js_heap_size_limit") or ""), 4_395_630_592),
+            "time_origin": origin,
+            "nav_probe": nav_probe,
+            "doc_probe": doc_probe,
+            "win_probe": win_probe,
+        }
+        try:
+            return _native_requirements_token(native_profile)
+        except (SentinelBundleError, SentinelNativeError, OSError):
+            pass
+    return _requirements_token_python(device_id, profile)
 
 
 def _cookie_header(session: Any, device_id: str) -> str:

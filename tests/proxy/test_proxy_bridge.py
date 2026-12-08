@@ -632,6 +632,204 @@ class TestRustBridgeEngineParity(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             forced_bridge._select_native_binary()
 
+    def test_protocol_proxy_pool_scope_pins_each_session_to_its_own_upstream_slot(self):
+        import http.server
+        import threading
+        from sms_tool.proxy.bridge import _find_rust_bridge_binary, protocol_proxy_pool_scope
+        from sms_tool.registration.protocol_helpers import (
+            _new_registration_session,
+            rebind_registration_session_proxy,
+        )
+
+        if _find_rust_bridge_binary() is None:
+            self.skipTest("native/proxy_pool_rs binary not built in this environment")
+
+        class _PingHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                self.send_response(200)
+                self.send_header("Content-Length", "4")
+                self.end_headers()
+                self.wfile.write(b"pong")
+
+            def log_message(self, *_args):
+                return
+
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _PingHandler)
+        http_port = httpd.server_address[1]
+        http_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        http_thread.start()
+
+        loop = asyncio.new_event_loop()
+        bg_ready = threading.Event()
+        holders: dict[str, object] = {}
+
+        def _run_upstreams() -> None:
+            asyncio.set_event_loop(loop)
+
+            async def _setup():
+                s1, p1, seen1 = await _start_mock_socks5_proxy(expected_auth=("slot0", "pw0"))
+                s2, p2, seen2 = await _start_mock_socks5_proxy(expected_auth=("slot1", "pw1"))
+                holders.update(s1=s1, p1=p1, seen1=seen1, s2=s2, p2=p2, seen2=seen2)
+                bg_ready.set()
+
+            loop.run_until_complete(_setup())
+            loop.run_forever()
+
+        up_thread = threading.Thread(target=_run_upstreams, daemon=True)
+        up_thread.start()
+        self.assertTrue(bg_ready.wait(timeout=5.0))
+
+        try:
+            proxy_a = f"socks5://slot0:pw0@127.0.0.1:{holders['p1']}"
+            proxy_b = f"socks5://slot1:pw1@127.0.0.1:{holders['p2']}"
+            cfg = {"registration": {"protocol_proxy_pool_bridge": True}}
+
+            with protocol_proxy_pool_scope([proxy_a, proxy_b], engine="rust") as pool:
+                self.assertIsNotNone(pool)
+                assert pool is not None
+                self.assertIn("pin-0:sticky@", pool.endpoint_for(proxy_a))
+                self.assertIn("pin-1:sticky@", pool.endpoint_for(proxy_b))
+
+                session = _new_registration_session(proxy_a, config=cfg)
+                try:
+                    self.assertEqual(session.proxies["http"], pool.endpoint_for(proxy_a))
+                    resp_a = session.get(f"http://127.0.0.1:{http_port}/ping", timeout=5)
+                    self.assertEqual(resp_a.status_code, 200)
+                    self.assertEqual(resp_a.content, b"pong")
+
+                    rebind_registration_session_proxy(session, proxy_b, config=cfg)
+                    self.assertEqual(session.proxies["http"], pool.endpoint_for(proxy_b))
+                    resp_b = session.get(f"http://127.0.0.1:{http_port}/ping", timeout=5)
+                    self.assertEqual(resp_b.status_code, 200)
+                    self.assertEqual(resp_b.content, b"pong")
+                finally:
+                    session.close()
+
+            seen1 = holders["seen1"]
+            seen2 = holders["seen2"]
+            assert isinstance(seen1, list) and isinstance(seen2, list)
+            self.assertEqual(len(seen1), 1)
+            self.assertEqual(len(seen2), 1)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+            async def _shutdown():
+                for key in ("s1", "s2"):
+                    srv = holders.get(key)
+                    if srv is not None:
+                        srv.close()  # type: ignore[attr-defined]
+                        await srv.wait_closed()  # type: ignore[attr-defined]
+
+            fut = asyncio.run_coroutine_threadsafe(_shutdown(), loop)
+            fut.result(timeout=3.0)
+            loop.call_soon_threadsafe(loop.stop)
+            up_thread.join(timeout=3.0)
+
+    def test_protocol_proxy_pool_scope_forwards_rotated_sticky_sid_without_spawning_fallback_bridge(self):
+        import http.server
+        import threading
+        from sms_tool.proxy.bridge import (
+            _find_rust_bridge_binary,
+            protocol_proxy_pool_scope,
+            resolve_protocol_proxy_bridge,
+        )
+        from sms_tool.proxy.entry import rotate_session
+        from sms_tool.registration.protocol_helpers import _new_registration_session
+
+        if _find_rust_bridge_binary() is None:
+            self.skipTest("native/proxy_pool_rs binary not built in this environment")
+
+        class _PingHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+            def log_message(self, *_args):
+                return
+
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _PingHandler)
+        http_port = httpd.server_address[1]
+        http_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        http_thread.start()
+
+        base_user = "acct-sessid-init0001-sessTime-15"
+        rotated_proxy_holder: dict[str, str] = {}
+        loop = asyncio.new_event_loop()
+        bg_ready = threading.Event()
+        holders: dict[str, object] = {}
+
+        base_stub = f"socks5://{base_user}:pw0@127.0.0.1:1080"
+        rotated_stub = rotate_session(base_stub)
+        rotated_parsed = parse_proxy(rotated_stub)
+        assert rotated_parsed is not None and rotated_parsed.username != base_user
+        rotated_user = rotated_parsed.username
+
+        def _run_upstream() -> None:
+            asyncio.set_event_loop(loop)
+
+            async def _setup():
+                # Upstream accepts ONLY the rotated sticky username, proving dynamic credential forwarding.
+                srv, port, seen = await _start_mock_socks5_proxy(expected_auth=(rotated_user, "pw0"))
+                holders.update(srv=srv, port=port, seen=seen)
+                bg_ready.set()
+
+            loop.run_until_complete(_setup())
+            loop.run_forever()
+
+        up_thread = threading.Thread(target=_run_upstream, daemon=True)
+        up_thread.start()
+        self.assertTrue(bg_ready.wait(timeout=5.0))
+
+        try:
+            port = holders["port"]
+            base_proxy = f"socks5://{base_user}:pw0@127.0.0.1:{port}"
+            rotated_proxy = f"socks5://{rotated_user}:pw0@127.0.0.1:{port}"
+            rotated_proxy_holder["url"] = rotated_proxy
+            cfg = {"registration": {"protocol_proxy_pool_bridge": True}}
+
+            with (
+                protocol_proxy_pool_scope([base_proxy], engine="rust") as pool,
+                patch("sms_tool.proxy.bridge.open_browser_proxy_bridge") as mock_fallback,
+            ):
+                self.assertIsNotNone(pool)
+                assert pool is not None
+                endpoint = pool.endpoint_for(rotated_proxy)
+                self.assertTrue(endpoint.startswith("socks5h://pin-0."))
+                self.assertIn(":sticky@127.0.0.1:", endpoint)
+
+                resolved_url, closer, bridge_obj = resolve_protocol_proxy_bridge(rotated_proxy)
+                self.assertEqual(resolved_url, endpoint)
+                self.assertIs(bridge_obj, pool)
+                mock_fallback.assert_not_called()
+                closer()
+
+                session = _new_registration_session(rotated_proxy, config=cfg)
+                try:
+                    self.assertEqual(session.proxies["http"], endpoint)
+                    resp = session.get(f"http://127.0.0.1:{http_port}/ping", timeout=5)
+                    self.assertEqual(resp.status_code, 200)
+                    self.assertEqual(resp.content, b"ok")
+                finally:
+                    session.close()
+                mock_fallback.assert_not_called()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+            async def _shutdown():
+                srv = holders.get("srv")
+                if srv is not None:
+                    srv.close()  # type: ignore[attr-defined]
+                    await srv.wait_closed()  # type: ignore[attr-defined]
+
+            fut = asyncio.run_coroutine_threadsafe(_shutdown(), loop)
+            fut.result(timeout=3.0)
+            loop.call_soon_threadsafe(loop.stop)
+            up_thread.join(timeout=3.0)
+
 
 if __name__ == "__main__":
     unittest.main()

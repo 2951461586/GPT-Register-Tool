@@ -31,6 +31,7 @@ from .clock import (
     tzdata_available,
 )
 from .resolver import (
+    CHROME_UA,
     GEO_ENDPOINTS,
     GeoResolver,
     ProxyGeo,
@@ -43,6 +44,7 @@ from .resolver import (
 )
 
 __all__ = [
+    "CHROME_UA",
     "GEO_ENDPOINTS",
     "GeoResolver",
     "ProxyGeo",

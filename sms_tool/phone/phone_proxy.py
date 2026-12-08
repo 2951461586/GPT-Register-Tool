@@ -359,23 +359,31 @@ def _probe_timeout_seconds() -> int:
 
 
 def _probe_proxy_live(proxy: str, expected_country: str = "") -> dict:
-    timeout = _probe_timeout_seconds()
-    with requests.Session() as session:
-        session.trust_env = False
-        session.proxies = {"http": proxy, "https": proxy}
-        response = session.get(
-            "http://ip-api.com/json?fields=status,message,country,countryCode,query",
-            timeout=timeout,
-            headers={"User-Agent": "Mozilla/5.0 CodexPhoneProxyProbe/1.0"},
-        )
-        response.raise_for_status()
-        data = response.json()
-    if data.get("status") and data.get("status") != "success":
-        raise RuntimeError(str(data.get("message") or data))
-    country_code = str(data.get("countryCode") or "").upper()
+    from ..geo.resolver import GEO_ENDPOINTS, probe_exit_geo, shared_geo_resolver
+
+    timeout = float(_probe_timeout_seconds())
+    trace_endpoints = (GEO_ENDPOINTS[0],) if GEO_ENDPOINTS else None
+    geo = probe_exit_geo(proxy, timeout=timeout, endpoints=trace_endpoints, need_timezone=False)
+    if not geo.country and not geo.ip:
+        raise RuntimeError("proxy_trace_probe_failed")
+    country_code = str(geo.country or "").upper()
     if expected_country and country_code and country_code != expected_country.upper():
         raise RuntimeError(f"exit_country_mismatch:{country_code}!={expected_country.upper()}")
-    return {"ok": True, "ip": data.get("query", ""), "country_code": country_code, "country": data.get("country", "")}
+    shared_geo_resolver().remember(proxy, geo, gateway_hint=expected_country)
+    return {"ok": True, "ip": str(geo.ip or ""), "country_code": country_code, "country": country_code}
+
+
+def _session_hash(proxy: str) -> str:
+    return hashlib.sha256(str(proxy or "").encode("utf-8")).hexdigest()
+
+
+def _materialize_cached_probe(cached: dict[str, Any], proxy: str, gateway: str) -> dict:
+    result = dict(cached.get("result") or {})
+    if gateway != proxy and cached.get("session_hash") != _session_hash(proxy):
+        result["ip"] = ""
+    result["proxy"] = proxy
+    result["cache"] = True
+    return result
 
 
 def _probe_cache_key(proxy: str, expected_country: str) -> str:
@@ -384,8 +392,11 @@ def _probe_cache_key(proxy: str, expected_country: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _probe_cache_acquire(key: str, proxy: str, ttl: int) -> tuple[dict | None, threading.Event | None]:
+def _probe_cache_acquire(
+    key: str, proxy: str, ttl: int, *, gateway: str = ""
+) -> tuple[dict | None, threading.Event | None]:
     """Return a cached probe verdict or claim the in-flight slot for ``key``."""
+    resolved_gateway = gateway or normalize_proxy_url(proxy, strip_session=True) or proxy
     wait_event: threading.Event | None = None
     own_event: threading.Event | None = None
     now = time.time()
@@ -393,10 +404,7 @@ def _probe_cache_acquire(key: str, proxy: str, ttl: int) -> tuple[dict | None, t
         cache = _load_probe_cache()
         cached = cache.get(key)
         if isinstance(cached, dict) and now - float(cached.get("ts") or 0) <= ttl:
-            result = dict(cached.get("result") or {})
-            result["proxy"] = proxy
-            result["cache"] = True
-            return result, None
+            return _materialize_cached_probe(cached, proxy, resolved_gateway), None
         wait_event = _PROBE_INFLIGHT.get(key)
         if wait_event is None:
             own_event = threading.Event()
@@ -407,10 +415,7 @@ def _probe_cache_acquire(key: str, proxy: str, ttl: int) -> tuple[dict | None, t
         with _CACHE_LOCK:
             cached = _TRANSIENT_CACHE.get(key)
             if isinstance(cached, dict) and now - float(cached.get("ts") or 0) <= ttl:
-                result = dict(cached.get("result") or {})
-                result["proxy"] = proxy
-                result["cache"] = True
-                return result, None
+                return _materialize_cached_probe(cached, proxy, resolved_gateway), None
     return None, own_event
 
 
@@ -433,7 +438,7 @@ def probe_proxy(proxy: str, expected_country: str = "", *, use_cache: bool = Tru
     ttl = _cache_ttl_seconds()
     own_event: threading.Event | None = None
     if use_cache and ttl > 0:
-        cached_result, own_event = _probe_cache_acquire(key, proxy, ttl)
+        cached_result, own_event = _probe_cache_acquire(key, proxy, ttl, gateway=gateway)
         if cached_result is not None:
             return cached_result
     try:
@@ -455,7 +460,11 @@ def probe_proxy(proxy: str, expected_country: str = "", *, use_cache: bool = Tru
             persisted = dict(result)
             persisted["proxy"] = redacted
             with _CACHE_LOCK:
-                _TRANSIENT_CACHE[key] = {"ts": time.time(), "result": persisted}
+                _TRANSIENT_CACHE[key] = {
+                    "ts": time.time(),
+                    "session_hash": _session_hash(proxy),
+                    "result": persisted,
+                }
                 _save_probe_cache()
         return result
     finally:

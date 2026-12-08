@@ -461,6 +461,16 @@ OTP_ARM_MISMATCH_MARKER = "arm_mismatch"
 #: （服务端把它当已存在账号送去登录，lane5 4/4、lane6 1/1），所以不再同账号重试，
 #: 也不留给后续批次（dead end）。不改变失败类别。
 PASSWORD_CLAIMED_MARKER = "password_claimed_unfinished"
+DEAD_END_SIGNUP_ROUTED_TO_LOGIN = "signup_routed_to_login"
+DEAD_END_MARKERS: tuple[str, ...] = (
+    "user_already_exists",
+    "identity_provider_mismatch",
+    DEAD_END_SIGNUP_ROUTED_TO_LOGIN,
+    "auth_session_recovery_expired",
+    "auth_session_recovery_exhausted",
+    "auth_session_recovery_context_missing",
+    PASSWORD_CLAIMED_MARKER,
+)
 #: ``email_otp_poll_timeout`` 的**能力**后缀：这次超时的渠道没有重发能力。
 #: ⚠️ 与 ``OTP_MAILBOX_SIDE_MARKER`` 组合出现 ⇒ ``registration_pulse``
 #: ``_is_otp_ban_signal`` 仍然先在 ``OTP_MAILBOX_SIDE_MARKER`` 上短路，
@@ -561,6 +571,8 @@ __all__ = [
     "OTP_NO_RESEND_MARKER",
     "OTP_ARM_MISMATCH_MARKER",
     "PASSWORD_CLAIMED_MARKER",
+    "DEAD_END_SIGNUP_ROUTED_TO_LOGIN",
+    "DEAD_END_MARKERS",
     "PASSWORDLESS_SIGNUP_CODE",
     "PASSWORDLESS_SIGNUP_MESSAGE_MARKER",
     "is_passwordless_signup_mismatch",

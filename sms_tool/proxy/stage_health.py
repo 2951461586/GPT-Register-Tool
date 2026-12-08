@@ -14,9 +14,10 @@ import json
 import os
 import threading
 import time
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from ..kernel.cross_process_gate import cross_process_write_lock
 from ..kernel.native_loader import load_native_module
@@ -30,6 +31,14 @@ _NATIVE_STAGE_PROXY_KEY = load_native_module(
     "sms-kernel-rs", "sms_kernel_rs.stage_proxy_key", "RUST_ANYTHING_UNIT_STAGE_PROXY_KEY"
 )
 _NATIVE_PROXY_KEY = getattr(_NATIVE_STAGE_PROXY_KEY, "proxy_key", None) if _NATIVE_STAGE_PROXY_KEY is not None else None
+_NATIVE_PAYPAL_PROXY_RANK = load_native_module(
+    "sms-payment-rs", "sms_payment_rs.paypal_proxy_rank", "RUST_ANYTHING_UNIT_PAYPAL_PROXY_RANK"
+)
+_NATIVE_RANK_STAGE_PROXIES_JSON = (
+    getattr(_NATIVE_PAYPAL_PROXY_RANK, "rank_stage_proxies_json", None)
+    if _NATIVE_PAYPAL_PROXY_RANK is not None
+    else None
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -78,23 +87,29 @@ class StageProxyState:
         self.probe_cache_ttl_seconds = max(0, int(probe_cache_ttl_seconds or 0))
         self._lock = threading.RLock()
         self._data: dict[str, Any] | None = None
+        self._raw_json: str | None = None
 
     def _load(self) -> dict[str, Any]:
         with self._lock:
             if self._data is not None:
                 return self._data
             data: dict[str, Any] = {}
+            raw_text = "{}"
             if self.path.is_file():
                 try:
-                    loaded = json.loads(self.path.read_text(encoding="utf-8"))
+                    candidate_raw = self.path.read_text(encoding="utf-8")
+                    loaded = json.loads(candidate_raw)
                     if isinstance(loaded, dict):
                         data = loaded
+                        raw_text = candidate_raw
                 except (OSError, ValueError, TypeError):
                     data = {}
+                    raw_text = "{}"
             data.setdefault("stages", {})
             data.setdefault("pairs", {})
             data.setdefault("probes", {})
             self._data = data
+            self._raw_json = raw_text
             return data
 
     def _save(self) -> None:
@@ -103,12 +118,15 @@ class StageProxyState:
         with self._lock:
             data = self._load()
             self.path.parent.mkdir(parents=True, exist_ok=True)
+            serialized = json.dumps(data, ensure_ascii=True, indent=2, sort_keys=True)
             temp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
-            temp.write_text(json.dumps(data, ensure_ascii=True, indent=2, sort_keys=True), encoding="utf-8")
+            temp.write_text(serialized, encoding="utf-8")
             with cross_process_write_lock(self.path.with_name(f"{self.path.name}.lock")):
                 os.replace(temp, self.path)
+            self._raw_json = serialized
 
     def _record(self, stage: str, proxy: str) -> dict[str, Any]:
+        self._raw_json = None
         stages = self._load().setdefault("stages", {})
         group = stages.setdefault(str(stage or "unknown"), {})
         return group.setdefault(proxy_key(proxy), {"success": 0, "fail": 0})
@@ -247,39 +265,184 @@ class StageProxyState:
         )
 
     def rank(self, stage: str, proxies: Iterable[str], *, country: str = "", checkout_proxy: str = "") -> list[str]:
-        unique = list(dict.fromkeys(normalize_proxy_url(item) for item in proxies if str(item or "").strip()))
-        if not self.enabled or not unique:
-            return unique
-        records = self._load().get("stages", {}).get(stage, {})
+        raw_items = [str(item or "") for item in proxies]
+        if not self.enabled:
+            return list(dict.fromkeys(normalize_proxy_url(item) for item in raw_items if item.strip()))
+        if not any(item.strip() for item in raw_items):
+            return []
         now = int(time.time())
-        kept: list[str] = []
-        for proxy in unique:
-            record = records.get(proxy_key(proxy), {})
-            fail = int(record.get("fail") or 0)
-            last_fail = int(record.get("last_fail") or 0)
-            in_cooldown = self.fail_cooldown_seconds <= 0 or now - last_fail <= self.fail_cooldown_seconds
-            if fail >= self.fail_skip_after and last_fail and in_cooldown:
-                continue
-            if stage == "checkout":
-                zero_status, _ = self.zero_status(proxy, country)
-                if zero_status == "bad":
-                    continue
-            kept.append(proxy)
-
-        def score(proxy: str) -> tuple[int, ...]:
-            record = records.get(proxy_key(proxy), {})
-            zero_status, _ = self.zero_status(proxy, country) if stage == "checkout" else ("", None)
-            pair = self.pair_score(checkout_proxy, proxy) if stage == "provider" and checkout_proxy else (0, 0, 0)
-            return (
-                pair[0],
-                pair[1],
-                1 if zero_status == "ok" else 0,
-                int(record.get("success") or 0),
-                int(record.get("last_success") or 0),
-                -int(record.get("fail") or 0),
+        if type(self)._load is StageProxyState._load and "_load" not in self.__dict__:
+            with self._lock:
+                self._load()
+                raw_json = (
+                    self._raw_json
+                    if self._raw_json is not None
+                    else json.dumps(self._data or {}, ensure_ascii=True, separators=(",", ":"))
+                )
+            return rank_stage_proxies_json(
+                raw_json,
+                str(stage or ""),
+                raw_items,
+                str(country or ""),
+                str(checkout_proxy or ""),
+                now,
+                self.fail_skip_after,
+                self.fail_cooldown_seconds,
+                self.zero_cache_ttl_seconds,
             )
+        return _rank_stage_proxies_from_data(
+            self._load(),
+            str(stage or ""),
+            raw_items,
+            country=str(country or ""),
+            checkout_proxy=str(checkout_proxy or ""),
+            now=now,
+            fail_skip_after=self.fail_skip_after,
+            fail_cooldown_seconds=self.fail_cooldown_seconds,
+            zero_cache_ttl_seconds=self.zero_cache_ttl_seconds,
+        )
 
-        return sorted(kept, key=score, reverse=True)
+
+def _zero_status_from_record(record: Mapping[str, Any], country: str, now: int, ttl_seconds: int) -> str:
+    checked_at = int(record.get("zero_checked_at") or 0)
+    if not checked_at:
+        return ""
+    if ttl_seconds > 0 and now - checked_at > ttl_seconds:
+        return ""
+    if str(record.get("zero_country") or "").upper() != str(country or "").upper():
+        return ""
+    return "ok" if record.get("zero_ok") is True else "bad"
+
+
+def _rank_stage_proxies_from_data(
+    data: Mapping[str, Any],
+    stage: str,
+    proxies: Iterable[str],
+    *,
+    country: str = "",
+    checkout_proxy: str = "",
+    now: int = 0,
+    fail_skip_after: int = 2,
+    fail_cooldown_seconds: int = 180,
+    zero_cache_ttl_seconds: int = 1800,
+) -> list[str]:
+    unique = list(dict.fromkeys(normalize_proxy_url(item) for item in proxies if str(item or "").strip()))
+    if not unique:
+        return []
+    raw_stages = data.get("stages")
+    stages = raw_stages if isinstance(raw_stages, Mapping) else {}
+    raw_records = stages.get(stage)
+    records = raw_records if isinstance(raw_records, Mapping) else {}
+    raw_checkout = stages.get("checkout")
+    checkout_records = raw_checkout if isinstance(raw_checkout, Mapping) else {}
+    raw_pairs = data.get("pairs")
+    pairs = raw_pairs if isinstance(raw_pairs, Mapping) else {}
+    skip_after = max(1, int(fail_skip_after or 1))
+    cooldown_sec = max(0, int(fail_cooldown_seconds or 0))
+    zero_ttl = max(0, int(zero_cache_ttl_seconds or 0))
+    checkout_key = proxy_key(checkout_proxy) if stage == "provider" and checkout_proxy else ""
+
+    kept: list[str] = []
+    keys: dict[str, str] = {}
+    zero_by_proxy: dict[str, str] = {}
+    for proxy in unique:
+        pkey = proxy_key(proxy)
+        keys[proxy] = pkey
+        raw_rec = records.get(pkey)
+        record = raw_rec if isinstance(raw_rec, Mapping) else {}
+        fail = int(record.get("fail") or 0)
+        last_fail = int(record.get("last_fail") or 0)
+        in_cooldown = cooldown_sec <= 0 or now - last_fail <= cooldown_sec
+        if fail >= skip_after and last_fail and in_cooldown:
+            continue
+        if stage == "checkout":
+            raw_chk = checkout_records.get(pkey)
+            chk_rec = raw_chk if isinstance(raw_chk, Mapping) else {}
+            z_status = _zero_status_from_record(chk_rec, country, now, zero_ttl)
+            zero_by_proxy[proxy] = z_status
+            if z_status == "bad":
+                continue
+        kept.append(proxy)
+
+    def score(proxy: str) -> tuple[int, int, int, int, int, int]:
+        pkey = keys[proxy]
+        raw_rec = records.get(pkey)
+        record = raw_rec if isinstance(raw_rec, Mapping) else {}
+        z_status = zero_by_proxy.get(proxy, "") if stage == "checkout" else ""
+        if checkout_key:
+            raw_pair = pairs.get(f"{checkout_key}:{pkey}")
+            pair_rec = raw_pair if isinstance(raw_pair, Mapping) else {}
+            pair_s = int(pair_rec.get("success") or 0)
+            pair_last = int(pair_rec.get("last_success") or 0)
+        else:
+            pair_s = 0
+            pair_last = 0
+        return (
+            pair_s,
+            pair_last,
+            1 if z_status == "ok" else 0,
+            int(record.get("success") or 0),
+            int(record.get("last_success") or 0),
+            -int(record.get("fail") or 0),
+        )
+
+    return sorted(kept, key=score, reverse=True)
+
+
+def rank_stage_proxies_json(
+    state_json: str,
+    stage: str,
+    proxies: list[str],
+    country: str = "",
+    checkout_proxy: str = "",
+    now: int = 0,
+    fail_skip_after: int = 2,
+    fail_cooldown_seconds: int = 180,
+    zero_cache_ttl_seconds: int = 1800,
+) -> list[str]:
+    """Batch-rank stage proxies directly from serialized ``paypal_proxy_state.json``."""
+    if (
+        _NATIVE_RANK_STAGE_PROXIES_JSON is not None
+        and isinstance(state_json, str)
+        and isinstance(stage, str)
+        and isinstance(proxies, list)
+        and all(isinstance(p, str) for p in proxies)
+        and isinstance(country, str)
+        and isinstance(checkout_proxy, str)
+        and isinstance(now, int)
+        and isinstance(fail_skip_after, int)
+        and isinstance(fail_cooldown_seconds, int)
+        and isinstance(zero_cache_ttl_seconds, int)
+    ):
+        return list(
+            _NATIVE_RANK_STAGE_PROXIES_JSON(
+                state_json,
+                stage,
+                proxies,
+                country,
+                checkout_proxy,
+                now,
+                fail_skip_after,
+                fail_cooldown_seconds,
+                zero_cache_ttl_seconds,
+            )
+        )
+    try:
+        parsed = json.loads(state_json)
+        data: Mapping[str, Any] = parsed if isinstance(parsed, Mapping) else {}
+    except (ValueError, TypeError):
+        data = {}
+    return _rank_stage_proxies_from_data(
+        data,
+        stage,
+        proxies,
+        country=country,
+        checkout_proxy=checkout_proxy,
+        now=int(now or 0),
+        fail_skip_after=int(fail_skip_after or 1),
+        fail_cooldown_seconds=int(fail_cooldown_seconds or 0),
+        zero_cache_ttl_seconds=int(zero_cache_ttl_seconds or 0),
+    )
 
 
 PayPalProxyState = StageProxyState

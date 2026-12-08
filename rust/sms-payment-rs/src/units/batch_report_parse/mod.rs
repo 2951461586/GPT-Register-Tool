@@ -190,11 +190,12 @@ fn record_py_row(row: &Bound<'_, PyDict>, keys: &BatchKeys<'_>, acc: &mut port::
         if !t2_cow.is_empty() {
             // store via owned only when needed
             return {
-                let ts_lower = if t2_cow.bytes().any(|b| b.is_ascii_uppercase()) || !t2_cow.is_ascii() {
-                    Cow::Owned(t2_cow.to_lowercase())
-                } else {
-                    t2_cow
-                };
+                let ts_lower =
+                    if t2_cow.bytes().any(|b| b.is_ascii_uppercase()) || !t2_cow.is_ascii() {
+                        Cow::Owned(t2_cow.to_lowercase())
+                    } else {
+                        t2_cow
+                    };
                 acc.record_row(
                     probed,
                     refreshed,
@@ -308,11 +309,7 @@ fn fill_counts_dict(
 /// `batch_counts`.
 #[pyfunction]
 #[pyo3(name = "batch_counts", signature = (results, requested))]
-fn batch_counts(
-    py: Python<'_>,
-    results: &Bound<'_, PyAny>,
-    requested: i64,
-) -> PyResult<Py<PyAny>> {
+fn batch_counts(py: Python<'_>, results: &Bound<'_, PyAny>, requested: i64) -> PyResult<Py<PyAny>> {
     let keys = BatchKeys::new(py);
     let mut acc = port::BatchCounters::default();
     for item_res in results.try_iter()? {

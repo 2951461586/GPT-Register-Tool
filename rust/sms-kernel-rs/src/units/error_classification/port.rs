@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use aho_corasick::AhoCorasick;
 use serde::Deserialize;
-use serde_json::Value;
+use sms_py_common::pytext::error_text_from_value;
 
 const MARKERS_JSON: &str = include_str!("markers.json");
 
@@ -85,158 +85,12 @@ fn engine() -> Result<&'static ClassifierEngine, String> {
     res.as_ref().map_err(Clone::clone)
 }
 
-fn is_py_truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => {
-            n.as_i64().is_none_or(|i| i != 0)
-                && n.as_u64().is_none_or(|u| u != 0)
-                && n.as_f64().is_none_or(|f| f != 0.0)
-        }
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(m) => !m.is_empty(),
-    }
-}
-
-fn py_repr_str(s: &str) -> String {
-    let q = if s.contains('\'') && !s.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push(q);
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c == q => {
-                out.push('\\');
-                out.push(q);
-            }
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
-                out.push_str(&format!("\\x{:02x}", c as u32))
-            }
-            c => out.push(c),
-        }
-    }
-    out.push(q);
-    out
-}
-
-fn py_str_val(v: &Value) -> String {
-    match v {
-        Value::Null => "None".to_string(),
-        Value::Bool(true) => "True".to_string(),
-        Value::Bool(false) => "False".to_string(),
-        Value::Number(n) => n.to_string(),
-        Value::String(s) => s.clone(),
-        Value::Array(arr) => format!(
-            "[{}]",
-            arr.iter().map(py_repr_val).collect::<Vec<_>>().join(", ")
-        ),
-        Value::Object(map) => format!(
-            "{{{}}}",
-            map.iter()
-                .map(|(k, val)| format!("{}: {}", py_repr_str(k), py_repr_val(val)))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    }
-}
-
-fn py_repr_val(v: &Value) -> String {
-    match v {
-        Value::String(s) => py_repr_str(s),
-        _ => py_str_val(v),
-    }
-}
-
-fn write_py_json(v: &Value, out: &mut String) {
-    match v {
-        Value::Null => out.push_str("null"),
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) => out.push_str(&n.to_string()),
-        Value::String(s) => {
-            if let Ok(encoded) = serde_json::to_string(s) {
-                out.push_str(&encoded);
-            }
-        }
-        Value::Array(arr) => {
-            out.push('[');
-            for (idx, item) in arr.iter().enumerate() {
-                if idx > 0 {
-                    out.push_str(", ");
-                }
-                write_py_json(item, out);
-            }
-            out.push(']');
-        }
-        Value::Object(map) => {
-            out.push('{');
-            for (idx, (k, val)) in map.iter().enumerate() {
-                if idx > 0 {
-                    out.push_str(", ");
-                }
-                if let Ok(encoded) = serde_json::to_string(k) {
-                    out.push_str(&encoded);
-                }
-                out.push_str(": ");
-                write_py_json(val, out);
-            }
-            out.push('}');
-        }
-    }
-}
-
-fn error_text_str(value: &Value) -> String {
-    if let Value::Object(map) = value {
-        let mut parts: Vec<String> = Vec::new();
-        for key in [
-            "error",
-            "error_code",
-            "message",
-            "body",
-            "status",
-            "scan_status",
-            "quota_status",
-        ] {
-            if let Some(item) = map.get(key)
-                && is_py_truthy(item)
-            {
-                parts.push(py_str_val(item));
-            }
-        }
-        for key in ["refresh", "oauth", "relogin", "token_probe"] {
-            if let Some(item @ Value::Object(_)) = map.get(key) {
-                parts.push(error_text_str(item));
-            }
-        }
-        if parts.is_empty() {
-            let mut dumped = String::new();
-            write_py_json(value, &mut dumped);
-            parts.push(dumped.chars().take(1000).collect());
-        }
-        return parts.join(" ").to_lowercase();
-    }
-    if is_py_truthy(value) {
-        py_str_val(value).to_lowercase()
-    } else {
-        String::new()
-    }
-}
-
-pub fn classify_error(value: serde_json::Value) -> Result<String, String> {
+pub fn classify_error_text(text: &str) -> Result<String, String> {
     let eng = engine()?;
-    let text = error_text_str(&value);
     let mut class_hit: u32 = 0;
     let mut curl_match = false;
     let mut net_non_generic_hit = false;
-    for mat in eng.class_ac.find_overlapping_iter(&text) {
+    for mat in eng.class_ac.find_overlapping_iter(text) {
         let meta = eng.metas[mat.pattern().as_usize()];
         class_hit |= 1u32 << meta.class_idx;
         curl_match |= meta.is_curl;
@@ -268,9 +122,16 @@ pub fn classify_error(value: serde_json::Value) -> Result<String, String> {
     .to_string())
 }
 
+pub fn is_terminal_text(text: &str) -> Result<bool, String> {
+    Ok(engine()?.terminal_ac.is_match(text))
+}
+
+pub fn classify_error(value: serde_json::Value) -> Result<String, String> {
+    classify_error_text(&error_text_from_value(&value))
+}
+
 pub fn is_terminal_registration_error(value: serde_json::Value) -> Result<bool, String> {
-    let eng = engine()?;
-    Ok(eng.terminal_ac.is_match(&error_text_str(&value)))
+    is_terminal_text(&error_text_from_value(&value))
 }
 
 #[cfg(test)]

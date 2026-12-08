@@ -38,7 +38,7 @@ from sms_tool.transport import http_client
 from sms_tool.registration.handlers import RegistrationEmailWorkflow
 from sms_tool.registration.result import safe_proxy_audit
 
-_ROTATABLE = "http://user-region-US-sid-OLD1234-t-5:secret@proxy.example:443"
+_ROTATABLE = "http://user-region-US-sid-OLD12345-t-5:secret@proxy.example:443"
 #: A provider with no sticky session id: ``rotate_session`` cannot change it.
 _SINGLE_SLOT = "http://proxy.example:8080"
 

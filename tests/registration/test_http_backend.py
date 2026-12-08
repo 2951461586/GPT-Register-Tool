@@ -387,10 +387,11 @@ def test_curl_backend_lists_only_installed_profiles(monkeypatch) -> None:
     monkeypatch.delenv(http_backend.BACKEND_ENV, raising=False)
     with patch.object(http_backend, "_section", lambda: {}):
         supported = http_backend.supported_impersonations()
-    from sms_tool.transport.auth_headers import AUTH_FINGERPRINT_PROFILES
+    from sms_tool.transport.auth_headers import AUTH_FINGERPRINT_PROFILES, AUTH_IMPERSONATE
 
     assert supported <= set(AUTH_FINGERPRINT_PROFILES)
-    assert "firefox144" in supported, "the default profile must always be usable"
+    assert AUTH_IMPERSONATE in supported, "the default profile must always be usable"
+    assert "firefox144" in supported, "the legacy default profile must remain usable"
 
 
 def test_real_wreq_preset_mapping_round_trips() -> None:

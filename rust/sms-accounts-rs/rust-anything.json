@@ -883,6 +883,164 @@
           "uses_instanceof": false
         }
       ]
+    },
+    {
+      "name": "recovery-state-classify-rs",
+      "module": "sms_accounts_rs.recovery_state_classify",
+      "unit": "sms_tool/accounts/recovery_state.py",
+      "cases": 22,
+      "speedup": "12.4×",
+      "exports": [
+        {
+          "name": "is_permanently_deactivated",
+          "file": "sms_tool/accounts/recovery_state.py",
+          "line": 205,
+          "params": [
+            {
+              "name": "account",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_is_pre_otp_proxy_retryable",
+          "file": "sms_tool/accounts/recovery_state.py",
+          "line": 72,
+          "params": [
+            {
+              "name": "result",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_relogin_spent_email_code",
+          "file": "sms_tool/accounts/recovery_state.py",
+          "line": 545,
+          "params": [
+            {
+              "name": "relogin",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_relogin_failure_shape",
+          "file": "sms_tool/accounts/recovery_state.py",
+          "line": 460,
+          "params": [
+            {
+              "name": "relogin",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "account-promotion-parse-rs",
+      "module": "sms_accounts_rs.account_promotion_parse",
+      "unit": "sms_tool/accounts/account_promotion.py",
+      "cases": 18,
+      "speedup": "6.1×",
+      "exports": [
+        {
+          "name": "_extract_personal_account_id",
+          "file": "sms_tool/accounts/account_promotion.py",
+          "line": 140,
+          "params": [
+            {
+              "name": "accounts",
+              "ts_type": "Record<string, unknown>",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "fallback_account_id",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "parse_accounts_check",
+          "file": "sms_tool/accounts/account_promotion.py",
+          "line": 195,
+          "params": [
+            {
+              "name": "body",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "account_id",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "\"\""
+            }
+          ],
+          "returns": "Record<string, unknown>",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "parse_coupon_check",
+          "file": "sms_tool/accounts/account_promotion.py",
+          "line": 255,
+          "params": [
+            {
+              "name": "body",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "Record<string, unknown>",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
     }
   ]
 }

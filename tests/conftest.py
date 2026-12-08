@@ -114,6 +114,24 @@ def _reset_logging_configured():
 
 
 @pytest.fixture(autouse=True)
+def _reset_auth_fingerprint_thread_local():
+    """Prevent thread-local browser/TLS fingerprint bindings from leaking across tests."""
+    import sys
+
+    yield
+    ah = sys.modules.get("sms_tool.transport.auth_headers")
+    if ah is not None:
+        local = getattr(ah, "_AUTH_FINGERPRINT_LOCAL", None)
+        if local is not None:
+            local.__dict__.clear()
+    tls_mod = sys.modules.get("sms_tool.transport.tls_fingerprint")
+    if tls_mod is not None:
+        clear_fn = getattr(tls_mod, "clear_tls_fingerprint", None)
+        if callable(clear_fn):
+            clear_fn()
+
+
+@pytest.fixture(autouse=True)
 def _reset_registration_cancel():
     """Reset the process-global registration cancel flag around every test.
 

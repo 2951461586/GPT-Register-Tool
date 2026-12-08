@@ -45,12 +45,9 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Chrome desktop reference UA (used only as the geo-probe request header).
+# Chrome desktop reference UA (single source in sms_tool.geo.resolver).
 # ---------------------------------------------------------------------------
-CHROME_UA = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36"
-)
+CHROME_UA = _geo.CHROME_UA
 
 # ---------------------------------------------------------------------------
 # Geo detection config (modeled on turb's AUTO_BROWSER_LOCALE_FROM_IP).

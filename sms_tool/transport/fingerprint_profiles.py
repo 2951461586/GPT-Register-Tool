@@ -564,6 +564,9 @@ def _validate_locale_block(fingerprint: Mapping[str, object]) -> list[str]:
     return issues
 
 
+_NATIVE_VALIDATE_PROTOCOL_FINGERPRINT = None
+
+
 def validate_protocol_fingerprint(fingerprint: Mapping[str, object]) -> list[str]:
     """Return the internal contradictions of a protocol fingerprint (empty = ok).
 
@@ -579,6 +582,12 @@ def validate_protocol_fingerprint(fingerprint: Mapping[str, object]) -> list[str
     """
     if not isinstance(fingerprint, Mapping):
         return [f"fingerprint must be a mapping, got {type(fingerprint).__name__}"]
+    if _NATIVE_VALIDATE_PROTOCOL_FINGERPRINT is not None:
+        raw_fp = dict(fingerprint) if not isinstance(fingerprint, dict) else fingerprint
+        try:
+            return list(_NATIVE_VALIDATE_PROTOCOL_FINGERPRINT(raw_fp))
+        except TypeError:
+            pass
     platform_class = _platform_class(str(fingerprint.get("impersonate") or ""))
     return [
         *_validate_platform_block(fingerprint, platform_class),

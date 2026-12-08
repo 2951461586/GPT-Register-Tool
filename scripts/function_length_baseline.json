@@ -1,6 +1,6 @@
 {
   "threshold": 150,
-  "total": 27,
+  "total": 26,
   "functions": {
     "scripts/batch_enable_2fa.py::main": 288,
     "scripts/batch_enable_2fa.py::run_one": 159,
@@ -26,8 +26,7 @@
     "sms_tool/paypal/orchestrator.py::auto_pay": 152,
     "sms_tool/phone/registration.py::run_phone_register": 385,
     "sms_tool/providers/mailbox_remail.py::_poll_remail_otp": 185,
-    "sms_tool/registration/batch_runner.py::run_batch_impl": 174,
-    "sms_tool/session/builder.py::build_session_file": 152,
+    "sms_tool/registration/batch_runner.py::run_batch_impl": 164,
     "sms_tool/session/converter.py::convert_session": 278
   },
   "reasons": {

@@ -114,3 +114,48 @@ def test_get_account_records_batches_one_query(tmp_path, monkeypatch):
     # Empty / None input is safe.
     assert storage.get_account_records([]) == {}
     assert storage.get_account_records(None) == {}
+
+
+def test_storage_preserves_prefetched_accounts_check_for_zero_network_promotion(tmp_path):
+    import time
+    from sms_tool.accounts.account_promotion import has_fresh_complete_prefetched_promotion
+    from sms_tool.accounts.promotion_batch import _load_promotion_accounts
+
+    database = tmp_path / "accounts.sqlite3"
+    store_connection.set_database_path_provider(lambda runtime_config=None: database)
+    aid = "76f0013a-f251-4fc2-8af2-bb2e10b0a580"
+    prefetched = {
+        "status_code": 200,
+        "fetched_at": int(time.time()),
+        "body": {
+            "accounts": {
+                aid: {
+                    "account": {"account_id": aid, "structure": "personal", "plan_type": "free"},
+                    "entitlement": {"subscription_plan": "chatgptfreeplan", "has_active_subscription": False},
+                    "eligible_promo_campaigns": {"plus": {"id": "plus-1-month-free"}},
+                }
+            }
+        },
+        "plus_coupon": {
+            "status_code": 200,
+            "campaign_id": "plus-1-month-free",
+            "body": {"coupon": "plus-1-month-free", "state": "not_eligible", "redemption": {"redeemed": False}},
+        },
+        "team_coupon": {
+            "status_code": 200,
+            "campaign_id": "team-1-month-free",
+            "account_id": aid,
+            "body": {"coupon": "team-1-month-free", "state": "offline", "redemption": None},
+        },
+    }
+    assert storage.upsert_account(
+        {
+            "email": "prefetched@example.com",
+            "success": True,
+            "access_token": "at-secret-value",
+            "prefetched_accounts_check": prefetched,
+        }
+    )
+    loaded = _load_promotion_accounts(["prefetched@example.com"], storage.get_account_record, lambda: [])
+    assert len(loaded) == 1
+    assert has_fresh_complete_prefetched_promotion(loaded[0]) is True

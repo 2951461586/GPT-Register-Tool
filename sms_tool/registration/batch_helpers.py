@@ -33,6 +33,7 @@ from ..kernel.sanitizer import account_reference, mask_account, sanitize_text as
 from ..observability.diagnostics import safe_print
 from ..sentinel.runner import SentinelRunnerError, check_node_runner_readiness
 from .policy import registration_retry_decision
+from .protocol_helpers import protocol_batch_proxy_bridge_scope
 from .retry_guard import RegistrationRetryGuard
 
 _LOGGER = logging.getLogger(__name__)
@@ -41,10 +42,19 @@ _LOGGER = logging.getLogger(__name__)
 class RegistrationProxyPool(list):
     """Selected registration proxies plus sanitized preflight observations."""
 
-    def __init__(self, values=(), *, actual_countries=None):
+    def __init__(self, values=(), *, actual_countries=None, preprobed_sessions=None):
         super().__init__(values)
         self.actual_countries = dict(actual_countries or {})
+        self.preprobed_sessions: dict[str, str] = dict(preprobed_sessions or {})
+        self._preprobed_lock = threading.Lock()
         self.dynamic_generation: dict[str, Any] = {"used": False, "count": 0, "reason": "disabled"}
+
+    def take_preprobed(self, base: str | None) -> str:
+        """Consume a preflight-verified sticky session URL once on the first batch pass."""
+        if not base:
+            return ""
+        with self._preprobed_lock:
+            return str(self.preprobed_sessions.pop(base, "") or "")
 
 
 def _proxy_endpoint_group(proxy: str) -> str:
@@ -540,6 +550,7 @@ def _dispatch_batch_execution(
     emit_event: Any,
     batch_id: str,
     config: Any,
+    batch_proxies: Any = None,
 ) -> list[dict[str, Any]]:
     def _emit_batch_completed(total_done: int) -> None:
         if emit_event is not None:
@@ -557,7 +568,7 @@ def _dispatch_batch_execution(
     from .cancel import cancel_scope
 
     results: list[dict[str, Any]] = []
-    with cancel_scope():
+    with cancel_scope(), protocol_batch_proxy_bridge_scope(registration_driver, batch_proxies, config=config):
         if workers <= 1:
             try:
                 results.extend(

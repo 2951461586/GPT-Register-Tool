@@ -20,7 +20,7 @@ import json
 import logging
 import random
 import threading
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -83,11 +83,16 @@ class ProtocolEnvironmentProfile:
         }
 
 
-def _build_profiles() -> list[ProtocolEnvironmentProfile]:
+def _build_profiles(*, include_legacy: bool = False) -> list[ProtocolEnvironmentProfile]:
     """Build validated profiles from the auth_headers profile tables."""
-    from .auth_headers import AUTH_FINGERPRINT_PROFILES, supported_profile_names
+    from .auth_headers import (
+        AUTH_FINGERPRINT_PROFILES,
+        _LEGACY_DEFAULT_ROTATION_EXCLUDED,
+        supported_profile_names,
+    )
 
-    profiles: list[ProtocolEnvironmentProfile] = []
+    all_profiles: list[ProtocolEnvironmentProfile] = []
+    active_profiles: list[ProtocolEnvironmentProfile] = []
     try:
         supported = supported_profile_names() or set(AUTH_FINGERPRINT_PROFILES)
     except Exception:
@@ -114,8 +119,12 @@ def _build_profiles() -> list[ProtocolEnvironmentProfile]:
             country=geo_key,
         )
         if not profile.validate():
-            profiles.append(profile)
-    return profiles
+            all_profiles.append(profile)
+            if browser_name not in _LEGACY_DEFAULT_ROTATION_EXCLUDED:
+                active_profiles.append(profile)
+    if include_legacy or not active_profiles:
+        return all_profiles
+    return active_profiles
 
 
 class FingerprintPool:
@@ -135,7 +144,11 @@ class FingerprintPool:
         verify_hint: bool = False,
         measure_asn: bool = False,
     ) -> None:
-        self._profiles = profiles or _build_profiles()
+        self._profiles = profiles if profiles is not None else _build_profiles()
+        lookup_source = self._profiles if profiles is not None else _build_profiles(include_legacy=True)
+        self._lookup_profiles = {p.name: p for p in lookup_source}
+        for p in self._profiles:
+            self._lookup_profiles.setdefault(p.name, p)
         self._index = 0
         self._lock = threading.Lock()
         # P0-2: selection strategy. "round_robin" keeps the old deterministic
@@ -348,6 +361,28 @@ class FingerprintPool:
         assert fallback is not None  # attempts >= 2 when allowed is non-empty
         return fallback
 
+    def draw_name(self, *, exclude: Collection[str] = ()) -> str:
+        """Pick an active profile name in-memory without running any geo probe."""
+        if not self._profiles:
+            return ""
+        excluded = {str(item or "").strip().lower() for item in exclude if item}
+        with self._lock:
+            candidates = [i for i, p in enumerate(self._profiles) if p.name not in excluded]
+            if not candidates:
+                return ""
+            if self._mode == "round_robin" or not self._weights:
+                for offset in range(len(self._profiles)):
+                    idx = (self._index + offset) % len(self._profiles)
+                    if idx in candidates:
+                        self._index = idx + 1
+                        return self._profiles[idx].name
+                return ""
+            cand_profiles = [self._profiles[i] for i in candidates]
+            cand_weights = [self._weights[i] for i in candidates]
+            if sum(cand_weights) <= 0.0:
+                return cand_profiles[0].name
+            return random.choices(cand_profiles, weights=cand_weights, k=1)[0].name
+
     def select(self, name: str, proxy: str | None = None) -> ProtocolEnvironmentProfile | None:
         """Select a specific profile by name, geo-aligned to the proxy exit.
 
@@ -360,6 +395,9 @@ class FingerprintPool:
         for p in self._profiles:
             if p.name == canonical:
                 return self._with_geo(p, proxy)
+        legacy = self._lookup_profiles.get(canonical)
+        if legacy is not None:
+            return self._with_geo(legacy, proxy)
         return None
 
     @property

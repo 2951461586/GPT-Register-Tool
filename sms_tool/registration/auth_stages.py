@@ -22,8 +22,10 @@ from ..kernel.failure_registry import PASSWORD_CLAIMED_MARKER
 from ..observability.operator_output import emit as _emit
 from . import concurrency as _registration_concurrency
 from . import reference_lane as _reference_lane
+from .flags import registration_flag
+from .identity_stages import has_observed_chatgpt_client_version, observe_chatgpt_document
 from .preflight import TRANSPORT_ERRORS, refresh_proxy_sid
-from .protocol_helpers import _safe_float, _safe_int
+from .protocol_helpers import _safe_float, _safe_int, rebind_registration_session_proxy
 from .state import RegistrationState
 
 if TYPE_CHECKING:
@@ -84,6 +86,17 @@ def password_lane_active(workflow) -> bool:
     )
 
 
+def lightweight_chatgpt_prime_enabled(workflow) -> bool:
+    """``registration.lightweight_chatgpt_prime`` (default **False**, P1-19).
+
+    Once the first account in a process has observed ``oai-client-version`` from
+    ``GET {chat_base}/``, subsequent passwordless accounts skip downloading the
+    ~200 KB homepage HTML and start directly at ``/api/auth/csrf`` to avoid
+    pre-auth residential proxy drops.
+    """
+    return registration_flag(getattr(workflow, "config", None), "lightweight_chatgpt_prime", False)
+
+
 def _prime_and_fetch_csrf(workflow):
     """Run the stateless pre-auth prime + CSRF GETs, rotating sticky proxy on transient transport drops."""
     r = workflow.r
@@ -92,23 +105,27 @@ def _prime_and_fetch_csrf(workflow):
     for attempt in range(3):
         try:
             if s.registration_mode == "passwordless":
-                r.request_with_retry(
-                    s.session,
-                    "get",
-                    f"{s.chat_base}/",
-                    label="ChatGPT prime",
-                    headers={
-                        **r.chatgpt_headers(
-                            s.device_id,
-                            session_id=s.session_logging_id,
-                            flow_invocation_id=s.flow_invocation_id,
-                            accept="text/html,application/xhtml+xml",
-                            referer=f"{s.chat_base}/",
-                        )
-                    },
-                    impersonate=r.auth_impersonate(),
-                    attempts=1,
-                )
+                if lightweight_chatgpt_prime_enabled(workflow) and has_observed_chatgpt_client_version():
+                    _emit(_LOGGER, "  ChatGPT prime: skipped full document (client_version already observed)")
+                else:
+                    prime_resp = r.request_with_retry(
+                        s.session,
+                        "get",
+                        f"{s.chat_base}/",
+                        label="ChatGPT prime",
+                        headers={
+                            **r.chatgpt_headers(
+                                s.device_id,
+                                session_id=s.session_logging_id,
+                                flow_invocation_id=s.flow_invocation_id,
+                                accept="text/html,application/xhtml+xml",
+                                referer=f"{s.chat_base}/",
+                            )
+                        },
+                        impersonate=r.auth_impersonate(),
+                        attempts=1,
+                    )
+                    observe_chatgpt_document(getattr(prime_resp, "text", None))
             elif workflow._reference_lane_active():
                 _reference_lane.pre_signin(workflow)
             else:
@@ -158,10 +175,13 @@ def _prime_and_fetch_csrf(workflow):
                 except (OSError, RuntimeError, ValueError):
                     pass
             try:
-                s.session.proxies = {"http": rotated, "https": rotated}
+                rebind_registration_session_proxy(s.session, rotated, config=getattr(workflow, "config", None))
             except (AttributeError, TypeError, ValueError):
                 raise
             s.proxy = rotated
+            metadata = getattr(workflow, "proxy_metadata", None)
+            if isinstance(metadata, dict):
+                metadata["_effective_proxy"] = rotated
             _emit(
                 _LOGGER,
                 "  [Auth] Pre-auth transport dropped; rotated sticky proxy session and retrying (%d/2)",

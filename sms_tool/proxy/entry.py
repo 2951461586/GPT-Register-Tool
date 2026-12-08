@@ -529,6 +529,9 @@ def redact_proxy_text(value: Any, proxy: str | None = None) -> str:
     return text
 
 
+MIN_STICKY_SID_LENGTH = 8
+
+
 def _random_session_id(length: int, *, digits_only: bool = False, avoid: str = "") -> str:
     """Random replacement id preserving the original length (min 1).
 
@@ -667,7 +670,11 @@ def rotate_session(proxy: str, iso_code: str = "") -> str:
             username = new_user
             changed = True
     new_user, count = _USER_SID_RE.subn(
-        lambda m: _random_session_id(len(m.group(0)), digits_only=m.group(0).isdigit(), avoid=m.group(0)),
+        lambda m: _random_session_id(
+            max(MIN_STICKY_SID_LENGTH, len(m.group(0))),
+            digits_only=m.group(0).isdigit(),
+            avoid=m.group(0),
+        ),
         username,
         count=1,
     )
@@ -675,7 +682,11 @@ def rotate_session(proxy: str, iso_code: str = "") -> str:
         username = new_user
         changed = True
     new_user, count = _ROLA_SID_RE.subn(
-        lambda m: _random_session_id(len(m.group(0)), digits_only=m.group(0).isdigit(), avoid=m.group(0)),
+        lambda m: _random_session_id(
+            max(MIN_STICKY_SID_LENGTH, len(m.group(0))),
+            digits_only=m.group(0).isdigit(),
+            avoid=m.group(0),
+        ),
         username,
         count=1,
     )
@@ -686,7 +697,7 @@ def rotate_session(proxy: str, iso_code: str = "") -> str:
     if match:
         country = iso or match.group("cc").upper()
         sid = _random_session_id(
-            len(match.group("sid")),
+            max(MIN_STICKY_SID_LENGTH, len(match.group("sid"))),
             digits_only=match.group("sid").isdigit(),
             avoid=match.group("sid"),
         )
@@ -703,7 +714,11 @@ def rotate_session(proxy: str, iso_code: str = "") -> str:
                 password = new_pw
                 changed = True
         new_pw, count = _PW_SID_RE.subn(
-            lambda m: _random_session_id(len(m.group(0)), digits_only=m.group(0).isdigit(), avoid=m.group(0)),
+            lambda m: _random_session_id(
+                max(MIN_STICKY_SID_LENGTH, len(m.group(0))),
+                digits_only=m.group(0).isdigit(),
+                avoid=m.group(0),
+            ),
             password,
             count=1,
         )

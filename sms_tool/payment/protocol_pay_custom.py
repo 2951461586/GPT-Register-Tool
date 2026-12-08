@@ -35,6 +35,8 @@ from .protocol_codec import (
     payment_intent_from_confirm,
     processor_from_checkout_url,
     project_elements_context,
+    raw_confirm_may_be_blocked,
+    raw_json_text_of_response,
     scrub_card_secrets,
 )
 from .protocol_pay_common import (
@@ -52,15 +54,16 @@ from .protocol_pay_common import (
     _stripe_error_fields,
     _stripe_error_from_intent,
 )
-from .wire import _checkout_get, _checkout_post, _new_session
+from .wire import _checkout_device_id, _checkout_get, _checkout_post, _new_session
 
 
 class CustomCheckoutProtocolClient:
     """Non-CAPTCHA ChatGPT Custom Checkout (``oaics_...``) protocol client.
 
-    Uses ``sms_tool.payment.wire`` (``_checkout_get`` / ``_checkout_post``) for
-    ChatGPT endpoints so native Sentinel & attestation headers apply automatically,
-    and ``_new_session`` for Stripe API calls.
+    Uses ``sms_tool.payment.wire`` (``_checkout_get`` / ``_checkout_post``) over a
+    dedicated single-account Keep-Alive ``checkout_http`` session for ChatGPT
+    endpoints (scrubbing server-accumulated jar cookies before each request while
+    reusing the TCP/TLS tunnel), and ``_new_session`` for Stripe API calls.
     """
 
     def __init__(
@@ -72,7 +75,9 @@ class CustomCheckoutProtocolClient:
         timeout: int = 30,
         account_id: str = "",
         device_id: str = "",
+        fingerprint_profile: str = "",
         stripe_session: Any | None = None,
+        checkout_session: Any | None = None,
         checkout_get_fn: Callable[..., Any] | None = None,
         checkout_post_fn: Callable[..., Any] | None = None,
         sleep_fn: Callable[[float], None] | None = None,
@@ -86,23 +91,94 @@ class CustomCheckoutProtocolClient:
         self.timeout = max(5, int(timeout or 30))
         self.account_id = str(account_id or "").strip()
         self.device_id = str(device_id or "").strip()
+        self.fingerprint_profile = str(fingerprint_profile or "").strip()
+        self._resolved_device_id = self.device_id or _checkout_device_id(self.cookie_header, None)
         self._owns_stripe_http = stripe_session is None
-        self.stripe_http = stripe_session if stripe_session is not None else _new_session(self.proxy)
+        self.stripe_http = (
+            stripe_session
+            if stripe_session is not None
+            else _new_session(
+                self.proxy,
+                profile_name=self.fingerprint_profile,
+                device_id=self._resolved_device_id,
+            )
+        )
         stripe_headers: Any = getattr(self.stripe_http, "headers", None)
         if stripe_headers is not None and hasattr(stripe_headers, "update"):
             stripe_headers.update({"Origin": STRIPE_JS_ORIGIN, "Referer": f"{STRIPE_JS_ORIGIN}/"})
-        self._checkout_get = checkout_get_fn or _checkout_get
-        self._checkout_post = checkout_post_fn or _checkout_post
+        if checkout_session is not None:
+            self.checkout_http: Any | None = checkout_session
+            self._owns_checkout_http = False
+        elif checkout_get_fn is None or checkout_post_fn is None:
+            self.checkout_http = _new_session(
+                self.proxy,
+                profile_name=self.fingerprint_profile,
+                device_id=self._resolved_device_id,
+            )
+            self._owns_checkout_http = True
+        else:
+            self.checkout_http = None
+            self._owns_checkout_http = False
+        self._checkout_get = checkout_get_fn or self._default_checkout_get
+        self._checkout_post = checkout_post_fn or self._default_checkout_post
         self._sleep = sleep_fn or time.sleep
         self._max_poll_tries = max(1, int(max_poll_tries))
         self._poll_interval_seconds = max(0.0, float(poll_interval_seconds))
         self._on_confirm_start = on_confirm_start
+
+    def _default_checkout_get(
+        self,
+        url: str,
+        access_token: str,
+        cookie_header: str = "",
+        proxy: str = "",
+        timeout: int = 30,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> Any:
+        return _checkout_get(
+            url,
+            access_token,
+            cookie_header,
+            proxy,
+            timeout,
+            dict(extra_headers) if extra_headers is not None else None,
+            session=self.checkout_http,
+            profile_name=self.fingerprint_profile,
+            device_id=self._resolved_device_id,
+        )
+
+    def _default_checkout_post(
+        self,
+        url: str,
+        json_body: Any,
+        access_token: str,
+        cookie_header: str = "",
+        proxy: str = "",
+        timeout: int = 30,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> Any:
+        return _checkout_post(
+            url,
+            json_body,
+            access_token,
+            cookie_header,
+            proxy,
+            timeout,
+            dict(extra_headers) if extra_headers is not None else None,
+            session=self.checkout_http,
+            profile_name=self.fingerprint_profile,
+            device_id=self._resolved_device_id,
+        )
 
     def close(self) -> None:
         if self._owns_stripe_http:
             closer = getattr(self.stripe_http, "close", None)
             if callable(closer):
                 closer()
+        if self._owns_checkout_http and self.checkout_http is not None:
+            checkout_closer = getattr(self.checkout_http, "close", None)
+            if callable(checkout_closer):
+                checkout_closer()
 
     @staticmethod
     def _ensure_device_identity(context: dict[str, Any]) -> dict[str, str]:
@@ -333,9 +409,14 @@ class CustomCheckoutProtocolClient:
             raise ProtocolPaymentError(
                 "Stripe elements/sessions failed", error_code="elements_failed", error_stage="setup"
             )
-        payload = _safe_json(resp)
-        elements_ctx = project_elements_context(payload)
-        customer = elements_ctx["customer_id"] or _obj_id(payload.get("customer"))
+        raw_elements_text = raw_json_text_of_response(resp)
+        if raw_elements_text is not None:
+            elements_ctx = project_elements_context(raw_elements_text, raw_json=True)
+            customer = elements_ctx["customer_id"]
+        else:
+            payload = _safe_json(resp)
+            elements_ctx = project_elements_context(payload)
+            customer = elements_ctx["customer_id"] or _obj_id(payload.get("customer"))
         if customer.startswith("cus_"):
             prev = str(context.get("customer_id") or "")
             if prev and prev != customer:
@@ -353,6 +434,15 @@ class CustomCheckoutProtocolClient:
     def _create_confirmation_token(
         self, context: dict[str, Any], card: Mapping[str, Any], billing: Mapping[str, str]
     ) -> dict[str, Any] | None:
+        ekey = str(context.get("passive_captcha_ekey") or "").strip()
+        if context.get("passive_captcha_present") and not ekey:
+            return self._outcome(
+                context,
+                "challenge_required",
+                "setup",
+                "Stripe elements session requires passive CAPTCHA verification; complete payment directly at checkout_url",
+                code="passive_captcha_required",
+            )
         safe = normalize_card(card)
         dev = self._ensure_device_identity(context)
         context["token_started"] = True
@@ -400,6 +490,9 @@ class CustomCheckoutProtocolClient:
             "payment_method_data[billing_details][address][postal_code]": str(billing.get("postal_code") or ""),
             "payment_method_data[billing_details][address][country]": str(billing.get("country") or "").upper(),
         }
+        if ekey:
+            form["radar_options[hcaptcha_token]"] = ekey
+            form["payment_method_data[radar_options][hcaptcha_token]"] = ekey
         if elements_cfg:
             form["client_attribution_metadata[elements_session_config_id]"] = elements_cfg
             form["payment_method_data[client_attribution_metadata][elements_session_config_id]"] = elements_cfg
@@ -457,8 +550,8 @@ class CustomCheckoutProtocolClient:
             self._route_headers("/backend-api/payments/checkout/confirm", page_url=page_url),
         )
         status = int(getattr(resp, "status_code", 0) or 0)
-        payload = _safe_json(resp)
         if status >= 400:
+            payload = _safe_json(resp)
             err = _stripe_error_fields(payload)
             result = self._outcome(
                 context,
@@ -470,16 +563,21 @@ class CustomCheckoutProtocolClient:
             if 400 <= status < 500:
                 context["terminal_result"] = result
             return result
-        if checkout_confirm_blocked(payload):
-            result = self._outcome(
-                context,
-                "request_rejected",
-                "payment",
-                (checkout_confirm_message(payload) or "checkout confirm blocked")[:240],
-            )
-            context["terminal_result"] = result
-            return result
-        intent_id, secret, return_url = payment_intent_from_confirm(payload)
+        raw_confirm_text = raw_json_text_of_response(resp)
+        if raw_confirm_text is not None and not raw_confirm_may_be_blocked(raw_confirm_text):
+            intent_id, secret, return_url = payment_intent_from_confirm(raw_confirm_text, raw_json=True)
+        else:
+            payload = _safe_json(resp)
+            if checkout_confirm_blocked(payload):
+                result = self._outcome(
+                    context,
+                    "request_rejected",
+                    "payment",
+                    (checkout_confirm_message(payload) or "checkout confirm blocked")[:240],
+                )
+                context["terminal_result"] = result
+                return result
+            intent_id, secret, return_url = payment_intent_from_confirm(payload)
         if not intent_id.startswith(("pi_", "seti_")) or not secret.startswith(f"{intent_id}_secret_"):
             return self._outcome(context, "unknown", "payment", "checkout/confirm missing verifiable intent")
         # Persist intent coordinates before return_url validation so reconciliation stays possible.
@@ -800,6 +898,7 @@ class CustomCheckoutProtocolClient:
                     processor=str(spec.get("processor") or processor_from_checkout_url(checkout_url) or "openai_llc"),
                     customer_session_client_secret=str(spec.get("customer_session_client_secret") or ""),
                     confirm_return_url=str(spec.get("confirm_return_url") or ""),
+                    passive_captcha_ekey=str(spec.get("passive_captcha_ekey") or "").strip(),
                 )
             if not str(context.get("checkout_id") or "").startswith("oaics_"):
                 return self._outcome(

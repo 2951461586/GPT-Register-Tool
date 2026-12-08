@@ -4,8 +4,8 @@
 #![forbid(unsafe_code)]
 
 use serde_json::Value;
-use std::borrow::Cow;
 use sms_py_common::pytext::py_trim;
+use std::borrow::Cow;
 
 #[inline]
 fn uses_params_ascii_ci(scheme: &str) -> bool {

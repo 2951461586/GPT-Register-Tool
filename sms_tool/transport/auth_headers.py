@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 
 from ..geo.profiles import MARKET_PROFILES, WINDOWS_TIMEZONE_BY_IANA
 from ..kernel.native_loader import load_native_module
+from . import fingerprint_profiles as _fingerprint_profiles_mod
 from .fingerprint_profiles import (
     AUTH_FINGERPRINT_PROFILES,
     _CPU_CHOICES_BY_PLATFORM,
@@ -31,7 +32,7 @@ from .fingerprint_profiles import (
     _platform_class,
     browser_family as browser_family,
     hardware_profile_for_family,
-    validate_protocol_fingerprint as validate_protocol_fingerprint,
+    validate_protocol_fingerprint as _py_validate_protocol_fingerprint,
 )
 
 _NATIVE_AUTH_HEADERS = load_native_module(
@@ -41,15 +42,18 @@ _NATIVE_BROWSER_VERSION = getattr(_NATIVE_AUTH_HEADERS, "_browser_version", None
 _NATIVE_FULL_VERSION_LIST = getattr(_NATIVE_AUTH_HEADERS, "_full_version_list", None)
 _NATIVE_ACCEPT_ENCODING_FOR = getattr(_NATIVE_AUTH_HEADERS, "accept_encoding_for", None)
 _NATIVE_ORIGIN_FROM_REFERER = getattr(_NATIVE_AUTH_HEADERS, "origin_from_referer", None)
+_NATIVE_EXTRACT_CHATGPT_CLIENT_VERSION = getattr(_NATIVE_AUTH_HEADERS, "_extract_chatgpt_client_version", None)
+_NATIVE_VALIDATE_PROTOCOL_FINGERPRINT = getattr(_NATIVE_AUTH_HEADERS, "validate_protocol_fingerprint", None)
+_fingerprint_profiles_mod._NATIVE_VALIDATE_PROTOCOL_FINGERPRINT = _NATIVE_VALIDATE_PROTOCOL_FINGERPRINT
 
 
-AUTH_IMPERSONATE = "firefox144"
-DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:144.0) Gecko/20100101 Firefox/144.0"
-DEFAULT_SEC_CH_UA = ""
+AUTH_IMPERSONATE = "firefox155"
+DEFAULT_USER_AGENT = AUTH_FINGERPRINT_PROFILES[AUTH_IMPERSONATE]["user_agent"]
+DEFAULT_SEC_CH_UA = AUTH_FINGERPRINT_PROFILES[AUTH_IMPERSONATE]["sec_ch_ua"]
 #: The web build the `chatgpt`-family requests claim (`data-seq` / `data-build` of
-#: `chatgpt.com/auth/login`, read live 2026-10-12).  The previous pair
-#: (8370486 / prod-fb4a8a2a...) was months stale; the reference project tracks the page the same way.
-CHATGPT_CLIENT_VERSION = "26.1022.91109"
+#: `chatgpt.com/auth/login`, refreshed for the 2026-12 release baseline; live runs
+#: override this dynamically via `observe_chatgpt_document`).
+CHATGPT_CLIENT_VERSION = "26.1202.10418"
 _OBSERVED_CHATGPT_CLIENT_VERSION = ""
 _OBSERVED_CLIENT_VERSION_LOCK = threading.Lock()
 _CHATGPT_DOC_VERSION_PATTERNS = (
@@ -59,8 +63,9 @@ _CHATGPT_DOC_VERSION_PATTERNS = (
 )
 
 
-def observe_chatgpt_document(html: str | None) -> str:
-    """Passively observe ChatGPT's current web client version from login HTML."""
+def _extract_chatgpt_client_version(html: str | None) -> str:
+    if _NATIVE_EXTRACT_CHATGPT_CLIENT_VERSION is not None and (html is None or isinstance(html, str)):
+        return str(_NATIVE_EXTRACT_CHATGPT_CLIENT_VERSION(html))
     text = str(html or "")
     if not text:
         return ""
@@ -69,11 +74,31 @@ def observe_chatgpt_document(html: str | None) -> str:
         if match:
             version = match.group(1).strip()
             if version:
-                with _OBSERVED_CLIENT_VERSION_LOCK:
-                    global _OBSERVED_CHATGPT_CLIENT_VERSION
-                    _OBSERVED_CHATGPT_CLIENT_VERSION = version
                 return version
     return ""
+
+
+def observe_chatgpt_document(html: str | None) -> str:
+    """Passively observe ChatGPT's current web client version from login HTML."""
+    version = _extract_chatgpt_client_version(html)
+    if version:
+        with _OBSERVED_CLIENT_VERSION_LOCK:
+            global _OBSERVED_CHATGPT_CLIENT_VERSION
+            _OBSERVED_CHATGPT_CLIENT_VERSION = version
+        return version
+    return ""
+
+
+def validate_protocol_fingerprint(fingerprint: Mapping[str, object]) -> list[str]:
+    """Return the internal contradictions of a protocol fingerprint (empty = ok)."""
+    _fingerprint_profiles_mod._NATIVE_VALIDATE_PROTOCOL_FINGERPRINT = _NATIVE_VALIDATE_PROTOCOL_FINGERPRINT
+    return _py_validate_protocol_fingerprint(fingerprint)
+
+
+def has_observed_chatgpt_client_version() -> bool:
+    """True once ``observe_chatgpt_document`` has captured a live client version in this process."""
+    with _OBSERVED_CLIENT_VERSION_LOCK:
+        return bool(_OBSERVED_CHATGPT_CLIENT_VERSION)
 
 
 def chatgpt_client_version() -> str:
@@ -159,6 +184,19 @@ def _device_seed() -> str:
         if value:
             return value
     return ""
+
+
+def bound_device_seed() -> str:
+    """Return the device seed bound to the current worker thread, or ``""``."""
+    return _device_seed()
+
+
+def bound_auth_fingerprint_name() -> str:
+    """Return the fingerprint profile name explicitly bound to this thread, or ``""``."""
+    if not getattr(_AUTH_FINGERPRINT_LOCAL, "explicit_profile", False):
+        return ""
+    name = str(getattr(_AUTH_FINGERPRINT_LOCAL, "profile_name", "") or "").strip().lower()
+    return name if name in AUTH_FINGERPRINT_PROFILES else ""
 
 
 def _device_profile(seed: str, platform_class: str = "windows") -> dict[str, object]:
@@ -275,9 +313,20 @@ def supported_profile_names() -> set[str]:
         return {AUTH_IMPERSONATE}
 
 
-#: Legacy Chrome releases kept in ``AUTH_FINGERPRINT_PROFILES`` for explicit
-#: config/test compatibility but excluded from automatic default rotation.
-_LEGACY_DEFAULT_ROTATION_EXCLUDED = frozenset({"chrome124", "chrome131", "chrome136"})
+#: Legacy 2024 releases kept in ``AUTH_FINGERPRINT_PROFILES`` for persisted
+#: account attribution and explicit config/test compatibility, but excluded from
+#: automatic default rotation and weighted sampling.
+_LEGACY_DEFAULT_ROTATION_EXCLUDED = frozenset(
+    {
+        "chrome124",
+        "chrome131",
+        "chrome136",
+        "firefox133",
+        "firefox135",
+        "safari17_0",
+        "safari17_2_ios",
+    }
+)
 
 
 def _configured_auth_profiles():
@@ -315,14 +364,20 @@ _FAMILY_WEIGHTS = {"firefox": 50, "chrome": 25, "safari": 18}
 def fingerprint_profile_weights(names) -> dict[str, float]:
     """Return a {name: weight} map for the given profile names.
 
-    Each family's weight is divided across its members so the family's aggregate
-    share is preserved regardless of version count. Unknown families fall back to
-    the chrome weight so a typo never silently zeroes a profile out.
+    Each family's weight is divided across its active members so the family's
+    aggregate share is preserved regardless of version count. Legacy 2024
+    profiles receive 0.0 weight whenever at least one non-legacy profile is
+    present; unknown families fall back to the chrome weight.
     """
     names = [str(n) for n in names]
-    fam_counts = Counter(_browser_family(n) for n in names)
+    active = [n for n in names if n not in _LEGACY_DEFAULT_ROTATION_EXCLUDED]
+    pool_names = active if active else names
+    fam_counts = Counter(_browser_family(n) for n in pool_names)
     weights: dict[str, float] = {}
     for name in names:
+        if active and name in _LEGACY_DEFAULT_ROTATION_EXCLUDED:
+            weights[name] = 0.0
+            continue
         fam = _browser_family(name)
         base = _FAMILY_WEIGHTS.get(fam, _FAMILY_WEIGHTS["chrome"])
         weights[name] = base / max(1, fam_counts[fam])
@@ -336,14 +391,19 @@ def select_auth_fingerprint(rotate=False):
     configured = str(cfg.get("profile") or AUTH_IMPERSONATE).strip().lower()
     if rotate and mode in {"rotate", "random", "per_account"}:
         weights = fingerprint_profile_weights(names)
+        positive = [name for name in names if weights.get(name, 0.0) > 0.0] or names
         previous = getattr(_AUTH_FINGERPRINT_LOCAL, "profile_name", "")
         # Avoid repeating the immediately-previous profile for a more even spread,
-        # but fall back to the full set if there is only one candidate.
-        candidates = [name for name in names if name != previous] or names
-        name = random.SystemRandom().choices(candidates, weights=[weights[n] for n in candidates], k=1)[0]
+        # but fall back to the active positive-weight set if there is only one candidate.
+        candidates = [name for name in positive if name != previous] or positive
+        cand_weights = [weights[n] for n in candidates]
+        if sum(cand_weights) <= 0.0:
+            cand_weights = [1.0] * len(candidates)
+        name = random.SystemRandom().choices(candidates, weights=cand_weights, k=1)[0]
     else:
         name = configured if configured in names else names[0]
     _AUTH_FINGERPRINT_LOCAL.profile_name = name
+    _AUTH_FINGERPRINT_LOCAL.explicit_profile = False
     return dict(AUTH_FINGERPRINT_PROFILES[name])
 
 
@@ -357,6 +417,7 @@ def set_auth_fingerprint(name: str) -> None:
     profile_name = str(name or "").strip().lower()
     if profile_name in AUTH_FINGERPRINT_PROFILES:
         _AUTH_FINGERPRINT_LOCAL.profile_name = profile_name
+        _AUTH_FINGERPRINT_LOCAL.explicit_profile = True
 
 
 def current_auth_fingerprint():
@@ -371,10 +432,16 @@ def current_auth_fingerprint():
     # disagree about the browser. This also keeps dry-run/unit-test callers
     # deterministic while capability checks remain authoritative for live use.
     cfg = _auth_fingerprint_config()
-    configured = str(cfg.get("profile") or AUTH_IMPERSONATE).strip().lower()
-    if configured in AUTH_FINGERPRINT_PROFILES:
-        _AUTH_FINGERPRINT_LOCAL.profile_name = configured
-        return dict(AUTH_FINGERPRINT_PROFILES[configured])
+    explicit_profile = str(cfg.get("profile") or "").strip().lower()
+    if explicit_profile in AUTH_FINGERPRINT_PROFILES:
+        _AUTH_FINGERPRINT_LOCAL.profile_name = explicit_profile
+        _AUTH_FINGERPRINT_LOCAL.explicit_profile = False
+        return dict(AUTH_FINGERPRINT_PROFILES[explicit_profile])
+    default_name = AUTH_IMPERSONATE if AUTH_IMPERSONATE in supported else _configured_auth_profiles()[0]
+    if default_name in AUTH_FINGERPRINT_PROFILES:
+        _AUTH_FINGERPRINT_LOCAL.profile_name = default_name
+        _AUTH_FINGERPRINT_LOCAL.explicit_profile = False
+        return dict(AUTH_FINGERPRINT_PROFILES[default_name])
     if name not in AUTH_FINGERPRINT_PROFILES or name not in supported:
         return select_auth_fingerprint(rotate=True)
     return dict(AUTH_FINGERPRINT_PROFILES[name])
@@ -404,14 +471,15 @@ def auth_fingerprint_capabilities() -> dict[str, list[str]]:
     """Return configured profiles the **active backend** can provide."""
     cfg = _auth_fingerprint_config()
     raw = cfg.get("profiles")
+    installed = supported_profile_names()
     if isinstance(raw, str):
         configured = [item.strip().lower() for item in raw.replace(";", ",").split(",") if item.strip()]
     elif isinstance(raw, (list, tuple)):
         configured = [str(item or "").strip().lower() for item in raw if str(item or "").strip()]
     else:
         profile = str(cfg.get("profile") or "").strip().lower()
-        configured = [profile] if profile else [AUTH_IMPERSONATE]
-    installed = supported_profile_names()
+        fallback = AUTH_IMPERSONATE if AUTH_IMPERSONATE in installed else _configured_auth_profiles()[0]
+        configured = [profile] if profile else [fallback]
     known = set(AUTH_FINGERPRINT_PROFILES)
     available = sorted(name for name in configured if name in known and name in installed)
     missing = sorted(name for name in configured if name not in known or name not in installed)
@@ -816,3 +884,11 @@ def chatgpt_headers(did: str = "", **kwargs) -> dict[str, str]:
 def openai_auth_headers_lower(did: str = "", extra: dict | None = None, **kwargs) -> dict[str, str]:
     headers = openai_auth_headers(did, extra=extra, **kwargs)
     return {str(k).lower(): v for k, v in headers.items()}
+
+
+from . import tls_fingerprint as _tls_fingerprint  # noqa: E402
+
+
+def apply_auth_tls_fingerprint(session, config=None):
+    """Apply the current thread's per-account TLS extension order to ``session``."""
+    return _tls_fingerprint.apply_to_session(session, config)

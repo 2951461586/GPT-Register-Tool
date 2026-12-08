@@ -54,12 +54,9 @@ _LOGGER = logging.getLogger(__name__)
 def _otp_navigation_headers_enabled(workflow: RegistrationWorkflow) -> bool:
     """``registration.otp_navigation_headers`` (default **False**).
 
-    turb sends ``sec-fetch-site: same-origin`` + ``sec-fetch-user: ?1`` on the
-    ``email-otp/send`` navigation; this repo sends only ``Accept`` + ``Referer``
-    (``http_utils._follow_continue_url``).  Those two headers are how a real
-    top-level navigation declares itself, and the repo already learned that
-    lesson for the password page (2026-10-07 scan P1-A), so the OTP send gets
-    the same treatment as its own single-variable switch.
+    Concluded as password-lane/``reference_lane`` only: the default passwordless
+    lane dispatches via ``passwordless/send-otp`` where this GET header toggle
+    does not run, while ``apply_reference_lane`` enables it for password mode.
     """
     return registration_flag(workflow.config, "otp_navigation_headers", False)
 
@@ -67,47 +64,12 @@ def _otp_navigation_headers_enabled(workflow: RegistrationWorkflow) -> bool:
 def _otp_validate_sentinel_enabled(workflow: RegistrationWorkflow) -> bool:
     """``registration.otp_validate_sentinel`` (default **False**).
 
-    turb mints a fresh ``authorize_continue`` Sentinel and attaches it (plus its
-    SO) to ``email-otp/validate`` -- its config comments the measurement
-    ("2026-09-14 Roxy 成功样本中 email-otp/validate 同时携带 Sentinel 与 SO").
-    This repo passes ``use_sentinel=False`` there.  Single variable: it only
-    decides whether the validate request carries the pair.
+    Concluded as ``reference_lane``-scoped: passwordless ``email-otp/validate``
+    accepts codes without a Sentinel pair (avoiding an extra ``/sentinel/req``
+    round-trip), while ``apply_reference_lane`` enables ``authorize_continue``
+    Sentinel + SO headers on the password lane.
     """
     return registration_flag(workflow.config, "otp_validate_sentinel", False)
-
-
-def _otp_validate_sentinel_flow(workflow: RegistrationWorkflow) -> str:
-    """Which Sentinel flow ``email-otp/validate`` should carry.
-
-    ``registration.otp_validate_email_otp_validate_flow`` (default **False**).
-
-    **False** (default, unchanged): ``authorize_continue`` -- turb's
-    2026-09-14 observation, the pair this repo has sent since then.
-
-    **True**: ``email_otp_validate`` -- the flow name the current web client
-    binds to this endpoint. The 2026-10-28 HAR of a complete passwordless
-    registration shows ``token.flow`` **and** ``so.flow`` set to
-    ``email_otp_validate`` on ``POST /api/accounts/email-otp/validate``, while
-    ``passwordless/send-otp`` (``authorize_continue``) and ``create_account``
-    (``oauth_create_account``) in the same transaction keep their own flows. So
-    this is not a rename of the whole lane: it is one endpoint's flow that
-    changed.
-
-    Why a toggle and not a straight swap: both readings currently pass, which is
-    exactly the signature of a server-side flow name that is informational --
-    or of a gate that ignores the difference on one path and enforces it on
-    another. Only a same-exit A/B separates them. See
-    ``docs/audits/scans/scan-2026-10-31-har-passwordless-codex-webview.md``.
-    """
-    if registration_flag(workflow.config, "otp_validate_email_otp_validate_flow", False):
-        # The name's owner is ``sentinel.client``; importing it locally keeps the
-        # ``registration -> sms_tool.sentinel`` import-layer pair at one
-        # module-level edge (the same reason ``sentinel_stages.issue_sentinel``
-        # imports its issuer inside the function). Reached only on the A/B arm.
-        from ..sentinel import EMAIL_OTP_VALIDATE_FLOW
-
-        return EMAIL_OTP_VALIDATE_FLOW
-    return "authorize_continue"
 
 
 def _otp_external_url_branch_enabled(workflow: RegistrationWorkflow) -> bool:
@@ -465,18 +427,12 @@ def validate_email_otp(workflow: RegistrationWorkflow) -> None:
     sentinel_data = s.sentinel_data
     if _otp_validate_sentinel_enabled(workflow):
         # Mechanism line for ``p1-16-otp-validate-sentinel``: unconditional
-        # inside the toggle's branch.
+        # inside the toggle's branch. P1-18 (30/arm A/B, 2026-10-31) confirmed
+        # the endpoint does not enforce a distinct flow name (29/30 vs 30/30),
+        # so ``otp_validate_email_otp_validate_flow`` is retired onto ``authorize_continue``.
         _emit(_LOGGER, "  OTP validate sentinel")
-        flow = _otp_validate_sentinel_flow(workflow)
-        if flow != "authorize_continue":
-            # Mechanism line for ``p1-18-otp-validate-flow`` (P1-18 A/B). Emitted
-            # only on the treatment arm, so the marker's *presence* identifies the
-            # arm -- ``registration_ab.build_record`` can only test presence, not
-            # which value a line carries. Goes through ``operator_output.emit`` so
-            # it reaches both the log and the stdout mirror the collector reads.
-            _emit(_LOGGER, "  OTP validate sentinel flow=%s", flow)
         try:
-            issued = workflow._issue_sentinel(flow, force_fresh=True)
+            issued = workflow._issue_sentinel("authorize_continue", force_fresh=True)
             sentinel_data = {"sentinel_token": issued.token, "sentinel_so_token": issued.so_token}
             use_sentinel = True
         except Exception as exc:  # broad-except: compat

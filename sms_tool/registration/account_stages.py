@@ -38,6 +38,7 @@ _NATIVE_STRIP_PROMPT_QUERY = getattr(_NATIVE_ACCOUNT_STAGES_URL, "_strip_prompt_
 from curl_cffi import requests as curl_requests
 
 from . import checkpoint as registration_checkpoint
+from . import warmup as _warmup
 from ..desktop.ipc import emit_event
 from ..kernel.failure_registry import PASSWORDLESS_SIGNUP_CODE, is_passwordless_signup_mismatch
 from ..observability.operator_output import emit as _emit
@@ -681,6 +682,8 @@ def probe_access_token(workflow: RegistrationWorkflow) -> None:
         **probe_kwargs,
     )
     _emit(_LOGGER, "  Access token probe: HTTP %s", s.at_probe.get("status_code") or "unknown")
+    if s.at_probe.get("status_code") == 200 and not _warmup.warmup_enabled(workflow.config):
+        _warmup.prefetch_accounts_check_on_warm_session(workflow)
     workflow._persist_checkpoint(
         "at_probe_complete" if s.at_probe.get("status_code") == 200 else "at_probe_transport_unknown"
     )

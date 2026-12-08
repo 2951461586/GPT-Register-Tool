@@ -198,7 +198,10 @@ pub fn find_form_by_fields(
     for m in RE_FORM_BLOCK.find_iter(&html) {
         let form_html = m.as_str();
         let form_lower = form_html.to_lowercase();
-        if needles.iter().any(|name| form_lower.contains(name.as_str())) {
+        if needles
+            .iter()
+            .any(|name| form_lower.contains(name.as_str()))
+        {
             let action = form_action(form_html, &current_url)?;
             let mut fields = hidden_fields_map(form_html);
             fields.extend(input_fields_map(form_html));
@@ -216,7 +219,10 @@ pub fn find_signup_form(
     find_form_by_fields(
         html,
         current_url,
-        SIGNUP_FIELD_NAMES.iter().map(|s| (*s).to_string()).collect(),
+        SIGNUP_FIELD_NAMES
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
     )
 }
 

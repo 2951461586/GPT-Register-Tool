@@ -88,12 +88,19 @@ class ChatGPTStripeCapabilityTransport:
 
         cookie_header = str((auth_context or {}).get("cookie_header") or "")
         device_id = str((auth_context or {}).get("device_id") or (auth_context or {}).get("oai_did") or "").strip()
+        raw_identity = (auth_context or {}).get("identity_context") if isinstance(auth_context, Mapping) else None
+        fp_profile = str(
+            (auth_context or {}).get("auth_fingerprint_profile")
+            or (raw_identity.get("fingerprint_key") if isinstance(raw_identity, Mapping) else "")
+            or ""
+        ).strip()
         headers = {
             "x-openai-target-path": CHECKOUT_PATH,
             "x-openai-target-route": CHECKOUT_PATH,
         }
         if device_id:
             headers["OAI-Device-Id"] = device_id
+        extra_wire_kw = {"profile_name": fp_profile} if fp_profile else {}
         try:
             response = _payment_wire._checkout_post(
                 CHECKOUT_URL,
@@ -103,6 +110,7 @@ class ChatGPTStripeCapabilityTransport:
                 proxy,
                 timeout,
                 extra_headers=headers,
+                **extra_wire_kw,
             )
         except Exception as exc:
             raise CapabilityProbeError(
@@ -192,6 +200,13 @@ class ChatGPTStripeCapabilityTransport:
         try:
             cookie_header = str(auth_context.get("cookie_header") or "")
             device_id = str(auth_context.get("device_id") or auth_context.get("oai_did") or "").strip()
+            raw_identity = auth_context.get("identity_context") if isinstance(auth_context, Mapping) else None
+            fp_profile = str(
+                auth_context.get("auth_fingerprint_profile")
+                or (raw_identity.get("fingerprint_key") if isinstance(raw_identity, Mapping) else "")
+                or ""
+            ).strip()
+            extra_wire_kw = {"profile_name": fp_profile} if fp_profile else {}
             response = _payment_wire._checkout_get(
                 f"{endpoints.CHATGPT_BASE}/backend-api/payments/checkout/{processor}/{checkout.checkout_session_id}",
                 access_token,
@@ -199,6 +214,7 @@ class ChatGPTStripeCapabilityTransport:
                 proxy,
                 timeout,
                 extra_headers={"OAI-Device-Id": device_id} if device_id else None,
+                **extra_wire_kw,
             )
             return _response_json(
                 response,

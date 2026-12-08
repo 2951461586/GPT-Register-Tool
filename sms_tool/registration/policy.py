@@ -10,13 +10,28 @@ without importing this policy module.
 """
 
 from dataclasses import dataclass
+from typing import Any
 
-from ..kernel.error_classification import classify_error, error_text, is_terminal_registration_error
+from ..kernel.error_classification import (
+    SOCKET_RESET_MARKERS as SOCKET_RESET_MARKERS,
+    classify_error,
+    error_text,
+    is_socket_reset_error as is_socket_reset_error,
+    is_terminal_registration_error,
+    load_native_module,
+)
 from ..kernel.failure_registry import (
     ADVICE as _ADVICE,
+    DEAD_END_MARKERS,
     PASSWORD_CLAIMED_MARKER,
     RETRYABLE_CLASSES as RETRYABLE_CLASSES,
 )
+
+_NATIVE_REGISTRATION_POLICY = load_native_module(
+    "sms-kernel-rs", "sms_kernel_rs.registration_policy", "RUST_ANYTHING_UNIT_REGISTRATION_POLICY"
+)
+_NATIVE_RETRY_DECISION_FIELDS = getattr(_NATIVE_REGISTRATION_POLICY, "retry_decision_fields", None)
+_NATIVE_INPUT_TYPES = (str, dict, type(None), bool, int, float, list)
 
 
 @dataclass(frozen=True)
@@ -34,43 +49,44 @@ class RetryDecision:
         return self.attempt_retryable
 
 
-def registration_retry_decision(error, *, failure_class: str = "") -> RetryDecision:
-    text = error_text(error)
-    category = failure_class or classify_error(error)
-    terminal = is_terminal_registration_error(error)
+def dead_end_reason(value: Any) -> str:
+    """Return the matched marker when ``value`` is a permanent dead end."""
+    text = str(value or "").casefold()
+    for marker in DEAD_END_MARKERS:
+        if marker in text:
+            return marker
+    return ""
+
+
+def retry_decision_fields(value: Any, failure_class: str = "") -> tuple[str, bool, bool, str, bool, str]:
+    """Pure tuple policy worker accelerated by ``sms_kernel_rs.registration_policy``."""
+    if (
+        _NATIVE_RETRY_DECISION_FIELDS is not None
+        and isinstance(value, _NATIVE_INPUT_TYPES)
+        and isinstance(failure_class, str)
+    ):
+        try:
+            out = _NATIVE_RETRY_DECISION_FIELDS(value, failure_class)
+            return (str(out[0]), bool(out[1]), bool(out[2]), str(out[3]), bool(out[4]), str(out[5]))
+        except TypeError:
+            pass
+    text = error_text(value)
+    category = failure_class or classify_error(value)
+    terminal = is_terminal_registration_error(value)
     advice = next((value for code, value in _ADVICE.items() if code in text), "")
     password_claimed = PASSWORD_CLAIMED_MARKER in text
     attempt_retryable = category in RETRYABLE_CLASSES and not terminal and not password_claimed
 
-    # These three decisions used to be collapsed into ``retryable``:
-    # whether to retry the same account now, whether a later batch may try it,
-    # and what durable guard state to retain. Keep the policy pure while the
-    # retry guard continues to own mutable cross-batch state (ADR-0009).
     if password_claimed:
-        # The password was accepted, so every new session is routed to login
-        # (``invalid_auth_step``): neither this batch nor a later one can finish it.
         future_batch_eligible = False
         guard_action = "dead_end"
     elif "email_otp_send_stuck" in text:
         future_batch_eligible = True
         guard_action = "otp_pending"
-    elif any(
-        marker in text
-        for marker in (
-            "user_already_exists",
-            "identity_provider_mismatch",
-            "signup_routed_to_login",
-            "auth_session_recovery_expired",
-            "auth_session_recovery_exhausted",
-            "auth_session_recovery_context_missing",
-        )
-    ):
+    elif any(marker in text for marker in DEAD_END_MARKERS if marker != PASSWORD_CLAIMED_MARKER):
         future_batch_eligible = False
         guard_action = "dead_end"
     elif terminal:
-        # Terminal means "do not repeat this account now". A small set of
-        # transient terminal verdicts remains eligible only after a later
-        # batch cooldown; all other terminal markers leave no guard entry.
         future_batch_eligible = any(
             marker in text
             for marker in (
@@ -97,11 +113,25 @@ def registration_retry_decision(error, *, failure_class: str = "") -> RetryDecis
         future_batch_eligible = False
         guard_action = "none"
 
+    return (
+        category,
+        attempt_retryable,
+        future_batch_eligible,
+        guard_action,
+        category == "account",
+        advice,
+    )
+
+
+def registration_retry_decision(error, *, failure_class: str = "") -> RetryDecision:
+    cls_code, attempt_retryable, future_batch_eligible, guard_action, dropped, advice = retry_decision_fields(
+        error, str(failure_class or "")
+    )
     return RetryDecision(
-        failure_class=category,
+        failure_class=cls_code,
         attempt_retryable=attempt_retryable,
         future_batch_eligible=future_batch_eligible,
         guard_action=guard_action,
-        dropped=category == "account",
+        dropped=dropped,
         advice=advice,
     )

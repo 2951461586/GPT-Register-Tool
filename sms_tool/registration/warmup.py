@@ -22,9 +22,11 @@ from __future__ import annotations
 
 import logging
 import random
+import re
 import time
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 from ..transport.auth_headers import auth_impersonate, chatgpt_headers
 from ..observability.operator_output import emit as _emit
@@ -99,6 +101,226 @@ def dwell_range(config: Any) -> tuple[float, float]:
     return (hi, lo) if hi < lo else (lo, hi)
 
 
+_UUID_RE = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.I)
+
+
+def _warm_personal_account_id(accounts: Mapping[str, Any]) -> str:
+    unique: dict[str, Mapping[str, Any]] = {}
+    has_structure = False
+    for key, value in accounts.items():
+        if not isinstance(value, Mapping):
+            continue
+        raw_acc = value.get("account")
+        account = raw_acc if isinstance(raw_acc, Mapping) else value
+        if str(account.get("structure") or "").strip():
+            has_structure = True
+        raw_key = str(key or "").strip()
+        aid = str(
+            account.get("account_id") or account.get("id") or (raw_key if _UUID_RE.match(raw_key) else "")
+        ).strip()
+        if aid and aid != "default":
+            unique[aid] = account
+    for aid, account in unique.items():
+        if str(account.get("structure") or "").strip().lower() == "personal":
+            return aid
+    if has_structure:
+        return ""
+    return next(iter(unique), "")
+
+
+def _record_prefetched_accounts_check(runtime: Any, response: Any) -> dict[str, Any] | None:
+    """Attach a 200 ``accounts/check`` JSON body to ``runtime.at_probe`` if valid."""
+    json_fn = getattr(response, "json", None)
+    if not callable(json_fn):
+        return None
+    try:
+        body = json_fn()
+    except (ValueError, TypeError, RuntimeError):
+        return None
+    if not isinstance(body, dict) or not isinstance(
+        body.get("accounts") or (body.get("data") or {}).get("accounts"), dict
+    ):
+        return None
+    at_probe = getattr(runtime, "at_probe", None)
+    if isinstance(at_probe, dict):
+        entry: dict[str, Any] = {
+            "status_code": 200,
+            "body": body,
+            "fetched_at": int(time.time()),
+        }
+        at_probe["accounts_check"] = entry
+        return entry
+    return None
+
+
+def _prefetch_coupons_on_warm_session(
+    session: Any,
+    chat_base: str,
+    headers: dict[str, str],
+    prefetched: dict[str, Any],
+) -> None:
+    """Piggyback read-only Plus & Team trial coupon probes onto the warm HTTP/2 session."""
+    body = prefetched.get("body")
+    if not isinstance(body, Mapping):
+        return
+    accounts = body.get("accounts")
+    if not isinstance(accounts, Mapping):
+        data = body.get("data")
+        accounts = data.get("accounts") if isinstance(data, Mapping) else None
+    if not isinstance(accounts, Mapping):
+        return
+    item = accounts.get("default") if isinstance(accounts.get("default"), Mapping) else None
+    if item is None:
+        item = next((v for k, v in accounts.items() if k != "default" and isinstance(v, Mapping)), None)
+    if not isinstance(item, Mapping):
+        return
+    raw_acc = item.get("account")
+    account = raw_acc if isinstance(raw_acc, Mapping) else {}
+    raw_ent = item.get("entitlement")
+    entitlement = raw_ent if isinstance(raw_ent, Mapping) else {}
+    plan_type = str(account.get("plan_type") or "").strip().lower()
+    if not entitlement.get("has_active_subscription") and plan_type in {"", "free"}:
+        promo = item.get("eligible_promo_campaigns")
+        plus_campaign = promo.get("plus") if isinstance(promo, Mapping) else None
+        campaign_id = (
+            str(plus_campaign.get("id") or "").strip() if isinstance(plus_campaign, Mapping) else ""
+        ) or "plus-1-month-free"
+        plus_url = (
+            f"{chat_base}/backend-api/promo_campaign/check_coupon"
+            f"?coupon={quote(campaign_id, safe='')}&is_coupon_from_query_param=true"
+        )
+        try:
+            plus_resp = session.get(
+                plus_url,
+                headers=headers,
+                timeout=10,
+                impersonate=auth_impersonate(),
+                allow_redirects=False,
+            )
+            if int(getattr(plus_resp, "status_code", 0) or 0) == 200:
+                plus_body = plus_resp.json()
+                if isinstance(plus_body, dict):
+                    prefetched["plus_coupon"] = {
+                        "status_code": 200,
+                        "campaign_id": campaign_id,
+                        "body": plus_body,
+                    }
+        except (OSError, TimeoutError, RuntimeError, ValueError, TypeError, KeyError, AttributeError):
+            pass
+
+    personal_id = _warm_personal_account_id(accounts)
+    if not personal_id:
+        return
+    team_url = (
+        f"{chat_base}/backend-api/promo_campaign/check_coupon?coupon=team-1-month-free&is_coupon_from_query_param=true"
+    )
+    team_headers = {**headers, "Chatgpt-Account-Id": personal_id}
+    try:
+        team_resp = session.get(
+            team_url,
+            headers=team_headers,
+            timeout=10,
+            impersonate=auth_impersonate(),
+            allow_redirects=False,
+        )
+        if int(getattr(team_resp, "status_code", 0) or 0) == 200:
+            team_body = team_resp.json()
+            if isinstance(team_body, dict):
+                prefetched["team_coupon"] = {
+                    "status_code": 200,
+                    "campaign_id": "team-1-month-free",
+                    "account_id": personal_id,
+                    "body": team_body,
+                }
+    except (OSError, TimeoutError, RuntimeError, ValueError, TypeError, KeyError, AttributeError):
+        pass
+
+
+def _prefetch_exit_trace_on_warm_session(
+    runtime: Any,
+    session: Any,
+    chat_base: str,
+    headers: dict[str, str],
+) -> None:
+    """Piggyback ``cdn-cgi/trace`` onto the warm ``chatgpt.com`` HTTP/2 stream for sticky-SID exit IP attribution."""
+    if not str(getattr(runtime, "proxy", "") or "").strip():
+        return
+    at_probe = getattr(runtime, "at_probe", None)
+    if not isinstance(at_probe, dict) or str(at_probe.get("exit_ip") or "").strip():
+        return
+    try:
+        trace_resp = session.get(
+            f"{chat_base}/cdn-cgi/trace",
+            headers={**headers, "Accept": "text/plain,*/*"},
+            timeout=5,
+            impersonate=auth_impersonate(),
+            allow_redirects=False,
+        )
+        if int(getattr(trace_resp, "status_code", 0) or 0) != 200:
+            return
+        text = str(getattr(trace_resp, "text", "") or "")
+        ip = ""
+        loc = ""
+        for raw_line in text.splitlines():
+            key, sep, value = raw_line.partition("=")
+            if not sep:
+                continue
+            k = key.strip()
+            v = value.strip()
+            if k == "ip" and v:
+                ip = v
+            elif k == "loc" and len(v) == 2 and v.isalpha():
+                loc = v.upper()
+        if ip:
+            at_probe["exit_ip"] = ip
+            if loc:
+                at_probe["exit_country"] = loc
+    except (OSError, TimeoutError, RuntimeError, ValueError, TypeError, KeyError, AttributeError):
+        return
+
+
+def prefetch_accounts_check_on_warm_session(workflow: RegistrationWorkflow) -> None:
+    """Piggyback ``accounts/check`` and coupon probes onto the warm registration HTTP/2 stream.
+
+    Eliminates redundant cold-connection ``accounts/check`` and ``check_coupon``
+    round-trips during post-save promotion probing. Only runs on real transport
+    sessions (``curl_options`` or ``_sms_http_backend``) and never alters
+    registration outcome on failure.
+    """
+    s = workflow.runtime
+    if not (s.access_token and s.session is not None):
+        return
+    if not (hasattr(s.session, "curl_options") or hasattr(s.session, "_sms_http_backend")):
+        return
+    chat_base = str(s.chat_base or "").rstrip("/")
+    if not chat_base:
+        return
+    at_probe = getattr(s, "at_probe", None)
+    if isinstance(at_probe, dict) and isinstance(at_probe.get("accounts_check"), dict):
+        return
+    country = str(getattr(workflow, "fingerprint_country", "") or "").upper()
+    tz = _TZ_OFFSET_MIN.get(country, 0)
+    url = f"{chat_base}/backend-api/accounts/check/v4-2023-04-27?timezone_offset_min={tz}"
+    headers = chatgpt_headers(s.device_id, accept="application/json")
+    headers["Authorization"] = f"Bearer {s.access_token}"
+    headers["Referer"] = f"{chat_base}/"
+    try:
+        response = s.session.get(
+            url,
+            headers=headers,
+            timeout=15,
+            impersonate=auth_impersonate(),
+            allow_redirects=False,
+        )
+        if int(getattr(response, "status_code", 0) or 0) == 200:
+            prefetched = _record_prefetched_accounts_check(s, response)
+            if prefetched is not None:
+                _prefetch_coupons_on_warm_session(s.session, chat_base, headers, prefetched)
+            _prefetch_exit_trace_on_warm_session(s, s.session, chat_base, headers)
+    except (OSError, TimeoutError, RuntimeError, ValueError, TypeError, KeyError, AttributeError):
+        return
+
+
 def run_post_signup_warmup(
     workflow: RegistrationWorkflow,
     *,
@@ -133,6 +355,8 @@ def run_post_signup_warmup(
                     allow_redirects=False,
                 )
                 status = int(getattr(response, "status_code", 0) or 0)
+                if status == 200 and path.startswith("/accounts/check/"):
+                    _record_prefetched_accounts_check(s, response)
             except Exception:  # broad-except: compat
                 status = 0
             statuses.append(status)
@@ -164,4 +388,11 @@ def run_post_signup_warmup(
     return result
 
 
-__all__ = ["WARMUP_PATHS", "dwell_range", "run_post_signup_warmup", "tz_offset_minutes", "warmup_enabled"]
+__all__ = [
+    "WARMUP_PATHS",
+    "dwell_range",
+    "prefetch_accounts_check_on_warm_session",
+    "run_post_signup_warmup",
+    "tz_offset_minutes",
+    "warmup_enabled",
+]

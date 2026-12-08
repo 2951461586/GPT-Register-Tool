@@ -286,3 +286,12 @@ def test_the_audit_row_for_an_ordinary_failure_stays_failed(tmp_path, _storage_a
     _persist_registration_result_core(_args(), data, str(tmp_path), ctx)
 
     assert [row["state"] for row in _storage_audit] == ["failed"]
+
+
+def test_a_successful_registration_writes_one_active_audit_row(tmp_path, _storage_audit):
+    ctx, _calls = _ctx()
+    data = {"success": True, "email": "ok@example.test", "access_token": "tok"}
+
+    _persist_registration_result_core(_args(), data, str(tmp_path), ctx)
+
+    assert [row["state"] for row in _storage_audit] == ["active"]

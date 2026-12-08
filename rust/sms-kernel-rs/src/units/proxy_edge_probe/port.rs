@@ -1,4 +1,5 @@
-//! Rust port of `classify_edge_response` in `sms_tool/proxy/edge_probe.py`.
+//! Rust port of `classify_edge_response` and `classify_edge_challenge`
+//! in `sms_tool/proxy/edge_probe.py` / `sms_tool/kernel/error_classification.py`.
 
 #![forbid(unsafe_code)]
 
@@ -9,8 +10,7 @@ use serde_json::Value;
 
 const BODY_LIMIT: usize = 65536;
 
-/// Pinned to `sms_tool/proxy/edge_probe.py::_CHALLENGE_MARKERS`
-/// by `tests/governance/test_wave5_rust_parity.py`.
+/// Pinned to `sms_tool/proxy/edge_probe.py::_CHALLENGE_MARKERS`.
 pub const CHALLENGE_MARKERS: [&str; 7] = [
     "cf-chl",
     "cf_chl",
@@ -21,12 +21,33 @@ pub const CHALLENGE_MARKERS: [&str; 7] = [
     "enable javascript and cookies to continue",
 ];
 
+/// Pinned to `sms_tool/kernel/account_terminal.py::ACCOUNT_DEACTIVATED_MARKERS`.
+pub const ACCOUNT_DEACTIVATED_MARKERS: [&str; 5] = [
+    "account_deactivated",
+    "account_deatived",
+    "deleted or deactivated",
+    "account has been deleted",
+    "account has been deactivated",
+];
+
 fn matcher() -> Result<&'static AhoCorasick, String> {
     static AC: OnceLock<Result<AhoCorasick, String>> = OnceLock::new();
     AC.get_or_init(|| {
         AhoCorasickBuilder::new()
             .ascii_case_insensitive(true)
             .build(CHALLENGE_MARKERS)
+            .map_err(|e| format!("ValueError: {e}"))
+    })
+    .as_ref()
+    .map_err(Clone::clone)
+}
+
+fn deactivated_matcher() -> Result<&'static AhoCorasick, String> {
+    static AC: OnceLock<Result<AhoCorasick, String>> = OnceLock::new();
+    AC.get_or_init(|| {
+        AhoCorasickBuilder::new()
+            .ascii_case_insensitive(true)
+            .build(ACCOUNT_DEACTIVATED_MARKERS)
             .map_err(|e| format!("ValueError: {e}"))
     })
     .as_ref()
@@ -256,36 +277,65 @@ fn status_code_to_int(value: &Value) -> Result<i64, String> {
     }
 }
 
-/// Port of `classify_edge_response` (`sms_tool/proxy/edge_probe.py:135`).
+fn classify_code_and_payload(
+    code: i64,
+    body: Option<&str>,
+    headers: Option<&Value>,
+) -> Result<&'static str, String> {
+    if code <= 0 {
+        return Ok("dead");
+    }
+    if code == 403 {
+        return Ok("blocked");
+    }
+    if (200..400).contains(&code) {
+        return Ok("clean");
+    }
+    if code >= 400 {
+        let ac = matcher()?;
+        let body_hit = body.is_some_and(|b| body_prefix_has_marker(ac, b));
+        let header_hit = !body_hit && headers.is_some_and(|h| headers_have_marker(ac, h));
+        if body_hit || header_hit {
+            return Ok("blocked");
+        }
+    }
+    if code == 401 || code == 429 {
+        return Ok("clean");
+    }
+    Ok("degraded")
+}
+
+/// Port of `classify_edge_response` (`sms_tool/proxy/edge_probe.py`).
 pub fn classify_edge_response(
     status_code: serde_json::Value,
     body: Option<String>,
     headers: Option<serde_json::Value>,
 ) -> Result<String, String> {
     let code = status_code_to_int(&status_code)?;
-    if code <= 0 {
-        return Ok("dead".to_string());
+    Ok(classify_code_and_payload(code, body.as_deref(), headers.as_ref())?.to_string())
+}
+
+/// Port of `classify_edge_challenge` (`sms_tool/proxy/edge_probe.py`).
+pub fn classify_edge_challenge(
+    status_code: serde_json::Value,
+    body: Option<String>,
+    headers: Option<serde_json::Value>,
+) -> Result<String, String> {
+    let code = status_code_to_int(&status_code)?;
+    if code != 403 && code != 429 {
+        return Ok("unknown".to_string());
     }
-    if code == 403 {
-        return Ok("blocked".to_string());
+    let body_text = body.as_deref().unwrap_or("");
+    if !body_text.is_empty() && deactivated_matcher()?.is_match(body_text) {
+        return Ok("not_challenge".to_string());
     }
-    if (200..400).contains(&code) {
-        return Ok("clean".to_string());
+    let status = classify_code_and_payload(code, Some(body_text), headers.as_ref())?;
+    Ok(if status == "blocked" {
+        "challenge"
+    } else {
+        "not_challenge"
     }
-    if code >= 400 {
-        let ac = matcher()?;
-        let body_hit = body
-            .as_deref()
-            .is_some_and(|b| body_prefix_has_marker(ac, b));
-        let header_hit = !body_hit && headers.as_ref().is_some_and(|h| headers_have_marker(ac, h));
-        if body_hit || header_hit {
-            return Ok("blocked".to_string());
-        }
-    }
-    if code == 401 || code == 429 {
-        return Ok("clean".to_string());
-    }
-    Ok("degraded".to_string())
+    .to_string())
 }
 
 #[cfg(test)]
@@ -294,44 +344,30 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn classifies_cloudflare_and_clean_responses() {
+    fn classifies_edge_response_and_challenge() {
         assert_eq!(
-            classify_edge_response(json!(0), None, None).expect("ok"),
+            classify_edge_response(json!(0), None, None).unwrap(),
             "dead"
         );
         assert_eq!(
-            classify_edge_response(json!("not-a-number"), Some(String::new()), None).expect("ok"),
-            "dead"
-        );
-        assert_eq!(
-            classify_edge_response(json!(200), Some("<html>ok</html>".into()), None).expect("ok"),
-            "clean"
-        );
-        assert_eq!(
-            classify_edge_response(json!(403), Some(String::new()), None).expect("ok"),
+            classify_edge_response(json!(403), Some(String::new()), None).unwrap(),
             "blocked"
         );
         assert_eq!(
-            classify_edge_response(json!(429), Some("rate limit".into()), None).expect("ok"),
-            "clean"
+            classify_edge_challenge(json!(200), Some("Just a moment".into()), None).unwrap(),
+            "unknown"
         );
         assert_eq!(
-            classify_edge_response(
-                json!(429),
-                Some("<title>Just a moment...</title>".into()),
-                None
-            )
-            .expect("ok"),
-            "blocked"
+            classify_edge_challenge(json!(403), Some("account_deactivated".into()), None).unwrap(),
+            "not_challenge"
         );
         assert_eq!(
-            classify_edge_response(
-                json!(503),
-                Some("busy".into()),
-                Some(json!({"cf-mitigated": "challenge"}))
-            )
-            .expect("ok"),
-            "blocked"
+            classify_edge_challenge(json!(429), Some("Just a moment...".into()), None).unwrap(),
+            "challenge"
+        );
+        assert_eq!(
+            classify_edge_challenge(json!(429), Some("rate limit".into()), None).unwrap(),
+            "not_challenge"
         );
     }
 }

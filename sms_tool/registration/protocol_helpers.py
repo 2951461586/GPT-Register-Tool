@@ -13,13 +13,16 @@ keep resolving.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import time
+from collections.abc import Iterable
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from ..transport.tls_fingerprint import apply_to_session as _apply_tls_fingerprint
+from .concurrency import CFG as _LIVE_CFG
 from .flags import registration_flag
 
 # ``registration_flag`` is re-exported, not re-implemented: it moved to
@@ -138,7 +141,91 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
         return default
 
 
-def _new_registration_session(proxy: str = "") -> Any:
+PROTOCOL_PROXY_POOL_BRIDGE_KEY = "protocol_proxy_pool_bridge"
+PROTOCOL_PROXY_BRIDGE_ENV = "GPT_PROTOCOL_PROXY_BRIDGE"
+
+
+def protocol_proxy_bridge_enabled(config: Any = None) -> bool:
+    """True when protocol HTTP sessions should route through a local ``proxy-pool-rs`` bridge."""
+    if os.environ.get("GPT_PROXY_CHAIN_HOP") or os.environ.get("PROXY_CHAIN_HOP"):
+        return True
+    env_raw = str(os.environ.get(PROTOCOL_PROXY_BRIDGE_ENV) or "").strip().lower()
+    if env_raw in {"1", "true", "yes", "on"}:
+        return True
+    if env_raw in {"0", "false", "no", "off"}:
+        return False
+    active_cfg = _LIVE_CFG if config is None else config
+    return registration_flag(active_cfg, PROTOCOL_PROXY_POOL_BRIDGE_KEY, False)
+
+
+def _attach_session_bridge_closer(session: Any, closer: Callable[[], None] | None) -> None:
+    prev = getattr(session, "_sms_proxy_bridge_closer", None)
+    if callable(prev) and prev is not closer:
+        try:
+            prev()
+        except (OSError, RuntimeError, ValueError):
+            pass
+    try:
+        setattr(session, "_sms_proxy_bridge_closer", closer)
+    except (AttributeError, TypeError):
+        return
+    if closer is None or getattr(session, "_sms_proxy_bridge_close_installed", False):
+        return
+    original_close = getattr(session, "close", None)
+
+    def _close_with_bridge() -> None:
+        try:
+            if callable(original_close):
+                original_close()
+        finally:
+            active_closer = getattr(session, "_sms_proxy_bridge_closer", None)
+            if callable(active_closer):
+                setattr(session, "_sms_proxy_bridge_closer", None)
+                active_closer()
+
+    try:
+        session.close = _close_with_bridge
+        setattr(session, "_sms_proxy_bridge_close_installed", True)
+    except (AttributeError, TypeError):
+        pass
+
+
+def _proxy_bridge_ops() -> tuple[Any, Any]:
+    from ..proxy.bridge import protocol_proxy_pool_scope, resolve_protocol_proxy_bridge
+
+    return protocol_proxy_pool_scope, resolve_protocol_proxy_bridge
+
+
+def rebind_registration_session_proxy(session: Any, proxy: str, *, config: Any = None) -> None:
+    """Update ``session.proxies`` during mid-flow exit rotation, preserving any local bridge."""
+    effective_proxy = str(proxy or "").strip()
+    closer: Callable[[], None] | None = None
+    if effective_proxy and protocol_proxy_bridge_enabled(config):
+        _, resolve_bridge = _proxy_bridge_ops()
+        effective_proxy, closer, _bridge = resolve_bridge(effective_proxy)
+    session.proxies = (
+        {"http": effective_proxy, "https": effective_proxy} if effective_proxy else {"http": "", "https": ""}
+    )
+    _attach_session_bridge_closer(session, closer)
+
+
+@contextlib.contextmanager
+def protocol_batch_proxy_bridge_scope(
+    registration_driver: str,
+    proxies: Iterable[str] | None,
+    *,
+    config: Any = None,
+):
+    """Share one ``proxy-pool-rs`` pinned listener across a protocol registration batch when enabled."""
+    if str(registration_driver or "").strip().lower() != "protocol" or not protocol_proxy_bridge_enabled(config):
+        yield None
+        return
+    pool_scope, _ = _proxy_bridge_ops()
+    with pool_scope(proxies) as pool:
+        yield pool
+
+
+def _new_registration_session(proxy: str = "", *, config: Any = None) -> Any:
     """Build the protocol session for one registration.
 
     ``trust_env`` is set to ``False`` as a **defensive** measure, and it is
@@ -175,22 +262,12 @@ def _new_registration_session(proxy: str = "") -> Any:
 
     effective_proxy = proxy
     bridge_closer = None
-    if proxy and (os.environ.get("GPT_PROXY_CHAIN_HOP") or os.environ.get("PROXY_CHAIN_HOP")):
-        from ..proxy.bridge import open_browser_proxy_bridge
-
-        effective_proxy, bridge_closer, _bridge = open_browser_proxy_bridge(proxy)
+    if proxy and protocol_proxy_bridge_enabled(config):
+        _, resolve_bridge = _proxy_bridge_ops()
+        effective_proxy, bridge_closer, _bridge = resolve_bridge(proxy)
     session = http_backend.new_session(proxy=effective_proxy)
     if bridge_closer is not None:
-        original_close = getattr(session, "close", None)
-
-        def _close_with_bridge() -> None:
-            try:
-                if callable(original_close):
-                    original_close()
-            finally:
-                bridge_closer()
-
-        session.close = _close_with_bridge
+        _attach_session_bridge_closer(session, bridge_closer)
     _apply_tls_fingerprint(session)
     return session
 
@@ -221,12 +298,17 @@ def tock_named(timings, name, *, now=None):
 
 __all__ = [
     "EXISTING_LOGIN_DEAD_END_ERRORS",
+    "PROTOCOL_PROXY_BRIDGE_ENV",
+    "PROTOCOL_PROXY_POOL_BRIDGE_KEY",
     "_is_existing_login_dead_end_error",
     "_login_probe_password",
     "_create_account_response_line",
     "_new_registration_session",
     "_safe_int",
     "_safe_float",
+    "protocol_batch_proxy_bridge_scope",
+    "protocol_proxy_bridge_enabled",
+    "rebind_registration_session_proxy",
     "registration_flag",
     "tock_named",
 ]

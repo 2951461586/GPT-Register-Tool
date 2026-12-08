@@ -14,7 +14,19 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..transport.http_client import is_transient_transport_error
-from .account_terminal import text_has_account_deactivated
+from .account_terminal import load_native_module, text_has_account_deactivated
+
+_ORIG_TEXT_HAS_ACCOUNT_DEACTIVATED = text_has_account_deactivated
+_ORIG_IS_TRANSIENT_TRANSPORT_ERROR = is_transient_transport_error
+_NATIVE_RECOVERY_STATE = load_native_module(
+    "sms-accounts-rs",
+    "sms_accounts_rs.recovery_state_classify",
+    "RUST_ANYTHING_UNIT_RECOVERY_STATE_CLASSIFY",
+)
+_NATIVE_IS_PERMANENTLY_DEACTIVATED = getattr(_NATIVE_RECOVERY_STATE, "is_permanently_deactivated", None)
+_NATIVE_IS_PRE_OTP_PROXY_RETRYABLE = getattr(_NATIVE_RECOVERY_STATE, "_is_pre_otp_proxy_retryable", None)
+_NATIVE_RELOGIN_SPENT_EMAIL_CODE = getattr(_NATIVE_RECOVERY_STATE, "_relogin_spent_email_code", None)
+_NATIVE_RELOGIN_FAILURE_SHAPE = getattr(_NATIVE_RECOVERY_STATE, "_relogin_failure_shape", None)
 
 _TRANSIENT_RELOGIN_MODES = frozenset({"cooldown", "concurrency_limited"})
 _RELOGIN_STATUS_RE = re.compile(r'"status"\s*:\s*(\d{3})')
@@ -59,7 +71,18 @@ def _item_is_account_deactivated(value: Any) -> bool:
 
 def _is_pre_otp_proxy_retryable(result: Any) -> bool:
     """True when ``chatgpt_email_otp`` failed before spending an email code."""
-    if not isinstance(result, dict) or result.get("ok"):
+    if not isinstance(result, dict):
+        return False
+    if (
+        _NATIVE_IS_PRE_OTP_PROXY_RETRYABLE is not None
+        and text_has_account_deactivated is _ORIG_TEXT_HAS_ACCOUNT_DEACTIVATED
+        and is_transient_transport_error is _ORIG_IS_TRANSIENT_TRANSPORT_ERROR
+    ):
+        try:
+            return bool(_NATIVE_IS_PRE_OTP_PROXY_RETRYABLE(result))
+        except TypeError:
+            pass
+    if result.get("ok"):
         return False
     if result.get("terminal") or _looks_account_deactivated(result):
         return False
@@ -182,6 +205,14 @@ def _recoverable_on_other_proxy(result: Any) -> bool:
 def is_permanently_deactivated(account: dict[str, Any]) -> bool:
     if not isinstance(account, dict):
         return False
+    if (
+        _NATIVE_IS_PERMANENTLY_DEACTIVATED is not None
+        and text_has_account_deactivated is _ORIG_TEXT_HAS_ACCOUNT_DEACTIVATED
+    ):
+        try:
+            return bool(_NATIVE_IS_PERMANENTLY_DEACTIVATED(account))
+        except TypeError:
+            pass
     values = [account.get("status"), account.get("error"), account.get("account_scan_status")]
     terminal = account.get("terminal_failure")
     if isinstance(terminal, dict):
@@ -452,6 +483,11 @@ def _relogin_attempt_shape(attempt: dict[str, Any]) -> str:
 
 def _relogin_failure_shape(relogin: Any) -> str:
     """A fingerprint of *why* relogin failed, stable across retries."""
+    if _NATIVE_RELOGIN_FAILURE_SHAPE is not None and (relogin is None or isinstance(relogin, dict)):
+        try:
+            return str(_NATIVE_RELOGIN_FAILURE_SHAPE(relogin))
+        except TypeError:
+            pass
     attempts = relogin.get("attempts") if isinstance(relogin, dict) else None
     parts = []
     if isinstance(attempts, list):
@@ -536,6 +572,11 @@ def _relogin_spent_email_code(relogin: Any) -> bool:
     """True only when a relogin attempt actually reached the email-code phase."""
     if not isinstance(relogin, dict):
         return False
+    if _NATIVE_RELOGIN_SPENT_EMAIL_CODE is not None:
+        try:
+            return bool(_NATIVE_RELOGIN_SPENT_EMAIL_CODE(relogin))
+        except TypeError:
+            pass
     attempts = relogin.get("attempts")
     errors: list[str] = []
     if isinstance(attempts, list) and attempts:

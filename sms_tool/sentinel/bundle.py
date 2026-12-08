@@ -27,7 +27,7 @@ NATIVE_LIB_PATH = RUNTIME_DIR / NATIVE_LIB_NAME
 # Raw binary SHA256 of the shipped Windows x64 cdylib built from `native/sentinel_vm/`
 # via `scripts/build_sentinel_vm.ps1`. Rebuilding the crate must update this pin so
 # `sentinel_asset_guard.py` and `validate_runtime_bundle()` stay in lockstep.
-NATIVE_LIB_SHA256 = "ab970d5fdba670b1e24098fb34ddcda059fb55e2f165692f177721de516c592a"
+NATIVE_LIB_SHA256 = "dba0c71cdca0c034f8afd3a0a9241f5da3389baf9edf812d49547a1e64924e45"
 
 # Must name the Sentinel web SDK version the protocol claims in `frame.html?sv=`,
 # `Referer`, and `p[5]`. Pinned by `tests/governance/test_sentinel_version_pin.py`

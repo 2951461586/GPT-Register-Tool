@@ -25,6 +25,7 @@ from ..proxy.stage_health import (
     StageProxyState as StageProxyState,
     proxy_key as proxy_key,
     proxy_state_from_config as _stage_proxy_state_from_config,
+    rank_stage_proxies_json as rank_stage_proxies_json,
     stage_proxy_state as _stage_proxy_state,
 )
 

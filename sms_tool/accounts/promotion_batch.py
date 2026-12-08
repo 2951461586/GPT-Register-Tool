@@ -29,7 +29,11 @@ from typing import Any
 
 from .account_identity import account_identity
 from .account_liveness import browser_fetch_for_account
-from .account_promotion import check_account_promotion, promotion_status_code
+from .account_promotion import (
+    check_account_promotion,
+    has_fresh_complete_prefetched_promotion,
+    promotion_status_code,
+)
 from .recovery_state import is_transient_transport_error
 from ..kernel.circuit_breaker import BatchCircuitBreaker
 from ..config import CFG
@@ -79,6 +83,20 @@ def _load_promotion_accounts(
                 data["cookie_header"] = record.get("cookie_header") or ""
         accounts.append(data)
     return accounts
+
+
+def _should_skip_promotion_preflight(
+    skip_preflight: bool,
+    accounts: list[dict[str, Any]],
+    on_preflight_done: Callable[[], None] | None,
+) -> bool:
+    if skip_preflight:
+        return True
+    if accounts and all(has_fresh_complete_prefetched_promotion(item) for item in accounts):
+        if on_preflight_done is not None:
+            on_preflight_done()
+        return True
+    return False
 
 
 def _run_promotion_preflight(
@@ -145,7 +163,7 @@ def refresh_promotion_statuses(
     _emit_if_enabled("batch_started", "running", total=len(accounts), detail="账号优惠检测开始")
 
     breaker = _promotion_batch_breaker()
-    if not skip_preflight:
+    if not _should_skip_promotion_preflight(skip_preflight, accounts, on_preflight_done):
         aborted = _run_promotion_preflight(
             proxy,
             proxy_pool,

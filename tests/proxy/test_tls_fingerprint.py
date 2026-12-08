@@ -80,11 +80,17 @@ class TestBuild:
     def test_unverified_families_keep_the_preset_order(self):
         # Safari's list cannot be permuted (BoringSSL rejects the ClientHello)
         # and Chrome's preset already permutes per handshake.  Both must fall
-        # through rather than inherit the Firefox list.
-        for profile in ("safari18_0", "safari18_0_ios", "chrome146"):
+        # through with distinct audit reasons rather than inherit Firefox's list.
+        expected_reasons = {
+            "safari18_0": "static-preset",
+            "safari18_0_ios": "static-preset",
+            "chrome146": "native-per-handshake",
+            "unknown1": "family-not-verifiable",
+        }
+        for profile, expected_reason in expected_reasons.items():
             fingerprint = tls.build(profile=profile, seed="acct-1")
             assert not fingerprint.active
-            assert fingerprint.reason == "family-not-verifiable"
+            assert fingerprint.reason == expected_reason
             assert "preset-order" in fingerprint.summary()
 
     def test_master_switch_disables_the_override(self):
@@ -178,3 +184,29 @@ class TestVerifiedTable:
         assert order[0] == "0"
         assert "21" not in order  # Firefox sends no padding extension
         assert len(order) >= 10
+
+
+class TestHttpBackendCanary:
+    def test_canary_percent_validation_and_deterministic_sampling(self, monkeypatch):
+        from sms_tool.transport import http_backend
+
+        monkeypatch.delenv(http_backend.BACKEND_ENV, raising=False)
+        monkeypatch.delenv(http_backend.CANARY_ENV, raising=False)
+        assert http_backend.configured_canary_percent() == 0
+        assert http_backend.select_backend(canary_seed="acct-1") == ("curl_cffi", "default")
+
+        monkeypatch.setenv(http_backend.CANARY_ENV, "150")
+        with pytest.raises(http_backend.ProtocolBackendError):
+            http_backend.configured_canary_percent()
+
+        monkeypatch.setenv(http_backend.CANARY_ENV, "100")
+        monkeypatch.setattr(http_backend, "wreq_client_class", lambda: None)
+        assert http_backend.select_backend(canary_seed="acct-1") == ("curl_cffi", "canary-wreq-unavailable")
+
+        monkeypatch.setattr(http_backend, "wreq_client_class", lambda: object)
+        monkeypatch.setattr(http_backend, "wreq_profile", lambda prof: "Firefox144" if prof == "firefox144" else None)
+        assert http_backend.select_backend(impersonate="safari18_0", canary_seed="acct-1") == (
+            "curl_cffi",
+            "canary-profile-unsupported",
+        )
+        assert http_backend.select_backend(impersonate="firefox144", canary_seed="acct-1") == ("wreq", "canary")

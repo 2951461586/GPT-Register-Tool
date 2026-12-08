@@ -7,7 +7,9 @@ without lateral or upward imports across ``accounts`` or ``registration``.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import sqlite3
 import threading
 from collections.abc import Mapping
 from pathlib import Path
@@ -73,21 +75,69 @@ def mailbox_registration_status(record: Mapping[str, Any] | None, *, known_parti
     return "unknown"
 
 
+_SQLITE_MAGIC = b"SQLite format 3\x00"
+
+
+def _is_sqlite_file(path: Path) -> bool:
+    try:
+        with path.open("rb") as handle:
+            header = handle.read(16)
+    except OSError:
+        return False
+    return header == _SQLITE_MAGIC
+
+
+def _dead_ends_from_json_file(guard_path: Path) -> set[str]:
+    try:
+        raw = json.loads(guard_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return set()
+    if not isinstance(raw, dict):
+        return set()
+    return {str(key).strip().casefold() for key, row in raw.items() if isinstance(row, Mapping) and row.get("dead_end")}
+
+
+def _dead_ends_from_sqlite_file(guard_path: Path) -> tuple[set[str], bool]:
+    try:
+        with contextlib.closing(sqlite3.connect(str(guard_path), timeout=10.0)) as conn:
+            rows = conn.execute("SELECT email FROM registration_retry_guard WHERE dead_end = 1").fetchall()
+            meta = conn.execute("SELECT value FROM retry_guard_meta WHERE key = 'legacy_json_imported'").fetchone()
+        imported = bool(meta and str(meta[0]) == "1")
+        return {str(row[0]).strip().casefold() for row in rows if row and row[0]}, imported
+    except sqlite3.Error:
+        return set(), True
+
+
 def read_retry_guard_dead_end_emails(
     config: Mapping[str, Any] | None = None,
     *,
     path: Path | None = None,
 ) -> set[str]:
-    """Read permanent dead-end addresses from ``registration_retry_guard.json`` in one locked pass."""
-    guard_path = path or runtime_file(config or {}, "registration_retry_guard.json")
-    with _RETRY_GUARD_LOCK, cross_process_write_lock(guard_path.with_suffix(".lock"), timeout=10):
-        try:
-            raw = json.loads(guard_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError):
-            return set()
-    if not isinstance(raw, dict):
+    """Read permanent dead-end addresses from the retry-guard SQLite WAL store (with legacy JSON fallback)."""
+    if path is not None:
+        with _RETRY_GUARD_LOCK, cross_process_write_lock(path.with_suffix(".lock"), timeout=10):
+            if not path.is_file():
+                return set()
+            if path.suffix.lower() != ".json" and _is_sqlite_file(path):
+                emails, _ = _dead_ends_from_sqlite_file(path)
+                return emails
+            return _dead_ends_from_json_file(path)
+
+    cfg = config or {}
+    sqlite_path = runtime_file(cfg, "registration_retry_guard.sqlite3")
+    json_path = runtime_file(cfg, "registration_retry_guard.json")
+    if sqlite_path.is_file():
+        with _RETRY_GUARD_LOCK, cross_process_write_lock(sqlite_path.with_suffix(".lock"), timeout=10):
+            if _is_sqlite_file(sqlite_path):
+                emails, imported = _dead_ends_from_sqlite_file(sqlite_path)
+                if not imported and json_path.is_file():
+                    emails |= _dead_ends_from_json_file(json_path)
+                return emails
+            return _dead_ends_from_json_file(sqlite_path)
+    if not json_path.is_file():
         return set()
-    return {str(key).strip().casefold() for key, row in raw.items() if isinstance(row, Mapping) and row.get("dead_end")}
+    with _RETRY_GUARD_LOCK, cross_process_write_lock(json_path.with_suffix(".lock"), timeout=10):
+        return _dead_ends_from_json_file(json_path)
 
 
 __all__ = [

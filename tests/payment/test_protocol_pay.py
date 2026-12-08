@@ -248,12 +248,17 @@ def test_id_parsers_and_stripe_outcome_classifier() -> None:
 def test_hosted_checkout_quote_and_live_rv_timestamp() -> None:
     session = MagicMock()
     session.headers = {}
-    session.post.side_effect = [
-        _FakeResp(200, {"eid": "eid_1", "currency": "usd", "config_id": "cfg_1", "total_summary": {"due": 2500}}),
-        _FakeResp(200, {"config_id": "cfg_1", "total_summary": {"due": 2500}}),
-        _FakeResp(200, {"config_id": "cfg_1", "total_summary": {"due": 2500}}),
-        _FakeResp(200, {"config_id": "cfg_2", "total_summary": {"due": 2700}}),
-    ]
+    posted_forms: list[dict[str, list[str]]] = []
+
+    def fake_quote_post(url: str, **kwargs: Any) -> _FakeResp:
+        posted_forms.append(parse_qs(str(kwargs.get("data") or "")))
+        if url.endswith("/init"):
+            return _FakeResp(
+                200, {"eid": "eid_1", "currency": "usd", "config_id": "cfg_1", "total_summary": {"due": 2500}}
+            )
+        return _FakeResp(200, {"config_id": "cfg_2", "total_summary": {"due": 2700}})
+
+    session.post.side_effect = fake_quote_post
     client = HostedCheckoutProtocolClient(session=session, sleep_fn=lambda _: None)
     quoted = client.quote(
         session_id=SYNTHETIC_CS,
@@ -265,6 +270,10 @@ def test_hosted_checkout_quote_and_live_rv_timestamp() -> None:
     assert quoted["amount_minor"] == 2700
     assert quoted["checkout_config_id"] == "cfg_2"
     assert quoted["currency"] == "usd"
+    assert len(posted_forms) == 2
+    assert posted_forms[1]["tax_id_collection[purchasing_as_business]"] == ["false"]
+    assert posted_forms[1]["tax_region[country]"] == ["US"]
+    assert posted_forms[1]["tax_region[postal_code]"]
 
     session.get.side_effect = [
         _FakeResp(
@@ -332,18 +341,13 @@ def test_hosted_pay_stops_cleanly_on_challenge_required_and_requotes_mismatch() 
         _FakeResp(200, text=""),
     ]
     session.post.side_effect = [
-        # prepare -> quote (init + 3 tax updates) + post-elements refresh
+        # prepare -> quote (init + 1 merged tax update; no duplicate post-elements refresh)
         _FakeResp(200, {"eid": "eid_1", "currency": "usd", "config_id": "cfg_1", "total_summary": {"due": 2500}}),
-        _FakeResp(200, {"config_id": "cfg_1", "total_summary": {"due": 2500}}),
-        _FakeResp(200, {"config_id": "cfg_1", "total_summary": {"due": 2500}}),
-        _FakeResp(200, {"config_id": "cfg_1", "total_summary": {"due": 2500}}),
         _FakeResp(200, {"config_id": "cfg_2", "total_summary": {"due": 2500}}),
         # confirm #1 -> checkout_amount_mismatch
         _FakeResp(400, {"error": {"code": "checkout_amount_mismatch", "message": "Amount changed"}}),
-        # re-quote (init + 3 tax updates)
+        # re-quote (init + 1 merged tax update)
         _FakeResp(200, {"eid": "eid_1", "currency": "usd", "config_id": "cfg_3", "total_summary": {"due": 2600}}),
-        _FakeResp(200, {"config_id": "cfg_3", "total_summary": {"due": 2600}}),
-        _FakeResp(200, {"config_id": "cfg_3", "total_summary": {"due": 2600}}),
         _FakeResp(200, {"config_id": "cfg_3", "total_summary": {"due": 2600}}),
         # confirm #2 -> requires_action (MUST stop cleanly, zero CAPTCHA solver)
         _FakeResp(
@@ -547,9 +551,6 @@ def test_hosted_confirm_interrupted_and_gateway_errors_never_classify_as_card_de
     session.get.side_effect = [_FakeResp(200, {"session_id": "elements_1"}), _FakeResp(200, text="")]
     session.post.side_effect = [
         _FakeResp(200, {"eid": "eid_1", "currency": "usd", "config_id": "cfg_1", "total_summary": {"due": 2500}}),
-        _FakeResp(200, {"config_id": "cfg_1", "total_summary": {"due": 2500}}),
-        _FakeResp(200, {"config_id": "cfg_1", "total_summary": {"due": 2500}}),
-        _FakeResp(200, {"config_id": "cfg_1", "total_summary": {"due": 2500}}),
         _FakeResp(200, {"config_id": "cfg_2", "total_summary": {"due": 2500}}),
         OSError("connection reset mid-confirm"),
     ]
@@ -574,14 +575,9 @@ def test_hosted_pay_amount_mismatch_refreshes_eid_and_classifies_second_confirm_
 
     responses = [
         _FakeResp(200, {"eid": "eid_1", "currency": "usd", "config_id": "cfg_1", "total_summary": {"due": 2500}}),
-        _FakeResp(200, {"config_id": "cfg_1", "total_summary": {"due": 2500}}),
-        _FakeResp(200, {"config_id": "cfg_1", "total_summary": {"due": 2500}}),
-        _FakeResp(200, {"config_id": "cfg_1", "total_summary": {"due": 2500}}),
         _FakeResp(200, {"config_id": "cfg_2", "total_summary": {"due": 2500}}),
         _FakeResp(400, {"error": {"code": "checkout_amount_mismatch", "message": "Amount changed"}}),
         _FakeResp(200, {"eid": "eid_2", "currency": "usd", "config_id": "cfg_3", "total_summary": {"due": 2600}}),
-        _FakeResp(200, {"config_id": "cfg_3", "total_summary": {"due": 2600}}),
-        _FakeResp(200, {"config_id": "cfg_3", "total_summary": {"due": 2600}}),
         _FakeResp(200, {"config_id": "cfg_3", "total_summary": {"due": 2600}}),
         _FakeResp(
             402,
@@ -888,6 +884,49 @@ def test_project_elements_context_extracts_metadata_and_redacts_rqdata() -> None
 
 
 def test_hosted_prepare_and_pay_surface_elements_context_and_passive_captcha() -> None:
+    from sms_tool.payment.protocol_pay import HOSTED_ELEMENTS_VERSION
+
+    assert CUSTOM_STRIPE_API_VERSION == HOSTED_ELEMENTS_VERSION == "2026-03-25.dahlia"
+
+    # Without an external passive_captcha_ekey, pay() stops before tokenize_card and /confirm.
+    blocked_session = MagicMock()
+    blocked_session.headers = {}
+    blocked_session.get.side_effect = [
+        _FakeResp(
+            200,
+            {
+                "session_id": "elements_hosted_01",
+                "config_id": "cfg_from_elements",
+                "passive_captcha": {"site_key": "hcap_hosted_key", "rqdata": "top_secret_rq"},
+            },
+        ),
+        _FakeResp(200, text=""),
+    ]
+    blocked_session.post.side_effect = [
+        _FakeResp(200, {"eid": "eid_1", "currency": "usd", "total_summary": {"due": 2500}}),
+        _FakeResp(200, {"total_summary": {"due": 2500}}),
+    ]
+    started_calls: list[bool] = []
+    blocked_client = HostedCheckoutProtocolClient(session=blocked_session, sleep_fn=lambda _: None)
+    blocked = blocked_client.pay(
+        f"https://pay.openai.com/c/pay/{SYNTHETIC_CS}",
+        publishable_key=SYNTHETIC_PK,
+        card=SYNTHETIC_CARD,
+        country="US",
+        on_confirm_start=lambda: started_calls.append(True),
+    )
+    assert blocked["ok"] is False
+    assert blocked["state"] == "challenge_required"
+    assert blocked["code"] == "passive_captcha_required"
+    assert blocked["challenge_type"] == "passive_captcha"
+    assert blocked["manual_action_required"] is True
+    assert blocked["passive_captcha_present"] is True
+    assert blocked["elements_session_id"] == "elements_hosted_01"
+    assert "top_secret_rq" not in json.dumps(blocked)
+    assert blocked_session.post.call_count == 2  # init + single combined tax POST; zero tokenize or /confirm POSTs
+    assert started_calls == []
+
+    # When external passive_captcha_ekey is provided, pay() forwards it to /confirm.
     session = MagicMock()
     session.headers = {}
     session.get.side_effect = [
@@ -904,9 +943,6 @@ def test_hosted_prepare_and_pay_surface_elements_context_and_passive_captcha() -
     session.post.side_effect = [
         _FakeResp(200, {"eid": "eid_1", "currency": "usd", "total_summary": {"due": 2500}}),
         _FakeResp(200, {"total_summary": {"due": 2500}}),
-        _FakeResp(200, {"total_summary": {"due": 2500}}),
-        _FakeResp(200, {"total_summary": {"due": 2500}}),
-        _FakeResp(200, {"total_summary": {"due": 2500}}),
         _FakeResp(200, {"status": "succeeded", "completed": True, "payment_status": "paid"}),
     ]
     client = HostedCheckoutProtocolClient(session=session, sleep_fn=lambda _: None)
@@ -915,12 +951,15 @@ def test_hosted_prepare_and_pay_surface_elements_context_and_passive_captcha() -
         publishable_key=SYNTHETIC_PK,
         payment_method_id="pm_hosted_1",
         country="US",
+        passive_captcha_ekey="ekey_hosted_ok",
     )
     assert res["ok"] is True
     assert res["state"] == "paid"
     assert res["passive_captcha_present"] is True
     assert res["elements_session_id"] == "elements_hosted_01"
     assert "top_secret_rq" not in json.dumps(res)
+    confirm_body = parse_qs(session.post.call_args_list[-1].kwargs["data"])
+    assert confirm_body["passive_captcha_ekey"] == ["ekey_hosted_ok"]
 
 
 def test_custom_checkout_sends_oaics_protocol_fields_and_consumes_confirm_response() -> None:
@@ -939,7 +978,43 @@ def test_custom_checkout_sends_oaics_protocol_fields_and_consumes_confirm_respon
         "currency": "USD",
         "country": "US",
         "amount_minor": 2000,
+        "passive_captcha_ekey": "ekey_custom_ok",
     }
+
+    # Early stop-loss: passive_captcha_present without passive_captcha_ekey stops before confirmation_tokens.
+    blocked_stripe = MagicMock()
+    blocked_stripe.headers = {}
+    blocked_stripe.get.side_effect = [
+        _FakeResp(
+            200,
+            {
+                "session_id": "elements_custom_blocked",
+                "config_id": "cfg_custom_blocked",
+                "customer": {"id": "cus_custom_1"},
+                "passive_captcha": {"site_key": "hcap_custom_1"},
+            },
+        ),
+    ]
+    blocked_get_seq = [_FakeResp(200, open_us), _FakeResp(200, open_us)]
+    blocked_post_seq = [_FakeResp(200, {"checkout_session": open_us}), _FakeResp(200, {"ok": True})]
+    blocked_client = CustomCheckoutProtocolClient(
+        access_token="at_test",
+        checkout_get_fn=lambda *_a: blocked_get_seq.pop(0),
+        checkout_post_fn=lambda *_a: blocked_post_seq.pop(0),
+        stripe_session=blocked_stripe,
+        sleep_fn=lambda _: None,
+    )
+    blocked_spec = {k: v for k, v in spec.items() if k != "passive_captcha_ekey"}
+    blocked_ctx: dict[str, Any] = {}
+    blocked_out = blocked_client.run(blocked_ctx, blocked_spec, card=SYNTHETIC_CARD, billing=billing_address_for("US"))
+    assert blocked_out["ok"] is False
+    assert blocked_out["state"] == "challenge_required"
+    assert blocked_out["stage"] == "setup"
+    assert blocked_out["code"] == "passive_captcha_required"
+    assert blocked_out["manual_action_required"] is True
+    assert blocked_out["passive_captcha_present"] is True
+    assert blocked_stripe.post.call_count == 0
+    assert not blocked_ctx.get("token_started")
 
     def _run_case(confirm_resp: Any) -> tuple[dict[str, Any], MagicMock]:
         stripe_http = MagicMock()
@@ -1191,9 +1266,6 @@ def test_hosted_form_content_type_customer_email_mismatch_requote_and_session_cl
                 "total_summary": {"due": 2500},
             },
         ),
-        _FakeResp(200, {"config_id": "cfg_1", "total_summary": {"due": 2500}}),
-        _FakeResp(200, {"config_id": "cfg_1", "total_summary": {"due": 2500}}),
-        _FakeResp(200, {"config_id": "cfg_1", "total_summary": {"due": 2500}}),
         _FakeResp(200, {"config_id": "cfg_2", "total_summary": {"due": 2500}}),
         _FakeResp(200, {"id": "pm_tok_1"}),
         _FakeResp(400, {"error": {"code": "checkout_amount_mismatch", "message": "Amount changed"}}),
@@ -1469,3 +1541,177 @@ def test_cli_payment_proxy_countries_derived_from_catalog_includes_es() -> None:
     assert args.checkout_proxy_country == "ES"
     assert args.approve_proxy_country == "ES"
     assert args.promotion_proxy_country == "ES"
+
+
+def test_wire_inherits_account_fingerprint_tls_order_and_custom_keep_alive(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sms_tool.transport import auth_headers as ah
+
+    saved_local = dict(ah._AUTH_FINGERPRINT_LOCAL.__dict__)
+    try:
+        ah.set_auth_fingerprint("firefox155")
+        ah.set_fingerprint_device("device-seed-ff155")
+
+        class _FakeCookies:
+            def __init__(self) -> None:
+                self.cleared = 0
+
+            def clear(self) -> None:
+                self.cleared += 1
+
+        class _FakeSession:
+            def __init__(self, *, impersonate: str) -> None:
+                self.impersonate = impersonate
+                self.headers: dict[str, str] = {}
+                self.proxies: dict[str, str] = {}
+                self.curl_options: dict[Any, Any] = {}
+                self.cookies = _FakeCookies()
+                self.calls: list[tuple[str, str, dict[str, str]]] = []
+                self.closed = False
+
+            def get(self, url: str, **kwargs: Any) -> _FakeResp:
+                self.calls.append(("GET", url, dict(kwargs.get("headers") or {})))
+                return _FakeResp(
+                    200,
+                    {
+                        "checkout_session_id": SYNTHETIC_OAICS,
+                        "publishable_key": SYNTHETIC_PK,
+                        "status": "open",
+                        "payment_status": "unpaid",
+                        "currency": "usd",
+                        "checkout_state": {"currency": "usd", "total": {"total": {"minorUnitsAmount": 2000}}},
+                    },
+                )
+
+            def post(self, url: str, **kwargs: Any) -> _FakeResp:
+                self.calls.append(("POST", url, dict(kwargs.get("headers") or {})))
+                return _FakeResp(200, {"ok": True})
+
+            def close(self) -> None:
+                self.closed = True
+
+        sessions: list[_FakeSession] = []
+        fake_curl = MagicMock()
+        fake_curl.Session.side_effect = lambda **kw: sessions.append(_FakeSession(**kw)) or sessions[-1]
+        monkeypatch.setattr(wire, "curl_requests", fake_curl)
+
+        client = CustomCheckoutProtocolClient(
+            access_token="at_test",
+            cookie_header="oai-did=device-seed-ff155",
+            stripe_session=MagicMock(),
+        )
+        assert client.checkout_http is not None
+        assert client.checkout_http.impersonate == "firefox155"
+        assert client.checkout_http.curl_options
+        assert "Sec-CH-UA" not in client.checkout_http.headers
+
+        res = client.run(
+            {},
+            {
+                "checkout_url": f"https://chatgpt.com/checkout/openai_llc/{SYNTHETIC_OAICS}",
+                "checkout_id": SYNTHETIC_OAICS,
+                "publishable_key": SYNTHETIC_PK,
+                "currency": "USD",
+                "amount_minor": 2000,
+            },
+            read_only=True,
+        )
+        assert res["ok"] is True
+        assert client.checkout_http.cookies.cleared == 1
+        assert len(client.checkout_http.calls) == 1
+        req_headers = client.checkout_http.calls[0][2]
+        assert "Firefox/155.0" in req_headers["User-Agent"]
+        assert "Sec-CH-UA" not in req_headers
+        client.close()
+        assert client.checkout_http.closed is True
+    finally:
+        ah._AUTH_FINGERPRINT_LOCAL.__dict__.clear()
+        ah._AUTH_FINGERPRINT_LOCAL.__dict__.update(saved_local)
+
+
+def test_wire_attestation_only_on_create_and_cached_and_stateless_tls_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    wire._clear_attestation_cache()
+    monkeypatch.setenv("GPT_ATTESTATION_FETCH", "1")
+    monkeypatch.delenv("OAI_WEB_DEPLOYMENT_ATTESTATION", raising=False)
+
+    html_gets: list[tuple[str, dict[str, Any]]] = []
+    posts: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_get(url: str, **kwargs: Any) -> _FakeResp:
+        html_gets.append((url, kwargs))
+        if url.endswith("/stripe_client_bootstrap"):
+            return _FakeResp(200, {"publishable_key": SYNTHETIC_PK})
+        return _FakeResp(200, text='<script>{"webDeploymentAttestation":"att.token.v1"}</script>')
+
+    def fake_post(url: str, **kwargs: Any) -> _FakeResp:
+        posts.append((url, kwargs))
+        return _FakeResp(
+            200,
+            {
+                "checkout_session_id": SYNTHETIC_OAICS,
+                "processor_entity": "openai_llc",
+            },
+        )
+
+    fake_curl = MagicMock()
+    fake_curl.get.side_effect = fake_get
+    fake_curl.post.side_effect = fake_post
+    monkeypatch.setattr(wire, "curl_requests", fake_curl)
+
+    try:
+        # Sub-endpoints (/taxes, /confirm) must NEVER trigger attestation fetch
+        wire._checkout_post(
+            "https://chatgpt.com/backend-api/payments/checkout/taxes",
+            {"checkout_session_id": SYNTHETIC_OAICS},
+            "at_test",
+            "oai-did=seed-ff155",
+            profile_name="firefox155",
+            device_id="seed-ff155",
+        )
+        wire._checkout_post(
+            "https://chatgpt.com/backend-api/payments/checkout/confirm",
+            {"checkout_session_id": SYNTHETIC_OAICS},
+            "at_test",
+            "oai-did=seed-ff155",
+            profile_name="firefox155",
+            device_id="seed-ff155",
+        )
+        assert len(html_gets) == 0
+        for _, kw in posts:
+            assert "oai-web-deployment-attestation" not in kw["headers"]
+            assert kw["impersonate"] == "firefox155"
+            assert kw.get("curl_options"), "stateless Firefox checkout POST must install TLS extension order"
+
+        # Two create_plan_checkout calls share one cached HTML attestation fetch and identical JA3 curl_options
+        posts.clear()
+        created_1 = create_plan_checkout(
+            plan="plus",
+            access_token="at_test",
+            country="US",
+            device_id="seed-ff155",
+            fingerprint_profile="firefox155",
+        )
+        created_2 = create_plan_checkout(
+            plan="plus",
+            access_token="at_test",
+            country="US",
+            device_id="seed-ff155",
+            fingerprint_profile="firefox155",
+        )
+        assert created_1["ok"] is True and created_2["ok"] is True
+        # 1 HTML origin GET + 2 bootstrap pk_ GETs (second create hit TTL attestation cache)
+        origin_gets = [u for u, _ in html_gets if not u.endswith("/stripe_client_bootstrap")]
+        bootstrap_gets = [(u, kw) for u, kw in html_gets if u.endswith("/stripe_client_bootstrap")]
+        assert len(origin_gets) == 1
+        assert len(bootstrap_gets) == 2
+        assert len(posts) == 2
+        expected_opts = wire._checkout_tls_curl_options(impersonate="firefox155", seed="seed-ff155")
+        assert expected_opts
+        for _, kw in posts:
+            assert kw["headers"]["oai-web-deployment-attestation"] == "att.token.v1"
+            assert kw["impersonate"] == "firefox155"
+            assert kw["curl_options"] == expected_opts
+        for _, kw in bootstrap_gets:
+            assert kw["impersonate"] == "firefox155"
+            assert kw["curl_options"] == expected_opts
+    finally:
+        wire._clear_attestation_cache()

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import sqlite3
 import time
 from collections.abc import Mapping
 from contextlib import contextmanager
@@ -13,10 +15,13 @@ from ..kernel.account_terminal import (
     _RETRY_GUARD_LOCK as _LOCK,
     mailbox_registration_status as mailbox_registration_status,
 )
-from ..kernel.failure_registry import PASSWORD_CLAIMED_MARKER
+from ..kernel.failure_registry import (
+    DEAD_END_MARKERS as DEAD_END_MARKERS,
+    DEAD_END_SIGNUP_ROUTED_TO_LOGIN as DEAD_END_SIGNUP_ROUTED_TO_LOGIN,
+)
 from ..kernel.paths import runtime_file
 from ..kernel.cross_process_gate import cross_process_write_lock
-from .policy import RETRYABLE_CLASSES, registration_retry_decision
+from .policy import RETRYABLE_CLASSES, dead_end_reason, registration_retry_decision
 from ..kernel.sanitizer import sanitize_text
 from typing import Any, cast
 
@@ -27,6 +32,106 @@ from typing import Any, cast
 #: addresses cannot grow the file unboundedly across months.
 _STALE_EXPIRED_TTL_SECONDS = 7 * 86_400
 _STALE_DEAD_END_TTL_SECONDS = 90 * 86_400
+_SQLITE_MAGIC = b"SQLite format 3\x00"
+
+_SQLITE_SCHEMA = """
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA busy_timeout = 5000;
+CREATE TABLE IF NOT EXISTS retry_guard_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS registration_retry_guard (
+    email TEXT PRIMARY KEY,
+    consecutive INTEGER NOT NULL DEFAULT 0,
+    otp_pending_count INTEGER NOT NULL DEFAULT 0,
+    failure_class TEXT NOT NULL DEFAULT '',
+    last_error TEXT NOT NULL DEFAULT '',
+    last_attempt_at REAL NOT NULL DEFAULT 0,
+    cooldown_until REAL NOT NULL DEFAULT 0,
+    quarantined INTEGER NOT NULL DEFAULT 0,
+    quarantine_reason TEXT NOT NULL DEFAULT '',
+    quarantine_until REAL NOT NULL DEFAULT 0,
+    dead_end INTEGER NOT NULL DEFAULT 0,
+    registration_status TEXT NOT NULL DEFAULT '',
+    dead_end_reason TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_retry_guard_dead_end
+    ON registration_retry_guard(dead_end) WHERE dead_end = 1;
+CREATE INDEX IF NOT EXISTS idx_retry_guard_quarantined
+    ON registration_retry_guard(quarantined) WHERE quarantined = 1;
+CREATE INDEX IF NOT EXISTS idx_retry_guard_cooldown
+    ON registration_retry_guard(cooldown_until) WHERE cooldown_until > 0;
+"""
+
+_UPSERT_ROW_SQL = """
+INSERT OR REPLACE INTO registration_retry_guard (
+    email, consecutive, otp_pending_count, failure_class, last_error,
+    last_attempt_at, cooldown_until, quarantined, quarantine_reason,
+    quarantine_until, dead_end, registration_status, dead_end_reason
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
+
+_IMPORT_ROW_SQL = _UPSERT_ROW_SQL.replace("INSERT OR REPLACE", "INSERT OR IGNORE", 1)
+
+
+def _is_sqlite_file(path: Path) -> bool:
+    try:
+        if not path.is_file():
+            return False
+        if path.stat().st_size == 0:
+            return True
+        with path.open("rb") as handle:
+            return handle.read(16) == _SQLITE_MAGIC
+    except OSError:
+        return False
+
+
+def _unlink_sqlite_bundle(path: Path) -> None:
+    for candidate in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):
+        with contextlib.suppress(OSError):
+            candidate.unlink()
+
+
+def _row_to_sql_params(email_key: str, row: Mapping[str, object]) -> tuple[object, ...]:
+    dead_end = 1 if row.get("dead_end") else 0
+    quarantined = 1 if row.get("quarantined") else 0
+    reg_status = str(row.get("registration_status") or (PARTIAL_REGISTERED if dead_end else ""))
+    return (
+        email_key,
+        _as_int(row.get("consecutive")),
+        _as_int(row.get("otp_pending_count")),
+        str(row.get("failure_class") or ""),
+        str(row.get("last_error") or ""),
+        _as_float(row.get("last_attempt_at")),
+        _as_float(row.get("cooldown_until")),
+        quarantined,
+        str(row.get("quarantine_reason") or ""),
+        _as_float(row.get("quarantine_until")),
+        dead_end,
+        reg_status,
+        str(row.get("dead_end_reason") or ""),
+    )
+
+
+def _sqlite_row_to_dict(row: sqlite3.Row | Mapping[str, Any]) -> dict[str, object]:
+    dead_end = bool(row["dead_end"])
+    quarantined = bool(row["quarantined"])
+    return {
+        "consecutive": _as_int(row["consecutive"]),
+        "otp_pending_count": _as_int(row["otp_pending_count"]),
+        "failure_class": str(row["failure_class"] or ""),
+        "last_error": str(row["last_error"] or ""),
+        "last_attempt_at": _as_int(row["last_attempt_at"]),
+        "cooldown_until": _as_int(row["cooldown_until"]),
+        "quarantined": quarantined,
+        "quarantine_reason": str(row["quarantine_reason"] or ""),
+        "quarantine_until": _as_int(row["quarantine_until"]),
+        "dead_end": dead_end,
+        "registration_status": str(row["registration_status"] or (PARTIAL_REGISTERED if dead_end else "")),
+        "dead_end_reason": str(row["dead_end_reason"] or ""),
+    }
 
 
 def _as_float(value: object) -> float:
@@ -45,96 +150,9 @@ def _as_int(value: object) -> int:
     return int(cast("float | int | str", value or 0))
 
 
-#: Marker for "``login_or_signup`` routed this signup to the login page".
-#:
-#: The **earliest** shape of "this address is already registered" (2026-09-16):
-#: the server routes ``login_or_signup`` to ``/log-in/password`` and answers
-#: ``user/register`` with 400 ``invalid_auth_step``.  Named after what was
-#: observed, not after the verdict it implies -- see its entry in
-#: ``DEAD_END_MARKERS``.
-DEAD_END_SIGNUP_ROUTED_TO_LOGIN = "signup_routed_to_login"
-
-# Failures that can never succeed on a retry, so a *cooldown* is the wrong
-# tool: it expires and the address walks straight back into the same dead end.
-#
-# * ``user_already_exists`` -- the server has already stated this address is a
-#   registered account; re-driving it only burns an email OTP on the way to
-#   ``/about-you``.  Measured 2026-09-14: three such addresses cost 25 attempts /
-#   2595s / ~25 OTPs in a single day, and every one of them ended at
-#   ``/about-you`` (see ``2026-09-14.md`` §22/§23).
-#
-# * ``auth_session_recovery_*`` -- added 2026-09-16 (P1-2).  Raised by
-#   ``_resume_post_create`` for a checkpoint whose account *was* created
-#   (``create_ok``) but whose session can no longer be recovered.  Permanent by
-#   construction: ``session_recovery_started_at`` is written once at
-#   ``create_account`` and **never refreshed**, the TTL is only
-#   ``SESSION_RECOVERY_TTL_SECONDS`` (900s), and ``session_recovery_attempts``
-#   is incremented only on the branch that *passes* the gate -- so once one of
-#   these fires it can never become recoverable again.
-#
-#   Before this they were merely non-retryable, so they fell into the ``else``
-#   branch of :meth:`RegistrationRetryGuard.record`, which **deleted the row**:
-#   no cooldown, no flag, no memory.  The address was re-driven on every single
-#   batch, each time claiming a mailbox slot and aborting before any stage ran
-#   (measured: one address 8 times, another 3 times).  It is the same shape as
-#   the ``user_already_exists`` bug above -- an unretryable verdict that erased
-#   its own evidence.
-DEAD_END_MARKERS = (
-    "user_already_exists",
-    # ``identity_provider_mismatch`` is the **second** spelling of the same
-    # verdict, and it arrives from ``create_account`` too.  Measured
-    # 2026-09-15 07:33:37 (run ``b93f598d``): ``create_account`` answered 400
-    # with
-    #   {"error": {"code": "identity_provider_mismatch",
-    #              "message": "You tried signing in as \"...\" using a password,
-    #                          which is not the authentication method you used
-    #                          during sign up. ..."}}
-    # on an address that was already registered passwordless.  The message
-    # asserts a signup record exists, so it is as permanent as
-    # ``user_already_exists`` -- but only the structured ``code`` says so.
-    # 🔴 Do **not** replace this with the message tail: ``record()`` truncates
-    # ``last_error`` to 160 chars and the ``email_otp_validate:{"endpoint": …}``
-    # prefix already spends 110+ of them (that string's tail is measurably cut).
-    # Here the marker sits at offset ~22 of
-    # ``create_account_failed:identity_provider_mismatch: …`` so it survives.
-    "identity_provider_mismatch",
-    # Added 2026-09-16 17:3x（P1）.  A **third** spelling of "this address is
-    # already registered", and the earliest one yet: the server routes
-    # ``login_or_signup`` straight to ``/log-in/password`` and then answers
-    # ``user/register`` with 400 ``invalid_auth_step``.
-    #
-    # Measured on batches 34632 (11:00) and 28512 (17:22): every account whose
-    # ``login_or_signup`` landed on ``/log-in/password`` failed with that code --
-    # 31 landings, 31 failures, 0 exceptions.  The other landing
-    # (``/email-verification``) succeeded, so the split is by address, not by
-    # time window or exit.
-    #
-    # 🔴 The name states **only what was observed** -- the signup was routed to
-    # the login page.  It does **not** claim ``user_already_exists``: the server
-    # never said that in this shape, and recording it under that name would make
-    # the ledger name an error string that never appeared.
-    #
-    # ⚠️ ``mark_dead_end`` silently falls back to ``user_already_exists`` for an
-    # unrecognised reason, so this entry is what keeps the ledger honest.
-    # Pinned by ``tests/registration/test_user_register_response_contract.py``.
-    DEAD_END_SIGNUP_ROUTED_TO_LOGIN,
-    "auth_session_recovery_expired",
-    "auth_session_recovery_exhausted",
-    "auth_session_recovery_context_missing",
-    # ``user/register`` accepted the password and the run failed afterwards; the
-    # address now answers ``invalid_auth_step`` to every new session
-    # (2026-10-12).  Last, so a ``user_already_exists`` text keeps its own name.
-    PASSWORD_CLAIMED_MARKER,
-)
-
-
 def _dead_end_reason(error: object) -> str:
     """Return the matched marker when ``error`` is a permanent dead end."""
-    text = str(error or "").casefold()
-    for marker in DEAD_END_MARKERS:
-        if marker in text:
-            return marker
-    return ""
+    return dead_end_reason(error)
 
 
 class RegistrationRetryGuard:
@@ -164,7 +182,11 @@ class RegistrationRetryGuard:
         registration = _raw_registration if isinstance(_raw_registration, Mapping) else {}
         _raw_retry_policy: object = registration.get("retry_policy")
         retry_policy = _raw_retry_policy if isinstance(_raw_retry_policy, Mapping) else {}
-        self.path = path or runtime_file(config or {}, "registration_retry_guard.json")
+        self.path = Path(path) if path is not None else runtime_file(config or {}, "registration_retry_guard.sqlite3")
+        self._legacy_json_path: Path | None = (
+            runtime_file(config or {}, "registration_retry_guard.json") if path is None else None
+        )
+        self._use_sqlite = self.path.suffix.lower() != ".json"
         self.threshold = max(1, int(threshold or 2))
         configured_cooldown = retry_policy.get("cross_batch_cooldown_seconds", 1800)
         self.cooldown_seconds = max(
@@ -228,12 +250,112 @@ class RegistrationRetryGuard:
             until = last + self.otp_pending_quarantine_seconds if last > 0 else 0
         return until <= 0 or until > now
 
-    def _read(self) -> dict[str, dict[str, object]]:
+    @staticmethod
+    def _parse_json_dict(target: Path) -> dict[str, dict[str, object]] | None:
         try:
-            value = json.loads(self.path.read_text(encoding="utf-8"))
-            return value if isinstance(value, dict) else {}
+            value = json.loads(target.read_text(encoding="utf-8"))
         except (OSError, ValueError, TypeError):
-            return {}
+            return None
+        return value if isinstance(value, dict) else None
+
+    def _init_sqlite_conn(self, conn: sqlite3.Connection, inline_seed: Mapping[str, object] | None = None) -> None:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 5000")
+        has_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'registration_retry_guard'"
+        ).fetchone()
+        if not has_table:
+            conn.executescript(_SQLITE_SCHEMA)
+        meta = conn.execute("SELECT value FROM retry_guard_meta WHERE key = 'legacy_json_imported'").fetchone()
+        if meta and str(meta[0]) == "1" and inline_seed is None:
+            return
+        seed = inline_seed
+        if seed is None and self._legacy_json_path is not None and self._legacy_json_path.is_file():
+            seed = self._parse_json_dict(self._legacy_json_path) or {}
+        with conn:
+            if isinstance(seed, Mapping) and seed:
+                params = [
+                    _row_to_sql_params(self._email(raw_key), raw_row)
+                    for raw_key, raw_row in seed.items()
+                    if self._email(raw_key) and isinstance(raw_row, Mapping)
+                ]
+                if params:
+                    conn.executemany(_IMPORT_ROW_SQL, params)
+            conn.execute("INSERT OR REPLACE INTO retry_guard_meta(key, value) VALUES ('legacy_json_imported', '1')")
+
+    @contextmanager
+    def _sqlite_conn(self, *, create: bool):
+        inline_seed: dict[str, dict[str, object]] | None = None
+        if self.path.is_file() and not _is_sqlite_file(self.path):
+            inline_seed = self._parse_json_dict(self.path)
+            if inline_seed is None and not create:
+                yield None
+                return
+            _unlink_sqlite_bundle(self.path)
+        elif not self.path.is_file():
+            has_legacy = self._legacy_json_path is not None and self._legacy_json_path.is_file()
+            if not create and not has_legacy:
+                yield None
+                return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            conn = sqlite3.connect(str(self.path), timeout=10.0)
+        except sqlite3.Error:
+            if not create:
+                yield None
+                return
+            _unlink_sqlite_bundle(self.path)
+            conn = sqlite3.connect(str(self.path), timeout=10.0)
+        try:
+            self._init_sqlite_conn(conn, inline_seed=inline_seed)
+            yield conn
+        except sqlite3.DatabaseError:
+            conn.close()
+            if not create:
+                yield None
+                return
+            _unlink_sqlite_bundle(self.path)
+            conn = sqlite3.connect(str(self.path), timeout=10.0)
+            try:
+                self._init_sqlite_conn(conn, inline_seed=inline_seed)
+                yield conn
+            finally:
+                conn.close()
+        else:
+            conn.close()
+
+    def _prune_stale_sqlite(self, conn: sqlite3.Connection, now: float) -> None:
+        cutoff = now - _STALE_EXPIRED_TTL_SECONDS
+        dead_end_cutoff = now - _STALE_DEAD_END_TTL_SECONDS
+        conn.execute(
+            "DELETE FROM registration_retry_guard WHERE dead_end = 1 AND last_attempt_at > 0 AND last_attempt_at <= ?",
+            (dead_end_cutoff,),
+        )
+        conn.execute(
+            """
+            DELETE FROM registration_retry_guard
+            WHERE dead_end = 0
+              AND cooldown_until <= ?
+              AND last_attempt_at > 0
+              AND last_attempt_at <= ?
+              AND (
+                  quarantined = 0
+                  OR (quarantine_until > 0 AND quarantine_until <= ?)
+                  OR (quarantine_until <= 0 AND last_attempt_at + ? <= ?)
+              )
+            """,
+            (now, cutoff, now, self.otp_pending_quarantine_seconds, now),
+        )
+
+    def _read(self) -> dict[str, dict[str, object]]:
+        if self._use_sqlite:
+            with self._sqlite_conn(create=False) as conn:
+                if conn is None:
+                    return {}
+                rows = conn.execute("SELECT * FROM registration_retry_guard").fetchall()
+                return {str(row["email"]): _sqlite_row_to_dict(row) for row in rows}
+        parsed = self._parse_json_dict(self.path)
+        return parsed if parsed is not None else {}
 
     def _prune_stale(self, data: dict[str, dict[str, object]], now: float) -> None:
         cutoff = now - _STALE_EXPIRED_TTL_SECONDS
@@ -256,6 +378,19 @@ class RegistrationRetryGuard:
             data.pop(key, None)
 
     def _write(self, value: Mapping[str, object]) -> None:
+        if self._use_sqlite:
+            with self._sqlite_conn(create=True) as conn:
+                assert conn is not None
+                params = [
+                    _row_to_sql_params(self._email(raw_key), raw_row)
+                    for raw_key, raw_row in value.items()
+                    if self._email(raw_key) and isinstance(raw_row, Mapping)
+                ]
+                with conn:
+                    conn.execute("DELETE FROM registration_retry_guard")
+                    if params:
+                        conn.executemany(_UPSERT_ROW_SQL, params)
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temp = self.path.with_suffix(self.path.suffix + ".tmp")
         temp.write_text(json.dumps(value, ensure_ascii=True, separators=(",", ":")), encoding="utf-8")
@@ -266,6 +401,16 @@ class RegistrationRetryGuard:
         with _LOCK, cross_process_write_lock(self.path.with_suffix(".lock"), timeout=10):
             yield
 
+    def _read_single_row(self, key: str) -> Mapping[str, object]:
+        if self._use_sqlite:
+            with self._sqlite_conn(create=False) as conn:
+                if conn is None:
+                    return {}
+                sql_row = conn.execute("SELECT * FROM registration_retry_guard WHERE email = ?", (key,)).fetchone()
+                return _sqlite_row_to_dict(sql_row) if sql_row is not None else {}
+        raw = self._read().get(key)
+        return raw if isinstance(raw, Mapping) else {}
+
     def check(self, email: object) -> dict[str, Any]:
         # Heterogeneous on purpose (``deferred``/``dead_end`` are bools,
         # ``consecutive``/``remaining_seconds`` ints, ``reason`` a str); the
@@ -274,7 +419,7 @@ class RegistrationRetryGuard:
         if not key:
             return {"deferred": False, "consecutive": 0, "remaining_seconds": 0}
         with self._locked():
-            row = self._read().get(key) or {}
+            row = self._read_single_row(key)
         now = time.time()
         until = _as_float(row.get("cooldown_until")) if isinstance(row, Mapping) else 0
         remaining = max(0, int(until - now))
@@ -298,111 +443,156 @@ class RegistrationRetryGuard:
             "failure_class": str(row.get("failure_class") or "") if isinstance(row, Mapping) else "",
         }
 
+    def _next_recorded_row(
+        self,
+        previous: Mapping[str, object],
+        *,
+        now: int,
+        failure_class: str,
+        error: str,
+        success: bool,
+    ) -> tuple[str, dict[str, object] | None]:
+        """Compute ``("keep" | "delete" | "upsert", next_row)`` without storage coupling."""
+        if previous.get("quarantined") and not self._quarantine_active(previous, now):
+            # 隔离已过 TTL ⇒ 当作全新开始。**必须整行丢弃 previous**：只把
+            # ``quarantined`` 当成 False 的话，``otp_pending_count`` 会从旧值
+            # 继续累加，下一次 stuck 立刻又越过阈值重新隔离 —— TTL 白加。
+            previous = {}
+        if success:
+            return "delete", None
+        if previous.get("dead_end") or self._quarantine_active(previous, now):
+            # A later failed attempt cannot erase a terminal guard verdict.
+            return "keep", None
+        decision = registration_retry_decision(
+            error,
+            failure_class=str(failure_class or "").strip().lower(),
+        )
+        if decision.guard_action == "otp_pending":
+            pending_count = _as_int(previous.get("otp_pending_count")) + 1
+            quarantined = pending_count >= self.otp_pending_quarantine_threshold
+            return "upsert", {
+                "consecutive": pending_count,
+                "otp_pending_count": pending_count,
+                "failure_class": str(failure_class or decision.failure_class)[:40],
+                "last_error": sanitize_text(error)[:160],
+                "last_attempt_at": now,
+                "cooldown_until": int(now + self.cooldown_seconds) if not quarantined else 0,
+                "quarantined": quarantined,
+                "quarantine_reason": "email_otp_send_stuck" if quarantined else "",
+                "quarantine_until": int(now + self.otp_pending_quarantine_seconds) if quarantined else 0,
+            }
+        if decision.guard_action == "cooldown":
+            same_class = str(previous.get("failure_class") or "") == str(failure_class or "")
+            consecutive = _as_int(previous.get("consecutive")) + 1 if same_class else 1
+            cooldown_until = 0
+            if consecutive >= self.threshold:
+                multiplier = 1 << min(consecutive - self.threshold, 4)
+                duration = min(self.cooldown_seconds * multiplier, max(self.cooldown_seconds, 21600))
+                cooldown_until = int(now + duration)
+            return "upsert", {
+                "consecutive": consecutive,
+                "failure_class": str(failure_class or "")[:40],
+                "last_error": sanitize_text(error)[:160],
+                "last_attempt_at": now,
+                "cooldown_until": cooldown_until,
+            }
+        if decision.guard_action == "dead_end":
+            reason = _dead_end_reason(error)
+            if reason:
+                return "upsert", {
+                    "consecutive": _as_int(previous.get("consecutive")),
+                    "failure_class": str(failure_class or "")[:40],
+                    "last_error": sanitize_text(error)[:160],
+                    "last_attempt_at": now,
+                    "cooldown_until": 0,
+                    "dead_end": True,
+                    "registration_status": PARTIAL_REGISTERED,
+                    "dead_end_reason": reason,
+                }
+        return "delete", None
+
     def record(self, email: object, *, failure_class: str = "", error: str = "", success: bool = False) -> None:
         key = self._email(email)
         if not key:
             return
         with self._locked():
+            now = int(time.time())
+            if self._use_sqlite:
+                with self._sqlite_conn(create=True) as conn:
+                    assert conn is not None
+                    sql_prev = conn.execute("SELECT * FROM registration_retry_guard WHERE email = ?", (key,)).fetchone()
+                    previous: Mapping[str, object] = _sqlite_row_to_dict(sql_prev) if sql_prev is not None else {}
+                    action, next_row = self._next_recorded_row(
+                        previous, now=now, failure_class=failure_class, error=error, success=success
+                    )
+                    if action == "keep":
+                        return
+                    with conn:
+                        if action == "delete":
+                            conn.execute("DELETE FROM registration_retry_guard WHERE email = ?", (key,))
+                        elif next_row is not None:
+                            conn.execute(_UPSERT_ROW_SQL, _row_to_sql_params(key, next_row))
+                        self._prune_stale_sqlite(conn, now)
+                return
+
             data = self._read()
             _raw_previous: object = data.get(key)
-            previous: Mapping = _raw_previous if isinstance(_raw_previous, Mapping) else {}
-            now = int(time.time())
-            if previous.get("quarantined") and not self._quarantine_active(previous, now):
-                # 隔离已过 TTL ⇒ 当作全新开始。**必须整行丢弃 previous**：只把
-                # ``quarantined`` 当成 False 的话，``otp_pending_count`` 会从旧值
-                # 继续累加，下一次 stuck 立刻又越过阈值重新隔离 —— TTL 白加。
-                previous = {}
-            if success:
-                data.pop(key, None)
-            elif previous.get("dead_end") or self._quarantine_active(previous, now):
-                # A later failed attempt cannot erase a terminal guard verdict.
+            prev_map: Mapping[str, object] = _raw_previous if isinstance(_raw_previous, Mapping) else {}
+            action, next_row = self._next_recorded_row(
+                prev_map, now=now, failure_class=failure_class, error=error, success=success
+            )
+            if action == "keep":
                 return
-            else:
-                decision = registration_retry_decision(
-                    error,
-                    failure_class=str(failure_class or "").strip().lower(),
-                )
-                if decision.guard_action == "otp_pending":
-                    pending_count = _as_int(previous.get("otp_pending_count")) + 1
-                    quarantined = pending_count >= self.otp_pending_quarantine_threshold
-                    data[key] = {
-                        "consecutive": pending_count,
-                        "otp_pending_count": pending_count,
-                        "failure_class": str(failure_class or decision.failure_class)[:40],
-                        "last_error": sanitize_text(error)[:160],
-                        "last_attempt_at": now,
-                        # 第一次观察给一个真正的跨批冷却；第二次隔离该地址，但
-                        # **只在 TTL 窗口内**（判据见 ``_quarantine_active``）——
-                        # 服务端可能只是在一个灰度窗口里拒绝派发，窗口关闭后
-                        # 这个地址必须能自己回来，不需要人工介入。
-                        "cooldown_until": int(now + self.cooldown_seconds) if not quarantined else 0,
-                        "quarantined": quarantined,
-                        "quarantine_reason": "email_otp_send_stuck" if quarantined else "",
-                        "quarantine_until": int(now + self.otp_pending_quarantine_seconds) if quarantined else 0,
-                    }
-                elif decision.guard_action == "cooldown":
-                    same_class = str(previous.get("failure_class") or "") == str(failure_class or "")
-                    consecutive = _as_int(previous.get("consecutive")) + 1 if same_class else 1
-                    cooldown_until = 0
-                    if consecutive >= self.threshold:
-                        # Escalate cooldown on repeat consecutive failures (1x, 2x, 4x, ... capped at 6h)
-                        # so chronic no-code addresses stop poisoning the head of every subsequent batch.
-                        multiplier = 1 << min(consecutive - self.threshold, 4)
-                        duration = min(self.cooldown_seconds * multiplier, max(self.cooldown_seconds, 21600))
-                        cooldown_until = int(now + duration)
-                    data[key] = {
-                        "consecutive": consecutive,
-                        "failure_class": str(failure_class or "")[:40],
-                        "last_error": sanitize_text(error)[:160],
-                        "last_attempt_at": now,
-                        "cooldown_until": cooldown_until,
-                    }
-                elif decision.guard_action == "dead_end":
-                    reason = _dead_end_reason(error)
-                    if reason:
-                        data[key] = {
-                            "consecutive": _as_int(previous.get("consecutive")),
-                            "failure_class": str(failure_class or "")[:40],
-                            "last_error": sanitize_text(error)[:160],
-                            "last_attempt_at": now,
-                            "cooldown_until": 0,
-                            "dead_end": True,
-                            "registration_status": PARTIAL_REGISTERED,
-                            "dead_end_reason": reason,
-                        }
-                    else:
-                        data.pop(key, None)
-                else:
-                    data.pop(key, None)
+            if action == "delete":
+                data.pop(key, None)
+            elif next_row is not None:
+                data[key] = next_row
             self._prune_stale(data, now)
             self._write(data)
 
     def dead_end_emails(self) -> set[str]:
-        """Every address carrying a permanent dead-end verdict, in one read.
-
-        Callers that filter a whole pool must not call :meth:`check` per
-        address -- that re-reads the JSON file each time (791 addresses would
-        mean 791 reads).  This reads once and returns the address set.
-        """
+        """Every address carrying a permanent dead-end verdict, in one read."""
         with self._locked():
+            if self._use_sqlite:
+                with self._sqlite_conn(create=False) as conn:
+                    if conn is None:
+                        return set()
+                    rows = conn.execute("SELECT email FROM registration_retry_guard WHERE dead_end = 1").fetchall()
+                    return {str(row[0]).strip().casefold() for row in rows if row[0]}
             data = self._read()
         return {
             str(key).strip().casefold() for key, row in data.items() if isinstance(row, Mapping) and row.get("dead_end")
         }
 
     def quarantined_emails(self) -> set[str]:
-        """Addresses isolated after repeated OTP dispatch pending verdicts.
-
-        过期的隔离在这里就被释放，所以按池过滤的调用方不需要任何清理步骤。
-        """
+        """Addresses isolated after repeated OTP dispatch pending verdicts."""
         now = time.time()
         with self._locked():
+            if self._use_sqlite:
+                with self._sqlite_conn(create=False) as conn:
+                    if conn is None:
+                        return set()
+                    rows = conn.execute(
+                        "SELECT email, quarantined, quarantine_until, last_attempt_at "
+                        "FROM registration_retry_guard WHERE quarantined = 1"
+                    ).fetchall()
+                    return {
+                        str(row["email"]).strip().casefold() for row in rows if self._quarantine_active(dict(row), now)
+                    }
             data = self._read()
         return {str(key).strip().casefold() for key, row in data.items() if self._quarantine_active(row, now)}
 
     def failure_counts(self) -> dict[str, int]:
         """Return non-terminal consecutive failure counts in one read for queue ordering."""
         with self._locked():
+            if self._use_sqlite:
+                with self._sqlite_conn(create=False) as conn:
+                    if conn is None:
+                        return {}
+                    rows = conn.execute(
+                        "SELECT email, consecutive FROM registration_retry_guard WHERE dead_end = 0 AND consecutive > 0"
+                    ).fetchall()
+                    return {str(row[0]).strip().casefold(): int(row[1]) for row in rows if row[0] and int(row[1]) > 0}
             data = self._read()
         counts: dict[str, int] = {}
         for key, row in data.items():
@@ -417,6 +607,26 @@ class RegistrationRetryGuard:
         """Read all cross-batch blocks once for candidate-pool filtering."""
         now = time.time()
         with self._locked():
+            if self._use_sqlite:
+                with self._sqlite_conn(create=False) as conn:
+                    if conn is None:
+                        return {}
+                    rows = conn.execute(
+                        "SELECT email, dead_end, quarantined, quarantine_until, last_attempt_at, cooldown_until "
+                        "FROM registration_retry_guard "
+                        "WHERE dead_end = 1 OR quarantined = 1 OR cooldown_until > ?",
+                        (now,),
+                    ).fetchall()
+                result_sql: dict[str, str] = {}
+                for row in rows:
+                    normalized = str(row["email"]).strip().casefold()
+                    if row["dead_end"]:
+                        result_sql[normalized] = "dead_end"
+                    elif self._quarantine_active(dict(row), now):
+                        result_sql[normalized] = "otp_pending_quarantine"
+                    elif _as_float(row["cooldown_until"]) > now:
+                        result_sql[normalized] = "cooldown"
+                return result_sql
             data = self._read()
         result: dict[str, str] = {}
         for key, row in data.items():
@@ -432,23 +642,40 @@ class RegistrationRetryGuard:
         return result
 
     def mark_dead_end(self, email: object, *, reason: str = "", error: str = "") -> None:
-        """Permanently block an address the server already called registered.
-
-        Used when the verdict arrives *before* a batch outcome exists --
-        ``create_account`` answering ``user_already_exists`` -- so the next
-        batch skips the address instead of spending an email OTP to rediscover
-        the same fact.
-        """
+        """Permanently block an address the server already called registered."""
         key = self._email(email)
         if not key:
             return
         detail = sanitize_text(error or reason or "user_already_exists")
         marker = _dead_end_reason(reason) or _dead_end_reason(error) or "user_already_exists"
         with self._locked():
+            now = int(time.time())
+            if self._use_sqlite:
+                with self._sqlite_conn(create=True) as conn:
+                    assert conn is not None
+                    prev_sql = conn.execute(
+                        "SELECT consecutive, failure_class FROM registration_retry_guard WHERE email = ?", (key,)
+                    ).fetchone()
+                    next_row = {
+                        "consecutive": _as_int(prev_sql["consecutive"]) if prev_sql is not None else 0,
+                        "failure_class": str((prev_sql["failure_class"] if prev_sql is not None else "") or "account")[
+                            :40
+                        ],
+                        "last_error": detail[:160],
+                        "last_attempt_at": now,
+                        "cooldown_until": 0,
+                        "dead_end": True,
+                        "registration_status": PARTIAL_REGISTERED,
+                        "dead_end_reason": marker,
+                    }
+                    with conn:
+                        conn.execute(_UPSERT_ROW_SQL, _row_to_sql_params(key, next_row))
+                        self._prune_stale_sqlite(conn, now)
+                return
+
             data = self._read()
             _raw_previous: object = data.get(key)
             previous: Mapping = _raw_previous if isinstance(_raw_previous, Mapping) else {}
-            now = int(time.time())
             data[key] = {
                 "consecutive": _as_int(previous.get("consecutive")),
                 "failure_class": str(previous.get("failure_class") or "account")[:40],

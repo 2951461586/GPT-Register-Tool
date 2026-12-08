@@ -9,6 +9,7 @@ pub mod paypal_auth_queue;
 pub mod paypal_config_picker;
 pub mod paypal_dom;
 pub mod paypal_proxy_parse;
+pub mod paypal_proxy_rank;
 pub mod paypal_reverse_html;
 pub mod pp_link_helpers;
 pub mod protocol_payment;
