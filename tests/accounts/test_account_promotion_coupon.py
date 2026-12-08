@@ -658,11 +658,18 @@ def test_check_account_promotion_reuses_caller_session_without_closing_or_overri
                 payload = {"coupon": "team-1-month-free", "state": "ineligible"}
             else:
                 payload = {"coupon": "plus-1-month-free", "state": "eligible"}
+            has_native_raw = account_promotion._NATIVE_PARSE_ACCOUNTS_CHECK is not None
             return SimpleNamespace(
                 status_code=200,
                 text=json.dumps(payload),
-                json=lambda: (_ for _ in ()).throw(
-                    AssertionError("Rust raw_json fast path must avoid response.json()")
+                json=(
+                    (
+                        lambda: (_ for _ in ()).throw(
+                            AssertionError("Rust raw_json fast path must avoid response.json()")
+                        )
+                    )
+                    if has_native_raw
+                    else (lambda p=payload: p)
                 ),
             )
 

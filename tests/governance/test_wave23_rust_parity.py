@@ -105,6 +105,9 @@ def test_wave23_account_promotion_parse_matches_python_fallback(monkeypatch: pyt
     _require_native(account_promotion._NATIVE_EXTRACT_PERSONAL_ACCOUNT_ID, "sms_accounts_rs.account_promotion_parse")
     _require_native(account_promotion._NATIVE_PARSE_ACCOUNTS_CHECK, "sms_accounts_rs.account_promotion_parse")
     _require_native(account_promotion._NATIVE_PARSE_COUPON_CHECK, "sms_accounts_rs.account_promotion_parse")
+    native_parse_check = account_promotion._NATIVE_PARSE_ACCOUNTS_CHECK
+    native_parse_coupon = account_promotion._NATIVE_PARSE_COUPON_CHECK
+    assert native_parse_check is not None and native_parse_coupon is not None
 
     uuid_ws = "11111111-1111-4111-8111-111111111111"
     uuid_personal = "22222222-2222-4222-8222-222222222222"
@@ -166,22 +169,16 @@ def test_wave23_account_promotion_parse_matches_python_fallback(monkeypatch: pyt
         for aid in ("", uuid_personal, "default")
     ]
     rust_raw_checks = [
-        account_promotion._NATIVE_PARSE_ACCOUNTS_CHECK(json.dumps(b), uuid_personal, raw_json=True)
-        for b in bodies
-        if isinstance(b, dict)
+        native_parse_check(json.dumps(b), uuid_personal, raw_json=True) for b in bodies if isinstance(b, dict)
     ]
     rust_coupons = [account_promotion.parse_coupon_check(c) for c in coupons]
-    rust_raw_coupons = [
-        account_promotion._NATIVE_PARSE_COUPON_CHECK(json.dumps(c), raw_json=True)
-        for c in coupons
-        if isinstance(c, dict)
-    ]
+    rust_raw_coupons = [native_parse_coupon(json.dumps(c), raw_json=True) for c in coupons if isinstance(c, dict)]
     with pytest.raises(ValueError):
-        account_promotion._NATIVE_PARSE_ACCOUNTS_CHECK("{bad", "", raw_json=True)
+        native_parse_check("{bad", "", raw_json=True)
     with pytest.raises(ValueError):
-        account_promotion._NATIVE_PARSE_COUPON_CHECK("{bad", raw_json=True)
+        native_parse_coupon("{bad", raw_json=True)
     with pytest.raises(TypeError):
-        account_promotion._NATIVE_PARSE_COUPON_CHECK("[1, 2]", raw_json=True)
+        native_parse_coupon("[1, 2]", raw_json=True)
 
     monkeypatch.setattr(account_promotion, "_NATIVE_EXTRACT_PERSONAL_ACCOUNT_ID", None)
     monkeypatch.setattr(account_promotion, "_NATIVE_PARSE_ACCOUNTS_CHECK", None)
