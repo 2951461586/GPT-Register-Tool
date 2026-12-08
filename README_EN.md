@@ -29,21 +29,9 @@
 - **Account & Payment Workflows**: Liveness probing, layered 401 recovery, offline JWT inspection, Plus & GPT Team 5-seat trial detection, native Team hosted checkout extraction, protocol card payment, unified external paylink-server integration, and Codex / CPA / SUB2API import-export.
 - **Native Performance & Local-First Data**: In-process Rust Sentinel VM (zero Node.js dependency) paired with [5 domain PyO3 extensions (89 hot-path units)](docs/current/rust-acceleration.md); sharded configs, sessions, and runtime state stay local and Git-ignored.
 
-Current release notes: [v2026.12.02](./docs/releases/release-v2026.12.02.md)
+Current release notes: [v2026.12.08](./docs/releases/release-v2026.12.08.md)
 
 ## Sponsor
-
-<img width="5728" height="672" alt="IPWO residential proxy" src="./docs/sponsors/ipwo.png" />
-
-[IPWO](https://www.ipwo.net) provides global residential proxy resources for ChatGPT automation tools, with multi-region IP selection and flexible proxy configuration.<br>
-It is suitable for registration proxies, isolated network environments, and automation tasks that require project-specific network exits.<br>
-Dynamic and static IP resources are available with free testing through the [IPWO trial portal](https://www.ipwo.net/?ref=githubGPT).
-
-<img width="5728" height="672" alt="ProxyLane residential proxy" src="./docs/sponsors/proxylane.png" />
-
-[ProxyLane](https://proxylane.dev/?utm_source=gpt-register-tool&utm_medium=partnership&utm_campaign=gpt-register-tool_sponsor_202610&utm_content=github_readme) residential proxies cover 195 countries, with 95%+ of IPs rated low-risk by Scamalytics, and targeting by city, ISP, and ASN.<br>
-Built for account ↔ proxy-slot binding: append a session name and city to the username to keep the same residential IP for up to 72 hours, and stay in the same city even when the IP rotates.<br>
-Chinese interface, USDT payments supported, and 30% off your first purchase with code GPTREG30.
 
 <img width="1024" height="120" alt="IPOasis global proxy" src="./docs/sponsors/ipoasis.png" />
 

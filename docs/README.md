@@ -64,6 +64,7 @@ Directory layout (since 2026-09-06):
 
 ## Release notes（docs/releases/，一个发布标签一份，不回写）
 
+- [v2026.12.08 发布说明](releases/release-v2026.12.08.md) - 扩展 5 大领域 PyO3 至 89 单元 · 196 函数并由 `sentinel_vm` 单源接管 `RequirementsToken`，落地协议注册三端并发预检、零网络选池与优惠复用、轻量 Prime、`proxy-pool-rs` 动态粘性 SID 透传、`partial_registered` 自动重登转正及全历史 `gitleaks` 门禁。
 - [v2026.12.02 发布说明](releases/release-v2026.12.02.md) - 收口 5 个领域 PyO3 扩展（82 单元 · 160 函数）并新增 Tokio 代理池，落地 WPF 主题引擎与 GPU 侧栏重构，完成协议注册提速/实网修复、协议绑卡 P0 对齐、内核解耦与依赖升级（#33、#34）。
 - [v2026.11.28 发布说明](releases/release-v2026.11.28.md) - 修复 `camoufox 0.5.9` 启动崩溃（#32），新增协议绑卡支付工作流与桌面端窗口，扩展 `rust-anything` PyO3 热点至全仓 62 个 crate · 122 个函数（20,848/20,848 用例一致），并完成五层架构收口与退役残留清理。
 - [v2026.11.25 发布说明](releases/release-v2026.11.25.md) - GPT Team 5 席位试用优惠检测与原生进程内托管提链（`team_trial`，无需外部 CDK）、

@@ -239,8 +239,8 @@ Sentinel 不是纯 Python 简化实现，而是通过进程内纯 Rust `cdylib`�
 
 注册真正开始前，先跑网络边界预检（在认领邮箱之前）：
 
-- `registration_network_preflight()`（`registration/preflight.py:341`）探测 chatgpt / auth / sentinel 边界，使用 `impersonate` 模拟。
-- `_resolve_proxy_scheme()`（`registration/preflight.py:168`）纠正被标错的 socks5↔http；并可用 `proxy_scheme_fallback=off` **钉死** scheme，避免运行时被自动回退到错误协议。
+- `registration_network_preflight()`（`registration/preflight.py:471`）探测 chatgpt / auth / sentinel 边界，使用 `impersonate` 模拟。
+- `_resolve_proxy_scheme()`（`registration/preflight.py:170`）纠正被标错的 socks5↔http；并可用 `proxy_scheme_fallback=off` **钉死** scheme，避免运行时被自动回退到错误协议。
 
 ---
 
@@ -281,8 +281,8 @@ WPF 桌面端（`SmsWorkbench/`）通过 `PythonBackendClient` 启动 `python -m
 | `retarget_region` | `proxy/entry.py:586` | 地区重定 |
 | `rotate_session` | `proxy/entry.py:634` | 会话轮换 |
 | `load_proxy_pool` / `choose_proxy_entry` | `proxy/entry.py:810` / `:865` | 选池 |
-| `registration_network_preflight` | `registration/preflight.py:341` | 边界探活 |
-| `_resolve_proxy_scheme` | `registration/preflight.py:168` | socks5↔http 纠错 |
+| `registration_network_preflight` | `registration/preflight.py:471` | 边界探活 |
+| `_resolve_proxy_scheme` | `registration/preflight.py:170` | socks5↔http 纠错 |
 | `shared_fingerprint_pool` | `transport/fingerprint_pool.py:428` | 协议路径指纹池单例 |
 | `FingerprintPool` / `ProtocolEnvironmentProfile` | `transport/fingerprint_pool.py:130` / `:39` | 协议路径 TLS/UA 档案 |
 | `shared_browser_profile_pool` | `browser/fingerprint_pool.py:293` | 浏览器路径内置指纹池单例 |

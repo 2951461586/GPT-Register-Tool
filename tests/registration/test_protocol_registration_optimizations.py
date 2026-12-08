@@ -2093,3 +2093,116 @@ def test_batch_runner_soft_rotates_away_from_no_code_slot_and_shared_exit_ip():
     # ProxyHealthTracker is only called for the succeeding account, never polluted by mailbox_side_no_code.
     assert health_tracker.return_value.record.call_count == 1
     assert health_tracker.return_value.record.call_args.kwargs["ok"] is True
+
+
+def test_registration_network_preflight_runs_three_edge_checks_concurrently_and_caches_cf_country():
+    import threading
+    from sms_tool.registration import preflight as rp
+
+    rp.clear_preflight_cache()
+    barrier = threading.Barrier(3, timeout=3.0)
+
+    class FakeSession:
+        def __init__(self):
+            self.proxies = {}
+
+        def close(self):
+            pass
+
+    def fake_req(_session, _method, _url, **_kwargs):
+        barrier.wait()
+        return SimpleNamespace(status_code=200, text="", headers={"CF-IPCountry": "US"})
+
+    proxy = "http://user_sid111111-country-us:pw@proxyus.example:2000"
+    with (
+        patch.object(rp, "_transport_session", lambda: FakeSession()),
+        patch.object(rp, "request_with_retry", side_effect=fake_req),
+        patch.object(rp, "auth_fingerprint_capabilities", lambda: {"missing": []}),
+        patch.object(rp, "curl_cffi_capabilities", lambda: {"version_ok": True}),
+    ):
+        verdict = rp.registration_network_preflight(proxy, proxy_attempts=1, use_cache=True)
+
+    assert verdict["ok"] is True
+    assert verdict["country_code"] == "US"
+    cached = rp.fresh_preflight_verdict("http://user_sid222222-country-us:pw@proxyus.example:2000")
+    assert cached is not None
+    assert cached["ok"] is True
+    assert cached["country_code"] == "US"
+    rp.clear_preflight_cache()
+
+
+def test_static_registration_pool_skips_duplicate_geo_scheme_probes_when_openai_preflight_is_fresh():
+    from sms_tool.registration import batch_runner, preflight as rp
+
+    rp.clear_preflight_cache()
+    proxies = [
+        "http://user_sidaaaaaa-country-us:pw@proxyus.example:2000",
+        "http://user_sidbbbbbb-country-us:pw@proxyus.example:2000",
+        "http://user_sidcccccc-country-us:pw@proxyus.example:2000",
+    ]
+    store_key = (rp._gateway_cache_key(proxies[0]), "https://chatgpt.com", "https://auth.openai.com", "browser")
+    with rp._PREFLIGHT_CACHE_LOCK:
+        rp._PREFLIGHT_CACHE[store_key] = (
+            rp.time.monotonic() + 120.0,
+            {"ok": True, "profile": "firefox144", "country_code": "US"},
+        )
+
+    try:
+        with (
+            patch.object(batch_runner, "ProxyHealthTracker") as tracker_cls,
+            patch.object(
+                batch_runner,
+                "_cached_exit_ip",
+                return_value="",
+            ),
+            patch("sms_tool.phone.phone_proxy._probe_proxy_live") as live_probe,
+        ):
+            tracker = tracker_cls.return_value
+            tracker.rank.side_effect = lambda items: list(items)
+            selected = batch_runner._select_static_registration_pool(proxies)
+
+        assert list(selected) == proxies
+        assert selected.actual_countries == {p: "US" for p in proxies}
+        assert live_probe.call_count == 0
+    finally:
+        rp.clear_preflight_cache()
+
+
+def test_phone_proxy_rotates_dead_sticky_sid_and_avoids_follower_stampede(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    from sms_tool.phone import phone_proxy
+
+    cache_file = tmp_path / "phone_proxy_probe_cache.json"
+    proxies = [f"http://user_sid{i:06d}-country-us:pw@proxyus.example:2000" for i in range(4)]
+    barrier = threading.Barrier(4, timeout=3.0)
+    calls: list[str] = []
+    lock = threading.Lock()
+
+    def flaky_live(candidate: str, expected_country: str = "") -> dict:
+        with lock:
+            calls.append(candidate)
+            attempt_no = len(calls)
+        if attempt_no == 1:
+            raise RuntimeError("curl: (28) Operation timed out")
+        return {"ok": True, "ip": "198.51.100.7", "country_code": expected_country or "US", "country": "US"}
+
+    with (
+        patch.object(phone_proxy, "_cache_path", return_value=cache_file),
+        patch.object(phone_proxy, "_TRANSIENT_CACHE", {}),
+        patch.object(phone_proxy, "_probe_proxy_live", side_effect=flaky_live),
+    ):
+
+        def worker(p: str) -> dict:
+            barrier.wait()
+            return phone_proxy.probe_proxy_with_scheme_detection(p, "US", use_cache=True)
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            outcomes = list(pool.map(worker, proxies))
+
+    assert all(item["ok"] for item in outcomes)
+    assert all(item["proxy"].startswith("http://") for item in outcomes)
+    # Singleflight leader rotated its dead sticky SID once (2 calls total), cached http://,
+    # and never fell back to socks5h:// or woke a 3-follower stampede.
+    assert len(calls) == 2
+    assert all(c.startswith("http://") for c in calls)

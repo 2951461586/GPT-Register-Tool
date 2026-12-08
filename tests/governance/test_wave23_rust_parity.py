@@ -29,11 +29,16 @@ from sms_tool.payment import protocol_codec
 from sms_tool.transport import auth_headers, fingerprint_profiles
 
 
+def _require_native(obj: object, label: str) -> None:
+    if obj is None:
+        pytest.skip(f"{label} native extension not built")
+
+
 def test_wave23_recovery_state_classify_matches_python_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert recovery_state._NATIVE_IS_PERMANENTLY_DEACTIVATED is not None
-    assert recovery_state._NATIVE_IS_PRE_OTP_PROXY_RETRYABLE is not None
-    assert recovery_state._NATIVE_RELOGIN_SPENT_EMAIL_CODE is not None
-    assert recovery_state._NATIVE_RELOGIN_FAILURE_SHAPE is not None
+    _require_native(recovery_state._NATIVE_IS_PERMANENTLY_DEACTIVATED, "sms_accounts_rs.recovery_state_classify")
+    _require_native(recovery_state._NATIVE_IS_PRE_OTP_PROXY_RETRYABLE, "sms_accounts_rs.recovery_state_classify")
+    _require_native(recovery_state._NATIVE_RELOGIN_SPENT_EMAIL_CODE, "sms_accounts_rs.recovery_state_classify")
+    _require_native(recovery_state._NATIVE_RELOGIN_FAILURE_SHAPE, "sms_accounts_rs.recovery_state_classify")
 
     accounts = [
         None,
@@ -97,9 +102,9 @@ def test_wave23_recovery_state_classify_matches_python_fallback(monkeypatch: pyt
 
 
 def test_wave23_account_promotion_parse_matches_python_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert account_promotion._NATIVE_EXTRACT_PERSONAL_ACCOUNT_ID is not None
-    assert account_promotion._NATIVE_PARSE_ACCOUNTS_CHECK is not None
-    assert account_promotion._NATIVE_PARSE_COUPON_CHECK is not None
+    _require_native(account_promotion._NATIVE_EXTRACT_PERSONAL_ACCOUNT_ID, "sms_accounts_rs.account_promotion_parse")
+    _require_native(account_promotion._NATIVE_PARSE_ACCOUNTS_CHECK, "sms_accounts_rs.account_promotion_parse")
+    _require_native(account_promotion._NATIVE_PARSE_COUPON_CHECK, "sms_accounts_rs.account_promotion_parse")
 
     uuid_ws = "11111111-1111-4111-8111-111111111111"
     uuid_personal = "22222222-2222-4222-8222-222222222222"
@@ -202,9 +207,9 @@ def test_wave23_account_promotion_parse_matches_python_fallback(monkeypatch: pyt
 def test_wave23_geo_payload_parse_matches_python_fallback_and_logs(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    assert resolver._NATIVE_EXTRACT_ASN is not None
-    assert resolver._NATIVE_PARSE_TRACE_FIELDS is not None
-    assert resolver._NATIVE_NORMALIZE_GEO_FIELDS is not None
+    _require_native(resolver._NATIVE_EXTRACT_ASN, "sms_kernel_rs.geo_payload_parse")
+    _require_native(resolver._NATIVE_PARSE_TRACE_FIELDS, "sms_kernel_rs.geo_payload_parse")
+    _require_native(resolver._NATIVE_NORMALIZE_GEO_FIELDS, "sms_kernel_rs.geo_payload_parse")
 
     traces = [
         "",
@@ -260,9 +265,9 @@ def test_wave23_geo_payload_parse_matches_python_fallback_and_logs(
 
 
 def test_wave23_protocol_payment_extensions_match_python_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert protocol_codec._NATIVE_NORMALIZE_CARD is not None
-    assert protocol_codec._NATIVE_PAYMENT_INTENT_FROM_CONFIRM is not None
-    assert protocol_codec._NATIVE_PROJECT_ELEMENTS_CONTEXT is not None
+    _require_native(protocol_codec._NATIVE_NORMALIZE_CARD, "sms_payment_rs.protocol_payment")
+    _require_native(protocol_codec._NATIVE_PAYMENT_INTENT_FROM_CONFIRM, "sms_payment_rs.protocol_payment")
+    _require_native(protocol_codec._NATIVE_PROJECT_ELEMENTS_CONTEXT, "sms_payment_rs.protocol_payment")
 
     cards = [
         None,
@@ -377,8 +382,8 @@ def test_wave23_protocol_payment_extensions_match_python_fallback(monkeypatch: p
 
 
 def test_wave23_extract_server_parse_matches_python_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert extract_server._NATIVE_SCRUB_SECRET_TEXT is not None
-    assert extract_server._NATIVE_PARSE_SERVER_BODY is not None
+    _require_native(extract_server._NATIVE_SCRUB_SECRET_TEXT, "sms_payment_rs.extract_server_parse")
+    _require_native(extract_server._NATIVE_PARSE_SERVER_BODY, "sms_payment_rs.extract_server_parse")
 
     cdk = "cdk-live-secret-999"
     at = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjMifQ.sig"
@@ -423,8 +428,8 @@ def test_wave23_extract_server_parse_matches_python_fallback(monkeypatch: pytest
 def test_wave23_auth_headers_and_fingerprint_validator_match_python_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert auth_headers._NATIVE_EXTRACT_CHATGPT_CLIENT_VERSION is not None
-    assert auth_headers._NATIVE_VALIDATE_PROTOCOL_FINGERPRINT is not None
+    _require_native(auth_headers._NATIVE_EXTRACT_CHATGPT_CLIENT_VERSION, "sms_kernel_rs.auth_headers")
+    _require_native(auth_headers._NATIVE_VALIDATE_PROTOCOL_FINGERPRINT, "sms_kernel_rs.auth_headers")
 
     padding = "<div>" + ("a" * 64_000) + "</div>"
     docs = [

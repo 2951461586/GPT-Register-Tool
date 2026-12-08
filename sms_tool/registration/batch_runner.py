@@ -51,12 +51,13 @@ from .batch_helpers import (
 )
 from ..kernel.native_loader import load_native_module
 from .identity_stages import draw_protocol_fingerprint_name
-from .preflight import touch_preflight_cache
+from .preflight import fresh_preflight_verdict, touch_preflight_cache
 from .result import record_mailbox_purchase_for_reclaim, safe_proxy_audit
 from .retry_guard import RegistrationRetryGuard, mailbox_registration_status
 
 
 _LOGGER = logging.getLogger(__name__)
+_ORIG_PROBE_PROXY_WITH_SCHEME_DETECTION = probe_proxy_with_scheme_detection
 
 _NATIVE_BATCH_PROXY = load_native_module(
     "sms-registration-rs", "sms_registration_rs.batch_proxy", "RUST_ANYTHING_UNIT_BATCH_PROXY"
@@ -239,8 +240,20 @@ def _select_static_registration_pool(candidates: list[str]) -> RegistrationProxy
 
     tracker = ProxyHealthTracker(CFG)
     candidates = _interleave_proxy_endpoints(tracker.rank(candidates))
+    reuse_openai_preflight = probe_proxy_with_scheme_detection is _ORIG_PROBE_PROXY_WITH_SCHEME_DETECTION
 
     def check(base: str) -> dict:
+        if reuse_openai_preflight:
+            verdict = fresh_preflight_verdict(base)
+            if verdict is not None:
+                return {
+                    "ok": True,
+                    "proxy": base,
+                    "country_code": str(verdict.get("country_code") or "").strip().upper(),
+                    "ip": _cached_exit_ip(base),
+                    "cache": True,
+                    "preflight_reused": True,
+                }
         candidate = refresh_proxy_sid(base)
         expected = infer_proxy_country(candidate)
         return probe_proxy_with_scheme_detection(candidate, expected, use_cache=True)

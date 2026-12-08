@@ -32,7 +32,7 @@ from ..config import CFG
 from ..kernel.paths import runtime_file
 
 DEFAULT_PROBE_TTL_SECONDS = 300
-DEFAULT_PROBE_TIMEOUT_SECONDS = 12
+DEFAULT_PROBE_TIMEOUT_SECONDS = 6
 
 # SMS-Activate/SMSBower common country ids used by this project and the
 # standalone phone protocol.  Unknown ids fall back to configured country_name
@@ -397,26 +397,27 @@ def _probe_cache_acquire(
 ) -> tuple[dict | None, threading.Event | None]:
     """Return a cached probe verdict or claim the in-flight slot for ``key``."""
     resolved_gateway = gateway or normalize_proxy_url(proxy, strip_session=True) or proxy
-    wait_event: threading.Event | None = None
-    own_event: threading.Event | None = None
-    now = time.time()
-    with _CACHE_LOCK:
-        cache = _load_probe_cache()
-        cached = cache.get(key)
-        if isinstance(cached, dict) and now - float(cached.get("ts") or 0) <= ttl:
-            return _materialize_cached_probe(cached, proxy, resolved_gateway), None
-        wait_event = _PROBE_INFLIGHT.get(key)
-        if wait_event is None:
-            own_event = threading.Event()
-            _PROBE_INFLIGHT[key] = own_event
-    if wait_event is not None:
+    for _round in range(2):
+        wait_event: threading.Event | None = None
+        own_event: threading.Event | None = None
+        now = time.time()
+        with _CACHE_LOCK:
+            cache = _load_probe_cache() if _round == 0 else _TRANSIENT_CACHE
+            cached = cache.get(key)
+            if isinstance(cached, dict) and now - float(cached.get("ts") or 0) <= ttl:
+                return _materialize_cached_probe(cached, proxy, resolved_gateway), None
+            wait_event = _PROBE_INFLIGHT.get(key)
+            if wait_event is None:
+                own_event = threading.Event()
+                _PROBE_INFLIGHT[key] = own_event
+                return None, own_event
         wait_event.wait(timeout=max(5.0, float(_probe_timeout_seconds()) + 5.0))
         now = time.time()
         with _CACHE_LOCK:
             cached = _TRANSIENT_CACHE.get(key)
             if isinstance(cached, dict) and now - float(cached.get("ts") or 0) <= ttl:
                 return _materialize_cached_probe(cached, proxy, resolved_gateway), None
-    return None, own_event
+    return None, None
 
 
 def _probe_cache_release(key: str, own_event: threading.Event | None) -> None:
@@ -442,27 +443,38 @@ def probe_proxy(proxy: str, expected_country: str = "", *, use_cache: bool = Tru
         if cached_result is not None:
             return cached_result
     try:
-        try:
-            live = _probe_proxy_live(proxy, expected_country)
-            result = {**live, "proxy": proxy, "scheme": urlsplit(proxy).scheme, "cache": False}
-        except Exception as exc:
-            safe_error = redact_proxy_text(f"{type(exc).__name__}: {str(exc)[:240]}")
-            result = {
-                "ok": False,
-                "proxy": proxy,
-                "scheme": urlsplit(proxy).scheme,
-                "error": safe_error,
-                "cache": False,
-            }
+        is_sticky = gateway != proxy
+        attempt_proxy = proxy
+        max_attempts = 2 if is_sticky else 1
+        result: dict[str, Any] = {}
+        for attempt_idx in range(max_attempts):
+            try:
+                live = _probe_proxy_live(attempt_proxy, expected_country)
+                result = {**live, "proxy": attempt_proxy, "scheme": urlsplit(attempt_proxy).scheme, "cache": False}
+                break
+            except Exception as exc:
+                if attempt_idx + 1 < max_attempts and "exit_country_mismatch:" not in str(exc):
+                    rotated = refresh_proxy_sid(attempt_proxy)
+                    if rotated and rotated != attempt_proxy:
+                        attempt_proxy = rotated
+                        continue
+                safe_error = redact_proxy_text(f"{type(exc).__name__}: {str(exc)[:240]}")
+                result = {
+                    "ok": False,
+                    "proxy": attempt_proxy,
+                    "scheme": urlsplit(attempt_proxy).scheme,
+                    "error": safe_error,
+                    "cache": False,
+                }
         # Only cache failures on static proxies; a single transient sticky-session
         # error must not poison the shared gateway key for other sessions.
-        if ttl > 0 and (result.get("ok") or gateway == proxy):
+        if ttl > 0 and (result.get("ok") or not is_sticky):
             persisted = dict(result)
             persisted["proxy"] = redacted
             with _CACHE_LOCK:
                 _TRANSIENT_CACHE[key] = {
                     "ts": time.time(),
-                    "session_hash": _session_hash(proxy),
+                    "session_hash": _session_hash(attempt_proxy),
                     "result": persisted,
                 }
                 _save_probe_cache()
