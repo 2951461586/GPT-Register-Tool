@@ -33,6 +33,19 @@ Current release notes: [v2026.12.08](./docs/releases/release-v2026.12.08.md)
 
 ## Sponsor
 
+### Tencent Cloud International
+
+<a href="https://www.tencentcloud.com/act/pro/cps?intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd"><img width="1024" height="120" alt="Tencent Cloud International" src="./docs/sponsors/tencentcloud.png" /></a>
+
+- [Featured cloud deals](https://www.tencentcloud.com/act/pro/cps?intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd): Lighthouse, CVM cloud servers, databases and more at limited-time prices from $1.68/month.
+- [Site-wide promo hub](https://www.tencentcloud.com/act/pro/promo?intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd): lightweight servers, object storage, agent development platform and more in one place.
+- [Lighthouse](https://www.tencentcloud.com/act/pro/lighthouse?from=30720&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd): new-customer pricing up to 80% off, one-click OpenClaw deployment, 200Mbps unmetered plans.
+- [CVM cloud servers](https://www.tencentcloud.com/act/pro/cvm?from=30721&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd): exclusive first-order pricing, 22 regions and 64 availability zones, high-network-performance instances, year-round savings for new and existing users.
+- [EdgeOne edge security & acceleration](https://www.tencentcloud.com/act/pro/edgeone_anniversary?from=30722&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd): global acceleration covering mainland China, platform-level DDoS protection and baseline WAF, unmetered traffic.
+- [COS object storage](https://www.tencentcloud.com/act/pro/cos?from=30723&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd): free 50GB standard storage for 6 months, free image/media/document processing quotas, resource packs up to 75% off.
+
+### IPOasis
+
 <img width="1024" height="120" alt="IPOasis global proxy" src="./docs/sponsors/ipoasis.png" />
 
 [IPOasis](https://www.ipoasis.com/s/i4fguq04k3) covers 195+ countries and regions with 80M+ IPs across rotating residential, static residential, mobile, and datacenter proxies.<br>

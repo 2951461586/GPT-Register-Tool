@@ -34,6 +34,19 @@
 
 ## 赞助商
 
+### 腾讯云国际站
+
+<a href="https://www.tencentcloud.com/act/pro/cps?intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd"><img width="1024" height="120" alt="腾讯云国际站" src="./docs/sponsors/tencentcloud.png" /></a>
+
+- [热门云产品精选](https://www.tencentcloud.com/act/pro/cps?intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd)：Lighthouse、CVM 云服务器、数据库等爆款限时特惠，低至 $1.68/月起。
+- [全站云产品大促专区](https://www.tencentcloud.com/act/pro/promo?intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd)：轻量服务器、对象存储、智能体开发平台等多款福利一站购齐。
+- [轻量应用服务器](https://www.tencentcloud.com/act/pro/lighthouse?from=30720&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd)：新客低至 2 折，一键秒级部署 OpenClaw，200Mbps 不限流量套餐轻松上手。
+- [CVM 云服务器](https://www.tencentcloud.com/act/pro/cvm?from=30721&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd)：新客首单专属价，覆盖全球 22 地域 64 可用区，高网络性能实例，新老用户享全年特惠。
+- [EdgeOne 边缘安全加速](https://www.tencentcloud.com/act/pro/edgeone_anniversary?from=30722&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd)：全球加速覆盖中国大陆，平台级 DDoS 防护与基础 WAF，不限流量安心用。
+- [COS 对象存储](https://www.tencentcloud.com/act/pro/cos?from=30723&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd)：免费试用 50GB 标准存储 6 个月，图片、媒体、文档处理享免费额度，资源包最高省 75%。
+
+### IPOasis
+
 <img width="1024" height="120" alt="IPOasis 全球代理" src="./docs/sponsors/ipoasis.png" />
 
 [IPOasis](https://www.ipoasis.com/s/i4fguq04k3) 覆盖全球 195+ 个国家和地区，拥有 8000 万+ IP 资源，提供动态住宅、静态住宅、移动及数据中心代理。<br>
