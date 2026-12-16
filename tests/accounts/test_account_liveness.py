@@ -132,6 +132,59 @@ def test_quota_contract_classifies_only_401_as_invalid_token():
     assert not inconclusive["ok"]
 
 
+def test_liveness_candidates_drop_the_desktop_pool_prefix_and_rotate_by_offset():
+    """Desktop forwards pool[0] as --proxy next to the whole pool.
+
+    Regression 2026-12-16: that duplicate pinned all 25 accounts in a batch to
+    sessid-1 and skipped the pool rotation.
+    """
+    pool = [f"http://sess{i}.example:10000" for i in range(1, 11)]
+    account = {"email": "cand@example.com", "access_token": "at"}
+
+    assert account_liveness.liveness_probe_candidates(account, proxy=pool[0], configured=pool, pool_offset=0) == [
+        (pool[0], "operation_pool"),
+        (pool[1], "operation_pool"),
+        (pool[2], "operation_pool"),
+    ]
+    assert account_liveness.liveness_probe_candidates(account, proxy=pool[0], configured=pool, pool_offset=1)[0] == (
+        pool[1],
+        "operation_pool",
+    )
+    starts = {
+        account_liveness.liveness_probe_candidates(account, proxy=pool[0], configured=pool, pool_offset=i)[0][0]
+        for i in range(10)
+    }
+    assert len(starts) == 10
+
+
+def test_liveness_candidates_keep_a_dedicated_explicit_proxy_first():
+    pool = ["http://pool-a.example:1", "http://pool-b.example:2"]
+    account = {"email": "explicit@example.com", "access_token": "at"}
+
+    assert account_liveness.liveness_probe_candidates(account, proxy="http://explicit.example:3", configured=pool) == [
+        ("http://explicit.example:3", "explicit"),
+        ("http://pool-a.example:1", "operation_pool"),
+        ("http://pool-b.example:2", "operation_pool"),
+    ]
+
+
+def test_liveness_candidates_offer_saved_affinity_before_the_rotated_pool():
+    pool = ["http://pool-a.example:1", "http://pool-b.example:2"]
+    account = {
+        "email": "affinity@example.com",
+        "access_token": "at",
+        "identity_context": {"proxy_affinity": {"host": "pool-b.example", "port": 2}},
+    }
+
+    candidates = account_liveness.liveness_probe_candidates(account, proxy=None, configured=pool)
+
+    assert candidates[0] == (None, "registration_affinity")
+    assert candidates[1:] == [
+        ("http://pool-a.example:1", "operation_pool"),
+        ("http://pool-b.example:2", "operation_pool"),
+    ]
+
+
 def test_registration_and_payment_use_the_canonical_liveness_seam():
     assert account_liveness.CODEX_USAGE_URL == "https://chatgpt.com/backend-api/wham/usage"
     for relative in ("sms_tool/registration/orchestrator.py", "sms_tool/payment/auth.py"):

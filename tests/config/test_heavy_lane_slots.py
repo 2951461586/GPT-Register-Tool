@@ -21,17 +21,20 @@ from sms_tool.accounts.recovery_batch import _heavy_lane_slots
 
 
 # (max_workers, expected) —— 覆盖边界（1/2/3）与大池等比放大
+# 2026-12-16: ratio 1/2 -> 3/4. A 25-account all-401 liveness batch spent 386s
+# bounded by 4 relogin slots while cheap probes (~1s) waited behind them; 8
+# workers now get 6 heavy slots (still strictly narrower than the pool).
 _EXPECTED = {
     1: 1,
     2: 1,
-    3: 1,
-    4: 2,
-    5: 2,
-    6: 3,
-    7: 3,
-    8: 4,
-    12: 6,
-    16: 8,
+    3: 2,
+    4: 3,
+    5: 3,
+    6: 4,
+    7: 5,
+    8: 6,
+    12: 9,
+    16: 12,
 }
 
 

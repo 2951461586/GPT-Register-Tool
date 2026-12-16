@@ -234,6 +234,29 @@ public sealed class AccountMachineStateTests
     }
 
     [Fact]
+    public void A_promotion_auth_invalid_counts_toward_attention_while_the_shared_status_stays_healthy()
+    {
+        // 2026-12-16: a 200-account promotion check left 22 rows with
+        // promotion_state="auth_invalid" and status="registered" — they showed a
+        // red 优惠状态 badge but were excluded from 异常/待处理, because the
+        // promotion lane never writes accounts.status (mark_promotion_status).
+        Assert.True(
+            AccountMachineState.NeedsAttention(
+                Row(registrationStatus: "registered", promotionState: "auth_invalid", promotionStatus: "AT失效")));
+        Assert.True(
+            AccountMachineState.NeedsAttention(
+                Row(registrationStatus: "active", promotionState: "auth_invalid", promotionStatus: "AT失效")));
+        // Any other promotion verdict must not pull a healthy row into the bucket.
+        Assert.False(AccountMachineState.NeedsAttention(Row(registrationStatus: "registered", promotionState: "free")));
+        Assert.False(
+            AccountMachineState.NeedsAttention(Row(registrationStatus: "registered", promotionState: "trial_eligible")));
+        Assert.False(AccountMachineState.NeedsAttention(Row(registrationStatus: "registered", promotionState: "probe_failed")));
+        // The legacy label alone does not decide it: the machine state is what counts.
+        Assert.False(
+            AccountMachineState.NeedsAttention(Row(registrationStatus: "registered", promotionStatus: "AT失效")));
+    }
+
+    [Fact]
     public void Backend_account_rows_resolve_live_status_over_frozen_active_registration_state()
     {
         var healthy = AccountRowFactory.BuildBackendAccountRow(

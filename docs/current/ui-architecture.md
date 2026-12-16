@@ -290,6 +290,9 @@ Wpf.Ui.xaml -> Wpf.Ui Theme/Light.xaml -> Themes/Tokens.xaml -> Themes/Glyphs.xa
     `PoolViewModel.IsRegistered`、`RegisterViewModel.HasRegisteredAccountState`、
     `ExportViewModel.IsImportable`）改为委托机器态；`Loc.DisplayContains` 只出现在
     回退分支里。
+  * `NeedsAttention` 自 2026-12-16 起也把 `promotion_state=auth_invalid` 的行
+    计入“异常/待处理”：优惠检测按契约不写 `accounts.status`，之前这类行只有红色
+    优惠徽章却不进待处理。由 `AccountMachineStateTests` 钉住。
   * 机器值优先于文案，且方向是双向的：`registration_status=pending` 的行即使文案
     仍是 `已注册` 也**不**计入已注册（陈旧文案不再掩盖未完成的行）；反之
     `registration_status=registered` 的行即使文案被改写成任何语言目录里都不存在

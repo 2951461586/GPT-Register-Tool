@@ -198,7 +198,7 @@ namespace SmsWorkbench.Views
 
             var plan = BackendCommandPlanner.CreatePromotionCheck(
                 rows.Select(r => r.Identifier.Trim()).ToList(),
-                Register.DefaultWorkerCount(),
+                Register.PromotionWorkerCount(),
                 GetLivenessProxyPool());
             RunAccountBatchBackend(plan, "account_promotion", rows.Count);
         }

@@ -18,6 +18,7 @@ from typing import Any
 from .account_identity import account_identity as account_identity, resolve_account_proxy
 from .account_liveness import (
     browser_fetch_for_account as browser_fetch_for_account,
+    liveness_probe_candidates as liveness_probe_candidates,
     probe_account_liveness,
 )
 from .recovery_state import (

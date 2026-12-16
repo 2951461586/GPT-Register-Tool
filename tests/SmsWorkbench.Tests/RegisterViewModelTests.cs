@@ -30,6 +30,20 @@ namespace SmsWorkbench.Tests
             Assert.Equal(expected, vm.DefaultWorkerCount());
         }
 
+        [Theory]
+        [InlineData("1")]
+        [InlineData("3")]
+        [InlineData("8")]
+        public void PromotionWorkerCount_DoesNotInheritTheRegistrationCount(string count)
+        {
+            // Regression 2026-12-16: CheckPromotion forwarded DefaultWorkerCount (the
+            // count box, default "1") as --quota-workers, so a 100-account promotion
+            // scan ran serially at 8.8s per account.
+            var vm = new RegisterViewModel { CountText = count };
+
+            Assert.Equal(8, vm.PromotionWorkerCount());
+        }
+
         [Fact]
         public void CountText_NotifiesAndNullBecomesOne()
         {

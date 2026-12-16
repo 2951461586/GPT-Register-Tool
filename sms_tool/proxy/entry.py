@@ -392,7 +392,9 @@ _PW_SID_RE = re.compile(
 # NOTE: the tag group must stay *non-capturing* here — ``infer_region`` reads
 # ``match.group(1)`` as the country code, so a capturing tag group would make it
 # return ``"GEO"`` instead of ``"VN"``.
-_INFER_USER_REGION_RE = re.compile(r"(?:region|geo|country)-([A-Za-z]{2})(?=$|[-_:])")
+# ``cc`` is Oxylabs' country tag (``customer-USER-cc-JP-sessid-N``); without it the
+# username tail falls through to the last-2-chars fallback and returns "CC".
+_INFER_USER_REGION_RE = re.compile(r"(?:region|geo|country|cc)-([A-Za-z]{2})(?=$|[-_:])")
 _INFER_KOOKEEY_PW_RE = re.compile(r"^.+?-([A-Za-z]{2})-[A-Za-z0-9]+-\d+[smhd]$")
 _INFER_USER_TAIL_RE = re.compile(r"-([A-Za-z]{2})(?:-[A-Za-z0-9]+)?$")
 _IPWO_CUSTOM_ZONE_RE = re.compile(

@@ -35,6 +35,9 @@ def promotion_marker_is_stale(
     promotion_status: str = "",
     promotion_state: str = "",
     at_probe_status_code: object = "",
+    *,
+    promotion_updated_at: float = 0.0,
+    at_probe_updated_at: float = 0.0,
 ) -> bool:
     """True when a promotion auth-failure marker predates a verified AT.
 
@@ -45,8 +48,16 @@ def promotion_marker_is_stale(
     rule: ``desktop_read`` applies it at display time and
     ``account_recovery._mark_successful_relogin`` at persistence time used to
     re-encode it independently.
+
+    The 200 only supersedes the marker when it is *newer* than the promotion
+    probe. Without that comparison any stored 200 erased the marker — measured
+    2026-12-16: 24 of 25 rows hid a same-day promotion 401 behind a Dec-6 quota
+    200, so they showed neither "AT失效" nor the 异常/待处理 bucket. Rows that
+    stored no timestamps keep the old rule (any 200 wins).
     """
     if str(at_probe_status_code or "").strip() != "200":
+        return False
+    if promotion_updated_at > 0 and at_probe_updated_at > 0 and at_probe_updated_at <= promotion_updated_at:
         return False
     state = str(promotion_state or "").strip().lower()
     if state:

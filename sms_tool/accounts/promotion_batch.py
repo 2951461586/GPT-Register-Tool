@@ -54,8 +54,12 @@ PROMOTION_THROTTLE_MAX_BACKOFF = 5.0
 # timeout) turned a 15-account run into ~95 silent minutes: each account walked
 # all ~19 candidates at 20s each and emitted nothing until it finished. Probing
 # a few candidates first fails the batch in seconds instead.
-PROMOTION_PREFLIGHT_SAMPLE = 3
-PROMOTION_PREFLIGHT_TIMEOUT_SECONDS = 6.0
+# 2026-12-16: 6s / 3 samples aborted a healthy Oxylabs JP pool -- its sessions
+# answer in 4.2-5.6s with occasional >6s tail timeouts, and only the first three
+# were sampled. The timeout now fits that latency, five samples are probed
+# concurrently so a dead pool still aborts in one timeout window.
+PROMOTION_PREFLIGHT_SAMPLE = 5
+PROMOTION_PREFLIGHT_TIMEOUT_SECONDS = 12.0
 
 
 def _load_promotion_accounts(
@@ -332,12 +336,25 @@ def refresh_promotion_statuses(
 def _promotion_proxy_candidates(
     account: dict[str, Any], proxy: str | None, proxy_pool: str | list[str] | None
 ) -> list[str | None]:
-    """Return candidates from the canonical operation-proxy decision point."""
+    """Return candidates from the canonical operation-proxy decision point.
+
+    The desktop forwards the pool's first entry as ``--proxy`` alongside the full
+    ``--proxy-pool`` (``BackendCommandPlanner.AppendProxyPool``). Treating that
+    duplicate as a dedicated explicit egress pinned every account in a batch to
+    one sticky session (measured 2026-12-16: 48/48 ``代理 1/10``) and defeated
+    the pool's own per-account rotation, so an explicit value already covered by
+    the pool is dropped to it. A genuinely separate explicit proxy keeps
+    precedence, as does an enabled registration affinity.
+    """
+    pool = parse_lane_proxy_pool(proxy_pool)
+    explicit = parse_lane_proxy_pool(proxy)
+    if pool and explicit and all(item in pool for item in explicit):
+        explicit = []
     candidates = operation_proxy_candidates(
         account,
         operation="promotion",
-        explicit=proxy,
-        pool=proxy_pool if parse_lane_proxy_pool(proxy_pool) else None,
+        explicit=explicit or None,
+        pool=pool or None,
         config=CFG,
     )
     return [item.proxy for item in candidates] or [None]
@@ -445,22 +462,26 @@ def _promotion_egress_candidates(proxy: str | None, proxy_pool: str | list[str] 
 
 
 def _preflight_egress(candidates: list[str], *, timeout: float, sample: int) -> dict[str, Any]:
-    """Probe up to ``sample`` candidates; ``ok`` when any one answers at all.
+    """Probe up to ``sample`` candidates concurrently; ``ok`` when any answers.
 
     ``DEAD`` is a transport failure (no HTTP reply); ``CLEAN`` / ``BLOCKED`` /
     ``DEGRADED`` all prove the proxy carried the request to the edge, so the pool
-    is usable. Direct egress (no candidates) is always ok.
+    is usable. Direct egress (no candidates) is always ok. The samples run in one
+    timeout window instead of ``sample x timeout``, so widening the sample does
+    not lengthen the abort path for a dead pool.
     """
     if not candidates:
         return {"ok": True, "checked": 0, "alive": 0, "detail": "direct"}
-    checked = 0
-    alive = 0
-    for candidate in candidates[: max(1, sample)]:
-        checked += 1
-        if probe_openai_edge(candidate, timeout=timeout).status != DEAD:
-            alive += 1
-            break
-    return {"ok": alive > 0, "checked": checked, "alive": alive, "detail": "pool" if alive else "all_dead"}
+    probes = candidates[: max(1, sample)]
+    with ThreadPoolExecutor(max_workers=len(probes)) as executor:
+        verdicts = list(executor.map(lambda candidate: probe_openai_edge(candidate, timeout=timeout), probes))
+    alive = sum(1 for verdict in verdicts if verdict.status != DEAD)
+    return {
+        "ok": alive > 0,
+        "checked": len(probes),
+        "alive": alive,
+        "detail": "pool" if alive else "all_dead",
+    }
 
 
 def _preflight_failure_result(requested: int, preflight: dict[str, Any]) -> dict[str, Any]:

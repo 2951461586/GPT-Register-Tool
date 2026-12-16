@@ -403,6 +403,49 @@ def test_public_read_surfaces_promotion_state_and_clears_stale_marker(tmp_path):
     assert "promotion_state" not in stale_row
 
 
+def test_public_read_keeps_a_promotion_401_recorded_after_the_last_quota_200(tmp_path, monkeypatch):
+    """A 200 only clears the marker when it is *newer* than the promotion 401.
+
+    Regression 2026-12-16: 24 of 25 accounts kept a same-day promotion 401
+    hidden behind a Dec-6 quota 200 because the stale rule ignored timestamps.
+    """
+    import types
+
+    import sms_tool.store.markers as markers
+    from sms_tool.storage import mark_quota_status
+
+    email = "promo-timestamped@example.test"
+    session_path = tmp_path / f"session_{email}.json"
+    session_path.write_text(json.dumps({"email": email, "success": True, "access_token": "at"}), encoding="utf-8")
+    assert upsert_account(
+        {"email": email, "success": True, "access_token": "at"},
+        json_path=str(session_path),
+        runtime_config=_config(tmp_path),
+    )
+
+    monkeypatch.setattr(markers, "time", types.SimpleNamespace(time=lambda: 1000.0))
+    assert mark_quota_status(email, "可用", {"ok": True, "status_code": 200}, runtime_config=_config(tmp_path))
+    monkeypatch.setattr(markers, "time", types.SimpleNamespace(time=lambda: 2000.0))
+    assert mark_promotion_status(
+        email,
+        "AT失效",
+        {"ok": False, "promotion_status": "AT失效", "promotion_state": "auth_invalid"},
+        runtime_config=_config(tmp_path),
+    )
+
+    fresh = read_account(email=email, runtime_config=_config(tmp_path))
+    assert fresh["at_probe_status_code"] == "200"
+    assert fresh["promotion_state"] == "auth_invalid"
+    assert fresh["promotion_status"] == "AT失效"
+
+    # A liveness 200 recorded after the 401 does supersede the marker.
+    monkeypatch.setattr(markers, "time", types.SimpleNamespace(time=lambda: 3000.0))
+    assert mark_quota_status(email, "可用", {"ok": True, "status_code": 200}, runtime_config=_config(tmp_path))
+    healed = read_account(email=email, runtime_config=_config(tmp_path))
+    assert "promotion_status" not in healed
+    assert "promotion_state" not in healed
+
+
 def test_public_read_does_not_surface_payment_methods(tmp_path):
     email = "trial-methods@example.test"
     session = {

@@ -89,6 +89,54 @@ def _nested_value(data: Any, *keys: str) -> Any:
     return current
 
 
+#: Probe records that can answer "is this account's AT alive?", newest wins.
+#: ``account_scan`` / legacy ``token_probe`` / legacy ``scan`` / ``quota``.
+_PROBE_SOURCES = (
+    (("account_scan", "token_probe"), ("account_scan_updated_at",), ("account_scan", "updated_at"), 4),
+    (("token_probe",), ("token_probe", "updated_at"), (), 3),
+    (("scan", "token_probe"), ("scan_updated_at",), ("scan", "updated_at"), 2),
+    (("quota", "last_result"), ("quota_updated_at",), ("quota", "updated_at"), 1),
+)
+
+
+def _access_token_probe_latest(data: dict[str, Any]) -> tuple[str, float]:
+    """Newest stored AT probe as ``(status_code, updated_at)``, else ``("", 0.0)``."""
+    candidates: list[tuple[float, int, str]] = []
+    for probe_path, primary_time_path, fallback_time_path, priority in _PROBE_SOURCES:
+        probe = _nested_value(data, *probe_path)
+        if not isinstance(probe, dict):
+            continue
+        code = str(probe.get("status_code") or "").strip()
+        if not code and str(probe.get("status") or "").strip().lower() == "token_invalid":
+            code = "401"
+        if not code:
+            continue
+        timestamp = _numeric_timestamp(_nested_value(data, *primary_time_path))
+        if not timestamp and fallback_time_path:
+            timestamp = _numeric_timestamp(_nested_value(data, *fallback_time_path))
+        candidates.append((timestamp, priority, code))
+    if not candidates:
+        return "", 0.0
+    timestamp, _priority, code = max(candidates, key=lambda item: (item[0], item[1]))
+    return code, timestamp
+
+
+def _access_token_probe_updated_at(data: dict[str, Any]) -> float:
+    """Timestamp of the probe ``_access_token_probe_status_code`` picked."""
+    if not isinstance(data, dict):
+        return 0.0
+    return _access_token_probe_latest(data)[1]
+
+
+def _promotion_updated_at(session: dict[str, Any]) -> float:
+    """Timestamp of the stored promotion probe record (0 when it never stored one)."""
+    if not isinstance(session, dict):
+        return 0.0
+    raw: object = session.get("promotion")
+    promotion = raw if isinstance(raw, dict) else {}
+    return _numeric_timestamp(session.get("promotion_updated_at")) or _numeric_timestamp(promotion.get("updated_at"))
+
+
 def _access_token_probe_status_code(data: dict[str, Any]) -> str:
     # Both account scans and quota refreshes persist probe results. Pick the
     # newest result so a successful relogin (quota HTTP 200) is not hidden by
@@ -105,29 +153,7 @@ def _access_token_probe_status_code(data: dict[str, Any]) -> str:
         native_probe = getattr(_NATIVE_DESKTOP_READ_BATCH, "_access_token_probe_status_code", None)
         if native_probe is not None:
             return native_probe(data)
-    sources = (
-        (("account_scan", "token_probe"), ("account_scan_updated_at",), ("account_scan", "updated_at"), 4),
-        (("token_probe",), ("token_probe", "updated_at"), (), 3),
-        (("scan", "token_probe"), ("scan_updated_at",), ("scan", "updated_at"), 2),
-        (("quota", "last_result"), ("quota_updated_at",), ("quota", "updated_at"), 1),
-    )
-    candidates: list[tuple[float, int, str]] = []
-    for probe_path, primary_time_path, fallback_time_path, priority in sources:
-        probe = _nested_value(data, *probe_path)
-        if not isinstance(probe, dict):
-            continue
-        code = str(probe.get("status_code") or "").strip()
-        if not code and str(probe.get("status") or "").strip().lower() == "token_invalid":
-            code = "401"
-        if not code:
-            continue
-        timestamp = _numeric_timestamp(_nested_value(data, *primary_time_path))
-        if not timestamp and fallback_time_path:
-            timestamp = _numeric_timestamp(_nested_value(data, *fallback_time_path))
-        candidates.append((timestamp, priority, code))
-    if not candidates:
-        return ""
-    return max(candidates, key=lambda item: (item[0], item[1]))[2]
+    return _access_token_probe_latest(data)[0]
 
 
 def _numeric_timestamp(value: Any) -> float:
@@ -191,7 +217,21 @@ def _apply_session_bundle(
     result["at_probe_status_code"] = result["at_probe_status_code"] or str(bundle.get("at_probe_status_code") or "")
     promotion_status = str(bundle.get("promotion_status") or "")
     promotion_state = str(bundle.get("promotion_state") or "")
-    if promotion_marker_is_stale(promotion_status, promotion_state, result.get("at_probe_status_code")):
+    stale = promotion_marker_is_stale(promotion_status, promotion_state, result.get("at_probe_status_code"))
+    if stale:
+        # The bundle carries only the probe code; whether that 200 actually
+        # postdates the promotion 401 lives in the stored timestamps, so parse
+        # raw_json for this rare shape (auth_invalid + 200) only.
+        session = _parsed_session(raw_json, _key=digest)
+        if isinstance(session, dict) and session:
+            stale = promotion_marker_is_stale(
+                promotion_status,
+                promotion_state,
+                result.get("at_probe_status_code"),
+                promotion_updated_at=_promotion_updated_at(session),
+                at_probe_updated_at=_access_token_probe_updated_at(session),
+            )
+    if stale:
         promotion_status = ""
         promotion_state = ""
     if promotion_status:
@@ -285,7 +325,13 @@ def _record_payload(
                 # A promotion probe that recorded an auth failure predates a later
                 # verified relogin (quota/account-scan token probe HTTP 200). The
                 # stale marker must not surface in the 优惠状态 column anymore.
-                if promotion_marker_is_stale(promotion_status, promotion_state, result.get("at_probe_status_code")):
+                if promotion_marker_is_stale(
+                    promotion_status,
+                    promotion_state,
+                    result.get("at_probe_status_code"),
+                    promotion_updated_at=_promotion_updated_at(session),
+                    at_probe_updated_at=_access_token_probe_updated_at(session),
+                ):
                     promotion_status = ""
                     promotion_state = ""
                 if promotion_status:

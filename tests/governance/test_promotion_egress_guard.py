@@ -133,12 +133,30 @@ def test_direct_egress_never_probes(monkeypatch, one_account):
     assert result["success"] == 1
 
 
-def test_preflight_samples_up_to_the_cap_and_stops_at_the_first_alive(monkeypatch, one_account):
+def test_preflight_budget_fits_residential_latency():
+    """2026-12-16: a healthy Oxylabs JP pool answered in 4.2-5.6s with >6s tails.
+
+    The 6s / 3-sample budget classified it as dead and aborted a 100-account
+    batch before any account was probed.
+    """
+    assert promotion_batch.PROMOTION_PREFLIGHT_SAMPLE >= 5
+    assert promotion_batch.PROMOTION_PREFLIGHT_TIMEOUT_SECONDS >= 12.0
+
+
+def test_preflight_samples_five_candidates_concurrently_and_stops_at_the_sample_cap(monkeypatch, one_account):
+    import threading
+
+    barrier = threading.Barrier(5, timeout=5)
+    lock = threading.Lock()
     seen: list[str] = []
 
     def probe(proxy, **kwargs):
-        seen.append(proxy)
-        return _verdict(DEAD if "dead" in proxy else CLEAN)
+        with lock:
+            seen.append(proxy)
+        # Serial probing would trip the barrier here instead of reaching five
+        # bodies; the pool is dead, so only the concurrency is under test.
+        barrier.wait()
+        return _verdict(DEAD)
 
     monkeypatch.setattr(promotion_batch, "probe_openai_edge", probe)
     monkeypatch.setattr(
@@ -146,15 +164,34 @@ def test_preflight_samples_up_to_the_cap_and_stops_at_the_first_alive(monkeypatc
         "check_account_promotion",
         lambda account, **kwargs: {"ok": True, "promotion_status": "Free·无优惠"},
     )
+    pool = "\n".join(f"http://dead{i}.example:1" for i in range(1, 8))
 
-    result = promotion_batch.refresh_promotion_statuses(
-        ["a@example.com"],
-        workers=1,
-        proxy_pool="http://dead1.example:1\nhttp://dead2.example:1\nhttp://live.example:1\nhttp://dead3.example:1",
+    result = promotion_batch.refresh_promotion_statuses(["a@example.com"], workers=1, proxy_pool=pool)
+
+    assert result["error_code"] == "egress_pool_unavailable"
+    assert sorted(seen) == [f"http://dead{i}.example:1" for i in range(1, 6)]
+
+
+def test_preflight_accepts_a_pool_when_only_a_later_sample_answers(monkeypatch, one_account):
+    """Regression 2026-12-16: the first three sessions timed out while later ones were healthy."""
+
+    def probe(proxy, **kwargs):
+        return _verdict(CLEAN if "live" in proxy else DEAD)
+
+    monkeypatch.setattr(promotion_batch, "probe_openai_edge", probe)
+    monkeypatch.setattr(
+        promotion_batch,
+        "check_account_promotion",
+        lambda account, **kwargs: {"ok": True, "promotion_status": "Free·无优惠"},
+    )
+    pool = "\n".join(
+        ["http://dead1.example:1", "http://dead2.example:1", "http://dead3.example:1", "http://live.example:1"]
     )
 
+    result = promotion_batch.refresh_promotion_statuses(["a@example.com"], workers=1, proxy_pool=pool)
+
     assert result["success"] == 1
-    assert seen == ["http://dead1.example:1", "http://dead2.example:1", "http://live.example:1"]
+    assert "error_code" not in result
 
 
 # --------------------------------------------------------------------------

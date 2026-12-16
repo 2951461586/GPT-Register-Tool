@@ -8,14 +8,36 @@ namespace SmsWorkbench.Services
     {
         public static string GetRegistrationProxy(ISettingsService settings)
         {
+            List<string> lane = ReadLanePool(settings, RegistrationProxyLane(settings));
+            if (lane.Count > 0)
+            {
+                return lane[0];
+            }
             return BackendJson.FirstNonEmpty(
                 settings.GetString("proxy.registration"),
                 settings.GetString("registration_proxy"),
                 settings.GetString("proxy.default"));
         }
 
+        /// <summary>
+        /// The registration route the desktop forwards as <c>--proxy</c>/<c>--proxy-pool</c>.
+        /// </summary>
+        /// <remarks>
+        /// <c>proxy.lanes.&lt;lane&gt;</c> is the backend's canonical owner
+        /// (<c>proxy_pool_for</c>), so it is read first: forwarding only the legacy
+        /// <c>proxy.registration</c> + <c>proxy.pool</c> pair made a lane-only edit
+        /// invisible to every UI-launched batch, because a non-empty
+        /// <c>--proxy-pool</c> suppresses lane resolution on the backend
+        /// (<c>cli_dispatch.proxy_pool_values</c>).
+        /// </remarks>
         public static List<string> GetRegistrationProxyPool(ISettingsService settings)
         {
+            List<string> lane = ReadLanePool(settings, RegistrationProxyLane(settings));
+            if (lane.Count > 0)
+            {
+                return lane;
+            }
+
             var values = new List<string>();
             string primary = GetRegistrationProxy(settings);
             if (primary.Length > 0)
@@ -28,6 +50,46 @@ namespace SmsWorkbench.Services
                 .Where(item => item.Length > 0)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
+        }
+
+        /// <summary>Lane name for the configured registration driver, matching
+        /// <c>cli_dispatch.registration_proxy_lane</c>: protocol is the default.</summary>
+        private static string RegistrationProxyLane(ISettingsService settings)
+        {
+            string driver = settings.GetString("registration.driver").Trim().ToLowerInvariant();
+            return driver.Length == 0 || driver == "protocol"
+                ? "protocol_registration"
+                : "browser_registration";
+        }
+
+        /// <summary>Read <c>proxy.lanes.&lt;lane&gt;</c> in every shape the Python reader
+        /// accepts: a bare list, a single string, or an object with
+        /// <c>pool</c>/<c>proxies</c>/<c>default</c>.</summary>
+        private static List<string> ReadLanePool(ISettingsService settings, string lane)
+        {
+            foreach (string path in new[]
+                     {
+                         $"proxy.lanes.{lane}.pool",
+                         $"proxy.lanes.{lane}.proxies",
+                         $"proxy.lanes.{lane}.default",
+                         $"proxy.lanes.{lane}",
+                     })
+            {
+                var values = new List<string>();
+                foreach (string item in settings.GetStringList(path))
+                {
+                    string raw = (item ?? "").Trim();
+                    // GetStringList stringifies a JsonObject, so an object-shaped lane
+                    // without a pool key reads back as JSON text -- never a proxy.
+                    if (raw.Length == 0 || raw.StartsWith('{')) continue;
+                    values.Add(raw);
+                }
+                if (values.Count > 0)
+                {
+                    return values.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                }
+            }
+            return new List<string>();
         }
 
         public static string GetMailboxProxy(ISettingsService settings)

@@ -69,6 +69,8 @@ def test_normalize_proxy_url_wave5_additions_match_python_fallback(monkeypatch: 
         "http://acct-geo-VN-sid-99:pw@gw.example:8080",
         "http://acct_custom_zone_DE_s1:pw@ipwo.example:9000",
         "socks5h://u1:basepw-GB-sess77-30m@kookeey.example:1080",
+        "http://customer-USER-cc-JP:pw@pr.oxylabs.io:7777",
+        "http://customer-USER-cc-JP-sessid-7:pw@pr.oxylabs.io:7777",
         "http://plainuser-fr:pw@gw.example:8080",
         "http://127.0.0.1:7890",
         "",

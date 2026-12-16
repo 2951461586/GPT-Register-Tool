@@ -563,6 +563,48 @@ def test_promotion_explicit_proxy_wins_over_pool():
         ]
 
 
+def test_promotion_desktop_pool_prefix_rotates_instead_of_pinning_session_one():
+    """The desktop forwards pool[0] as --proxy next to the full --proxy-pool.
+
+    Regression 2026-12-16: that duplicate was treated as a dedicated explicit
+    egress, so every account in a 100-account batch ran ``代理 1/10`` on the same
+    sticky session instead of the pool's own per-account rotation.
+    """
+    from sms_tool.proxy.routing import operation_proxy_candidates
+
+    pool = [f"http://user-{i}:pw@pr.example:7777" for i in range(10)]
+    pool_text = "\n".join(pool)
+    accounts = [{"email": f"user{n}@example.com"} for n in range(10)]
+    with patch.object(promotion_batch, "CFG", {}):
+        candidates = [promotion_batch._promotion_proxy_candidates(account, pool[0], pool_text) for account in accounts]
+        expected = [
+            [
+                item.proxy
+                for item in operation_proxy_candidates(
+                    account,
+                    operation="promotion",
+                    explicit=None,
+                    pool=pool,
+                    config={},
+                )
+            ]
+            for account in accounts
+        ]
+    assert all(sorted(item or "" for item in items) == sorted(pool) for items in candidates)
+    assert len({items[0] for items in candidates}) > 1
+    assert candidates == expected
+
+
+def test_promotion_dedicated_explicit_proxy_still_beats_the_forwarded_pool():
+    pool = [f"http://user-{i}:pw@pr.example:7777" for i in range(4)]
+    with patch.object(promotion_batch, "CFG", {}):
+        items = promotion_batch._promotion_proxy_candidates(
+            {"email": "a@example.com"}, "http://explicit:3", "\n".join(pool)
+        )
+    assert items[0] == "http://explicit:3"
+    assert sorted(item or "" for item in items[1:]) == sorted(pool)
+
+
 # ---------------------------------------------------------------------------
 # 跨语言机器契约：与 tests/SmsWorkbench.Tests/PromotionStatusContractTests.cs
 # 共用 tests/fixtures/promotion_status_cases.json，两侧任一漂移即失败。
@@ -613,6 +655,25 @@ def test_promotion_marker_is_stale_rule_is_single_owned():
     assert promotion_marker_is_stale("AT失效", "", "401") is False
     assert promotion_marker_is_stale("", "probe_failed", "200") is False
     assert promotion_marker_is_stale("Free·无优惠", "free", "200") is False
+
+
+def test_promotion_marker_survives_a_quota_200_recorded_before_the_401():
+    # 2026-12-16: 24 of 25 行的当日 promotion 401 被更早的 quota 200 遮掉，因为旧规则不看时间戳。
+    assert (
+        promotion_marker_is_stale("", "auth_invalid", "200", promotion_updated_at=2000.0, at_probe_updated_at=1000.0)
+        is False
+    )
+    assert (
+        promotion_marker_is_stale("", "auth_invalid", "200", promotion_updated_at=1000.0, at_probe_updated_at=2000.0)
+        is True
+    )
+    # 同一秒时保留更新的证据，不把标记抹掉。
+    assert (
+        promotion_marker_is_stale("", "auth_invalid", "200", promotion_updated_at=1000.0, at_probe_updated_at=1000.0)
+        is False
+    )
+    # 未存时间的旧记录保持旧规则。
+    assert promotion_marker_is_stale("", "auth_invalid", "200") is True
 
 
 def test_kernel_promotion_states_is_single_owner():

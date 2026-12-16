@@ -107,6 +107,19 @@ explicitly requests a Team trial checkout URL, the separate `team_trial` method
 team_trial`) creates a hosted `chatgptteamplan` checkout link directly in-process.
 Normal liveness scans do not enter the payment path.
 
+Both coupon probes run **sequentially inside the same
+`check_account_promotion` call** (accounts/check → Plus coupon → Team coupon) on
+one transport/proxy and merge into a single `parsed` before one
+`mark_promotion_status`; `--check-promotion` and the post-registration
+`--check-promotion-after-registration` stage both pass `coupon_probe=True,
+team_coupon_probe=True` (the bare `check_account_promotion` defaults are `False`).
+The badge suffix (`·-100%·×1month`) is rendered only from the `accounts/check`
+`eligible_promo_campaigns.plus.metadata` fields: when OpenAI answers with an
+empty campaign map and only `check_coupon` reports eligible, the account is
+still `trial_eligible` but the badge stays the bare `可试用Plus` (measured
+2026-12-16: 6 of 157 trial-eligible rows; their `coupon_campaign_id` is
+`plus-1-month-free`).
+
 Ruled out by experiment, each measured on a fresh account: the promo campaign id
 (explicitly emptied, payload verified clean), the `impersonate` target
 (chrome124/chrome136), the ChatGPT client identity headers (`oai-device-id`,
@@ -217,8 +230,36 @@ The 优惠状态 badge has three representations:
 `promotion_marker_is_stale` in the same module is the single owner of the
 "401 promotion marker cleared by a later verified AT-200" rule;
 `desktop_read` applies it at display time and `account_recovery` at
-persistence time. Both sides of the desktop read payload surface
+persistence time. Since 2026-12-16 the 200 must be **newer** than the promotion
+marker (timestamp comparison; rows that stored no timestamps keep the old
+any-200 rule) — without that comparison any stale quota 200 erased a same-day
+401 (measured: 24 of 25 rows). Both sides of the desktop read payload surface
 `promotion_state` alongside `promotion_status`.
+
+## Liveness batch lanes and skipped probes (2026-12-16)
+
+- **Heavy lanes hold 3/4 of the worker pool** (`recovery_batch._heavy_lane_slots`
+  = `max(1, min(max_workers - 1, max_workers * 3 // 4))`; 8 workers → 6
+  relogin/browser slots, still strictly narrower than the pool). The earlier 1/2
+  split bounded a 25-account all-401 batch to 4 concurrent relogins (386s
+  measured, ~62s each) while cheap `/wham/usage` probes cost ~1s.
+- **A known promotion 401 skips the first `/wham/usage` probe** when
+  `--quota-auto-relogin` is on: `_known_promotion_at_invalid` trusts
+  `promotion_state=auth_invalid` only when its `promotion_updated_at` is not older
+  than the newest AT-probe timestamp, and a fresh `fresh_probes` entry still wins.
+  Without auto-relogin the probe always runs (a skipped probe must not fabricate a
+  failure). The synthetic result carries `proxy_source="promotion_marker"`.
+- **Probe candidate order**: `account_liveness.liveness_probe_candidates` returns up
+  to 3 `(proxy, source)` pairs — `None` first for saved registration affinity, then
+  the pool rotated by the account's row index — and transport failures walk the
+  list. An explicit `--proxy` that is already a pool member (the desktop forwards
+  `pool[0]` next to the full `--proxy-pool`) is dropped to the pool instead of
+  pinning every account to one session; `_probe_liveness_with_retries` reports the
+  real source label.
+- **Promotion batch preflight** samples up to 5 candidates **concurrently** with a
+  12s per-probe budget (`promotion_batch.PROMOTION_PREFLIGHT_*`) and aborts only
+  when every sampled verdict is `DEAD`. The previous 6s / 3 sequential samples
+  aborted a healthy residential pool whose sessions answer in 4–6s (2026-12-16).
 
 ## Proxy precedence
 
@@ -230,6 +271,13 @@ Operation-specific callers must resolve proxies in this order:
 4. Configured fallback
 
 The selected source should be retained in diagnostics as a non-sensitive label.
+
+The desktop forwards `pool[0]` as `--proxy` next to `--proxy-pool`
+(`BackendCommandPlanner.AppendProxyPool`). Promotion (`_promotion_proxy_candidates`)
+and liveness (`liveness_probe_candidates`) drop such an explicit value because it
+is already a pool member, so the pool's per-account rotation and registration
+affinity still decide; a dedicated explicit proxy (not in the pool) keeps its
+priority.
 
 `proxy_routing.operation_proxy_candidates` is the single owner of this order.
 Promotion retries consume that ordered list rather than rebuilding their own

@@ -164,6 +164,57 @@ def browser_fetch_for_account(
                 _LOGGER.debug("browser session cleanup skipped: %s", exc)
 
 
+#: Candidates tried per liveness probe before a transport failure is final.
+LIVENESS_PROBE_CANDIDATE_LIMIT = 3
+
+
+def liveness_probe_candidates(
+    account: dict[str, Any] | None,
+    *,
+    proxy: str | None = None,
+    configured: list[str] | None = None,
+    pool_offset: int = 0,
+    limit: int = LIVENESS_PROBE_CANDIDATE_LIMIT,
+) -> list[tuple[str | None, str]]:
+    """Ordered ``(proxy, source)`` egress candidates for one liveness probe.
+
+    The desktop forwards the pool's first entry as ``--proxy`` next to the whole
+    ``--proxy-pool`` (``BackendCommandPlanner.AppendProxyPool``). An explicit
+    value that is already a configured pool member is therefore dropped to the
+    pool: pinning it as a dedicated egress sent every account in a batch to the
+    same sticky session and skipped the pool rotation (measured 2026-12-16:
+    25/25 accounts probed sessid-1 through the dead ``:7777`` gateway, and
+    Oxylabs on ``:10000`` aborts ~10% of CONNECTs). A genuinely separate
+    explicit proxy keeps precedence.
+
+    The pool tail is rotated by ``pool_offset`` (the account's row index in the
+    batch) so concurrent workers spread across sessions, capped at ``limit``.
+    A saved registration affinity is offered first as ``None`` so the canonical
+    selector resolves it (or the operation pool) inside the probe.
+    """
+    pool = [normalize_proxy_url(item) for item in (configured or [])]
+    pool = [item for item in pool if item]
+    explicit = normalize_proxy_url(proxy or "")
+    if explicit and pool and explicit in pool:
+        explicit = ""
+
+    candidates: list[tuple[str | None, str]] = []
+    if explicit:
+        candidates.append((explicit, "explicit"))
+        pool = [item for item in pool if item != explicit]
+    else:
+        identity = account.get("identity_context") if isinstance(account, dict) else None
+        affinity = identity.get("proxy_affinity") if isinstance(identity, dict) else None
+        if isinstance(affinity, dict) and affinity:
+            candidates.append((None, "registration_affinity"))
+    if pool:
+        rotated = pool[int(pool_offset) % len(pool) :] + pool[: int(pool_offset) % len(pool)] if len(pool) > 1 else pool
+        candidates.extend((item, "operation_pool") for item in rotated)
+    if not candidates:
+        candidates.append((None, "default"))
+    return candidates[: max(1, limit)]
+
+
 def probe_account_liveness(
     account: dict[str, Any],
     proxy: str | None = None,

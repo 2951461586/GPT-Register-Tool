@@ -197,6 +197,14 @@ The three egress lanes resolve through three deliberately different modules
 (`resolve` / `census`, credential-free). It **fronts** the resolvers; it does
 not replace them.
 
+The desktop forwards the lane itself: `WorkbenchSettingsResolver` reads
+`proxy.lanes.protocol_registration` / `proxy.lanes.browser_registration` first
+(`registration.driver` picks which; protocol is the default) and falls back to
+the legacy `proxy.registration` + `proxy.pool` pair only when no lane is
+declared. A non-empty `--proxy-pool` suppresses the backend's lane resolution
+(`cli_dispatch.proxy_pool_values`), so before 2026-12-16 a lane-only edit was
+invisible to every UI-launched batch.
+
 When `proxy.lanes` is present it is **authoritative** for the matching lane;
 when absent (the default) every resolver uses its legacy keys unchanged, so
 existing shards keep working byte-for-byte. All three live paths honour it:

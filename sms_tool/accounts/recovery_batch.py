@@ -121,10 +121,13 @@ def _heavy_lane_slots(max_workers: int) -> int:
     外层的 ``max(1, ...)`` 已经兜住了这个下界，下面的显式分支是**冗余的**
     （等价变异验证时删掉它测试仍全绿）。保留是因为它把"1 个 worker 时不做隔离"
     这个决策写成了代码，也防未来有人改外层下界时静默退化成 0。
+    2026-12-16（25 个全 401 账号的测活批次）：heavy lane = 4 把 8 worker 的实际吞吐压在
+    4 个并发 relogin 上（386s ≈ 25/4 轮 × 6.25 × ~62s），轻 probe 每次只要 1s，让它
+    留一半池子是在浪费。比例改为 3/4（8 → 6 槽），仍然严格小于池大小。
     """
     if max_workers <= 1:
         return 1
-    return max(1, min(max_workers - 1, max_workers // 2))
+    return max(1, min(max_workers - 1, max_workers * 3 // 4))
 
 
 def refresh_local_quota_statuses(
@@ -139,9 +142,8 @@ def refresh_local_quota_statuses(
     account_timeout: int = 360,
     fresh_probes: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    # 策略层与既有助手在调用期经 account_recovery 解析：测试对
-    # account_recovery.* 的 patch 才能生效（切分不改变 patch 面）。
-    # 🔴 不要提升到模块级 —— 理由见本模块 docstring。
+    # 策略层与既有助手在调用期经 account_recovery 解析：测试对 account_recovery.* 的
+    # patch 才能生效；🔴 不要提升到模块级 —— 理由见本模块 docstring。
     from .account_recovery import (
         CFG,
         _TRANSIENT_RELOGIN_MODES,
@@ -210,6 +212,7 @@ def refresh_local_quota_statuses(
                 browser_fetch_for_account=browser_fetch_for_account,
                 probe_account_liveness=probe_account_liveness,
                 pool_offset=index,
+                known_at_invalid=relogin_on_401 and _known_promotion_at_invalid(account),
             )
             initial_status = str(probe.get("quota_status") or probe.get("status") or "unknown")
             liveness_401 = _probe_is_token_invalid(probe)
@@ -321,6 +324,57 @@ def _write_liveness_snapshot(
         logger.warning("liveness snapshot persist failed run_id=%s: %s", run_id, exc)
 
 
+def _known_promotion_at_invalid(account: dict[str, Any]) -> bool:
+    """True when the newest stored evidence is a promotion-probe 401 for the AT.
+
+    ``--quota-auto-relogin`` batches used to spend one ``/wham/usage`` probe per
+    account only to re-learn the 401 the promotion check had already recorded
+    (measured 2026-12-16: 25/25 accounts were promotion ``auth_invalid``). A
+    later AT probe (quota / account scan) newer than the promotion marker could
+    mean the marker is stale, so it is not trusted and the probe still runs.
+    """
+    if not isinstance(account, dict):
+        return False
+    raw_promotion = account.get("promotion")
+    promotion = raw_promotion if isinstance(raw_promotion, dict) else {}
+    state = str(account.get("promotion_state") or promotion.get("state") or "").strip().lower()
+    if state != "auth_invalid":
+        return False
+    marker_ts = _as_epoch(account.get("promotion_updated_at")) or _as_epoch(promotion.get("updated_at"))
+    if marker_ts <= 0:
+        return False
+    raw_quota = account.get("quota")
+    quota = raw_quota if isinstance(raw_quota, dict) else {}
+    raw_scan = account.get("account_scan")
+    scan = raw_scan if isinstance(raw_scan, dict) else {}
+    probe_ts = max(
+        _as_epoch(account.get(key)) for key in ("quota_updated_at", "account_scan_updated_at", "scan_updated_at")
+    )
+    probe_ts = max(probe_ts, _as_epoch(quota.get("updated_at")), _as_epoch(scan.get("updated_at")))
+    return probe_ts <= marker_ts
+
+
+def _as_epoch(value: Any) -> float:
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _known_at_invalid_probe() -> dict[str, Any]:
+    """Probe result for an account whose AT is already known to be 401."""
+    return {
+        "ok": False,
+        "mode": "local",
+        "status": "token_invalid",
+        "quota_status": "401失效",
+        "wham_usage": None,
+        "status_code": 401,
+        "error": "promotion_at_invalid_marker",
+        "proxy_source": "promotion_marker",
+    }
+
+
 def _probe_account_with_browser_fallback(
     account: dict[str, Any],
     *,
@@ -336,6 +390,7 @@ def _probe_account_with_browser_fallback(
     browser_fetch_for_account: Any,
     probe_account_liveness: Any,
     pool_offset: int = 0,
+    known_at_invalid: bool = False,
 ) -> dict[str, Any]:
     if is_permanently_deactivated(account):
         return {
@@ -358,6 +413,8 @@ def _probe_account_with_browser_fallback(
     fresh = (fresh_probes or {}).get(str(email).strip().lower())
     if _probe_is_fresh_definitive(fresh):
         probe = {**fresh, "probe_source": "scan_reuse"}
+    elif known_at_invalid:
+        probe = _known_at_invalid_probe()
     else:
         probe = _probe_liveness_with_retries(
             account, proxy=proxy, timeout=probe_timeout, browser_fetch=None, pool_offset=pool_offset
@@ -701,38 +758,27 @@ def _probe_liveness_with_retries(
     browser_fetch: Any = None,
     pool_offset: int = 0,
 ) -> dict[str, Any]:
-    """Retry transport-only failures against the configured liveness pool."""
+    """Retry transport-only failures across the ordered liveness candidates."""
     from .account_recovery import (
         CFG,
         is_transient_transport_error,
+        liveness_probe_candidates,
         probe_account_liveness,
         proxy_pool_for,
     )
 
-    has_affinity = bool((account.get("identity_context") or {}).get("proxy_affinity"))
     configured = proxy_pool_for(CFG, "liveness")
-    # An explicit command proxy is authoritative.  Do not silently replace it
-    # with a configured pool or discard it because the account has affinity.
-    if proxy:
-        candidates = [proxy] + [item for item in configured[:3] if item != proxy]
-        source = "explicit"
-    elif has_affinity:
-        candidates = [None]
-        source = "registration_affinity"
-    else:
-        if len(configured) > 1 and pool_offset:
-            start = int(pool_offset) % len(configured)
-            rotated = configured[start:] + configured[:start]
-        else:
-            rotated = configured
-        candidates = rotated[:3] if rotated else [None]
-        source = "operation_pool" if rotated else "default"
+    candidates = liveness_probe_candidates(
+        account,
+        proxy=proxy,
+        configured=configured,
+        pool_offset=pool_offset,
+    )
     last: dict[str, Any] = {}
-    for candidate in candidates:
-        effective_proxy = candidate
-        last = probe_account_liveness(account, proxy=effective_proxy, timeout=timeout, browser_fetch=browser_fetch)
-        if isinstance(last, dict):
-            last.setdefault("proxy_source", source)
+    for candidate, source in candidates:
+        last = probe_account_liveness(account, proxy=candidate, timeout=timeout, browser_fetch=browser_fetch)
+        if isinstance(last, dict) and candidate is not None:
+            last["proxy_source"] = source
         if int(last.get("status_code") or 0) != 0 or last.get("ok"):
             return last
         if not is_transient_transport_error(last.get("error")):

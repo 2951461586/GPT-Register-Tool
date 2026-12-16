@@ -38,6 +38,18 @@ namespace SmsWorkbench.ViewModels
             return Math.Max(1, Math.Min(8, CountValue()));
         }
 
+        /// <summary>
+        /// Workers forwarded to the promotion scan (<c>--quota-workers</c>).
+        /// </summary>
+        /// <remarks>
+        /// The count box bounds the *registration* batch and defaults to "1", so
+        /// inheriting <see cref="DefaultWorkerCount"/> made a 100-account promotion
+        /// scan serial: measured 2026-12-16 at 8.8s per account (48 done in 6 min).
+        /// The probe is a read-only idempotent GET, so the scan takes the backend's
+        /// cap for that pool size (8) regardless of the count box.
+        /// </remarks>
+        public int PromotionWorkerCount() => 8;
+
         public static int ParsePositiveInt(string text, int min, int max, int fallback)
         {
             if (!int.TryParse((text ?? "").Trim(), out int value)) return fallback;

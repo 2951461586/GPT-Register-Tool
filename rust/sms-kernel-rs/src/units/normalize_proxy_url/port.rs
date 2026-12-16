@@ -64,7 +64,7 @@ fn regexes() -> Result<&'static CompiledRegexes, String> {
                     r"\A(?P<base>.+?)-(?P<cc>[A-Za-z]{2})-(?P<sid>[A-Za-z0-9]+)-(?P<ttl>\d+[smhd])\n?\z",
                 )
                 .map_err(|e| format!("ValueError: {e}"))?,
-                infer_user_region: Regex::new(r"(?:region|geo|country)-([A-Za-z]{2})(?:[-_:]|\n?\z)")
+                infer_user_region: Regex::new(r"(?:region|geo|country|cc)-([A-Za-z]{2})(?:[-_:]|\n?\z)")
                     .map_err(|e| format!("ValueError: {e}"))?,
                 ipwo_custom_zone: Regex::new(
                     r"(?i)(?:^|[_-])custom[_-]zone[_-]([A-Za-z]{2})(?:[_-]|\n?\z)",

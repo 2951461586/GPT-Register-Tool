@@ -120,6 +120,7 @@ Sentinel 不是纯 Python 简化实现，而是通过进程内纯 Rust `cdylib`�
 - **按 lane 选池**：`proxy_pool_for()`（`proxy/routing.py:91`）返回 lane 专属池 + 单向回退。已知 lane：`browser_registration`、`protocol_registration`、`liveness`、`promotion`、`health_browser`。
 - **统一操作代理候选**：`select_operation_proxy()`（`proxy/routing.py:274`）按显式输入、可选 registration affinity、operation pool 和文档化回退取首项，并保留非敏感来源标签。
 - **统一读面 / 可选单一声明点**：`proxy/registry.py` 是三条 lane 的唯一 façade（`resolve` / `census`，凭据永不输出），提供 `scripts/proxy_census.py` 一键普查。可选段 `proxy.lanes` 存在时对匹配 lane **权威**，缺省则完全走旧键；三条实路径（`proxy_pool_for`、`mailbox._mailbox_proxy_candidates`、`PaymentRoutePlanner._named_pools`）均已接通。详见 `PROXY_GUIDE.md` 的 *Unified Proxy Registry*。
+- **桌面端转发也先读 lane**：`WorkbenchSettingsResolver.GetRegistrationProxyPool` / `GetRegistrationProxy` 先读 `proxy.lanes.<lane>`（`registration.driver` 为 `protocol` 或空 → `protocol_registration`，否则 `browser_registration`），无 lane 时才回退 `proxy.registration` + `proxy.pool`。非空 `--proxy-pool` 会压掉后端的 lane 解析（`cli_dispatch.proxy_pool_values`），旧实现只读旧键，所以只改 lane 的编辑对 UI 批次不可见（2026-12-16 修复）。
 
 > 实战含义：本地用 Clash/代理软件把 `127.0.0.1:7897` 作为 OTP 收件专用出口，注册与支付各走独立上游；不要把同一个 session 出口同时喂给注册和健康探测。
 
@@ -132,16 +133,17 @@ Sentinel 不是纯 Python 简化实现，而是通过进程内纯 Rust `cdylib`�
 - **单一模型**：`ProxyEntry` frozen dataclass（`proxy/entry.py:100`）—— 全项目的规范代理表示。
 - **六形式解析**：`parse_proxy()`（`proxy/entry.py:161`）处理 6 种代理 URL 写法。
 - **重建 / 重定 / 轮换**：
-  - `rebuild_proxy_credentials()`（`proxy/entry.py:565`）
-  - `retarget_region()`（`proxy/entry.py:586`）—— 重定出口地区
-  - `rotate_session()`（`proxy/entry.py:634`）—— 刷新 sticky session id
+  - `rebuild_proxy_credentials()`（`proxy/entry.py:567`）
+  - `retarget_region()`（`proxy/entry.py:588`）—— 重定出口地区
+  - `rotate_session()`（`proxy/entry.py:636`）—— 刷新 sticky session id
 - **供应商模板**：
   - **Cliproxy**：username `region-XX` + `-sid-<id>-t-<n>`
   - **9http / 9proxy**：username `geo-XX` + `-sid-<id>-ttl-<n>`。地区标签是 `geo` 而非 `region`，`_INFER_USER_REGION_RE` / `_USER_REGION_RE` 同时接受两种拼写；**重定地区时保留原标签**，否则 `geo-VN` 会被改写成供应商不认的 `region-US`。
   - **IPWO**：`custom_zone_XX`
   - **rola**：username `..._<sid>-country-XX`。地区标签是 `country`，`_REGION_TAG` 必须包含它，否则重定与会话轮换对它**静默 no-op**；`_ROLA_SID_RE` 用 lookbehind 取 `_` 与 `-country-XX` 之间的 sid。国家码**大小写不敏感**（实测 `country-US` 拿到 US 出口），重定后会被规范成大写。
+  - **Oxylabs**：username `customer-<user>-cc-XX[-sessid-<id>]`。国家标签是 `cc`；`infer_region` 的 `_INFER_USER_REGION_RE` 与 Rust `normalize_proxy_url` 同步接受 `region|geo|country|cc`，否则 `-cc-jp` 的 `cc` 会被尾回退读成国家码 `CC`。`retarget_region` / `rotate_session` 仍不识别 `cc-`（no-op），改地区需手改用户名。
   - **Kookeey**：password `BASE-CC-SESSION-TTL`，TTL 单位 `\d+[smhd]` 超集
-- **选池**：`load_proxy_pool()`（`proxy/entry.py:810`）/ `choose_proxy_entry()`（`proxy/entry.py:865`）。
+- **选池**：`load_proxy_pool()`（`proxy/entry.py:812`）/ `choose_proxy_entry()`（`proxy/entry.py:867`）。
 - **脱敏**：`masked` 去除凭据，日志/报告只显示脱敏串。
 - **池形态约束（以 `proxy.json` 为准）**：
   🔴 **2026-09-22 现状：单地区 VN、lajiao 10 条。** `proxy.registration` /
@@ -277,10 +279,10 @@ WPF 桌面端（`SmsWorkbench/`）通过 `PythonBackendClient` 启动 `python -m
 | `select_operation_proxy` | `proxy/routing.py:274` | 从统一候选序列选择操作代理 |
 | `ProxyEntry` | `proxy/entry.py:100` | 规范代理模型 |
 | `parse_proxy` | `proxy/entry.py:161` | 6 形式解析 |
-| `rebuild_proxy_credentials` | `proxy/entry.py:565` | 凭据重建 |
-| `retarget_region` | `proxy/entry.py:586` | 地区重定 |
-| `rotate_session` | `proxy/entry.py:634` | 会话轮换 |
-| `load_proxy_pool` / `choose_proxy_entry` | `proxy/entry.py:810` / `:865` | 选池 |
+| `rebuild_proxy_credentials` | `proxy/entry.py:567` | 凭据重建 |
+| `retarget_region` | `proxy/entry.py:588` | 地区重定 |
+| `rotate_session` | `proxy/entry.py:636` | 会话轮换 |
+| `load_proxy_pool` / `choose_proxy_entry` | `proxy/entry.py:812` / `:867` | 选池 |
 | `registration_network_preflight` | `registration/preflight.py:471` | 边界探活 |
 | `_resolve_proxy_scheme` | `registration/preflight.py:170` | socks5↔http 纠错 |
 | `shared_fingerprint_pool` | `transport/fingerprint_pool.py:428` | 协议路径指纹池单例 |

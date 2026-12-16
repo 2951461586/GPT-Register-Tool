@@ -260,6 +260,13 @@ namespace SmsWorkbench.Models
         public static bool NeedsAttention(PoolRow row)
         {
             if (IsPartial(row)) return true;
+            // A promotion probe's 401 ("AT失效") is the only dead-AT evidence a row
+            // carries while its shared status stays healthy: the promotion lane
+            // deliberately never writes accounts.status (mark_promotion_status).
+            // Without this the row showed a red 优惠状态 badge but stayed out of
+            // 异常/待处理 until a liveness probe happened to run.
+            if (string.Equals((row.PromotionState ?? "").Trim(), PromotionAuthInvalid, StringComparison.OrdinalIgnoreCase))
+                return true;
             switch (RegistrationState(row))
             {
                 case PartialRegistered:

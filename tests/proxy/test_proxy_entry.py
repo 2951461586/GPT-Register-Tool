@@ -268,6 +268,21 @@ class TestNineHttpGeoCountryTemplate(unittest.TestCase):
         self.assertIn("region-GB", retarget_region(cliproxy, "GB"))
 
 
+class TestOxylabsCcCountryTemplate(unittest.TestCase):
+    """Oxylabs residential puts the country in ``-cc-XX`` on the username.
+
+    Regression: only ``region``/``geo``/``country`` were recognized, so the tail
+    fallback read ``-cc-jp``'s tag as the country and answered ``"CC"`` (which
+    then fed fingerprint geo and the exit-country check).
+    """
+
+    def test_infers_cc_country(self):
+        self.assertEqual(infer_region("http://customer-USER-cc-JP:pw@pr.oxylabs.io:7777"), "JP")
+
+    def test_infers_cc_country_behind_a_sticky_session_suffix(self):
+        self.assertEqual(infer_region("http://customer-USER-cc-JP-sessid-7:pw@pr.oxylabs.io:7777"), "JP")
+
+
 class TestRotationWithCountryPreservesTheTag(unittest.TestCase):
     """``rotate_session`` with a country must write the *original* tag back.
 

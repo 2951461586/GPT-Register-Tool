@@ -1,3 +1,4 @@
+import json
 from unittest.mock import Mock, patch
 from contextlib import contextmanager
 
@@ -44,6 +45,54 @@ def test_refresh_local_quota_uses_light_probe_before_browser(monkeypatch):
 
     assert result["ok"]
     assert calls == ["light"]
+
+
+def test_liveness_spreads_rotated_pool_when_the_explicit_proxy_is_the_pool_prefix(monkeypatch):
+    """Desktop forwards pool[0] as --proxy next to the whole pool.
+
+    Regression 2026-12-16: that duplicate pinned every account in a batch to
+    sessid-1 and skipped the pool rotation, so 8 workers shared one session.
+    """
+    pool = [f"http://sess{i}.example:10000" for i in range(1, 4)]
+    calls = []
+
+    def fake_probe(account, proxy=None, timeout=30, browser_fetch=None):
+        calls.append(proxy)
+        return {"ok": True, "status_code": 200, "status": "active", "quota_status": "可用"}
+
+    monkeypatch.setattr(account_recovery, "CFG", {"proxy": {"pool": pool}})
+    monkeypatch.setattr(account_recovery, "probe_account_liveness", fake_probe)
+    account = {"email": "spread@example.com", "access_token": "at"}
+
+    recovery_batch._probe_liveness_with_retries(account, proxy=pool[0], timeout=5, pool_offset=0)
+    recovery_batch._probe_liveness_with_retries(account, proxy=pool[0], timeout=5, pool_offset=1)
+
+    assert calls == [pool[0], pool[1]]
+
+
+def test_liveness_prefix_dropped_still_retries_transport_failures_across_the_pool(monkeypatch):
+    pool = [f"http://sess{i}.example:10000" for i in range(1, 4)]
+    calls = []
+
+    def fake_probe(account, proxy=None, timeout=30, browser_fetch=None):
+        calls.append(proxy)
+        if proxy == pool[0]:
+            return {
+                "ok": False,
+                "status_code": 0,
+                "error": "Failed to perform, curl: (56) Proxy CONNECT aborted.",
+                "quota_status": "检测失败",
+            }
+        return {"ok": True, "status_code": 200, "status": "active", "quota_status": "可用"}
+
+    monkeypatch.setattr(account_recovery, "CFG", {"proxy": {"pool": pool}})
+    monkeypatch.setattr(account_recovery, "probe_account_liveness", fake_probe)
+    account = {"email": "retry@example.com", "access_token": "at"}
+
+    result = recovery_batch._probe_liveness_with_retries(account, proxy=pool[0], timeout=5, pool_offset=0)
+
+    assert result["ok"]
+    assert calls == [pool[0], pool[1]]
 
 
 def test_liveness_explicit_proxy_wins_over_configured_pool():
@@ -424,6 +473,105 @@ def test_refresh_local_quota_statuses_accepts_http_401_without_normalized_status
 
     assert result["ok"]
     relogin.assert_called_once()
+
+
+def test_known_promotion_at_invalid_skips_the_initial_probe_and_relogins():
+    """2026-12-16: 25/25 accounts were promotion ``auth_invalid``; probing them
+    only re-learned the 401 the promotion check already recorded."""
+    record = {
+        "email": "known@example.com",
+        "access_token": "expired_at",
+        "raw_json": json.dumps(
+            {
+                "promotion_state": "auth_invalid",
+                "promotion_updated_at": 2000,
+                "quota_updated_at": 1000,
+                "quota": {"updated_at": 1000, "last_result": {"status_code": 200}},
+            }
+        ),
+    }
+    with (
+        patch.object(account_recovery, "get_account_record", return_value=record),
+        patch.object(account_recovery, "probe_account_liveness") as probe,
+        patch.object(
+            account_recovery,
+            "relogin_codex_account",
+            return_value={"ok": True, "probe": {"ok": True, "status_code": 200, "status": "active"}},
+        ) as relogin,
+        patch.object(account_recovery, "mark_quota_status", return_value=True),
+    ):
+        result = recovery_batch.refresh_local_quota_statuses(["known@example.com"], relogin_on_401=True)
+
+    assert result["ok"]
+    probe.assert_not_called()
+    relogin.assert_called_once()
+
+
+def test_a_newer_quota_200_still_probes_a_promotion_auth_invalid_account():
+    record = {
+        "email": "healed@example.com",
+        "access_token": "fresh_at",
+        "raw_json": json.dumps(
+            {
+                "promotion_state": "auth_invalid",
+                "promotion_updated_at": 2000,
+                "quota_updated_at": 3000,
+                "quota": {"updated_at": 3000, "last_result": {"status_code": 200}},
+            }
+        ),
+    }
+    with (
+        patch.object(account_recovery, "get_account_record", return_value=record),
+        patch.object(
+            account_recovery,
+            "probe_account_liveness",
+            return_value={"ok": True, "status_code": 200, "status": "active", "quota_status": "可用"},
+        ) as probe,
+        patch.object(account_recovery, "relogin_codex_account") as relogin,
+        patch.object(account_recovery, "mark_quota_status", return_value=True),
+    ):
+        result = recovery_batch.refresh_local_quota_statuses(["healed@example.com"], relogin_on_401=True)
+
+    assert result["ok"]
+    probe.assert_called_once()
+    relogin.assert_not_called()
+
+
+def test_known_promotion_at_invalid_is_ignored_without_auto_relogin():
+    record = {
+        "email": "norelogin@example.com",
+        "access_token": "expired_at",
+        "raw_json": json.dumps(
+            {
+                "promotion_state": "auth_invalid",
+                "promotion_updated_at": 2000,
+                "quota_updated_at": 1000,
+            }
+        ),
+    }
+    with (
+        patch.object(account_recovery, "get_account_record", return_value=record),
+        patch.object(
+            account_recovery,
+            "probe_account_liveness",
+            return_value={"ok": False, "status_code": 401, "quota_status": "401失效"},
+        ) as probe,
+        patch.object(account_recovery, "relogin_codex_account") as relogin,
+        patch.object(account_recovery, "mark_quota_status", return_value=True),
+    ):
+        recovery_batch.refresh_local_quota_statuses(["norelogin@example.com"])
+
+    probe.assert_called_once()
+    relogin.assert_not_called()
+
+
+def test_known_promotion_at_invalid_requires_machine_state_and_a_timestamp():
+    assert recovery_batch._known_promotion_at_invalid({"promotion_state": "auth_invalid", "promotion_updated_at": 2000})
+    # Legacy label alone is not trusted.
+    assert not recovery_batch._known_promotion_at_invalid({"promotion_status": "AT失效", "promotion_updated_at": 2000})
+    # No timestamp means "unknown evidence" -> probe normally.
+    assert not recovery_batch._known_promotion_at_invalid({"promotion_state": "auth_invalid"})
+    assert not recovery_batch._known_promotion_at_invalid({"promotion_state": "free", "promotion_updated_at": 2000})
 
 
 def test_refresh_local_quota_statuses_classifies_terminal_account_without_relogin():
