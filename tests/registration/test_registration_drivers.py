@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from sms_tool.registration.batch_runner import run_batch_impl
-from sms_tool.config import ConfigError, validate_registration_driver_config
+from sms_tool.config import ConfigError, validate_config, validate_registration_driver_config
 from sms_tool.registration_drivers.base import normalize_registration_driver
 from sms_tool.registration_drivers.browser_session import _playwright_proxy
 from sms_tool.registration_drivers.playwright import build_browser_session_file
@@ -43,6 +43,18 @@ class RegistrationDriverTests(unittest.TestCase):
         """Camoufox became Camoucat on 2026-12-08; old configs say camoufox."""
         self.assertEqual(normalize_registration_driver("camoufox"), "camoucat")
         self.assertEqual(normalize_registration_driver(config={"registration": {"driver": "camoufox"}}), "camoucat")
+
+    def test_a_config_with_the_legacy_camoufox_section_still_validates(self):
+        """The backend died on startup for every pre-rename config while this
+        section key was rejected (WPF then reported 'no payload')."""
+        validate_config(
+            {
+                "chatgpt": {},
+                "registration": {"driver": "camoufox", "drivers": {"camoufox": {"humanize": False}}},
+            }
+        )
+        with self.assertRaisesRegex(ConfigError, "unsupported registration driver config: mystery"):
+            validate_config({"chatgpt": {}, "registration": {"drivers": {"mystery": {}}}})
 
     def test_driver_config_reads_the_pre_rename_section_and_env_var(self):
         from sms_tool.kernel.driver_env import driver_config
