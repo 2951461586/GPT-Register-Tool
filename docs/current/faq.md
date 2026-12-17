@@ -111,5 +111,5 @@ python -m sms_tool --import-account-json runtime/account_json/account-cpa-202611
 - 需要跟上游轮换时打开 `email_registration.sentinel_sdk_auto_update`（默认关）：会按配置版本
   下载、校验（状态码 / 5 MiB / `SentinelSDK` 标记 / 非 HTML）并缓存到
   `runtime/sentinel-sdk/<version>/`。
-- 传输层是 `curl_cffi 0.17.0`（可用 `PROTOCOL_HTTP_CLIENT=wreq` 切换）。先跑
+- 传输层是 `curl_cffi 0.17.1`（可用 `PROTOCOL_HTTP_CLIENT=wreq` 切换）。先跑
   `python -m sms_tool --doctor`：它会校验安装版本、指纹档位和 Sentinel 自检。

@@ -647,7 +647,7 @@ sync (`sms_tool/transport/auth_headers.py`, `sms_tool/transport/fingerprint_pool
 | `x-openai-document-navigation-id` | one page-level value | sent on `passwordless/send-otp`, `email-otp/validate` and `create_account` |
 | `x-access-flow-invocation-id` | one value **per request** | the three auth POSTs differ; the run-level value in `base_headers` is overridden |
 
-The profile matrix now reaches `chrome152` (curl_cffi 0.17.0, 2026-11-19):
+The profile matrix now reaches `chrome154` (curl_cffi 0.17.1, 2026-12-17, macOS-only preset):
 `chrome151`/`chrome152` are the Windows editions and `chrome150` is the macOS
 build upstream actually ships under that name (UA `Macintosh`, hints `"macOS"`),
 which is why it is the one Chrome entry whose platform class is not Windows. The
