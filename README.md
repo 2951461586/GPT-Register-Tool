@@ -45,13 +45,6 @@
 - [EdgeOne 边缘安全加速](https://www.tencentcloud.com/act/pro/edgeone_anniversary?from=30722&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd)：全球加速覆盖中国大陆，平台级 DDoS 防护与基础 WAF，不限流量安心用。
 - [COS 对象存储](https://www.tencentcloud.com/act/pro/cos?from=30723&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd)：免费试用 50GB 标准存储 6 个月，图片、媒体、文档处理享免费额度，资源包最高省 75%。
 
-### IPOasis
-
-<img width="1024" height="120" alt="IPOasis 全球代理" src="./docs/sponsors/ipoasis.png" />
-
-[IPOasis](https://www.ipoasis.com/s/i4fguq04k3) 覆盖全球 195+ 个国家和地区，拥有 8000 万+ IP 资源，提供动态住宅、静态住宅、移动及数据中心代理。<br>
-支持灵活的地区定位与购买规格选择，提供稳定可靠的代理连接，满足账号管理、网页自动化和数据采集等多种需求。[立即免费试用 IPOasis](https://www.ipoasis.com/s/i4fguq04k3)，解锁灵活可靠的全球代理资源。
-
 [![Buy me AI tokens](https://buymeatokens.com/api/badge/2951461586)](https://buymeatokens.com/2951461586?ref=badge)
 
 ## 界面概览

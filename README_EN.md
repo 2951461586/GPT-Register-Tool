@@ -44,13 +44,6 @@ Current release notes: [v2026.12.08](./docs/releases/release-v2026.12.08.md)
 - [EdgeOne edge security & acceleration](https://www.tencentcloud.com/act/pro/edgeone_anniversary?from=30722&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd): global acceleration covering mainland China, platform-level DDoS protection and baseline WAF, unmetered traffic.
 - [COS object storage](https://www.tencentcloud.com/act/pro/cos?from=30723&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd): free 50GB standard storage for 6 months, free image/media/document processing quotas, resource packs up to 75% off.
 
-### IPOasis
-
-<img width="1024" height="120" alt="IPOasis global proxy" src="./docs/sponsors/ipoasis.png" />
-
-[IPOasis](https://www.ipoasis.com/s/i4fguq04k3) covers 195+ countries and regions with 80M+ IPs across rotating residential, static residential, mobile, and datacenter proxies.<br>
-With flexible geo-targeting, customizable plans, and stable connections for account management, web automation, and data collection, [start your free IPOasis trial](https://www.ipoasis.com/s/i4fguq04k3) to unlock reliable global proxy resources.
-
 [![Buy me AI tokens](https://buymeatokens.com/api/badge/2951461586)](https://buymeatokens.com/2951461586?ref=badge)
 
 ## Interface Overview
