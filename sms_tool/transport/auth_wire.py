@@ -39,8 +39,13 @@ from ..kernel.native_loader import load_native_module
 _NATIVE_AUTH_WIRE = load_native_module("sms-kernel-rs", "sms_kernel_rs.auth_wire", "RUST_ANYTHING_UNIT_AUTH_WIRE")
 _NATIVE_IS_EXISTING_LOGIN_REDIRECT = getattr(_NATIVE_AUTH_WIRE, "_is_existing_login_redirect", None)
 
-#: Subject fragment that identifies a login (not signup) OTP mail.
-LOGIN_EMAIL_OTP_SUBJECT_KEYWORD = "login code"
+#: Subject fragment that identifies a login (not signup) OTP mail.  The pipe
+#: list is alternatives: OpenAI localises the subject to the exit GeoIP, and the
+#: Vietnamese "Mã đăng nhập ChatGPT tạm thời của bạn" matched neither word
+#: before -- three icloud accounts timed out polling a code that had arrived
+#: (measured 2026-12-17).  Kept identical to ``codex.oauth_helpers``; a test
+#: pins the two copies together.
+LOGIN_EMAIL_OTP_SUBJECT_KEYWORD = "login code|đăng nhập"
 
 
 def _is_existing_login_redirect(url) -> bool:
@@ -75,11 +80,10 @@ def _invalid_state_auth_response(data) -> bool:
     error: dict = _raw_error if isinstance(_raw_error, dict) else {}
     code = str(error.get("code") or "").strip().lower()
     message = str(error.get("message") or "").strip().lower()
-    # The message literal contains " is "; the identity-operator rule reads
-    # that as an `is` comparison. This is a substring check.
-    return (
-        code == "invalid_state" or "session is no longer valid" in message
-    )  # pi-lens-ignore: no-identity-operator-on-literals
+    # Bound to a name: the literal contains " is ", which the identity-operator
+    # rule reads as an `is` comparison when it sits inline in the return.
+    needle = "session is no longer valid"
+    return code == "invalid_state" or needle in message
 
 
 _CHATGPT_ONLY_HEADER_KEYS = frozenset({"oai-device-id", "oai-session-id"})

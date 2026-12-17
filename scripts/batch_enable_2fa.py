@@ -352,6 +352,23 @@ def _prime(session, chat_base: str, base_headers: dict) -> str:
     return str(_json_or_raw(response).get("csrfToken") or "").strip()
 
 
+def login_password(account: dict, email: str) -> str:
+    """The password to submit on lane B, or ``""`` for a passwordless account.
+
+    Matches ``account_recovery.relogin_chatgpt_email_account``: 300 of the 314
+    backfill targets are ``registration_mode: passwordless`` (or carry
+    ``password_unknown``), yet hold a stored password.  Submitting it made every
+    one of them fail ``existing_login_password_verify_failed:401`` before the
+    email-code branch could ever run.
+    """
+    from sms_tool.accounts.account_recovery import _passwordless_registration
+    from sms_tool.registration.state import _stored_registration_password
+
+    if _passwordless_registration(account):
+        return ""
+    return _stored_registration_password(email)
+
+
 def enroll_with_token(session, access_token: str, did: str, base_headers: dict, journal: Journal, email: str) -> dict:
     """Enroll using an access token we already hold. No email OTP is spent.
 
@@ -384,14 +401,77 @@ def enroll_with_token(session, access_token: str, did: str, base_headers: dict, 
             "error": f"activate_failed: {exc}"[:500],
         }
 
-    verified = _mfa_info(session, access_token, did, base_headers)
+    # ``_activate_totp`` already raised unless the server answered success, so
+    # no verification probe here: it cost one GET per enrolled account.
     journal.append(email, "activated", secret)
     return {
         "ok": True,
         "state": "enrolled",
         "totp_secret": secret,
-        "mfa_enabled": bool(verified and verified.get("mfa_enabled")),
+        "mfa_enabled": True,
     }
+
+
+def relogin_with_email_otp(
+    session,
+    *,
+    email: str,
+    mailbox,
+    device_id: str,
+    auth_base: str,
+    chat_base: str,
+    base_headers: dict,
+    proxy,
+    password: str,
+) -> str:
+    """Lane B: the existing-account login flow, returning a fresh access token.
+
+    Primes the session (``GET /`` + ``/api/auth/csrf``) itself -- lane A never
+    needs the CSRF token, so paying for those two requests up front spent them
+    on every account the held token already covered.
+
+    ``password`` is decided by the caller (see ``login_password``): a
+    passwordless-registered account must be handed an empty string so the lane
+    takes its email-code branch instead of submitting a password the server
+    never knew.
+    """
+    from sms_tool.auth_flow import _login_existing_account_with_email_otp
+    from sms_tool.registration.account_creation import (
+        _auth_session_access_token,
+        _fetch_auth_session,
+    )
+    from sms_tool.session.refresh import auth_session_email
+
+    csrf_token = _prime(session, chat_base, base_headers)
+    if not csrf_token:
+        raise RuntimeError("missing_csrf_token")
+    login = _login_existing_account_with_email_otp(
+        session=session,
+        username=email,
+        mailbox=mailbox,
+        did=device_id,
+        session_logging_id=str(uuid.uuid4()).replace("-", ""),
+        auth_base=auth_base,
+        chat_base=chat_base,
+        base_headers=base_headers,
+        csrf_token=csrf_token,
+        proxy=proxy,
+        totp_secret="",
+        password=password,
+        allow_passwordless=True,
+    )
+    if not login.get("ok"):
+        raise RuntimeError(str(login.get("error") or "existing_login_failed"))
+    auth_result = _fetch_auth_session(session, chat_base, base_headers)
+    _raw_body: object = auth_result.get("body")
+    body: dict = _raw_body if isinstance(_raw_body, dict) else {}
+    fresh = str(_auth_session_access_token(body) or "").strip()
+    if not fresh:
+        raise RuntimeError("auth_session_missing_access_token")
+    authed = auth_session_email(body)
+    if authed and authed != email:
+        raise RuntimeError("auth_session_email_mismatch")
+    return fresh
 
 
 def run_one(
@@ -412,21 +492,14 @@ def run_one(
     from curl_cffi import requests as curl_requests
 
     from sms_tool.accounts.account_2fa import _needs_reauth
-    from sms_tool.registration.account_creation import (
-        _auth_session_access_token,
-        _fetch_auth_session,
-    )
-    from sms_tool.accounts.account_recovery import _stored_registration_password
-    from sms_tool.auth_flow import _login_existing_account_with_email_otp
+    from sms_tool.codex.oauth import _mailbox_from_data
+    from sms_tool.config import CFG
+    from sms_tool.proxy.routing import operation_proxy_candidates
+    from sms_tool.registration.sentinel_tokens import set_oai_did_cookie
     from sms_tool.transport.auth_headers import (
         openai_auth_headers,
         select_auth_fingerprint,
     )
-    from sms_tool.codex.oauth import _mailbox_from_data
-    from sms_tool.config import CFG
-    from sms_tool.proxy.routing import operation_proxy_candidates
-    from sms_tool.session.refresh import auth_session_email
-    from sms_tool.registration.sentinel_tokens import set_oai_did_cookie
 
     email = str(account.get("email") or "").strip().lower()
     device_id = str(account.get("device_id") or "").strip() or str(uuid.uuid4())
@@ -471,11 +544,6 @@ def run_one(
                 accept="application/json",
                 include_trace=True,
             )
-            csrf_token = _prime(session, chat_base, base_headers)
-            if not csrf_token:
-                last = {"email": email, "ok": False, "state": "prime_failed", "error": "missing_csrf_token"}
-                continue
-
             # --- lane A: the token we already hold (no email cost) ---
             if held_token:
                 try:
@@ -505,36 +573,17 @@ def run_one(
                     last = {"email": email, "ok": False, "state": "needs_reauth", "error": str(exc)[:300]}
 
             # --- lane B: full email-OTP re-login on the same session ---
-            def reauth_login_fn() -> str:
-                login = _login_existing_account_with_email_otp(
-                    session=session,
-                    username=email,
-                    mailbox=mailbox,
-                    did=device_id,
-                    session_logging_id=str(uuid.uuid4()).replace("-", ""),
-                    auth_base=auth_base,
-                    chat_base=chat_base,
-                    base_headers=base_headers,
-                    csrf_token=csrf_token,
-                    proxy=proxy,
-                    totp_secret="",
-                    password=_stored_registration_password(email),
-                    allow_passwordless=True,
-                )
-                if not login.get("ok"):
-                    raise RuntimeError(str(login.get("error") or "existing_login_failed"))
-                auth_result = _fetch_auth_session(session, chat_base, base_headers)
-                _raw_body: object = auth_result.get("body")
-                body: dict = _raw_body if isinstance(_raw_body, dict) else {}
-                fresh = str(_auth_session_access_token(body) or "").strip()
-                if not fresh:
-                    raise RuntimeError("auth_session_missing_access_token")
-                authed = auth_session_email(body)
-                if authed and authed != email:
-                    raise RuntimeError("auth_session_email_mismatch")
-                return fresh
-
-            fresh_token = reauth_login_fn()
+            fresh_token = relogin_with_email_otp(
+                session,
+                email=email,
+                mailbox=mailbox,
+                device_id=device_id,
+                auth_base=auth_base,
+                chat_base=chat_base,
+                base_headers=base_headers,
+                proxy=proxy,
+                password=login_password(account, email),
+            )
             result = enroll_with_token(
                 session,
                 fresh_token,
@@ -627,7 +676,7 @@ def _pool_rejects_credentials(explicit_proxy: str = "", timeout: float = 12.0) -
         return POOL_DEAD_MARKER in str(exc)
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Batch TOTP enrollment for saved accounts")
     parser.add_argument("--scope", default="no-trial", choices=["no-trial", "all-icloud"])
     parser.add_argument("--limit", type=int, default=0, help="0 = no limit")
@@ -651,7 +700,151 @@ def main() -> int:
     )
     parser.add_argument("--emails-file", default="")
     parser.add_argument("--out", default="")
-    args = parser.parse_args()
+    return parser
+
+
+def persist_result(result: dict) -> None:
+    """Write one worker result into the accounts table's 2FA columns.
+
+    Three mutually exclusive shapes, and the third is the one that is easy to
+    lose: ``ok=True`` with no secret (``already_enrolled``).  Both persist
+    branches above skip it, so without it the account would be re-attempted on
+    every pass and the export could not tell it apart from a transient blip.
+    """
+    email = str(result.get("email") or "")
+    secret = str(result.get("totp_secret") or "")
+    if result.get("ok") and secret:
+        try:
+            persist_twofa(email, secret)
+            result["persisted"] = True
+        except Exception as exc:
+            result["persisted"] = False
+            result["persist_error"] = str(exc)[:300]
+    elif not result.get("ok") and result.get("error"):
+        try:
+            persist_twofa(email, "", str(result["error"]))
+        except Exception:
+            pass
+    elif result.get("state") == ALREADY_ENROLLED_MARKER:
+        try:
+            persist_twofa(email, "", ALREADY_ENROLLED_MARKER)
+        except Exception:
+            pass
+
+
+class Breakers:
+    """The three circuit breakers that end a pass instead of spending it.
+
+    * pool-death (407): an account-level rejection -- every further account
+      fails instantly, so abort.  Consecutive, not cumulative, so ordinary
+      transport noise never trips it.
+    * transient outage (502 on CONNECT): pause on a streak, then probe once
+      before resuming -- an outage that began as 502 has been observed to come
+      back as a hard 407.  Abort when the outage survives the cooldowns.
+    * session-lane 429: one occurrence shuts the whole lane, so it is not a
+      streak at all -- sleep the circuit's own ``retry_after``.
+    """
+
+    def __init__(self, explicit_proxy: str = "") -> None:
+        self.explicit_proxy = explicit_proxy
+        self.dead_streak = 0
+        self.transient_streak = 0
+        self.cooldowns = 0
+        self.session_waits = 0
+        self.session_circuit_text = ""
+
+    def observe(self, error_text: str) -> None:
+        self.dead_streak = self.dead_streak + 1 if POOL_DEAD_MARKER in error_text else 0
+        if any(m in error_text for m in TRANSIENT_DEAD_MARKERS):
+            self.transient_streak += 1
+        else:
+            self.transient_streak = 0
+        if SESSION_CIRCUIT_MARKER in error_text:
+            self.session_circuit_text = error_text
+
+    def check(self, done: int, total: int) -> bool:
+        """True when the pass must abort; sleeps through the pauses it allows."""
+        if self.dead_streak >= POOL_DEAD_STREAK_LIMIT:
+            print(
+                f"\n🔴 ABORT: {self.dead_streak} consecutive "
+                f"{POOL_DEAD_MARKER!r} failures -- the proxy pool is rejecting "
+                f"every session (account-level block, not per-account). "
+                f"Stopping after {done}/{total} so the remaining "
+                f"accounts are not spent against a dead gateway.",
+                flush=True,
+            )
+            return True
+        if self._check_transient(done, total):
+            return True
+        return self._check_session_circuit(done, total)
+
+    def _check_transient(self, done: int, total: int) -> bool:
+        if self.transient_streak < TRANSIENT_STREAK_LIMIT:
+            return False
+        if self.cooldowns >= TRANSIENT_COOLDOWN_MAX:
+            print(
+                f"\n🔴 ABORT: {self.transient_streak} consecutive transport "
+                f"failures survived {self.cooldowns} x "
+                f"{TRANSIENT_COOLDOWN_SECONDS}s cooldowns -- this is no "
+                f"longer transient. Stopping after {done}/{total}.",
+                flush=True,
+            )
+            return True
+        self.cooldowns += 1
+        print(
+            f"\n⏸ transport outage: {self.transient_streak} consecutive "
+            f"{TRANSIENT_DEAD_MARKERS} failures. Cooling down "
+            f"{TRANSIENT_COOLDOWN_SECONDS}s "
+            f"(cooldown {self.cooldowns}/{TRANSIENT_COOLDOWN_MAX}) at "
+            f"{done}/{total}.",
+            flush=True,
+        )
+        time.sleep(TRANSIENT_COOLDOWN_SECONDS)
+        self.transient_streak = 0
+        # Do not resume blind: an outage that started as 502 has been observed
+        # to come back as a hard 407.  One request now is far cheaper than
+        # spending accounts to find out.
+        if _pool_rejects_credentials(self.explicit_proxy):
+            print(
+                f"\n🔴 ABORT: post-cooldown probe got "
+                f"{POOL_DEAD_MARKER!r} -- the transient outage has "
+                f"turned into an account-level rejection. Stopping "
+                f"after {done}/{total}.",
+                flush=True,
+            )
+            return True
+        print("   post-cooldown probe: pool answers again, resuming.", flush=True)
+        return False
+
+    def _check_session_circuit(self, done: int, total: int) -> bool:
+        if SESSION_CIRCUIT_MARKER not in self.session_circuit_text:
+            return False
+        if self.session_waits >= SESSION_CIRCUIT_MAX_WAITS:
+            print(
+                f"\n🔴 ABORT: the session lane stayed circuit-open "
+                f"through {self.session_waits} x "
+                f"{SESSION_CIRCUIT_DEFAULT_WAIT}s waits. Stopping "
+                f"after {done}/{total}.",
+                flush=True,
+            )
+            return True
+        pause_for = _parse_retry_after(self.session_circuit_text) or SESSION_CIRCUIT_DEFAULT_WAIT
+        self.session_waits += 1
+        print(
+            f"\n⏸ session lane circuit open (429): sleeping "
+            f"{pause_for}s "
+            f"(wait {self.session_waits}/{SESSION_CIRCUIT_MAX_WAITS}) at "
+            f"{done}/{total}. Accounts seen during this "
+            f"window were NOT attempted.",
+            flush=True,
+        )
+        time.sleep(pause_for)
+        self.session_circuit_text = ""
+        return False
+
+
+def main() -> int:
+    args = build_parser().parse_args()
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     out_dir = Path(args.out) if args.out else OUT_DIR
@@ -687,29 +880,14 @@ def main() -> int:
     done = 0
     started = time.time()
     lock = threading.Lock()
-    # 🔴 Pool-death circuit breaker.
-    #
-    # Measured 2026-09-21: the rola registration pool answered
-    # ``407 Proxy Authentication Required`` on every sid at once (an
-    # account-level rejection, not a per-session one).  Every subsequent
-    # account then failed **instantly**, so the run raced through the rest of
-    # the list writing 380 meaningless failures -- each one burning a row that a
-    # later pass has to re-attempt, and hammering a gateway that had already
-    # said no.  A dead pool is not a per-account condition; it must stop the
-    # batch.  Consecutive (not cumulative) so ordinary one-off transport noise
-    # never trips it.
-    dead_streak = 0
-    transient_streak = 0
-    cooldowns = 0
-    session_waits = 0
-    session_circuit_text = ""
+    breakers = Breakers(args.explicit_proxy)
     aborted = False
     executor = ThreadPoolExecutor(max_workers=max(1, args.workers))
     #: In-flight window.  Deliberately NOT "submit every target up front":
     #: with the whole list queued, a pause in the consumer loop does not
     #: actually stop new accounts from being spent -- the workers just pull the
-    #: next one off the queue.  Bounding the window is what makes the transient
-    #: cooldown below a real pause.
+    #: next one off the queue.  Bounding the window is what makes the
+    #: cooldown pauses real.
     window = max(1, args.workers) * 2
     target_iter = iter(targets)
     pending: dict = {}
@@ -739,7 +917,7 @@ def main() -> int:
                     account = pending.pop(future)
                     try:
                         result = future.result()
-                    except Exception as exc:
+                    except Exception:
                         result = {
                             "email": account["email"],
                             "ok": False,
@@ -747,30 +925,7 @@ def main() -> int:
                             "error": traceback.format_exc()[-500:],
                         }
                     result["ts"] = int(time.time())
-
-                    secret = str(result.get("totp_secret") or "")
-                    if result.get("ok") and secret:
-                        try:
-                            persist_twofa(account["email"], secret)
-                            result["persisted"] = True
-                        except Exception as exc:
-                            result["persisted"] = False
-                            result["persist_error"] = str(exc)[:300]
-                    elif not result.get("ok") and result.get("error"):
-                        try:
-                            persist_twofa(account["email"], "", str(result["error"]))
-                        except Exception:
-                            pass
-                    elif result.get("state") == ALREADY_ENROLLED_MARKER:
-                        # ``ok=True`` with no secret -- both branches above are
-                        # skipped, so nothing would be written and the account
-                        # would be re-attempted forever.  Record the terminal
-                        # marker so ``load_targets`` skips it and the export
-                        # files it under "terminal" rather than "retryable".
-                        try:
-                            persist_twofa(account["email"], "", ALREADY_ENROLLED_MARKER)
-                        except Exception:
-                            pass
+                    persist_result(result)
 
                     with lock:
                         results.append(result)
@@ -786,108 +941,13 @@ def main() -> int:
                                 flush=True,
                             )
 
-                    error_text = str(result.get("error") or "")
-                    if POOL_DEAD_MARKER in error_text:
-                        dead_streak += 1
-                    else:
-                        dead_streak = 0
-
-                    if any(m in error_text for m in TRANSIENT_DEAD_MARKERS):
-                        transient_streak += 1
-                    else:
-                        transient_streak = 0
-
-                    # Remember the most recent session-circuit text so the
-                    # post-batch pause can read its retry_after.
-                    if SESSION_CIRCUIT_MARKER in error_text:
-                        session_circuit_text = error_text
-
-                    if dead_streak >= POOL_DEAD_STREAK_LIMIT:
+                    breakers.observe(str(result.get("error") or ""))
+                    if breakers.check(done, len(targets)):
                         aborted = True
-                        print(
-                            f"\n🔴 ABORT: {dead_streak} consecutive "
-                            f"{POOL_DEAD_MARKER!r} failures -- the proxy pool is rejecting "
-                            f"every session (account-level block, not per-account). "
-                            f"Stopping after {done}/{len(targets)} so the remaining "
-                            f"accounts are not spent against a dead gateway.",
-                            flush=True,
-                        )
                         break
 
                 if aborted:
                     break
-
-                # Transient transport outage (502 on CONNECT): the gateway is
-                # up and authenticating us, the upstream tunnel just is not
-                # establishing.  Measured 2026-09-21 04:42-04:51 -- ten minutes
-                # later the same sids were 9/10 healthy again.  So pause here
-                # instead of aborting: with the windowed submission above, this
-                # genuinely stops new accounts from being spent.
-                if transient_streak >= TRANSIENT_STREAK_LIMIT:
-                    if cooldowns >= TRANSIENT_COOLDOWN_MAX:
-                        aborted = True
-                        print(
-                            f"\n🔴 ABORT: {transient_streak} consecutive transport "
-                            f"failures survived {cooldowns} x "
-                            f"{TRANSIENT_COOLDOWN_SECONDS}s cooldowns -- this is no "
-                            f"longer transient. Stopping after {done}/{len(targets)}.",
-                            flush=True,
-                        )
-                        break
-                    cooldowns += 1
-                    print(
-                        f"\n⏸ transport outage: {transient_streak} consecutive "
-                        f"{TRANSIENT_DEAD_MARKERS} failures. Cooling down "
-                        f"{TRANSIENT_COOLDOWN_SECONDS}s "
-                        f"(cooldown {cooldowns}/{TRANSIENT_COOLDOWN_MAX}) at "
-                        f"{done}/{len(targets)}.",
-                        flush=True,
-                    )
-                    time.sleep(TRANSIENT_COOLDOWN_SECONDS)
-                    transient_streak = 0
-                    # Do not resume blind: an outage that started as 502 has
-                    # been observed to come back as a hard 407.  One request
-                    # now is far cheaper than spending accounts to find out.
-                    if _pool_rejects_credentials(args.explicit_proxy):
-                        aborted = True
-                        print(
-                            f"\n🔴 ABORT: post-cooldown probe got "
-                            f"{POOL_DEAD_MARKER!r} -- the transient outage has "
-                            f"turned into an account-level rejection. Stopping "
-                            f"after {done}/{len(targets)}.",
-                            flush=True,
-                        )
-                        break
-                    print("   post-cooldown probe: pool answers again, resuming.", flush=True)
-
-                # Session-lane 429 circuit.  Not a streak condition: one hit
-                # means the whole lane is shut, and every further account fails
-                # instantly without being attempted.  Honour the circuit's own
-                # retry_after instead of spending the list on instant failures.
-                if SESSION_CIRCUIT_MARKER in session_circuit_text:
-                    if session_waits >= SESSION_CIRCUIT_MAX_WAITS:
-                        aborted = True
-                        print(
-                            f"\n🔴 ABORT: the session lane stayed circuit-open "
-                            f"through {session_waits} x "
-                            f"{SESSION_CIRCUIT_DEFAULT_WAIT}s waits. Stopping "
-                            f"after {done}/{len(targets)}.",
-                            flush=True,
-                        )
-                        break
-                    pause_for = _parse_retry_after(session_circuit_text) or SESSION_CIRCUIT_DEFAULT_WAIT
-                    session_waits += 1
-                    print(
-                        f"\n⏸ session lane circuit open (429): sleeping "
-                        f"{pause_for}s "
-                        f"(wait {session_waits}/{SESSION_CIRCUIT_MAX_WAITS}) at "
-                        f"{done}/{len(targets)}. Accounts seen during this "
-                        f"window were NOT attempted.",
-                        flush=True,
-                    )
-                    time.sleep(pause_for)
-                    session_circuit_text = ""
-
                 _fill_window()
         finally:
             # cancel_futures drops everything not yet started; the handful

@@ -89,6 +89,20 @@ class EmailOtpFilteringTests(unittest.TestCase):
         self.assertEqual(codex_oauth.LOGIN_EMAIL_OTP_SUBJECT_KEYWORD, LOGIN_EMAIL_OTP_SUBJECT_KEYWORD)
         self.assertNotEqual(LOGIN_EMAIL_OTP_SUBJECT_KEYWORD, REGISTRATION_EMAIL_OTP_SUBJECT_KEYWORD)
 
+    def test_login_keyword_matches_a_localised_vietnamese_subject(self):
+        mailbox = MailboxAccount(email="target@hotmail.com", provider="remail")
+        message = self._message("Mã đăng nhập ChatGPT tạm thời của bạn")
+        message["bodyPreview"] = "Mã đăng nhập tạm thời của bạn là 493682."
+
+        candidate = _email_otp_candidate(
+            mailbox,
+            message,
+            keyword=LOGIN_EMAIL_OTP_SUBJECT_KEYWORD,
+            issued_after_unix=0,
+        )
+
+        self.assertEqual(_required(candidate)["otp"], "493682")
+
     def test_otp_extractor_ignores_hex_color_context(self):
         text = 'style="color:#123456" Your ChatGPT verification code is 654321.'
         self.assertEqual(_extract_otp_from_text(text), "654321")

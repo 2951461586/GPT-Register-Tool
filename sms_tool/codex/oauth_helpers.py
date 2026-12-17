@@ -66,7 +66,7 @@ TOKEN_URL = endpoints.AUTH_BASE + "/oauth/token"
 CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 REDIRECT_URI = "http://localhost:1455/auth/callback"
 SCOPE = "openid profile email offline_access"
-LOGIN_EMAIL_OTP_SUBJECT_KEYWORD = "login code"
+LOGIN_EMAIL_OTP_SUBJECT_KEYWORD = "login code|đăng nhập"
 
 _SEND_OTP_MODE_ENUM = frozenset({"passwordless_signup", "passwordless_login", "login_challenge"})
 
