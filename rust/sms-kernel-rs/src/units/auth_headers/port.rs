@@ -401,7 +401,7 @@ fn platform_class_inner(impersonate: &str) -> &'static str {
     } else if token.ends_with("_macos")
         || matches!(
             token.as_str(),
-            "chrome150" | "chrome150_macos" | "chrome151_macos" | "chrome152_macos"
+            "chrome150" | "chrome150_macos" | "chrome151_macos" | "chrome152_macos" | "chrome154"
         )
         || browser_family_inner(&token) == "safari"
     {
