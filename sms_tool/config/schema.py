@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from ..kernel.driver_env import (
     BROWSER_REGISTRATION_DRIVERS,
     KNOWN_DRIVER_ALIASES,
+    LEGACY_DRIVER_NAMES,
     driver_config,
     normalize_registration_driver as normalize_registration_driver,
 )
@@ -409,7 +410,9 @@ def _validate_registration_section(config: Mapping[str, Any], errors: list[str])
     if drivers is not None and not isinstance(drivers, Mapping):
         errors.append("registration.drivers must be an object")
     elif isinstance(drivers, Mapping):
-        unknown_drivers = sorted(set(drivers) - BROWSER_REGISTRATION_DRIVERS)
+        # A section under the pre-rename driver name (``camoufox``) is still a
+        # valid config: the rename must not make an existing file unloadable.
+        unknown_drivers = sorted(set(drivers) - BROWSER_REGISTRATION_DRIVERS - set(LEGACY_DRIVER_NAMES.values()))
         if unknown_drivers:
             errors.append(f"unsupported registration driver config: {', '.join(unknown_drivers)}")
         for name, raw in drivers.items():
