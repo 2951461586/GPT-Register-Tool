@@ -85,7 +85,7 @@ def test_browser_poll_does_not_swallow_terminal_provider_errors(error, monkeypat
             Mock(),
             browser=Mock(),
             page=Mock(),
-            driver_name="camoufox",
+            driver_name="camoucat",
             subject_keyword="code",
             timeout=300,
             issued_after_unix=0,

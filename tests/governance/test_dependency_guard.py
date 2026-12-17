@@ -465,7 +465,7 @@ def test_the_constraint_checker_flags_extras_and_direct_references(tmp_path: Pat
     """Negative test: the checker must fail on the exact shape that broke CI."""
     bad = tmp_path / "constraints.txt"
     bad.write_text(
-        "httpx[http2,socks]==0.28.1\ncamoufox[geoip]==0.5.4\nqrcode[pil]==8.2\npkg @ https://example.com/pkg.whl\n",
+        "httpx[http2,socks]==0.28.1\ncamoucat[geoip]==0.5.4\nqrcode[pil]==8.2\npkg @ https://example.com/pkg.whl\n",
         encoding="utf-8",
     )
     problems = _constraint_violations(bad.read_text(encoding="utf-8"))

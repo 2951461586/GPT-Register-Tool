@@ -44,6 +44,10 @@ namespace SmsWorkbench.Services
         public IReadOnlyList<SettingsCategoryViewModel> Load()
         {
             JsonObject root = ReadRoot();
+            // In-memory only: a config written before the Camoufox -> Camoucat
+            // rename must show its stored driver values, and Save() persists
+            // the migration.
+            MigrateLegacyCamoucatKeys(root);
             // The registration/browser/mailbox/qualification boxes read their
             // lane first, so opening Settings shows the effective route instead
             // of a blank box. See ReadValue()/Save().
@@ -209,6 +213,7 @@ namespace SmsWorkbench.Services
                 RemovePath(root, "agent_identity.register_on_free_signup");
                 RemovePath(root, "agent_identity.registration_timeout");
                 RemoveEmptyObject(root, "agent_identity");
+                MigrateLegacyCamoucatKeys(root);
 
                 WriteAtomic(root);
                 return new SettingsSaveResult(true);
@@ -672,6 +677,23 @@ namespace SmsWorkbench.Services
         {
             if (root[propertyName] is JsonObject value && value.Count == 0)
                 root.Remove(propertyName);
+        }
+
+        // Camoufox was renamed Camoucat upstream on 2026-12-08 (Mozilla trademark
+        // notice). A config written before that still carries the old driver
+        // section and engine name; move them so the renamed settings are not
+        // silently reset to defaults.
+        private static void MigrateLegacyCamoucatKeys(JsonObject root)
+        {
+            if (GetPath(root, "registration.drivers") is JsonObject drivers
+                && drivers["camoufox"] is JsonNode legacy)
+            {
+                if (drivers["camoucat"] is null)
+                    drivers["camoucat"] = legacy.DeepClone();
+                drivers.Remove("camoufox");
+            }
+            if (string.Equals(Text(root, "paypal_browser.browser_engine"), "camoufox", StringComparison.OrdinalIgnoreCase))
+                SetPath(root, "paypal_browser.browser_engine", "camoucat");
         }
     }
 }

@@ -143,7 +143,7 @@ are omitted.
 | `--register-and-import` | — | Register new account(s), then import only the successful registrations into CPA/SUB2API |
 | `--registration-at-only` | — | Compatibility flag; protocol registration is AT-only by default |
 | `--registration-batch-id` | value | Stable registration cohort ID stored with active accounts and audit rows |
-| `--registration-driver` | choices: `camoufox`, `cloak`, `playwright`, `protocol`, `roxy` | Registration driver (default: protocol) |
+| `--registration-driver` | choices: `camoucat`, `cloak`, `playwright`, `protocol`, `roxy` | Registration driver (default: protocol) |
 | `--registration-mode` | choices: `passwordless`, `password`, `har`, `legacy` | Registration auth mode: passwordless/HAR login_or_signup (default) or legacy password |
 | `--remail-email-suffix` | value | ReMail mailbox domain suffix |
 | `--remail-project-id` | value | ReMail project ID |

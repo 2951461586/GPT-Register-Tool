@@ -1,7 +1,7 @@
 """PayPal auto-payment orchestration: strategy selection and result persistence.
 
 Extracted from ``sms_tool.paypal.auto``. Tries the reverse-engineered HTTP
-protocol first, then nodriver, then an anti-detect browser (Camoufox with a
+protocol first, then nodriver, then an anti-detect browser (Camoucat with a
 CloakBrowser fallback), and finally persists the outcome to the session file.
 """
 
@@ -152,7 +152,7 @@ def auto_pay(
             cfg=cfg,
             proxy=proxy,
         )
-        # 5b. Fall back to Camoufox/CloakBrowser if nodriver fails
+        # 5b. Fall back to Camoucat/CloakBrowser if nodriver fails
         if not result.get("ok"):
             _LOGGER.info("%s", f"[*] nodriver failed ({result.get('error', '')}), falling back to browser")
             result = _try_browser_pay(
@@ -290,7 +290,7 @@ def _try_nodriver_pay(
     # `sms_tool/paypal/` subpackage. A single-dot import resolved to
     # `sms_tool.paypal.nodriver_paypal` and raised ModuleNotFoundError - but
     # only when this line ran, i.e. only once the reverse protocol had already
-    # failed. That escaped `auto_pay`'s fallback chain and killed the Camoufox /
+    # failed. That escaped `auto_pay`'s fallback chain and killed the Camoucat /
     # CloakBrowser attempt that comes after it.
     from ..browser.nodriver_paypal import run_nodriver_pay
 
@@ -355,8 +355,8 @@ def _try_browser_pay(
 ) -> dict[str, Any]:
     """Attempt PayPal payment via anti-detect browser automation.
 
-    Prefers Camoufox (anti-detection Firefox with GeoIP matching);
-    falls back to CloakBrowser if Camoufox is not installed.
+    Prefers Camoucat (anti-detection Firefox with GeoIP matching);
+    falls back to CloakBrowser if Camoucat is not installed.
     """
     sms_cfg = {
         "api_url": sms_api_url,
@@ -377,22 +377,24 @@ def _try_browser_pay(
 
     browser_proxy, close_bridge = proxy_for_browser(proxy)
 
-    # Determine browser engine: prefer Camoufox, fall back to CloakBrowser
-    browser_engine = cfg.get("browser_engine", "camoufox")
-    use_camoufox = browser_engine == "camoufox"
+    # Determine browser engine: prefer Camoucat, fall back to CloakBrowser
+    browser_engine = cfg.get("browser_engine", "camoucat")
+    # "camoufox" is the engine's pre-0.5.10 name; configs written before the
+    # rename still carry it.
+    use_camoucat = browser_engine in {"camoucat", "camoufox"}
 
-    if use_camoufox:
+    if use_camoucat:
         try:
-            from camoufox.fingerprints import Screen
-            from camoufox.sync_api import Camoufox
+            from camoucat.fingerprints import Screen  # pyright: ignore[reportMissingImports] -- camoucat's submodules are a runtime alias of camoucore.camoucat
+            from camoucat.sync_api import Camoucat  # pyright: ignore[reportMissingImports] -- camoucat's submodules are a runtime alias of camoucore.camoucat
 
-            del Camoufox, Screen
+            del Camoucat, Screen
         except ImportError:
-            _LOGGER.info("%s", "[*] Camoufox not installed, falling back to CloakBrowser")
-            use_camoufox = False
+            _LOGGER.info("%s", "[*] Camoucat not installed, falling back to CloakBrowser")
+            use_camoucat = False
 
     try:
-        if not use_camoufox:
+        if not use_camoucat:
             return _try_browser_pay_cloakbrowser(
                 paypal_url,
                 card,
@@ -410,7 +412,7 @@ def _try_browser_pay(
                 cfg,
             )
 
-        return _try_browser_pay_camoufox(
+        return _try_browser_pay_camoucat(
             paypal_url,
             card,
             address,
@@ -430,7 +432,7 @@ def _try_browser_pay(
         close_bridge()
 
 
-def _try_browser_pay_camoufox(
+def _try_browser_pay_camoucat(
     paypal_url: str,
     card: dict,
     address: dict,
@@ -446,16 +448,16 @@ def _try_browser_pay_camoufox(
     cookie_header: str,
     cfg: dict,
 ) -> dict[str, Any]:
-    """Attempt PayPal payment via Camoufox anti-detect browser."""
+    """Attempt PayPal payment via Camoucat anti-detect browser."""
     import tempfile
 
-    from camoufox.fingerprints import Screen
-    from camoufox.sync_api import Camoufox
+    from camoucat.fingerprints import Screen  # pyright: ignore[reportMissingImports] -- camoucat's submodules are a runtime alias of camoucore.camoucat
+    from camoucat.sync_api import Camoucat  # pyright: ignore[reportMissingImports] -- camoucat's submodules are a runtime alias of camoucore.camoucat
 
-    _LOGGER.info("%s", "[*] Starting Camoufox anti-detect browser automation...")
+    _LOGGER.info("%s", "[*] Starting Camoucat anti-detect browser automation...")
     result: dict[str, Any] = {"ok": False, "email": alias_email}
 
-    # Build proxy config for Camoufox
+    # Build proxy config for Camoucat
     cf_proxy = None
     if browser_proxy:
         from urllib.parse import urlparse as _urlparse
@@ -468,10 +470,10 @@ def _try_browser_pay_camoufox(
         }
 
     # Create temp profile for persistent context
-    tmp_profile = tempfile.mkdtemp(prefix="paypal_camoufox_")
+    tmp_profile = tempfile.mkdtemp(prefix="paypal_camoucat_")
 
-    # Camoufox options with anti-detection features
-    camoufox_options = {
+    # Camoucat options with anti-detection features
+    camoucat_options = {
         "headless": True if use_headless else False,
         "humanize": True,
         "persistent_context": True,
@@ -486,7 +488,7 @@ def _try_browser_pay_camoufox(
     step = "init"
 
     try:
-        with Camoufox(**camoufox_options) as ctx:
+        with Camoucat(**camoucat_options) as ctx:
             # Inject Navigator property overrides for fingerprint consistency
             _inject_navigator_overrides(ctx)
 
@@ -542,7 +544,7 @@ def _try_browser_pay_cloakbrowser(
     try:
         from cloakbrowser import launch
     except ImportError:
-        return {"ok": False, "error": "browser_not_installed: pip install camoufox[geoip] or cloakbrowser"}
+        return {"ok": False, "error": "browser_not_installed: pip install camoucat[geoip] or cloakbrowser"}
 
     _LOGGER.info("%s", "[*] Starting CloakBrowser automation (fallback)...")
     result: dict[str, Any] = {"ok": False, "email": alias_email}

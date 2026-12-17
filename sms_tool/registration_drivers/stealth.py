@@ -16,13 +16,13 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
-_SKIPPED_PROVIDERS = frozenset({"camoufox"})
+_SKIPPED_PROVIDERS = frozenset({"camoucat"})
 
 
 def build_playwright_stealth(*, label: str = "browser", provider_prefix: str = "playwright") -> Any | None:
     """Build the conservative ``playwright-stealth`` profile for Chromium drivers.
 
-    Firefox-based anti-detect engines (``camoufox``) are intentionally skipped:
+    Firefox-based anti-detect engines (``camoucat``) are intentionally skipped:
     ``playwright-stealth`` injects Chrome-only globals (``window.chrome``,
     ``navigator.vendor = 'Google Inc.'``) that contradict Firefox's C++ patches.
     ``navigator_languages`` and ``navigator_hardware_concurrency`` stay disabled

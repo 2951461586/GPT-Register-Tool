@@ -276,7 +276,7 @@ def _run_browser_steps(
 ) -> dict[str, Any]:
     """Run the shared PayPal browser automation steps.
 
-    Used by both Camoufox and CloakBrowser paths.
+    Used by both Camoucat and CloakBrowser paths.
     """
     step = initial_step
     result: dict[str, Any] = {"ok": False, "email": alias_email}

@@ -85,7 +85,7 @@ cycles retired in 2026-11).
 
 Each frozen edge also carries a reason, derived by rule: `cycle` (one of the
 documented pairs above), `startup` (the CLI/command seam, or a heavy optional
-stack such as `playwright` / `curl_cffi` / `camoufox`), `provider` (a
+stack such as `playwright` / `curl_cffi` / `camoucat`), `provider` (a
 provider/browser subsystem), `test-seam` (a path that exists only so tests can
 redirect the store — currently none) and `deferred` (a sibling imported late to
 keep the module graph acyclic or the import light). Authoritative live counts

@@ -2,7 +2,7 @@
 
 The browser orchestrator owns side effects; this module only classifies errors
 and computes bounded retry/timeout decisions so the policy is testable without
-launching Camoufox.
+launching Camoucat.
 """
 
 from __future__ import annotations

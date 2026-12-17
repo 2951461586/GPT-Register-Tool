@@ -37,12 +37,12 @@ DEFAULT_VIEWPORT_HEIGHT = 900
 # P1-3: which driver actually owns the screen size we hand it.
 #
 # - playwright: takes it as the browser viewport.
-# - camoufox:   takes it as Camoufox's ``Screen(max_width=..., max_height=...)``
+# - camoucat:   takes it as Camoucat's ``Screen(max_width=..., max_height=...)``
 #               (it used to be pinned to a hardcoded 1280x900, so the largest
 #               fingerprint investment -- BROWSER_PROFILE_POOL -- never reached it).
 # - roxy/cloak: the anti-detect provider owns the whole fingerprint;
 #   screen size is set in the provider profile and cannot be overridden here.
-SCREEN_MANAGED_DRIVERS = frozenset({"playwright", "camoufox"})
+SCREEN_MANAGED_DRIVERS = frozenset({"playwright", "camoucat"})
 PROVIDER_MANAGED_DRIVERS = frozenset({"roxy", "cloak"})
 
 
@@ -72,7 +72,7 @@ def browser_profile_key(account_key: str, attempt: int) -> str:
 
 # P2-3: an exit-country mismatch is only fatal where the egress IS the product.
 # Provider drivers (roxy/cloak) sell a specific geo, so a mismatch means the
-# proxy is not doing its job -- fail. Locally driven browsers (camoufox/
+# proxy is not doing its job -- fail. Locally driven browsers (camoucat/
 # playwright) share the host's own egress; a wrong country there is worth
 # knowing but was never worth burning a mailbox over, so it stays diagnostic.
 PROXY_COUNTRY_BLOCKING_DRIVERS = frozenset({"roxy", "cloak"})
@@ -107,7 +107,7 @@ def proxy_country_check_mode(driver_name: str, config: Mapping[str, Any] | None 
 def browser_screen_size(profile: Mapping[str, Any], driver_name: str) -> tuple[int, int] | None:
     """Screen size this driver can consume from the fingerprint pool, else ``None``.
 
-    P1-3: both ``playwright`` (viewport) and ``camoufox`` (``Screen(max_width,
+    P1-3: both ``playwright`` (viewport) and ``camoucat`` (``Screen(max_width,
     max_height)``) accept a screen size, so both get the pooled value. Provider-owned
     drivers (roxy/cloak) get ``None`` -- the provider profile owns their
     fingerprint and we must not pretend otherwise.

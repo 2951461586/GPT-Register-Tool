@@ -130,7 +130,7 @@ class HumanLogFormatterTests(unittest.TestCase):
         message = (
             "F:\\epsoft\\GPT-Register-Tool\\sms_tool\\managed.py:339: LeakWarning: "
             "When using a proxy, it is heavily recommended that you pass `geoip=True`.\n"
-            "  self.context = self._camoufox_ctx.__enter__()"
+            "  self.context = self._camoucat_ctx.__enter__()"
         )
         line = HumanLogFormatter().format(_record(message, name="py.warnings", level=logging.WARNING))
         self.assertRegex(

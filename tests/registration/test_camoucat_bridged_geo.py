@@ -1,6 +1,6 @@
-"""P0-4: a bridged Camoufox launch must be told where it actually exits.
+"""P0-4: a bridged Camoucat launch must be told where it actually exits.
 
-Camoufox's own GeoIP is disabled behind a local SOCKS5 bridge (it would
+Camoucat's own GeoIP is disabled behind a local SOCKS5 bridge (it would
 geolocate ``127.0.0.1``), so the launch has to be handed the egress locale and
 timezone.  The orchestrator normally supplies them via ``self.locale``; a
 session built directly — CLI, scripts, the browser pool — has no such alignment
@@ -16,10 +16,10 @@ from sms_tool import geo
 from sms_tool.geo import ProxyGeo
 from sms_tool.geo.resolver import reset_shared_geo_resolver
 from sms_tool.registration_drivers.external_sessions.managed import (
-    CamoufoxBrowserSession,
+    CamoucatBrowserSession,
 )
 
-_BRIDGED = CamoufoxBrowserSession._bridged_geo_locale_timezone
+_BRIDGED = CamoucatBrowserSession._bridged_geo_locale_timezone
 
 
 class BridgedGeoLocaleTimezoneTests(unittest.TestCase):
@@ -97,19 +97,19 @@ import pytest  # noqa: E402
 
 from sms_tool.registration_drivers.external_sessions import managed  # noqa: E402
 from sms_tool.registration_drivers.external_sessions.managed import (  # noqa: E402
-    CamoufoxBrowserSession,
+    CamoucatBrowserSession,
 )
 
 
 @pytest.fixture
-def fake_camoufox(monkeypatch):
+def fake_camoucat(monkeypatch):
     context = MagicMock()
     context.pages = [MagicMock()]
     manager = MagicMock()
     manager.__enter__.return_value = context
     factory = MagicMock(return_value=manager)
-    monkeypatch.setitem(sys.modules, "camoufox.sync_api", SimpleNamespace(Camoufox=factory))
-    monkeypatch.setitem(sys.modules, "camoufox.fingerprints", SimpleNamespace(Screen=MagicMock()))
+    monkeypatch.setitem(sys.modules, "camoucat.sync_api", SimpleNamespace(Camoucat=factory))
+    monkeypatch.setitem(sys.modules, "camoucat.fingerprints", SimpleNamespace(Screen=MagicMock()))
     monkeypatch.setattr(managed, "apply_playwright_stealth", lambda *a, **k: {})
     # Force the bridged branch without starting a real local SOCKS5 server.
     monkeypatch.setattr("sms_tool.proxy.bridge.needs_bridge", lambda *a, **k: True)
@@ -121,7 +121,7 @@ def fake_camoufox(monkeypatch):
 
 
 def _launch(factory, **session_kwargs):
-    session = CamoufoxBrowserSession(**session_kwargs)
+    session = CamoucatBrowserSession(**session_kwargs)
     session.__enter__()
     try:
         return factory.call_args.kwargs
@@ -129,9 +129,9 @@ def _launch(factory, **session_kwargs):
         session.close()
 
 
-def test_bridged_launch_passes_timezone_as_a_launch_option(fake_camoufox):
+def test_bridged_launch_passes_timezone_as_a_launch_option(fake_camoucat):
     kwargs = _launch(
-        fake_camoufox,
+        fake_camoucat,
         config={},
         proxy="http://user:pw@egress.example:8080",
         locale="pt-BR",
@@ -141,17 +141,17 @@ def test_bridged_launch_passes_timezone_as_a_launch_option(fake_camoufox):
     assert kwargs["locale"] == "pt-BR"
 
 
-def test_webrtc_is_blocked_by_default(fake_camoufox):
+def test_webrtc_is_blocked_by_default(fake_camoucat):
     # An unspoofed ICE candidate leaks the real egress IP; the geo probe only
     # looks at the HTTP exit, so it would never notice.
-    kwargs = _launch(fake_camoufox, config={}, locale="en-US", timezone_id="UTC")
+    kwargs = _launch(fake_camoucat, config={}, locale="en-US", timezone_id="UTC")
     assert kwargs["block_webrtc"] is True
 
 
-def test_webrtc_blocking_can_be_disabled(fake_camoufox):
+def test_webrtc_blocking_can_be_disabled(fake_camoucat):
     kwargs = _launch(
-        fake_camoufox,
-        config={"registration": {"drivers": {"camoufox": {"block_webrtc": False}}}},
+        fake_camoucat,
+        config={"registration": {"drivers": {"camoucat": {"block_webrtc": False}}}},
         locale="en-US",
         timezone_id="UTC",
     )

@@ -64,7 +64,7 @@ exists for local packages, not for published assets.
 
 ## Still external
 
-- **Browser binaries** for Playwright/Camoufox drivers, obtained by the driver
+- **Browser binaries** for Playwright/Camoucat drivers, obtained by the driver
   itself when that path is used.
 
 (Sentinel PoW / Turnstile / SO challenges now run in-process through the bundled

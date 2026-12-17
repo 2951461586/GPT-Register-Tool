@@ -1,6 +1,6 @@
-"""Regression tests for the Camoufox content-sandbox workaround.
+"""Regression tests for the Camoucat content-sandbox workaround.
 
-Symptom on affected Windows hosts: the Camoufox browser process starts, Juggler
+Symptom on affected Windows hosts: the Camoucat browser process starts, Juggler
 reports "listening to the pipe", and then **every** ``new_page()`` (and
 therefore Playwright's ``launch_persistent_context``) hangs forever with no
 error.  The only hint is a graphics annotation in the browser log:
@@ -25,16 +25,16 @@ from sms_tool.registration_drivers import external_sessions as es
 ENV = es.MOZ_DISABLE_CONTENT_SANDBOX
 
 
-class _RecordingCamoufox:
-    """Stand-in for ``camoufox.sync_api.Camoufox`` capturing the env at spawn."""
+class _RecordingCamoucat:
+    """Stand-in for ``camoucat.sync_api.Camoucat`` capturing the env at spawn."""
 
     seen_env: str | None = None
     seen_kwargs: dict = {}
 
     def __init__(self, **kwargs):
         self.kwargs = kwargs
-        _RecordingCamoufox.seen_kwargs = dict(kwargs)
-        _RecordingCamoufox.seen_env = kwargs.get("env", {}).get(ENV)
+        _RecordingCamoucat.seen_kwargs = dict(kwargs)
+        _RecordingCamoucat.seen_env = kwargs.get("env", {}).get(ENV)
 
     def __enter__(self):
         context = MagicMock()
@@ -46,23 +46,23 @@ class _RecordingCamoufox:
         return False
 
 
-class CamoufoxContentSandboxTests(unittest.TestCase):
+class CamoucatContentSandboxTests(unittest.TestCase):
     def _launch(self, **driver_cfg):
-        session = es.CamoufoxBrowserSession(
-            config={"registration": {"drivers": {"camoufox": driver_cfg}}},
+        session = es.CamoucatBrowserSession(
+            config={"registration": {"drivers": {"camoucat": driver_cfg}}},
             headless=True,
             timeout_ms=5_000,
             locale="en-US",
             timezone_id="America/New_York",
             proxy=None,
         )
-        import camoufox.sync_api
+        import camoucat.sync_api  # pyright: ignore[reportMissingImports] -- runtime alias of camoucore.camoucat
 
-        with patch.object(camoufox.sync_api, "Camoufox", _RecordingCamoufox):
+        with patch.object(camoucat.sync_api, "Camoucat", _RecordingCamoucat):
             session.__enter__()
         session.close()
         return {
-            "during": _RecordingCamoufox.seen_env,
+            "during": _RecordingCamoucat.seen_env,
             "after": os.environ.get(ENV),
         }
 
@@ -101,16 +101,24 @@ class CamoufoxContentSandboxTests(unittest.TestCase):
         self.assertEqual(result["during"], "0")
         self.assertEqual(result["after"], "0")
 
-    def test_screen_argument_uses_camoufox_screen_with_as_conditions(self):
-        """Regression for issue #32: Camoufox 0.5+ requires Screen.as_conditions()."""
+    def test_screen_argument_uses_camoucat_screen_with_as_conditions(self):
+        """Regression for issue #32: Camoucat 0.5+ requires Screen.as_conditions().
+
+        camoucat 0.5.12 (formerly camoufox) returns ONE predicate over the whole
+        screen node -- ``{'screen': lambda s: ...}`` -- instead of the old
+        ``screen.width`` / ``screen.height`` pairs, so the bound has to be
+        checked through the predicate, not by key name.
+        """
         self._launch(max_width=1366, max_height=768)
-        screen = _RecordingCamoufox.seen_kwargs.get("screen")
+        screen = _RecordingCamoucat.seen_kwargs.get("screen")
         as_conditions = getattr(screen, "as_conditions", None)
         assert callable(as_conditions)
         conditions = as_conditions()
         assert isinstance(conditions, dict)
-        self.assertIn("screen.width", conditions)
-        self.assertIn("screen.height", conditions)
+        within = conditions["screen"]
+        self.assertTrue(within({"width": 1366, "height": 768}))
+        self.assertFalse(within({"width": 1600, "height": 768}))
+        self.assertFalse(within({"width": 1366, "height": 900}))
 
 
 if __name__ == "__main__":

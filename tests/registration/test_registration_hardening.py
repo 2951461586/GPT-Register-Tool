@@ -34,21 +34,21 @@ def test_rotate_session_does_not_match_partial_marker():
 
 
 @pytest.fixture
-def fake_camoufox(monkeypatch):
+def fake_camoucat(monkeypatch):
     context = MagicMock()
     context.pages = [MagicMock()]
     manager = MagicMock()
     manager.__enter__.return_value = context
     factory = MagicMock(return_value=manager)
-    monkeypatch.setitem(__import__("sys").modules, "camoufox.sync_api", SimpleNamespace(Camoufox=factory))
-    monkeypatch.setitem(__import__("sys").modules, "camoufox.fingerprints", SimpleNamespace(Screen=MagicMock()))
+    monkeypatch.setitem(__import__("sys").modules, "camoucat.sync_api", SimpleNamespace(Camoucat=factory))
+    monkeypatch.setitem(__import__("sys").modules, "camoucat.fingerprints", SimpleNamespace(Screen=MagicMock()))
     monkeypatch.setattr(managed, "apply_playwright_stealth", lambda *a, **k: {})
     return factory, manager
 
 
-def test_camoufox_owned_profile_is_removed_on_close(fake_camoufox):
-    factory, manager = fake_camoufox
-    session = es.CamoufoxBrowserSession(config={})
+def test_camoucat_owned_profile_is_removed_on_close(fake_camoucat):
+    factory, manager = fake_camoucat
+    session = es.CamoucatBrowserSession(config={})
     session.__enter__()
     profile = Path(factory.call_args.kwargs["user_data_dir"])
     assert profile.is_dir()
@@ -58,29 +58,29 @@ def test_camoufox_owned_profile_is_removed_on_close(fake_camoufox):
     manager.__exit__.assert_called_once()
 
 
-def test_camoufox_user_profile_is_never_removed(fake_camoufox, tmp_path):
+def test_camoucat_user_profile_is_never_removed(fake_camoucat, tmp_path):
     marker = tmp_path / "user-data.txt"
     marker.write_text("keep", encoding="utf-8")
-    session = es.CamoufoxBrowserSession(
-        config={"registration": {"drivers": {"camoufox": {"user_data_dir": str(tmp_path)}}}}
+    session = es.CamoucatBrowserSession(
+        config={"registration": {"drivers": {"camoucat": {"user_data_dir": str(tmp_path)}}}}
     )
     with session:
         pass
     assert marker.read_text(encoding="utf-8") == "keep"
 
 
-def test_camoufox_failed_launch_cleans_owned_profile_even_with_keep_open(fake_camoufox):
-    factory, manager = fake_camoufox
+def test_camoucat_failed_launch_cleans_owned_profile_even_with_keep_open(fake_camoucat):
+    factory, manager = fake_camoucat
     manager.__enter__.side_effect = RuntimeError("fake launch failure")
-    session = es.CamoufoxBrowserSession(config={"registration": {"drivers": {"camoufox": {"keep_browser_open": True}}}})
+    session = es.CamoucatBrowserSession(config={"registration": {"drivers": {"camoucat": {"keep_browser_open": True}}}})
     with pytest.raises(es.BrowserRegistrationError):
         session.__enter__()
     assert not Path(factory.call_args.kwargs["user_data_dir"]).exists()
 
 
-def test_camoufox_keep_open_preserves_owned_profile(fake_camoufox):
-    factory, _ = fake_camoufox
-    session = es.CamoufoxBrowserSession(config={"registration": {"drivers": {"camoufox": {"keep_browser_open": True}}}})
+def test_camoucat_keep_open_preserves_owned_profile(fake_camoucat):
+    factory, _ = fake_camoucat
+    session = es.CamoucatBrowserSession(config={"registration": {"drivers": {"camoucat": {"keep_browser_open": True}}}})
     try:
         session.__enter__()
         profile = Path(factory.call_args.kwargs["user_data_dir"])

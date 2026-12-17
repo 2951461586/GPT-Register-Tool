@@ -9,7 +9,7 @@ told the operator what to set it to -- a disabled safety valve with no number
 next to it never gets turned on.
 
 Measured 2026-10-21 on this machine (3 reps): one headless Chromium process tree
-settles at ~478 MB, four at ~1.9 GB. Camoufox is Gecko and heavier, so the
+settles at ~478 MB, four at ~1.9 GB. Camoucat is Gecko and heavier, so the
 recommendation is ``max_concurrent * 512`` MB (2048 for the default 4-way pool),
 surfaced by ``recommended_max_total_rss_mb()``, the pool warning and ``stats()``
 -- deliberately **not** pre-set in ``config.example.json``, because an example

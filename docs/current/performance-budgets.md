@@ -17,7 +17,7 @@ Measured on 2026-10-19 (Windows, warm page cache, Python 3.12):
 | `import commands.payment` | 32 MB RSS | — | documented only |
 | Resident account delta, 434 rows | 3.5 KB | — | `test_desktop_read_delta.py` |
 | Resident desktop read, 795 rows + 10 deltas | 37 MB RSS | 150 MB | `test_performance_budget.py` |
-| Browser pool, 1 / 4 headless Chromium instances | 478 / 1907 MB RSS | — | documented only (measured 2026-10-21; Camoufox is heavier) |
+| Browser pool, 1 / 4 headless Chromium instances | 478 / 1907 MB RSS | — | documented only (measured 2026-10-21; Camoucat is heavier) |
 | Account list read, 435 rows | 60.3 ms | — | documented only (measured 2026-10-20) |
 | Full account payload, 434 rows | 681 KB | — | comparison point |
 | `--doctor --json` (warm) | 1.74 s | — | documented only |

@@ -29,7 +29,7 @@ OTP 派发侧失败聚集。默认第一波只运行一个 canary；整波受阻
 
 ## Consequences
 
-- `camoufox` 未实现 `release_account_context` / `renew_account_context`，
+- `camoucat` 未实现 `release_account_context` / `renew_account_context`，
   池化对它退化为每次全量重启（已知能力缺口）。
 - "池禁用"路径每次注册调用 `close_browser_process_pool()`，进程级单例
   在配置翻转时正确重建。

@@ -30,7 +30,7 @@ payment requests are never part of the default suite.
 - `tests/accounts/test_probe_account_liveness_script.py` covers the operator script's shared liveness contract and output classification.
 - `tests/registration/test_registration_concurrency.py` covers mailbox parsing and batch registration worker behavior.
 - `tests/registration/test_registration_stage_concurrency.py` covers stage-to-resource mapping, bounded admission, and wait metrics.
-- `tests/registration/test_camoufox_sandbox.py` and `test_camoufox_bridged_geo.py` cover Camoufox content-sandbox isolation, `camoufox.fingerprints.Screen`, and bridged-proxy GeoIP alignment.
+- `tests/registration/test_camoucat_sandbox.py` and `test_camoucat_bridged_geo.py` cover Camoucat content-sandbox isolation, `camoucat.fingerprints.Screen`, and bridged-proxy GeoIP alignment.
 - `tests/mailbox/test_chatai_mailbox_graph.py` covers Chatai/Microsoft Graph mailbox proxy/scope behavior.
 - `tests/mailbox/test_cfworker_client.py` covers the `sms_tool.providers.mailbox_cfworker` implementation and OTP extraction.
 - `tests/mailbox/test_email_otp_filtering.py` covers message recipient, subject, and body OTP filtering.

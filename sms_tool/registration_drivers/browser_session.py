@@ -34,7 +34,7 @@ def _playwright_proxy(proxy: str | None) -> dict[str, str] | None:
     # Chromium's proxy parser rejects the `socks5h://` scheme (hostnames must be
     # resolved through the proxy tunnel, which Chromium handles via the plain
     # `socks5` scheme). The local proxy bridge hands back a `socks5h://` URL, so
-    # normalize it to `socks5` here. Firefox/camoufox accept `socks5h` directly,
+    # normalize it to `socks5` here. Firefox/camoucat accept `socks5h` directly,
     # but every Chromium-based driver routes through this helper.
     scheme = "socks5" if parsed.scheme == "socks5h" else (parsed.scheme or "http")
     server = f"{scheme}://{parsed.hostname or ''}"
@@ -80,7 +80,7 @@ class PlaywrightBrowserSession:
         if viewport and len(viewport) == 2 and viewport[0] > 0 and viewport[1] > 0:
             # Playwright types this as ``ViewportSize`` (a TypedDict); a plain
             # dict is accepted at runtime, and this attribute is also handed to
-            # Camoufox through the shared kwargs bag.
+            # Camoucat through the shared kwargs bag.
             self.viewport: Any = {"width": int(viewport[0]), "height": int(viewport[1])}
         else:
             self.viewport = {"width": DEFAULT_VIEWPORT_WIDTH, "height": DEFAULT_VIEWPORT_HEIGHT}
@@ -147,7 +147,7 @@ class PlaywrightBrowserSession:
             self.close()
             # A persistent profile still held by a surviving browser fails here
             # with a message that never names the holder, and ``parent.lock``
-            # cannot be used as evidence (Camoufox leaves it behind on every
+            # cannot be used as evidence (Camoucat leaves it behind on every
             # clean exit too).  Look up the live processes and say who it is.
             if self.user_data_dir:
                 try:
@@ -434,7 +434,7 @@ class PlaywrightBrowserSession:
             return {"status": 0, "body": {"error": "chatgpt_context_unavailable"}}
         # Same-origin requirement for browser-side API calls.  select_live_page()
         # above may have adopted a leftover OTP/verify tab (higher score than the
-        # chatgpt.com tab), which makes Firefox-based drivers (camoufox) block the
+        # chatgpt.com tab), which makes Firefox-based drivers (camoucat) block the
         # cross-origin fetch and the probe collapses to status 0 / error.  Force
         # the evaluate onto a chatgpt.com page when the target host is chatgpt.
         if not is_chatgpt_session and self._is_chatgpt_url(str(url or "")):

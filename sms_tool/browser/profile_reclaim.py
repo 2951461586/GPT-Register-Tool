@@ -3,7 +3,7 @@
 Why this exists
 ---------------
 The browser drivers launch with a *persistent* profile (``user_data_dir``), and
-that directory is per-account: ``runtime/browser_profiles/camoufox/<email>/``.
+that directory is per-account: ``runtime/browser_profiles/camoucat/<email>/``.
 A browser that survives its parent -- the CLI was killed, the WPF host was closed
 mid-run, an attempt raised past ``PlaywrightBrowserSession.close`` -- keeps the
 profile open, and the next launch on that same directory fails with a
@@ -12,10 +12,10 @@ it.  The operator is left with a dead profile directory and no way to see why.
 
 Detecting "is it stale?" is not a file question
 -----------------------------------------------
-Every Camoufox (Firefox-based) profile contains ``parent.lock`` -- it is created
+Every Camoucat (Firefox-based) profile contains ``parent.lock`` -- it is created
 at startup and normally **left behind**, so its presence says nothing about
 whether anyone holds the profile (measured 2026-09-22: all four profiles under
-``runtime/browser_profiles/camoufox/`` carry one while no browser is running).
+``runtime/browser_profiles/camoucat/`` carry one while no browser is running).
 Chromium's ``SingletonLock`` symlink is a different story but does not exist on
 Windows.  The only portable answer is to look for **live processes whose command
 line references the profile directory**, which is what this module does.
@@ -51,6 +51,7 @@ _NATIVE_REFERENCES_PROFILE = getattr(_NATIVE_PROFILE_RECLAIM, "_references_profi
 #: Image-name fragments that identify a browser this project could have started.
 #: Used as the guard on termination, never as the way a holder is *found*.
 BROWSER_IMAGE_MARKERS = (
+    "camoucat",
     "camoufox",
     "firefox",
     "chrome",

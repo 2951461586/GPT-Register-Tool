@@ -452,7 +452,7 @@ def test_promotion_normalizes_browser_fetch_status_key():
     """Regression: ``fetch_json`` returns ``{"status", "body"}``, not ``{"status_code"}``.
 
     ``PlaywrightBrowserSession.fetch_json`` — inherited by the anti-detect
-    drivers (cloak/roxy/camoufox) — returns the HTTP code under ``status``.
+    drivers (cloak/roxy/camoucat) — returns the HTTP code under ``status``.
     Reading only ``status_code`` silently degraded every browser-routed probe to
     "HTTP 0", so promotion checks on browser-registered accounts always
     reported HTTP 0 regardless of the real response.  ``account_liveness``

@@ -146,7 +146,7 @@
         "keep_browser_open": false,
         "start_url": "https://chatgpt.com/auth/login"
       },
-      "camoufox": {
+      "camoucat": {
         "humanize": true,
         "geoip": true,
         "use_proxy": true,
@@ -703,7 +703,7 @@
   },
   "paypal_browser": {
     "enabled": true,
-    "browser_engine": "camoufox",
+    "browser_engine": "camoucat",
     "country": "US",
     "headless": false,
     "manual_human_verification": true,

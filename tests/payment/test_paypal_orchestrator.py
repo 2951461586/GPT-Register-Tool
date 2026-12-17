@@ -3,7 +3,7 @@
 Why this file exists
 --------------------
 ``orchestrator`` decides *how* a real charge is attempted (reverse protocol ->
-nodriver -> Camoufox/CloakBrowser) and, crucially, *what gets written back to
+nodriver -> Camoucat/CloakBrowser) and, crucially, *what gets written back to
 the session file* afterwards.  Two things make it worth pinning:
 
 1. **The fallback chain.** A failed strategy must leave ``result`` untouched for
@@ -587,7 +587,7 @@ def _capture_sms_cfg(monkeypatch, cfg_block, headless):
     )
 
     # _try_browser_pay reads everything from its `cfg` argument (not CFG).
-    # Pin browser_engine to cloakbrowser: the Camoufox default would launch a
+    # Pin browser_engine to cloakbrowser: the Camoucat default would launch a
     # real browser process, which these tests must never do.
     orchestrator._try_browser_pay(
         paypal_url="u",

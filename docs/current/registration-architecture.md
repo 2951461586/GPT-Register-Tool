@@ -108,7 +108,7 @@ pool slot, not proof of this attempt's rotated exit. A missing fingerprint
 on a resumed post-create checkpoint also remains `unknown`. A country match
 does not establish that timezone or language matches.
 
-Camoufox removes only a profile created by its own `mkdtemp`. User-supplied
+Camoucat removes only a profile created by its own `mkdtemp`. User-supplied
 profile directories are never removed. A successful `keep_browser_open` run
 retains its profile for operator inspection; failed launch always attempts
 cleanup. Windows file-lock failures emit a warning and retain ownership for a

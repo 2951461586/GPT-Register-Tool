@@ -82,7 +82,7 @@ if TYPE_CHECKING:
     )
     from .orchestrator import (
         _try_browser_pay as _try_browser_pay,
-        _try_browser_pay_camoufox as _try_browser_pay_camoufox,
+        _try_browser_pay_camoucat as _try_browser_pay_camoucat,
         _try_browser_pay_cloakbrowser as _try_browser_pay_cloakbrowser,
         _try_nodriver_pay as _try_nodriver_pay,
         _try_reverse_pay as _try_reverse_pay,
@@ -105,7 +105,7 @@ _LAZY_SUBMODULE_EXPORTS: dict[str, tuple[str, ...]] = {
         "_try_reverse_pay",
         "_try_nodriver_pay",
         "_try_browser_pay",
-        "_try_browser_pay_camoufox",
+        "_try_browser_pay_camoucat",
         "_try_browser_pay_cloakbrowser",
     ),
     ".flow_steps": (

@@ -28,8 +28,8 @@ from sms_tool.registration_drivers.external_sessions.profiles import _browser_pr
 class BrowserFingerprintPoolTests(unittest.TestCase):
     def test_browser_profile_dir_uses_configured_runtime_root(self):
         with self.subTest("configured runtime"):
-            path = _browser_profile_dir("camoufox", "profile-1", config={"runtime": {"directory": "tmp-runtime"}})
-            self.assertTrue(path.replace("\\", "/").endswith("/tmp-runtime/browser_profiles/camoufox/profile-1"))
+            path = _browser_profile_dir("camoucat", "profile-1", config={"runtime": {"directory": "tmp-runtime"}})
+            self.assertTrue(path.replace("\\", "/").endswith("/tmp-runtime/browser_profiles/camoucat/profile-1"))
 
     def test_select_browser_profile_deterministic_by_seed(self):
         a = select_browser_profile(None, seed="device-abc")
@@ -215,7 +215,7 @@ class BrowserProfileValidationTests(unittest.TestCase):
         self.assertTrue(any("hardware_concurrency" in item for item in issues))
 
     def test_validate_ignores_absent_provider_owned_fields(self):
-        # Roxy/Cloak/Camoufox own the screen size; a profile without it is
+        # Roxy/Cloak/Camoucat own the screen size; a profile without it is
         # normal here, not a contradiction.
         self.assertEqual(
             validate_browser_profile(

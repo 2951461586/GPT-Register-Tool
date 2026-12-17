@@ -36,7 +36,7 @@ def _iter_scripts(root: Path):
 
     Pruning is correctness, not an optimisation.  ``rglob`` descends into every
     directory and only lets the caller discard it *afterwards*, so the skipped
-    trees are still walked -- and ``runtime/`` holds Camoufox browser profiles
+    trees are still walked -- and ``runtime/`` holds Camoucat browser profiles
     whose plain paths exceed Windows' 260-character ``MAX_PATH``.  ``os.scandir``
     fails on those with ``WinError 3`` even though the directory exists and is
     readable through the ``\\?\`` long-path prefix, so the walk raised
@@ -95,7 +95,7 @@ def test_skipped_trees_are_pruned_before_being_entered(tmp_path, monkeypatch):
 
     The old ``rglob`` + post-filter walked ``runtime/`` and then threw the
     results away.  On Windows that walk dies inside ``pathlib`` with
-    ``FileNotFoundError`` on the first over-``MAX_PATH`` Camoufox profile, so
+    ``FileNotFoundError`` on the first over-``MAX_PATH`` Camoucat profile, so
     the gate failed for a reason that had nothing to do with PowerShell.
     """
     (tmp_path / "runtime" / "nested").mkdir(parents=True)

@@ -23,7 +23,7 @@ pyotp>=2.12.1
 psutil>=7.0,<8
 
 # Anti-detect browser (preferred)
-camoufox[geoip]>=0.5.9
+camoucat[geoip]>=0.5.12
 
 # Browser automation fallback.
 # 🔴 `<0.6` is a ceiling on a *behaviour* change, not on style: from 0.7 on,

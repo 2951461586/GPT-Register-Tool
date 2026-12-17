@@ -635,6 +635,6 @@ def _normalize_relogin_mode(value: Any) -> str:
         return "chatgpt_email_otp"
     if text in {"codex", "codex_oauth", "oauth", "pkce"}:
         return "codex_oauth"
-    if text in {"browser", "browser_session", "camoufox"}:
+    if text in {"browser", "browser_session", "camoucat"}:
         return "browser_session"
     return "auto"

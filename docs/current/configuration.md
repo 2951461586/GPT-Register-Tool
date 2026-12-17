@@ -91,7 +91,7 @@ installations without a canary can abort a live registration.
 
 What was missing was the number to configure, not the switch. Measured
 2026-10-20 (3 repetitions): one headless Chromium process tree settles at
-**~478 MB**, four at **~1.9 GB**; Camoufox is Gecko and heavier. The
+**~478 MB**, four at **~1.9 GB**; Camoucat is Gecko and heavier. The
 recommendation is therefore `max_concurrent * 512 MB` -- 2048 MB for the default
 4-way pool -- and it is not written into the example config. It is surfaced
 three ways instead:

@@ -176,7 +176,7 @@ class StoreAccountsTests(unittest.TestCase):
             "fingerprint_key": "chrome136-win10",
             "device_id": "dev-123",
             "proxy_affinity": {"host": "proxy.example", "port": 8080, "country": "US"},
-            "browser_identity": {"driver": "camoufox"},
+            "browser_identity": {"driver": "camoucat"},
         }
         accounts.upsert_account(
             {

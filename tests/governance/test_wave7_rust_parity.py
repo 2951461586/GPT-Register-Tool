@@ -54,12 +54,12 @@ def test_profile_reclaim_rust_matches_python_fallback(monkeypatch: pytest.Monkey
         pytest.skip("profile-reclaim-rs native extension not built in this environment")
 
     cmd = (
-        r'"C:\Program Files\Camoufox\camoufox.exe" --no-remote '
-        r'-profile "F:\runtime\browser_profiles\camoufox\alice@example.com"'
+        r'"C:\Program Files\Camoucat\camoucat.exe" --no-remote '
+        r'-profile "F:\runtime\browser_profiles\camoucat\alice@example.com"'
     )
     samples = [
-        (cmd, "f:/runtime/browser_profiles/camoufox/alice@example.com"),
-        (cmd, "f:/runtime/browser_profiles/camoufox/alice"),
+        (cmd, "f:/runtime/browser_profiles/camoucat/alice@example.com"),
+        (cmd, "f:/runtime/browser_profiles/camoucat/alice"),
         (cmd, ""),
         (r"chrome.exe --user-data-dir=C:\tmp\prof1/", "c:/tmp/prof1"),
         (r"firefox.exe -profile=C:\tmp\prof2", "c:/tmp/prof2"),

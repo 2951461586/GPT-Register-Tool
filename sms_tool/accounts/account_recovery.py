@@ -625,9 +625,9 @@ def relogin_browser_session_account(
     proxy: str | None = None,
     timeout: int = 120,
 ) -> dict[str, Any]:
-    """Recover an invalid AT through a Camoufox browser session.
+    """Recover an invalid AT through a Camoucat browser session.
 
-    Launches a headless Camoufox browser, navigates to ChatGPT, waits for
+    Launches a headless Camoucat browser, navigates to ChatGPT, waits for
     Cloudflare to clear, and extracts the access token from the browser's
     session endpoint.  This bypasses Cloudflare 401 blocks that affect
     protocol-only requests.
@@ -665,7 +665,7 @@ def relogin_browser_session_account(
 
         identity = account_identity(account)
         browser_identity = identity.get("browser_identity") or {}
-        recovery_driver = str(browser_identity.get("driver") or "").strip().lower() or "camoufox"
+        recovery_driver = str(browser_identity.get("driver") or "").strip().lower() or "camoucat"
         if not browser_identity and isinstance(config.get("registration"), dict):
             configured_driver = str(config["registration"].get("driver") or "").strip().lower().replace("-", "_")
             if configured_driver in {"cloak", "roxy", "playwright"}:

@@ -2,7 +2,7 @@
 
 Manages reusable browser processes for drivers that support process pooling.
 The pool is shared by the browser registration path rather than being
-Camoufox-specific; individual driver capabilities still decide whether a
+Camoucat-specific; individual driver capabilities still decide whether a
 session can be reused.
 
 The pool is designed for the synchronous registration flow: callers acquire
@@ -83,7 +83,7 @@ class PoolConfig:
 
     #: Per-browser RSS budget used for the recommendation. Measured 2026-10-21:
     #: one headless Chromium process tree settles at ~478 MB, four at ~1.9 GB
-    #: (3 reps each). Camoufox is Gecko and heavier, so the recommendation adds
+    #: (3 reps each). Camoucat is Gecko and heavier, so the recommendation adds
     #: headroom instead of using the Chromium number verbatim.
     RECOMMENDED_PER_BROWSER_RSS_MB: ClassVar[int] = 512
 
@@ -123,7 +123,7 @@ def _coerce_int(value: Any, default: int) -> int:
 def _browser_footprint_mb() -> float:
     """Best-effort RSS of every descendant process (browser + renderers).
 
-    The pool cannot name the browser's PID portably: Playwright and Camoufox
+    The pool cannot name the browser's PID portably: Playwright and Camoucat
     expose different handles, and a browser is a tree, not a process. Summing
     the current process's descendants is the portable approximation, and it is
     only used as a recycling trigger -- never as a hard kill.
@@ -151,7 +151,7 @@ class BrowserProcessPool:
 
     Usage::
 
-        pool = BrowserProcessPool(config, driver="camoufox")
+        pool = BrowserProcessPool(config, driver="camoucat")
         with pool.session(proxy=..., headless=...) as (browser, slot):
             # run registration using browser.page, browser.context, etc.
             ...
@@ -161,7 +161,7 @@ class BrowserProcessPool:
         self,
         config: Mapping[str, Any],
         *,
-        driver: str = "camoufox",
+        driver: str = "camoucat",
         proxy: str | None = None,
         headless: bool = True,
         timeout_ms: int = 90_000,

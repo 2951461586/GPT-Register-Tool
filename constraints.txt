@@ -33,7 +33,7 @@ requests==2.34.2
 PyOTP==2.12.1
 psutil==7.2.2
 tzdata==2026.6
-camoufox==0.5.9
+camoucat==0.5.12
 cloakbrowser==0.5.9
 playwright==1.60.0
 playwright-stealth==2.0.3

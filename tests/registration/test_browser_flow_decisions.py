@@ -46,7 +46,7 @@ def test_browser_profile_key_isolates_retries(account_key, attempt, expected):
 def test_playwright_viewport_only_applies_to_playwright():
     profile = {"screen_width": 1920, "screen_height": 1080}
     assert decisions.playwright_viewport(profile, "playwright") == (1920, 1080)
-    for driver in ("camoufox", "cloak", "roxy", "protocol"):
+    for driver in ("camoucat", "cloak", "roxy", "protocol"):
         assert decisions.playwright_viewport(profile, driver) is None
 
 
@@ -150,7 +150,7 @@ def test_needs_chat_base_navigation(chat_base, page_url, expected):
 # ─────────────────────────── P1-3: pooled screen size ─────────────────────────
 #
 # The 7 hardware profiles in BROWSER_PROFILE_POOL used to reach Playwright only.
-# Camoufox was pinned to a hardcoded 1280x900; provider-owned drivers (roxy/
+# Camoucat was pinned to a hardcoded 1280x900; provider-owned drivers (roxy/
 # cloak) can never take it. These lock that split down.
 
 
@@ -158,7 +158,7 @@ def test_needs_chat_base_navigation(chat_base, page_url, expected):
     "driver, expected",
     [
         ("playwright", (1680, 1050)),
-        ("camoufox", (1680, 1050)),
+        ("camoucat", (1680, 1050)),
         # provider-owned: the anti-detect profile owns screen/UA/platform.
         ("roxy", None),
         ("cloak", None),
@@ -182,12 +182,12 @@ def test_browser_screen_size_falls_back_when_profile_has_no_screen():
 
 def test_browser_screen_size_falls_back_per_axis():
     # A profile that only carries one axis must not collapse to (0, 0).
-    assert decisions.browser_screen_size({"screen_height": 800}, "camoufox") == (1440, 800)
+    assert decisions.browser_screen_size({"screen_height": 800}, "camoucat") == (1440, 800)
 
 
 def test_browser_screen_size_coerces_string_dimensions():
     profile = {"screen_width": "1512", "screen_height": "982"}
-    assert decisions.browser_screen_size(profile, "camoufox") == (1512, 982)
+    assert decisions.browser_screen_size(profile, "camoucat") == (1512, 982)
 
 
 def test_screen_and_provider_driver_sets_are_disjoint_and_complete():
@@ -195,7 +195,7 @@ def test_screen_and_provider_driver_sets_are_disjoint_and_complete():
     assert not (decisions.SCREEN_MANAGED_DRIVERS & decisions.PROVIDER_MANAGED_DRIVERS)
     assert decisions.SCREEN_MANAGED_DRIVERS | decisions.PROVIDER_MANAGED_DRIVERS == {
         "playwright",
-        "camoufox",
+        "camoucat",
         "roxy",
         "cloak",
     }
@@ -205,7 +205,7 @@ def test_screen_and_provider_driver_sets_are_disjoint_and_complete():
     "driver, expected",
     [
         ("playwright", (1440, 900)),
-        ("camoufox", None),
+        ("camoucat", None),
         ("roxy", None),
         ("cloak", None),
     ],
@@ -231,7 +231,7 @@ def test_playwright_viewport_delegates_to_browser_screen_size():
     [
         ("roxy", "blocking"),
         ("cloak", "blocking"),
-        ("camoufox", "diagnostic"),
+        ("camoucat", "diagnostic"),
         ("playwright", "diagnostic"),
     ],
 )
@@ -241,7 +241,7 @@ def test_proxy_country_check_mode_defaults(driver, expected):
 
 def test_proxy_country_check_mode_defaults_with_an_empty_config():
     assert decisions.proxy_country_check_mode("roxy", {}) == "blocking"
-    assert decisions.proxy_country_check_mode("camoufox", {}) == "diagnostic"
+    assert decisions.proxy_country_check_mode("camoucat", {}) == "diagnostic"
 
 
 @pytest.mark.parametrize("mode", ["blocking", "diagnostic", "off"])
@@ -256,7 +256,7 @@ def test_proxy_country_check_mode_ignores_junk_config():
     # than silently disabling the check.
     cfg = {"registration": {"browser_proxy_country_check": "sometimes"}}
     assert decisions.proxy_country_check_mode("roxy", cfg) == "blocking"
-    assert decisions.proxy_country_check_mode("camoufox", cfg) == "diagnostic"
+    assert decisions.proxy_country_check_mode("camoucat", cfg) == "diagnostic"
 
 
 def test_proxy_country_check_mode_tolerates_a_broken_registration_section():

@@ -32,7 +32,7 @@ def test_refresh_local_quota_uses_light_probe_before_browser(monkeypatch):
     account = {
         "email": "fast@example.com",
         "access_token": "at",
-        "identity_context": {"browser_identity": {"driver": "camoufox"}},
+        "identity_context": {"browser_identity": {"driver": "camoucat"}},
     }
     with (
         patch.object(account_recovery, "get_account_record", return_value=account),
@@ -1726,7 +1726,7 @@ def test_browser_recovery_uses_driver_from_browser_identity():
         result = account_recovery.relogin_browser_session_account(account)
 
     assert result["ok"]
-    # Must use the driver from browser_identity, not the default camoufox
+    # Must use the driver from browser_identity, not the default camoucat
     assert create_session.call_args.args[0] == "cloak"
     # Must pass browser_identity so the same profile is reopened
     assert create_session.call_args.kwargs["browser_identity"] == {
@@ -1748,7 +1748,7 @@ def test_refresh_local_quota_statuses_uses_browser_fetch_when_browser_identity_p
             fingerprint_key="chrome146",
             device_id="device-123",
             account_key="browser@example.com",
-            browser_identity={"driver": "camoufox", "profile_id": "browser@example.com"},
+            browser_identity={"driver": "camoucat", "profile_id": "browser@example.com"},
         ),
     }
 
@@ -1774,9 +1774,9 @@ def test_refresh_local_quota_statuses_uses_browser_fetch_when_browser_identity_p
 
     assert result["ok"]
     # Must have opened a browser session with the saved driver
-    assert create_session.call_args.args[0] == "camoufox"
+    assert create_session.call_args.args[0] == "camoucat"
     assert create_session.call_args.kwargs.get("browser_identity") == {
-        "driver": "camoufox",
+        "driver": "camoucat",
         "profile_id": "browser@example.com",
     }
     # Must have passed browser_fetch to probe_account_liveness
@@ -1793,7 +1793,7 @@ def test_browser_liveness_reuses_persisted_geo_aligned_profile():
         fingerprint_key="chrome146",
         device_id="device-jp",
         account_key="browser@example.com",
-        browser_identity={"driver": "camoufox", "profile_id": "browser@example.com"},
+        browser_identity={"driver": "camoucat", "profile_id": "browser@example.com"},
     )
     identity.update({"geo_country": "JP", "geo_timezone": "Asia/Tokyo", "fingerprint_seed": "device-jp"})
     account = {"email": "browser@example.com", "access_token": "at_123", "identity_context": identity}
@@ -1863,7 +1863,7 @@ def test_browser_liveness_does_not_downgrade_to_curl_when_context_unavailable():
             pool_index=0,
             fingerprint_key="chrome146",
             device_id="device-123",
-            browser_identity={"driver": "camoufox", "profile_id": "browser@example.com"},
+            browser_identity={"driver": "camoucat", "profile_id": "browser@example.com"},
         ),
     }
 

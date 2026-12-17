@@ -6,7 +6,7 @@ from typing import Any, Mapping
 MOZ_DISABLE_CONTENT_SANDBOX = "MOZ_DISABLE_CONTENT_SANDBOX"
 
 
-def camoufox_launch_env(config: Mapping[str, Any]) -> dict[str, str]:
+def camoucat_launch_env(config: Mapping[str, Any]) -> dict[str, str]:
     """Preserve the configured workaround in the child process only.
 
     Some Windows hosts cannot launch Firefox content processes with its sandbox

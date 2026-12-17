@@ -25,7 +25,7 @@ A fourth bug of the same family is checked below:
    single dot, but that module lives in ``sms_tool/``, not ``sms_tool/paypal/``.
    It was a lazy in-function import, so the module imported fine and only blew
    up when the line ran - i.e. only after the reverse protocol had already
-   failed. That escaped ``auto_pay``'s fallback chain and killed the Camoufox /
+   failed. That escaped ``auto_pay``'s fallback chain and killed the Camoucat /
    CloakBrowser attempt that was supposed to come next. See
    ``test_relative_imports_resolve``.
 

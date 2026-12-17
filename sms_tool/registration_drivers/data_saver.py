@@ -1,7 +1,7 @@
 """Browser data saver: optional resource blocking and cross-profile static asset cache.
 
 Designed to reduce residential proxy traffic for local browser registration
-drivers (Playwright, CloakBrowser, Camoufox, RoxyBrowser) without interfering
+drivers (Playwright, CloakBrowser, Camoucat, RoxyBrowser) without interfering
 with authentication, OTP forms, Sentinel proofs, or CAPTCHA challenges.
 
 Three composable layers, all off by default (opt in via

@@ -5,7 +5,7 @@ optionally a first-hop relay ``hop_proxy`` (for example a local Clash/Xray
 SOCKS5/HTTP listener when the host cannot dial an overseas residential proxy
 directly) — :class:`LocalProxyBridge` starts a local
 ``socks5h://127.0.0.1:<port>`` endpoint that browser sessions
-(nodriver / Playwright / Camoufox / manual config) can point to without caring
+(nodriver / Playwright / Camoucat / manual config) can point to without caring
 about the upstream format, hop chaining, or credentials.
 
 It reuses the SOCKS5 and HTTP CONNECT handshake machinery in ``proxy_pool`` so
@@ -547,7 +547,7 @@ class LocalProxyBridge:
         (``loop.run_until_complete(start_server(...))``) raises
         ``RuntimeError: Cannot run the event loop while another loop is running``
         whenever the caller already owns one — which is exactly what happens
-        when Playwright's sync API holds the thread, or when a pooled Camoufox
+        when Playwright's sync API holds the thread, or when a pooled Camoucat
         session keeps its loop alive across a batch retry.  That failure also
         leaves the ``start_server`` coroutine un-awaited, so the resulting
         RuntimeWarning points at an unrelated frame and hides the real cause.
@@ -1028,7 +1028,7 @@ def _basic_auth_header(username: str, password: str) -> str:
 
 # ──────────────────── browser-facing helpers ──────────────────────────────────
 #
-# Browsers (Chromium / nodriver / Camoufox) cannot consume a SOCKS5 proxy with
+# Browsers (Chromium / nodriver / Camoucat) cannot consume a SOCKS5 proxy with
 # embedded credentials, and they also drop the socks5h remote-DNS semantics.
 # These helpers bridge an arbitrary upstream proxy (and optional first-hop
 # chain relay) to a local ``socks5h://127.0.0.1:<port>`` that any browser can

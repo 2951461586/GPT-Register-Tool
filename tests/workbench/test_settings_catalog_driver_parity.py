@@ -10,7 +10,7 @@
   ``BROWSER_REGISTRATION_DRIVERS``，连会话工厂表都有
   ``external_sessions/__init__.py:22`` 的 ``assert`` 钉在注册表上。
 * 🔴 **C# 侧没有** —— ``SettingsCatalog.cs`` 把驱动枚举手写了第二份
-  （``"protocol", "playwright", "roxy", "cloak", "camoufox"``），而
+  （``"protocol", "playwright", "roxy", "cloak", "camoucat"``），而
   ``scripts/config_key_baseline.json`` 棘轮只管**键名**、不管**枚举选项值**，
   所以这份副本此前不受任何守卫。
 

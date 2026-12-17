@@ -40,7 +40,7 @@ class RegistrationDriver(str, Enum):
     PLAYWRIGHT = "playwright"
     ROXY = "roxy"
     CLOAK = "cloak"
-    CAMOUFOX = "camoufox"
+    CAMOUCAT = "camoucat"
 
 
 @dataclass(frozen=True)
@@ -99,9 +99,11 @@ DRIVERS: dict[str, BrowserDriverSpec] = {
         "cloak",
         frozenset({"cloak", "cloakbrowser", "cloak_browser"}),
     ),
-    RegistrationDriver.CAMOUFOX.value: BrowserDriverSpec(
-        "camoufox",
-        frozenset({"camoufox", "camou", "fox", "cf"}),
+    RegistrationDriver.CAMOUCAT.value: BrowserDriverSpec(
+        "camoucat",
+        # "camoufox" is the pre-0.5.10 name (renamed after a Mozilla trademark
+        # notice); kept so a config written by an older build still resolves.
+        frozenset({"camoucat", "camoufox", "camou", "fox", "cf"}),
     ),
 }
 
@@ -190,20 +192,26 @@ DRIVER_ENV_OVERRIDES: dict[str, dict[str, tuple[str, str]]] = {
         "keep_browser_open": ("CLOAK_KEEP_BROWSER_OPEN", "bool"),
         "start_url": ("CLOAK_START_URL", "str"),
     },
-    "camoufox": {
-        "headless": ("CAMOUFOX_HEADLESS", "bool"),
-        "humanize": ("CAMOUFOX_HUMANIZE", "bool"),
-        "geoip": ("CAMOUFOX_GEOIP", "bool"),
-        "locale": ("CAMOUFOX_LOCALE", "str"),
-        "timezone": ("CAMOUFOX_TIMEZONE", "str"),
-        "use_proxy": ("CAMOUFOX_USE_PROXY", "bool"),
-        "user_data_dir": ("CAMOUFOX_USER_DATA_DIR", "str"),
-        "keep_browser_open": ("CAMOUFOX_KEEP_BROWSER_OPEN", "bool"),
-        "start_url": ("CAMOUFOX_START_URL", "str"),
-        "max_width": ("CAMOUFOX_MAX_WIDTH", "int"),
-        "max_height": ("CAMOUFOX_MAX_HEIGHT", "int"),
+    "camoucat": {
+        "headless": ("CAMOUCAT_HEADLESS", "bool"),
+        "humanize": ("CAMOUCAT_HUMANIZE", "bool"),
+        "geoip": ("CAMOUCAT_GEOIP", "bool"),
+        "locale": ("CAMOUCAT_LOCALE", "str"),
+        "timezone": ("CAMOUCAT_TIMEZONE", "str"),
+        "use_proxy": ("CAMOUCAT_USE_PROXY", "bool"),
+        "user_data_dir": ("CAMOUCAT_USER_DATA_DIR", "str"),
+        "keep_browser_open": ("CAMOUCAT_KEEP_BROWSER_OPEN", "bool"),
+        "start_url": ("CAMOUCAT_START_URL", "str"),
+        "max_width": ("CAMOUCAT_MAX_WIDTH", "int"),
+        "max_height": ("CAMOUCAT_MAX_HEIGHT", "int"),
     },
 }
+
+
+#: Driver keys that still answer to a pre-rename section/env spelling.
+#: ``camoucat`` was called ``camoufox`` until 0.5.10, so an existing config file
+#: still carries ``registration.drivers.camoufox`` and ``CAMOUFOX_*`` variables.
+LEGACY_DRIVER_NAMES = {"camoucat": "camoufox"}
 
 
 def driver_config(config: Mapping[str, Any], name: str) -> Mapping[str, Any]:
@@ -217,11 +225,16 @@ def driver_config(config: Mapping[str, Any], name: str) -> Mapping[str, Any]:
     ensure_loaded()
     registration = config.get("registration")
     drivers = registration.get("drivers") if isinstance(registration, Mapping) else {}
+    legacy = LEGACY_DRIVER_NAMES.get(name, "")
     value = drivers.get(name) if isinstance(drivers, Mapping) else {}
+    if (not isinstance(value, Mapping) or not value) and legacy and isinstance(drivers, Mapping):
+        value = drivers.get(legacy)
     result = dict(value) if isinstance(value, Mapping) else {}
 
     for key, (env_name, value_type) in DRIVER_ENV_OVERRIDES.get(name, {}).items():
         raw = os.getenv(env_name)
+        if (raw is None or not str(raw).strip()) and legacy and env_name.startswith(name.upper() + "_"):
+            raw = os.getenv(legacy.upper() + env_name[len(name) :])
         if raw is None or not str(raw).strip():
             continue
         text = str(raw).strip()

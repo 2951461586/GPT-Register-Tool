@@ -36,7 +36,7 @@ to probe.** An account registered by a browser driver carries
 session with the *same* driver and profile (rebuilt from the stored
 `geo_country`); liveness uses the fast protocol probe first and opens that
 browser only for a 401/403/status-0/Cloudflare answer. When the browser context
-cannot be opened (no Playwright/Camoufox, a crashed child) the probe degrades to
+cannot be opened (no Playwright/Camoucat, a crashed child) the probe degrades to
 the protocol transport with the same access token and saved fingerprint and the
 result records `browser_fallback: unavailable`. It is deliberately not a
 verdict: an unavailable browser is an environment condition, and reporting it as

@@ -207,7 +207,7 @@ def test_session_forwards_anti_linkage_parameters():
         proxy="http://1.2.3.4:8080",
         locale="de-DE",
         timezone_id="Europe/Berlin",
-        browser_identity={"driver": "camoufox", "profile_id": "a@b.com"},
+        browser_identity={"driver": "camoucat", "profile_id": "a@b.com"},
         viewport=(1366, 768),
     ) as (_browser, _slot):
         pass
@@ -215,7 +215,7 @@ def test_session_forwards_anti_linkage_parameters():
     kwargs = factory.calls[0]
     # browser_identity carries the per-account profile id and viewport carries
     # the fingerprint pool's screen size; dropping either weakens isolation.
-    assert kwargs["browser_identity"] == {"driver": "camoufox", "profile_id": "a@b.com"}
+    assert kwargs["browser_identity"] == {"driver": "camoucat", "profile_id": "a@b.com"}
     assert kwargs["viewport"] == (1366, 768)
     assert kwargs["locale"] == "de-DE"
     assert kwargs["timezone_id"] == "Europe/Berlin"
@@ -303,9 +303,9 @@ def test_healthy_slot_is_preferred_over_degraded():
 
 def test_stats_snapshot_reports_pool_shape():
     factory = RecordingFactory()
-    pool = _pool(driver="camoufox", session_factory=factory)
+    pool = _pool(driver="camoucat", session_factory=factory)
     stats = pool.stats
-    assert stats["driver"] == "camoufox"
+    assert stats["driver"] == "camoucat"
     assert stats["enabled"] is True
     assert stats["max_concurrent"] == 2
     assert [s["slot_id"] for s in stats["slots"]] == [0, 1]
@@ -349,7 +349,7 @@ def test_scope_bypasses_pool_when_disabled():
 
     factory = RecordingFactory()
     with pw._browser_session_scope(
-        driver_name="camoufox",
+        driver_name="camoucat",
         config={},
         proxy=None,
         headless=True,
@@ -372,7 +372,7 @@ def test_disabling_pool_closes_previous_residents():
     disabled = {"registration": {"browser_process_pool": {"enabled": False}}}
     factory = RecordingFactory()
     with pw._browser_session_scope(
-        driver_name="camoufox",
+        driver_name="camoucat",
         config=enabled,
         proxy="http://1.1.1.1:1",
         headless=True,
@@ -386,7 +386,7 @@ def test_disabling_pool_closes_previous_residents():
         pass
     resident = factory.browsers[0]
     with pw._browser_session_scope(
-        driver_name="camoufox",
+        driver_name="camoucat",
         config=disabled,
         proxy=None,
         headless=True,
@@ -412,7 +412,7 @@ def test_scope_uses_a_process_wide_pool_when_enabled():
     factory = RecordingFactory()
     for proxy in ("http://1.1.1.1:1", "http://2.2.2.2:2"):
         with pw._browser_session_scope(
-            driver_name="camoufox",
+            driver_name="camoucat",
             config=config,
             proxy=proxy,
             headless=True,
@@ -438,7 +438,7 @@ def test_scope_rebuilds_pool_when_driver_changes():
 
     config = {"registration": {"browser_process_pool": {"enabled": True}}}
     factory = RecordingFactory()
-    for driver in ("camoufox", "playwright"):
+    for driver in ("camoucat", "playwright"):
         with pw._browser_session_scope(
             driver_name=driver,
             config=config,
@@ -461,19 +461,19 @@ def test_scope_rebuilds_pool_when_runtime_config_changes():
     first = {
         "registration": {
             "browser_process_pool": {"enabled": True},
-            "drivers": {"camoufox": {"api_key": "first"}},
+            "drivers": {"camoucat": {"api_key": "first"}},
         },
     }
     second = {
         "registration": {
             "browser_process_pool": {"enabled": True},
-            "drivers": {"camoufox": {"api_key": "second"}},
+            "drivers": {"camoucat": {"api_key": "second"}},
         },
     }
     factory = RecordingFactory()
     for config in (first, second):
         with pw._browser_session_scope(
-            driver_name="camoufox",
+            driver_name="camoucat",
             config=config,
             proxy=None,
             headless=True,
@@ -497,18 +497,18 @@ def test_pool_relaunches_when_browser_identity_changes():
     # 干净重launch，而不是 renew 时把身份留在上一个账号的进程上。
     factory = RecordingFactory()
     pool = _pool(session_factory=factory)
-    with pool.session(browser_identity={"driver": "camoufox", "profile_id": "a@b.com#1"}):
+    with pool.session(browser_identity={"driver": "camoucat", "profile_id": "a@b.com#1"}):
         pass
-    with pool.session(browser_identity={"driver": "camoufox", "profile_id": "a@b.com#1"}):
+    with pool.session(browser_identity={"driver": "camoucat", "profile_id": "a@b.com#1"}):
         pass
     # Same identity -> resident reused, single factory call.
     assert len(factory.calls) == 1
 
-    with pool.session(browser_identity={"driver": "camoufox", "profile_id": "a@b.com#2"}):
+    with pool.session(browser_identity={"driver": "camoucat", "profile_id": "a@b.com#2"}):
         pass
     # Different profile_id -> clean relaunch carrying the new identity.
     assert len(factory.calls) == 2
-    assert factory.calls[1]["browser_identity"] == {"driver": "camoufox", "profile_id": "a@b.com#2"}
+    assert factory.calls[1]["browser_identity"] == {"driver": "camoucat", "profile_id": "a@b.com#2"}
 
 
 # --------------------------------------------------------------------------

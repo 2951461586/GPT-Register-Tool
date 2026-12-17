@@ -17,5 +17,5 @@ cli choices、config 校验白名单、分派分支等六七处硬编码字符�
 
 - `driver_capabilities` 成为 orchestrator 结果契约字段 `driver_capabilities`
   的唯一来源。
-- `roxy.py` / `camoufox.py` / `cloak.py` 三个 wrapper 退化为文档化示例，
+- `roxy.py` / `camoucat.py` / `cloak.py` 三个 wrapper 退化为文档化示例，
   无生产调用（分派在 `registration/orchestrator.py`）。

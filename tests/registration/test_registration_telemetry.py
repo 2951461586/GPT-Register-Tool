@@ -38,10 +38,10 @@ def test_progress_persists_driver_even_without_a_result(tmp_path, monkeypatch):
 
     path = tmp_path / "progress.jsonl"
     monkeypatch.setattr(registration_progress, "runtime_file", lambda *a: path)
-    progress = RegistrationProgress(driver="camoufox")
+    progress = RegistrationProgress(driver="camoucat")
     progress.persist(None, "mailbox_endpoint_unavailable")
     row = json.loads(path.read_text(encoding="utf-8"))
-    assert row["registration_driver"] == "camoufox"
+    assert row["registration_driver"] == "camoucat"
     assert row["failure_class"] == "mailbox"
     assert row["source"] == "test"
     assert row["run_id"] == progress.run_id

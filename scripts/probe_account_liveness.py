@@ -137,7 +137,7 @@ def main() -> int:
     parser.add_argument(
         "--browser",
         action="store_true",
-        help="Route quota probes through a headless browser (camoufox/playwright) "
+        help="Route quota probes through a headless browser (camoucat/playwright) "
         "via browser_fetch_for_account, carrying the account's real fingerprint "
         "and cookies to bypass Cloudflare TLS-stage resets on protocol-only probes.",
     )

@@ -3,15 +3,15 @@
 Why this exists
 ---------------
 Profiles are persistent and per-account
-(``runtime/browser_profiles/camoufox/<email>/``). A browser that outlives its
+(``runtime/browser_profiles/camoucat/<email>/``). A browser that outlives its
 parent keeps the profile open, and the next launch on that directory fails with a
 message that never names the holder. The operator sees a dead profile and no
 cause.
 
-The load-bearing decision here is **what counts as evidence**. Every Camoufox
+The load-bearing decision here is **what counts as evidence**. Every Camoucat
 profile carries ``parent.lock`` -- created at startup and normally left behind,
 so its presence proves nothing (measured 2026-09-22: all four profiles under
-``runtime/browser_profiles/camoufox/`` have one while no browser runs). The only
+``runtime/browser_profiles/camoucat/`` have one while no browser runs). The only
 portable signal is a live process whose command line references the directory,
 which is why the tests below are all about the process lookup and never about
 lock files.
@@ -40,7 +40,7 @@ def _processes(*rows):
 class ImageClassificationTests(unittest.TestCase):
     def test_browser_images_are_recognized(self):
         for image in (
-            "camoufox.exe",
+            "camoucat.exe",
             "firefox",
             "chrome.exe",
             "msedge.exe",
@@ -60,9 +60,9 @@ class ImageClassificationTests(unittest.TestCase):
 class HolderLookupTests(unittest.TestCase):
     def test_a_process_referencing_the_profile_is_a_holder(self):
         holders = reclaim.profile_holders(
-            "/profiles/camoufox/box@example.com",
+            "/profiles/camoucat/box@example.com",
             enumerate_processes=_processes(
-                (11, "camoufox.exe", "-profile /profiles/camoufox/box@example.com -headless"),
+                (11, "camoucat.exe", "-profile /profiles/camoucat/box@example.com -headless"),
                 (12, "python.exe", "-c pass"),
             ),
         )
@@ -80,9 +80,9 @@ class HolderLookupTests(unittest.TestCase):
 
     def test_windows_backslashes_and_case_do_not_hide_a_holder(self):
         holders = reclaim.profile_holders(
-            r"C:\repo\runtime\browser_profiles\camoufox\box@example.com",
+            r"C:\repo\runtime\browser_profiles\camoucat\box@example.com",
             enumerate_processes=_processes(
-                (21, "camoufox.exe", r"-profile C:\repo\runtime\browser_profiles\camoufox\BOX@example.com -headless"),
+                (21, "camoucat.exe", r"-profile C:\repo\runtime\browser_profiles\camoucat\BOX@example.com -headless"),
             ),
         )
         self.assertEqual([h["pid"] for h in holders], [21])
@@ -143,14 +143,14 @@ class DescriptionTests(unittest.TestCase):
     def test_the_description_names_the_pids_and_images(self):
         text = reclaim.describe_contention(
             "/profiles/box",
-            enumerate_processes=_processes((71, "camoufox.exe", "--profile /profiles/box")),
+            enumerate_processes=_processes((71, "camoucat.exe", "--profile /profiles/box")),
         )
         self.assertIn("PID 71", text)
-        self.assertIn("camoufox.exe", text)
+        self.assertIn("camoucat.exe", text)
         self.assertIn("/profiles/box", text)
 
     def test_a_long_holder_list_is_truncated_but_counted(self):
-        rows = [(100 + n, "camoufox.exe", "--profile /profiles/box") for n in range(7)]
+        rows = [(100 + n, "camoucat.exe", "--profile /profiles/box") for n in range(7)]
         text = reclaim.describe_contention("/profiles/box", enumerate_processes=_processes(*rows))
         self.assertIn("and 3 more", text)
 
@@ -158,7 +158,7 @@ class DescriptionTests(unittest.TestCase):
 class ReclaimTests(unittest.TestCase):
     def setUp(self):
         self.rows = _processes(
-            (81, "camoufox.exe", "--profile /profiles/box"),
+            (81, "camoucat.exe", "--profile /profiles/box"),
             (82, "backup-agent", "tar /profiles/box"),
             (os.getpid(), "python.exe", "pytest /profiles/box"),
         )
@@ -215,7 +215,7 @@ class WindowsDecodeTests(unittest.TestCase):
 
     def test_a_gbk_path_in_the_process_list_does_not_empty_the_lookup(self):
         payload = json.dumps(
-            [{"ProcessId": 91, "Name": "camoufox.exe", "CommandLine": r"--profile C:\用户\box"}]
+            [{"ProcessId": 91, "Name": "camoucat.exe", "CommandLine": r"--profile C:\用户\box"}]
         ).encode("utf-8")
         with self._run_with(payload):
             rows = list(reclaim._iter_processes_windows())

@@ -52,8 +52,8 @@ def test_retry_guard_cools_down_repeated_same_class_failures(tmp_path):
     assert not guard.check("a@example.com")["deferred"]
 
 
-def test_driver_capabilities_describe_camoufox_context_reuse_limit():
-    capabilities = driver_capabilities("camoufox")
+def test_driver_capabilities_describe_camoucat_context_reuse_limit():
+    capabilities = driver_capabilities("camoucat")
     assert capabilities["is_browser"]
     assert capabilities["supports_browser_fetch"]
     assert not capabilities["supports_context_reuse"]

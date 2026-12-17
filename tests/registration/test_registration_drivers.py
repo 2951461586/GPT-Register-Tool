@@ -39,6 +39,20 @@ class RegistrationDriverTests(unittest.TestCase):
             with self.subTest(alias=alias):
                 self.assertEqual(normalize_registration_driver(alias), "roxy")
 
+    def test_the_pre_rename_camoufox_spelling_still_resolves(self):
+        """Camoufox became Camoucat on 2026-12-08; old configs say camoufox."""
+        self.assertEqual(normalize_registration_driver("camoufox"), "camoucat")
+        self.assertEqual(normalize_registration_driver(config={"registration": {"driver": "camoufox"}}), "camoucat")
+
+    def test_driver_config_reads_the_pre_rename_section_and_env_var(self):
+        from sms_tool.kernel.driver_env import driver_config
+
+        legacy = {"registration": {"drivers": {"camoufox": {"humanize": False, "max_width": 1366}}}}
+        self.assertEqual(dict(driver_config(legacy, "camoucat")), {"humanize": False, "max_width": 1366})
+        with patch.dict(os.environ, {"CAMOUFOX_GEOIP": "false"}, clear=False):
+            os.environ.pop("CAMOUCAT_GEOIP", None)
+            self.assertIs(driver_config({}, "camoucat")["geoip"], False)
+
     def test_unknown_driver_is_not_silently_downgraded_to_protocol(self):
         with self.assertRaisesRegex(ValueError, "unsupported registration driver: mystery"):
             normalize_registration_driver("mystery")
@@ -214,7 +228,7 @@ class RegistrationDriverTests(unittest.TestCase):
     def test_run_email_dispatches_every_explicit_browser_driver(self, browser_run):
         browser_run.return_value = {"success": False, "error": "manual_challenge_required"}
         mailbox = type("Mailbox", (), {"email": "user@example.com"})()
-        for driver in ("playwright", "roxy", "cloak", "camoufox"):
+        for driver in ("playwright", "roxy", "cloak", "camoucat"):
             with self.subTest(driver=driver):
                 browser_run.reset_mock()
                 result = run_email(
@@ -426,26 +440,26 @@ class BrowserWorkerLimitTests(unittest.TestCase):
                     count=count,
                     workers=workers,
                     mailboxes=mailboxes,
-                    registration_driver="camoufox",
+                    registration_driver="camoucat",
                     run_email_func=run_email,
                 )
         return result, peak, stdout.getvalue(), state
 
     def test_unset_limit_follows_the_requested_worker_count(self):
-        result, peak, out, state = self._run_batch({"driver": "camoufox"})
+        result, peak, out, state = self._run_batch({"driver": "camoucat"})
         self.assertTrue(state["satisfied"], "four workers were never concurrent")
         self.assertEqual(peak, 4)
         self.assertTrue(all(item["success"] for item in result))
         self.assertNotIn("Browser worker limit", out)
 
     def test_zero_limit_follows_the_requested_worker_count(self):
-        _, peak, out, state = self._run_batch({"driver": "camoufox", "browser_worker_limit": 0})
+        _, peak, out, state = self._run_batch({"driver": "camoucat", "browser_worker_limit": 0})
         self.assertTrue(state["satisfied"], "four workers were never concurrent")
         self.assertEqual(peak, 4)
         self.assertNotIn("Browser worker limit", out)
 
     def test_explicit_limit_still_caps_workers(self):
-        _, peak, out, state = self._run_batch({"driver": "camoufox", "browser_worker_limit": 3}, parties=3)
+        _, peak, out, state = self._run_batch({"driver": "camoucat", "browser_worker_limit": 3}, parties=3)
         self.assertTrue(state["satisfied"], "the three allowed workers were never concurrent")
         # ≥3 is proven by the satisfied barrier; ≤3 by the peak, because the hold
         # keeps every live worker inside ``run_email`` at the same time.

@@ -224,7 +224,7 @@ class ExternalRegistrationDriverTests(unittest.TestCase):
             "fingerprint": "roxy",
             "roxybrowser": "roxy",
             "cloak-browser": "cloak",
-            "camou": "camoufox",
+            "camou": "camoucat",
         }
         for alias, expected in aliases.items():
             with self.subTest(alias=alias):
@@ -257,14 +257,14 @@ class ExternalRegistrationDriverTests(unittest.TestCase):
         self.assertEqual(context.scripts, ["stealth"])
         self.assertEqual(page.scripts, ["stealth"])
 
-    def test_camoufox_skips_chrome_playwright_stealth(self):
+    def test_camoucat_skips_chrome_playwright_stealth(self):
         class FailIfCalledStealth:
             def __init__(self, **_kwargs):
-                raise AssertionError("Camoufox must not load Chrome playwright-stealth")
+                raise AssertionError("Camoucat must not load Chrome playwright-stealth")
 
         with patch.dict(sys.modules, {"playwright_stealth": SimpleNamespace(Stealth=FailIfCalledStealth)}):
             result = apply_playwright_stealth(
-                SimpleNamespace(), SimpleNamespace(), label="camoufox", provider_prefix="camoufox"
+                SimpleNamespace(), SimpleNamespace(), label="camoucat", provider_prefix="camoucat"
             )
         self.assertFalse(result["playwright_stealth"])
         self.assertEqual(result["reason"], "skipped_for_provider")
@@ -1057,7 +1057,7 @@ class ExternalRegistrationDriverTests(unittest.TestCase):
             SimpleNamespace(email="user@example.com"),
             browser=browser,
             page=page,
-            driver_name="camoufox",
+            driver_name="camoucat",
             subject_keyword="verification code",
             timeout=40,
             issued_after_unix=1,
@@ -1081,7 +1081,7 @@ class ExternalRegistrationDriverTests(unittest.TestCase):
                 SimpleNamespace(email="user@example.com"),
                 browser=MagicMock(),
                 page=MagicMock(),
-                driver_name="camoufox",
+                driver_name="camoucat",
                 subject_keyword="verification code",
                 timeout=300,
                 issued_after_unix=1,
@@ -1104,7 +1104,7 @@ class ExternalRegistrationDriverTests(unittest.TestCase):
             SimpleNamespace(email="user@example.com"),
             browser=browser,
             page=page,
-            driver_name="camoufox",
+            driver_name="camoucat",
             subject_keyword="verification code",
             timeout=40,
             issued_after_unix=1,
@@ -1766,7 +1766,7 @@ class _RecordingSession:
 class TestPooledScreenSizeInjection(unittest.TestCase):
     """P1-3: BROWSER_PROFILE_POOL used to reach Playwright only.
 
-    Camoufox was pinned to a hardcoded Screen(max_width=1280, max_height=900),
+    Camoucat was pinned to a hardcoded Screen(max_width=1280, max_height=900),
     so the largest fingerprint investment in the codebase never reached it.
     Provider-owned drivers (roxy/cloak) must stay untouched -- their
     fingerprint belongs to the provider profile.
@@ -1775,71 +1775,71 @@ class TestPooledScreenSizeInjection(unittest.TestCase):
     def _driver_cfg(self, config, driver):
         return (config.get("registration") or {}).get("drivers", {}).get(driver, {})
 
-    def test_camoufox_fills_both_axes_when_unset(self):
-        config = {"registration": {"drivers": {"camoufox": {}}}}
-        result = _inject_screen_size(config, "camoufox", (1680, 1050))
-        cfg = self._driver_cfg(result, "camoufox")
+    def test_camoucat_fills_both_axes_when_unset(self):
+        config = {"registration": {"drivers": {"camoucat": {}}}}
+        result = _inject_screen_size(config, "camoucat", (1680, 1050))
+        cfg = self._driver_cfg(result, "camoucat")
         self.assertEqual(cfg["max_width"], 1680)
         self.assertEqual(cfg["max_height"], 1050)
 
-    def test_camoufox_builds_the_branch_when_absent(self):
-        result = _inject_screen_size({}, "camoufox", (1512, 982))
-        self.assertEqual(self._driver_cfg(result, "camoufox"), {"max_width": 1512, "max_height": 982})
+    def test_camoucat_builds_the_branch_when_absent(self):
+        result = _inject_screen_size({}, "camoucat", (1512, 982))
+        self.assertEqual(self._driver_cfg(result, "camoucat"), {"max_width": 1512, "max_height": 982})
 
     def test_explicit_operator_config_wins(self):
         # This can only fill blanks; it must never override a chosen value.
-        config = {"registration": {"drivers": {"camoufox": {"max_width": 1920}}}}
-        result = _inject_screen_size(config, "camoufox", (1680, 1050))
-        cfg = self._driver_cfg(result, "camoufox")
+        config = {"registration": {"drivers": {"camoucat": {"max_width": 1920}}}}
+        result = _inject_screen_size(config, "camoucat", (1680, 1050))
+        cfg = self._driver_cfg(result, "camoucat")
         self.assertEqual(cfg["max_width"], 1920)  # untouched
         self.assertEqual(cfg["max_height"], 1050)  # filled
 
-    def test_non_camoufox_drivers_are_untouched(self):
+    def test_non_camoucat_drivers_are_untouched(self):
         config = {"registration": {"drivers": {"roxy": {"api_key": "k"}}}}
         for driver in ("roxy", "cloak", "playwright"):
             with self.subTest(driver=driver):
                 self.assertIs(_inject_screen_size(config, driver, (1680, 1050)), config)
 
     def test_missing_or_degenerate_size_is_a_noop(self):
-        config = {"registration": {"drivers": {"camoufox": {}}}}
+        config = {"registration": {"drivers": {"camoucat": {}}}}
         for size in (None, (0, 900), (1680, 0), (-1, 900)):
             with self.subTest(size=size):
-                self.assertIs(_inject_screen_size(config, "camoufox", size), config)
+                self.assertIs(_inject_screen_size(config, "camoucat", size), config)
 
     def test_unrelated_config_keys_survive(self):
         config = {
             "registration": {
                 "browser_timeout_seconds": 5,
-                "drivers": {"camoufox": {"headless": True}, "roxy": {"api_key": "k"}},
+                "drivers": {"camoucat": {"headless": True}, "roxy": {"api_key": "k"}},
             },
             "mailbox": {"kind": "imap"},
         }
-        result = _inject_screen_size(config, "camoufox", (2056, 1329))
+        result = _inject_screen_size(config, "camoucat", (2056, 1329))
         self.assertEqual(result["registration"]["browser_timeout_seconds"], 5)
         self.assertEqual(self._driver_cfg(result, "roxy"), {"api_key": "k"})
-        self.assertTrue(self._driver_cfg(result, "camoufox")["headless"])
+        self.assertTrue(self._driver_cfg(result, "camoucat")["headless"])
         self.assertEqual(result["mailbox"], {"kind": "imap"})
 
     def test_input_config_is_never_mutated(self):
-        config = {"registration": {"drivers": {"camoufox": {}}}}
-        _inject_screen_size(config, "camoufox", (1680, 1050))
-        self.assertEqual(config, {"registration": {"drivers": {"camoufox": {}}}})
+        config = {"registration": {"drivers": {"camoucat": {}}}}
+        _inject_screen_size(config, "camoucat", (1680, 1050))
+        self.assertEqual(config, {"registration": {"drivers": {"camoucat": {}}}})
 
     # ── end to end through the session factory ──
 
-    def test_camoufox_session_receives_the_pooled_size(self):
-        with patch.dict(_BROWSER_SESSION_FACTORIES, {"camoufox": _RecordingSession}):
+    def test_camoucat_session_receives_the_pooled_size(self):
+        with patch.dict(_BROWSER_SESSION_FACTORIES, {"camoucat": _RecordingSession}):
             session = cast(
                 "_RecordingSession",
                 create_browser_session(
-                    "camoufox",
+                    "camoucat",
                     config={"registration": {}},
                     viewport=(1680, 1050),
                     **_SESSION_KWARGS,
                 ),
             )
-        self.assertEqual(self._driver_cfg(session.config, "camoufox")["max_width"], 1680)
-        self.assertEqual(self._driver_cfg(session.config, "camoufox")["max_height"], 1050)
+        self.assertEqual(self._driver_cfg(session.config, "camoucat")["max_width"], 1680)
+        self.assertEqual(self._driver_cfg(session.config, "camoucat")["max_height"], 1050)
 
     def test_provider_driver_config_is_left_alone(self):
         with patch.dict(_BROWSER_SESSION_FACTORIES, {"roxy": _RecordingSession}):
@@ -1943,7 +1943,7 @@ class TestExitCountryProbeCoversAllDrivers(unittest.TestCase):
         self.assertIn("country_mismatch:DE", result["error"])
 
     def test_local_driver_mismatch_does_not_abort(self):
-        for driver in ("camoufox", "playwright"):
+        for driver in ("camoucat", "playwright"):
             with self.subTest(driver=driver):
                 result, _, _ = self._run(driver, self._mismatch())
                 self.assertNotIn("proxy_country_mismatch", result["error"], driver)
@@ -1954,7 +1954,7 @@ class TestExitCountryProbeCoversAllDrivers(unittest.TestCase):
                 self.assertIn("fingerprint_geo_mismatch", result["registration_warning"])
 
     def test_local_driver_mismatch_is_logged(self):
-        _, _, messages = self._run("camoufox", self._mismatch())
+        _, _, messages = self._run("camoucat", self._mismatch())
         self.assertTrue(any("country_mismatch:DE" in m for m in messages))
 
     def test_missing_geo_does_not_report_unapplied_us_pool_default(self):
@@ -1966,7 +1966,7 @@ class TestExitCountryProbeCoversAllDrivers(unittest.TestCase):
 
     def test_probe_now_runs_for_local_drivers(self):
         # The whole point of P2-3: this used to be roxy/cloak only.
-        for driver in ("camoufox", "playwright", "roxy", "cloak"):
+        for driver in ("camoucat", "playwright", "roxy", "cloak"):
             with self.subTest(driver=driver):
                 _, verify, _ = self._run(driver, {"ok": True, "actual_country": "US"})
                 self.assertEqual(verify.call_count, 1, driver)
@@ -1980,11 +1980,11 @@ class TestExitCountryProbeCoversAllDrivers(unittest.TestCase):
     def test_probe_can_be_promoted_to_blocking(self):
         config = dict(_COUNTRY_CONFIG)
         config["registration"] = dict(config["registration"], browser_proxy_country_check="blocking")
-        result, _, _ = self._run("camoufox", self._mismatch(), config=config)
-        self.assertIn("camoufox_proxy_country_mismatch", result["error"])
+        result, _, _ = self._run("camoucat", self._mismatch(), config=config)
+        self.assertIn("camoucat_proxy_country_mismatch", result["error"])
 
     def test_clean_probe_records_the_country_without_warning_about_it(self):
-        result, _, messages = self._run("camoufox", {"ok": True, "actual_country": "US"})
+        result, _, messages = self._run("camoucat", {"ok": True, "actual_country": "US"})
         self.assertEqual(result["proxy_audit"].get("actual_country"), "US")
         self.assertFalse(any("country_mismatch" in m for m in messages))
         self.assertEqual(result["fingerprint_geo_audit"]["status"], "matched")

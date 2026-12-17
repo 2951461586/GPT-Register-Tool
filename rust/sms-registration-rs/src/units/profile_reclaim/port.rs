@@ -47,13 +47,13 @@ mod tests {
 
     #[test]
     fn matches_standalone_and_flagged_profile_tokens() {
-        let cmd = r#""C:\Program Files\Camoufox\camoufox.exe" --no-remote -profile "F:\runtime\browser_profiles\camoufox\user@example.com""#;
-        let target = "f:/runtime/browser_profiles/camoufox/user@example.com";
+        let cmd = r#""C:\Program Files\Camoucat\camoucat.exe" --no-remote -profile "F:\runtime\browser_profiles\camoucat\user@example.com""#;
+        let target = "f:/runtime/browser_profiles/camoucat/user@example.com";
         assert!(_references_profile(cmd.to_string(), target.to_string()).unwrap());
         assert!(
             !_references_profile(
                 cmd.to_string(),
-                "f:/runtime/browser_profiles/camoufox/user".to_string()
+                "f:/runtime/browser_profiles/camoucat/user".to_string()
             )
             .unwrap()
         );

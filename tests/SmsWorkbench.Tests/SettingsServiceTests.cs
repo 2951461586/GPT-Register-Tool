@@ -98,7 +98,7 @@ public sealed class SettingsServiceTests
         SettingDefinition driver = SettingsCatalog.AllFields.Single(field => field.Key == "registration_driver");
         Assert.Equal(SettingFieldKind.Options, driver.Kind);
         Assert.Equal(
-            new[] { "protocol", "playwright", "roxy", "cloak", "camoufox" },
+            new[] { "protocol", "playwright", "roxy", "cloak", "camoucat" },
             driver.Options);
 
         Assert.Equal(SettingFieldKind.Secret, SettingsCatalog.AllFields.Single(field => field.Key == "roxy_api_token").Kind);
@@ -116,7 +116,7 @@ public sealed class SettingsServiceTests
         File.WriteAllText(configPath, """
             {
               "registration": {
-                "driver": "camoufox",
+                "driver": "camoucat",
                 "browser_headless": false,
                 "browser_timeout_seconds": 75,
                 "browser_locale": "en-GB",
@@ -124,7 +124,7 @@ public sealed class SettingsServiceTests
                 "drivers": {
                   "roxy": { "api_token": "roxy-token", "workspace_id": "11" },
                   "cloak": { "license_key": "cloak-key", "humanize": false },
-                  "camoufox": { "humanize": false, "max_width": 1366 }
+                  "camoucat": { "humanize": false, "max_width": 1366 }
                 }
               }
             }
@@ -133,16 +133,16 @@ public sealed class SettingsServiceTests
 
         IReadOnlyList<SettingsCategoryViewModel> categories = service.Load();
 
-        Assert.Equal("camoufox", Field(categories, "registration_driver").Value);
+        Assert.Equal("camoucat", Field(categories, "registration_driver").Value);
         Assert.False(Field(categories, "registration_browser_headless").BooleanValue);
         Assert.Equal("roxy-token", Field(categories, "roxy_api_token").Value);
         Assert.Equal("cloak-key", Field(categories, "cloak_license_key").Value);
-        Assert.False(Field(categories, "camoufox_humanize").BooleanValue);
+        Assert.False(Field(categories, "camoucat_humanize").BooleanValue);
 
         Field(categories, "registration_driver").Value = "roxy";
         Field(categories, "registration_browser_headless").BooleanValue = true;
         Field(categories, "roxy_workspace_id").Value = "22";
-        Field(categories, "camoufox_max_width").Value = "1440";
+        Field(categories, "camoucat_max_width").Value = "1440";
         SettingsSaveResult result = service.Save(categories);
 
         Assert.True(result.Ok, result.Error);
@@ -150,7 +150,36 @@ public sealed class SettingsServiceTests
         Assert.Equal("roxy", root["registration"]!["driver"]!.GetValue<string>());
         Assert.True(root["registration"]!["browser_headless"]!.GetValue<bool>());
         Assert.Equal("22", root["registration"]!["drivers"]!["roxy"]!["workspace_id"]!.GetValue<string>());
-        Assert.Equal(1440, root["registration"]!["drivers"]!["camoufox"]!["max_width"]!.GetValue<int>());
+        Assert.Equal(1440, root["registration"]!["drivers"]!["camoucat"]!["max_width"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public void LegacyCamoufoxSettingsMigrateToCamoucatOnSave()
+    {
+        using var fixture = new TemporaryDirectory();
+        string configPath = Path.Combine(fixture.Path, "config.json");
+        File.WriteAllText(configPath, """
+            {
+              "registration": {
+                "driver": "camoufox",
+                "drivers": { "camoufox": { "humanize": false, "max_width": 1366 } }
+              },
+              "paypal_browser": { "browser_engine": "camoufox" }
+            }
+            """, new UTF8Encoding(false));
+        var service = new SettingsService(new TestApplicationPaths(fixture.Path));
+
+        // Load must already see the stored driver values under the new name.
+        IReadOnlyList<SettingsCategoryViewModel> categories = service.Load();
+        Assert.False(Field(categories, "camoucat_humanize").BooleanValue);
+
+        SettingsSaveResult result = service.Save(categories);
+
+        Assert.True(result.Ok, result.Error);
+        JsonObject root = ConfigTestHelpers.ReadMergedConfig(fixture.Path);
+        Assert.Equal(1366, root["registration"]!["drivers"]!["camoucat"]!["max_width"]!.GetValue<int>());
+        Assert.Null(root["registration"]!["drivers"]!["camoufox"]);
+        Assert.Equal("camoucat", root["paypal_browser"]!["browser_engine"]!.GetValue<string>());
     }
 
     [Fact]

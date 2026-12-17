@@ -142,7 +142,7 @@ class RuleMatching(unittest.TestCase):
         samples = {
             "empty batch gate locks": "payment_batch_locks/gates/b/slot-0.lock",
             "empty payment-operation gate locks": ("payment_operations/gates/payment-operation-abc123/slot-0.lock"),
-            "browser profiles": "browser_profiles/camoufox/p/default/x.json",
+            "browser profiles": "browser_profiles/camoucat/p/default/x.json",
             "per-batch payment artifacts": "payment_batches/gcash_1.json",
             "rotated payment run trails": "payment_link_runs.20261020T120000Z.jsonl",
             "one-off scan snapshots": "promotion_scan.json",

@@ -21,7 +21,7 @@ from ..base import BrowserRegistrationError
 from ..browser_flow.decisions import DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH
 from ..browser_session import PlaywrightBrowserSession
 from ..stealth import apply_playwright_stealth
-from ..platform_patches import camoufox_launch_env
+from ..platform_patches import camoucat_launch_env
 
 logger = logging.getLogger(__name__)
 
@@ -243,7 +243,7 @@ class CloakBrowserSession(ConnectedPlaywrightSession):
         super().close()
 
 
-# Firefox (Camoufox) cannot spawn renderer/content processes on some Windows
+# Firefox (Camoucat) cannot spawn renderer/content processes on some Windows
 # hosts while the content sandbox is enabled.  The failure mode is subtle: the
 # browser process starts fine and Juggler reports "listening to the pipe", but
 # every ``new_context().new_page()`` call then hangs forever (Playwright's
@@ -252,13 +252,13 @@ class CloakBrowserSession(ConnectedPlaywrightSession):
 # mapping default framebuffer, no dt") is the only hint in the browser log.
 #
 # The existing opt-out is passed only in the child's launch environment by
-# platform_patches.camoufox_launch_env; the parent environment is untouched.
+# platform_patches.camoucat_launch_env; the parent environment is untouched.
 
 
-class CamoufoxBrowserSession(ConnectedPlaywrightSession):
-    """Browser session backed by the Camoufox anti-detect engine.
+class CamoucatBrowserSession(ConnectedPlaywrightSession):
+    """Browser session backed by the Camoucat anti-detect engine.
 
-    Camoufox provides a hardened Firefox with built-in fingerprint injection,
+    Camoucat provides a hardened Firefox with built-in fingerprint injection,
     GeoIP-aware locale/timezone, and humanized input.  This wrapper follows
     the same contract as ``CloakBrowserSession``: a thin ``__enter__`` that
     launches the browser, sets ``self.browser``/``self.context``/``self.page``,
@@ -266,47 +266,47 @@ class CamoufoxBrowserSession(ConnectedPlaywrightSession):
     unchanged.
     """
 
-    # Camoufox cannot do lightweight per-account context reuse the way the stock
-    # Playwright driver can.  Its sync API owns one event loop per ``Camoufox``
-    # object (see camoufox.sync_api.Camoufox.__exit__'s #82 note): tearing the
-    # loop down requires ``Camoufox.__exit__`` -> ``PlaywrightContextManager.
+    # Camoucat cannot do lightweight per-account context reuse the way the stock
+    # Playwright driver can.  Its sync API owns one event loop per ``Camoucat``
+    # object (see camoucat.sync_api.Camoucat.__exit__'s #82 note): tearing the
+    # loop down requires ``Camoucat.__exit__`` -> ``PlaywrightContextManager.
     # __exit__``.  The ``release_account_context`` / ``renew_account_context``
     # methods inherited from ``PlaywrightBrowserSession`` only close
     # ``self.context`` and leave that loop running, which leaks a "running"
     # asyncio loop into the caller thread.  The next retry's
-    # ``Camoufox(**options).__enter__()`` then dies with
+    # ``Camoucat(**options).__enter__()`` then dies with
     # "It looks like you are using Playwright Sync API inside the asyncio loop"
     # because the caller thread still has a live loop.
     #
     # Declaring these as unsupported (None) makes the browser process pool fall
     # back to a full ``close()`` + relaunch on every account, which is the only
-    # safe reuse model for Camoufox and stops the loop from leaking between
+    # safe reuse model for Camoucat and stops the loop from leaking between
     # retry attempts.
     release_account_context = None  # type: ignore[assignment]
     renew_account_context = None  # type: ignore[assignment]
 
     def __init__(self, *, config: Mapping[str, Any], **kwargs: Any) -> None:
         super().__init__(data_saver_config=config, **kwargs)
-        self.driver_config = _driver_config(config, "camoufox")
+        self.driver_config = _driver_config(config, "camoucat")
         self._persistent = False
-        self._camoufox_ctx = None
+        self._camoucat_ctx = None
         self._proxy_bridge_closer = None
         self._owned_profile: str | None = None
         self._launch_succeeded = False
 
     def __enter__(self):
         try:
-            # Camoufox 0.5+ ships its own Screen dataclass with `.as_conditions()`
+            # Camoucat 0.5+ ships its own Screen dataclass with `.as_conditions()`
             # for fpgen; browserforge's Screen lacks it and fails on launch.
-            from camoufox.fingerprints import Screen
-            from camoufox.sync_api import Camoufox
+            from camoucat.fingerprints import Screen  # pyright: ignore[reportMissingImports] -- camoucat's submodules are a runtime alias of camoucore.camoucat
+            from camoucat.sync_api import Camoucat  # pyright: ignore[reportMissingImports] -- camoucat's submodules are a runtime alias of camoucore.camoucat
         except ImportError as exc:
-            raise BrowserRegistrationError("browser_dependency_missing", "camoufox") from exc
+            raise BrowserRegistrationError("browser_dependency_missing", "camoucat") from exc
         raw_proxy = self.proxy if bool(self.driver_config.get("use_proxy", True)) else ""
-        # Bridge the proxy for browser consumption.  Camoufox (Firefox) cannot
+        # Bridge the proxy for browser consumption.  Camoucat (Firefox) cannot
         # consume authenticated HTTP proxies directly; proxy_for_browser creates
         # a local SOCKS5 endpoint that the browser can use.  This matches the
-        # pattern in paypal_auto._try_browser_pay_camoufox.
+        # pattern in paypal_auto._try_browser_pay_camoucat.
         browser_proxy = ""
         closer = None
         proxy_bridge = None
@@ -327,7 +327,7 @@ class CamoufoxBrowserSession(ConnectedPlaywrightSession):
                 using_bridge = needs_bridge(raw_proxy)
                 browser_proxy, closer = proxy_for_browser(raw_proxy)
         self._proxy_bridge_closer = closer
-        # Camoufox's GeoIP detection cannot work through a local SOCKS5 bridge
+        # Camoucat's GeoIP detection cannot work through a local SOCKS5 bridge
         # (it fails with "InvalidIP: Failed to get IP address").  When bridging,
         # disable GeoIP and fall back to the configured locale/timezone.
         configured_geoip = bool(self.driver_config.get("geoip", True))
@@ -357,7 +357,7 @@ class CamoufoxBrowserSession(ConnectedPlaywrightSession):
         configured_locale = str(self.driver_config.get("locale") or "").strip()
         configured_timezone = str(self.driver_config.get("timezone") or "").strip()
         # With GeoIP enabled (direct proxy, no bridge), leaving these unset lets
-        # Camoufox align language, timezone and WebRTC with the proxy exit.
+        # Camoucat align language, timezone and WebRTC with the proxy exit.
         # When GeoIP is disabled (bridged proxy), fall back to configured or
         # global defaults so the browser has a consistent environment.
         locale = configured_locale or ("" if geoip else self.locale)
@@ -369,7 +369,7 @@ class CamoufoxBrowserSession(ConnectedPlaywrightSession):
         if locale:
             options["locale"] = locale
         if timezone:
-            # Camoufox passes unrecognised launch options through to Playwright's
+            # Camoucat passes unrecognised launch options through to Playwright's
             # ``launch_persistent_context``, which accepts ``timezone_id`` -- so
             # this belongs in the launch options.  It used to be assigned onto
             # the context afterwards, which was a no-op: Playwright's
@@ -379,51 +379,51 @@ class CamoufoxBrowserSession(ConnectedPlaywrightSession):
             options["timezone_id"] = timezone
         # Registration never needs WebRTC, and an unspoofed ICE candidate hands
         # any page our real egress IP -- the geo check only inspects the HTTP
-        # exit, so this leak would otherwise pass every audit.  Camoufox turns
+        # exit, so this leak would otherwise pass every audit.  Camoucat turns
         # this into the Firefox pref ``media.peerconnection.enabled=false``.
         if bool(self.driver_config.get("block_webrtc", True)):
             options["block_webrtc"] = True
         user_data_dir = str(self.driver_config.get("user_data_dir") or "").strip()
         try:
             # Use persistent_context with a temp profile when no explicit
-            # user_data_dir is configured. We own this directory, not Camoufox:
+            # user_data_dir is configured. We own this directory, not Camoucat:
             # its context manager closes the process but preserves profiles.
             import tempfile
 
             if not user_data_dir:
-                self._owned_profile = tempfile.mkdtemp(prefix="camoufox_reg_")
+                self._owned_profile = tempfile.mkdtemp(prefix="camoucat_reg_")
             tmp_profile = user_data_dir or self._owned_profile
             options["persistent_context"] = True
             options["user_data_dir"] = tmp_profile
             # See the MOZ_DISABLE_CONTENT_SANDBOX note above: without it every
             # new_page() call hangs forever on affected hosts.
-            options["env"] = camoufox_launch_env(self.driver_config)
+            options["env"] = camoucat_launch_env(self.driver_config)
             # GeoIP is deliberately disabled for bridged proxies: the bridge
             # is a local SOCKS5 endpoint, so geolocating the proxy IP is
             # meaningless (locale/timezone fall back to the configured values
-            # instead). Camoufox still fires its "pass geoip=True" LeakWarning
+            # instead). Camoucat still fires its "pass geoip=True" LeakWarning
             # for proxy+geoip=False, a known false positive for this design —
             # silence it here rather than in the global warnings filters.
             launch_warnings = warnings.catch_warnings() if browser_proxy and not geoip else contextlib.nullcontext()
             with launch_warnings:
                 if browser_proxy and not geoip:
                     warnings.filterwarnings("ignore", message=".*geoip=True.*")
-                self._camoufox_ctx = Camoufox(**options)
-                self.context = self._camoufox_ctx.__enter__()
+                self._camoucat_ctx = Camoucat(**options)
+                self.context = self._camoucat_ctx.__enter__()
             self._persistent = True
             self.browser = getattr(self.context, "browser", None) or self.context
             pages = list(getattr(self.context, "pages", []) or [])
             self.page = pages[0] if pages else self.context.new_page()
-            # Camoufox's ``__enter__`` returns a ``Browser``; the timeout setter
+            # Camoucat's ``__enter__`` returns a ``Browser``; the timeout setter
             # lives on the context Playwright creates for it.
             set_default_timeout = getattr(self.context, "set_default_timeout", None)
             if callable(set_default_timeout):
                 set_default_timeout(self.timeout_ms)
-            # Camoufox is a C++-level anti-detect Firefox build: applying
+            # Camoucat is a C++-level anti-detect Firefox build: applying
             # Chrome-targeted playwright-stealth init scripts injects
             # ``window.chrome`` and ``navigator.vendor='Google Inc.'``, which
             # creates an immediate Firefox/Chrome contradiction.
-            self.stealth_status = {"playwright_stealth": False, "reason": "skipped_for_camoufox"}
+            self.stealth_status = {"playwright_stealth": False, "reason": "skipped_for_camoucat"}
             self._attach_data_saver(bridge=proxy_bridge)
             self._launch_succeeded = True
             return self
@@ -432,7 +432,7 @@ class CamoufoxBrowserSession(ConnectedPlaywrightSession):
             raise
         except Exception as exc:
             self.close()
-            raise BrowserRegistrationError("camoufox_launch_failed", f"{type(exc).__name__}: {exc}") from exc
+            raise BrowserRegistrationError("camoucat_launch_failed", f"{type(exc).__name__}: {exc}") from exc
 
     @staticmethod
     def _bridged_geo_locale_timezone(
@@ -442,9 +442,9 @@ class CamoufoxBrowserSession(ConnectedPlaywrightSession):
         locale: str,
         timezone: str,
     ) -> tuple[str, str]:
-        """Align a bridged Camoufox launch with the egress we already measured.
+        """Align a bridged Camoucat launch with the egress we already measured.
 
-        Camoufox's own GeoIP is meaningless behind a local SOCKS5 bridge (it
+        Camoucat's own GeoIP is meaningless behind a local SOCKS5 bridge (it
         sees ``127.0.0.1``), so a bridged launch has to be told where it exits.
         The orchestrator normally supplies that via ``self.locale``, but a
         session built directly (CLI, scripts, tests, the browser pool) has no
@@ -477,11 +477,11 @@ class CamoufoxBrowserSession(ConnectedPlaywrightSession):
     def close(self) -> None:
         keep_open = self._launch_succeeded and bool(self.driver_config.get("keep_browser_open", False))
         if keep_open:
-            # Exiting the camoufox context manager would kill the browser the
+            # Exiting the camoucat context manager would kill the browser the
             # operator explicitly asked to keep, so the process and its temp
             # profile directory stay alive by design -- but visibly.
             logger.warning(
-                "camoufox keep_browser_open=True: browser and temp profile "
+                "camoucat keep_browser_open=True: browser and temp profile "
                 "left running for operator inspection; close it manually to "
                 "free the process, driver handle and profile directory"
             )
@@ -490,15 +490,15 @@ class CamoufoxBrowserSession(ConnectedPlaywrightSession):
             self.browser = None
             self._playwright = None
             return
-        # Properly exit the Camoufox context manager so the browser process
+        # Properly exit the Camoucat context manager so the browser process
         # and temp profile are cleaned up.  Without this, residual processes
         # prevent subsequent launches within the same batch.
-        if self._camoufox_ctx is not None:
+        if self._camoucat_ctx is not None:
             try:
-                self._camoufox_ctx.__exit__(None, None, None)
+                self._camoucat_ctx.__exit__(None, None, None)
             except Exception as exc:
                 logger.debug("managed browser session cleanup ignored: %s", exc)
-            self._camoufox_ctx = None
+            self._camoucat_ctx = None
         # Close the proxy bridge if one was started.
         if self._proxy_bridge_closer is not None:
             try:
@@ -515,7 +515,7 @@ class CamoufoxBrowserSession(ConnectedPlaywrightSession):
                 self._owned_profile = None
             except OSError as exc:
                 # Keep ownership so a later close can retry a Windows file lock.
-                logger.warning("camoufox temporary profile cleanup failed: %s", type(exc).__name__)
+                logger.warning("camoucat temporary profile cleanup failed: %s", type(exc).__name__)
             else:
                 self._owned_profile = None
 

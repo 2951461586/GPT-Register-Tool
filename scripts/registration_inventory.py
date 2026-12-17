@@ -45,7 +45,7 @@ def cleanup_inventory(runtime: Path) -> dict:
         if (
             path.suffix == ".py"
             or name.startswith("venv_install")
-            or (path.suffix == ".log" and name.startswith(("camoufox_", "cloak_", "_")))
+            or (path.suffix == ".log" and name.startswith(("camoucat_", "cloak_", "_")))
         ):
             group = "review_debug_artifacts"
         elif path.suffix in {".sqlite3", ".db"} or "backup" in name or ".pre_" in name:

@@ -6,12 +6,12 @@ def test_browser_context_applies_driver_overrides():
         {
             "registration": {
                 "browser_headless": False,
-                "drivers": {"camoufox": {"headless": True, "start_url": "https://example.test"}},
+                "drivers": {"camoucat": {"headless": True, "start_url": "https://example.test"}},
             },
             "chatgpt": {"chat_base_url": "https://chat.example", "auth_base_url": "https://auth.example"},
             "email_registration": {"otp_timeout": 42},
         },
-        "camoufox",
+        "camoucat",
         None,
     )
     assert context.headless is True

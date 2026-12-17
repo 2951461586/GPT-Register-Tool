@@ -59,7 +59,7 @@
 
 | 模块 | 核心能力 |
 | --- | --- |
-| **双泳道注册与接码** | 协议直连 + 多浏览器驱动（Playwright / Camoufox / Roxy / Cloak），接入 ReMail、Smailr、CFWorker、Graph/IMAP、Gmail、iCloud 邮箱池与 SMSBower / HeroSMS / Grizzly / NexSMS 手机接码；支持并发脉冲调度、断点续跑与 AT HTTP 200 验真 |
+| **双泳道注册与接码** | 协议直连 + 多浏览器驱动（Playwright / Camoucat / Roxy / Cloak），接入 ReMail、Smailr、CFWorker、Graph/IMAP、Gmail、iCloud 邮箱池与 SMSBower / HeroSMS / Grizzly / NexSMS 手机接码；支持并发脉冲调度、断点续跑与 AT HTTP 200 验真 |
 | **协议一致性与风控隔离** | 账号 ↔ 代理会话槽绑定，指纹语言与时区随出口 GeoIP 自动对齐；内置进程内 Sentinel Token 签发、网络三段预检与 403/429 熔断保护，避免无效消耗邮箱或 OTP |
 | **存量测活与账号治理** | Session JSON + SQLite 双层索引；支持并发测活、离线 JWT 快速巡检（`--inspect-accounts`）、401 分层重登恢复、2FA 自动登记、Plus 与 GPT Team 5 席位试用资格探测，以及 Codex / CPA / SUB2API 一键导入导出 |
 | **16 种提链与协议卡付** | 15 种 Plus 支付方式经 `sms_tool/pay_link/extract_server.py` 对接外部提链服务；原生内置 GPT Team 5 席位试用托管提链（`team_trial`）与非验证码 Stripe `cs_` / ChatGPT `oaics_` 协议直付引擎，遇 3DS 挑战自动中止并交还链接 |
@@ -175,7 +175,7 @@ powershell -ExecutionPolicy Bypass -File .\SmsWorkbench\build_dotnet.ps1
 - `playwright`：本机 Chromium，通过 Playwright 启动。
 - `roxy`：连接本机 RoxyBrowser API 创建/打开 Profile，再通过 CDP 接管。
 - `cloak`：调用已安装的 CloakBrowser Python SDK。
-- `camoufox`：调用已安装的 Camoufox 反检测浏览器（**当前默认浏览器驱动**）。
+- `camoucat`：调用已安装的 Camoucat 反检测浏览器（**当前默认浏览器驱动**）。
 
 RoxyBrowser 的 API/会话配置位于同一设置页的独立分区；CloakBrowser 的 License Key、持久化目录和指纹参数也在那里配置。未配置所选驱动的必需字段时，任务会返回脱敏的配置错误，不会回退到协议注册。浏览器驱动不绕过 CAPTCHA；遇到人工挑战会以 `manual_challenge_required` 结束，保留现有账号状态。
 

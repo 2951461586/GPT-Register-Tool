@@ -8,7 +8,7 @@ from ..base import BROWSER_REGISTRATION_DRIVERS, BrowserRegistrationError, norma
 from ..browser_session import PlaywrightBrowserSession
 from ..platform_patches import MOZ_DISABLE_CONTENT_SANDBOX as MOZ_DISABLE_CONTENT_SANDBOX
 from .managed import (
-    CamoufoxBrowserSession,
+    CamoucatBrowserSession,
     CloakBrowserSession,
     RoxyBrowserSession,
     curl_requests as curl_requests,
@@ -19,7 +19,7 @@ from .probe import verify_browser_proxy_country
 
 _BROWSER_SESSION_FACTORIES: dict[str, Callable[..., PlaywrightBrowserSession]] = {
     "cloak": CloakBrowserSession,
-    "camoufox": CamoufoxBrowserSession,
+    "camoucat": CamoucatBrowserSession,
     "roxy": RoxyBrowserSession,
 }
 assert set(_BROWSER_SESSION_FACTORIES) == BROWSER_REGISTRATION_DRIVERS - {"playwright"}
@@ -44,7 +44,7 @@ def create_browser_session(
     if driver == "protocol":
         raise BrowserRegistrationError("unsupported_registration_driver", "protocol")
     config = _inject_browser_profile(config, driver, browser_identity)
-    # P1-3: let the pooled screen size reach Camoufox (it used to be pinned to a
+    # P1-3: let the pooled screen size reach Camoucat (it used to be pinned to a
     # hardcoded 1280x900). Playwright consumes the same value as its viewport
     # below; provider-owned drivers get None and are left untouched.
     config = _inject_screen_size(config, driver, viewport)
@@ -69,7 +69,7 @@ def create_browser_session(
 
 
 __all__ = [
-    "CamoufoxBrowserSession",
+    "CamoucatBrowserSession",
     "CloakBrowserSession",
     "RoxyBrowserSession",
     "create_browser_session",

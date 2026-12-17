@@ -216,7 +216,7 @@ def test_single_row_quota_probe_uses_the_merged_account_payload(monkeypatch):
         "fingerprint_key": "chrome136-win10",
         "device_id": "dev-123",
         "proxy_affinity": {"host": "proxy.example", "port": 8080, "country": "US"},
-        "browser_identity": {"driver": "camoufox"},
+        "browser_identity": {"driver": "camoucat"},
     }
     payload = {
         "email": "single@example.com",

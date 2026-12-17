@@ -98,7 +98,7 @@ Each progress row also carries `batch_id`, attempt number, driver, safe proxy
 audit, failure class, immediate retryability, future-batch eligibility, guard
 disposition, and registration state. Protocol and browser registration use the
 same audit shape. Browser results additionally include driver capability
-metadata so orchestration can distinguish Camoufox's full-process recycle from
+metadata so orchestration can distinguish Camoucat's full-process recycle from
 Playwright context reuse.
 
 When synchronous promotion checking is requested, the registration command

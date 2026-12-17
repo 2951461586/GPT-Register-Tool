@@ -209,7 +209,7 @@ class RegistrationProgressTests(unittest.TestCase):
                         "success": False,
                         "error": "browser_email_verification_stuck",
                         "browser_diagnostics": {
-                            "driver": "camoufox",
+                            "driver": "camoucat",
                             "url_path": "/u/email-verification",
                             "verification_inputs": 1,
                         },
@@ -217,7 +217,7 @@ class RegistrationProgressTests(unittest.TestCase):
                 )
             stored = json.loads(path.read_text(encoding="utf-8").strip())
             self.assertEqual(stored["browser_diagnostics"]["url_path"], "/u/email-verification")
-            self.assertEqual(stored["browser_diagnostics"]["driver"], "camoufox")
+            self.assertEqual(stored["browser_diagnostics"]["driver"], "camoucat")
 
     def test_success_and_undiagnosed_rows_omit_browser_diagnostics(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -227,7 +227,7 @@ class RegistrationProgressTests(unittest.TestCase):
                 progress.persist(
                     {
                         "success": True,
-                        "browser_diagnostics": {"driver": "camoufox", "url_path": "/"},
+                        "browser_diagnostics": {"driver": "camoucat", "url_path": "/"},
                     }
                 )
                 progress_no_diag = registration_progress.RegistrationProgress("second@example.com")

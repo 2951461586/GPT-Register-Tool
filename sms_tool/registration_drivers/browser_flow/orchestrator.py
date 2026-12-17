@@ -38,7 +38,7 @@ from typing import Any
 def _goto_with_retry(page: Any, url: str, *, timeout_ms: int, attempts: int = 2) -> int:
     """Navigate with bounded recovery for transient proxy/edge failures.
 
-    Camoufox can abort a ``domcontentloaded`` navigation after the document
+    Camoucat can abort a ``domcontentloaded`` navigation after the document
     has already committed. A retry using ``commit`` lets the state classifier
     inspect that document instead of treating the abort as an account failure.
     """
@@ -123,7 +123,7 @@ def run_browser_registration(
     try:
         # Admission must happen before a browser process/context is allocated.
         # Acquiring at the later AUTH_FLOW transition let queued workers hold
-        # idle Camoufox instances while the auth cap was saturated.
+        # idle Camoucat instances while the auth cap was saturated.
         registration_progress.admit_registration_stage("auth_flow")
         with flow_steps._browser_session_scope(
             driver_name=driver_name,

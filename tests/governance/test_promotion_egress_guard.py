@@ -327,14 +327,14 @@ def test_missing_browser_context_degrades_to_protocol_instead_of_failing(monkeyp
 
     The batch used to answer ``browser_context_unavailable`` for every such
     account. That is an *environment* error reported as a per-account verdict:
-    a machine without Playwright/Camoufox marked every browser-registered
+    a machine without Playwright/Camoucat marked every browser-registered
     account 检测失败. The probe now runs over the protocol transport (same AT,
     same saved fingerprint via ``bind_account_identity``) and records the
     degradation, matching what the liveness batch already does.
     """
     from contextlib import nullcontext
 
-    identity = {"browser_identity": {"driver": "camoufox"}}
+    identity = {"browser_identity": {"driver": "camoucat"}}
     monkeypatch.setattr(promotion_batch, "CFG", {})
     monkeypatch.setattr(
         "sms_tool.storage.get_account_record",
@@ -365,7 +365,7 @@ def test_available_browser_context_is_still_used(monkeypatch):
     """The fallback must not replace the browser path when it works."""
     from contextlib import nullcontext
 
-    identity = {"browser_identity": {"driver": "camoufox"}}
+    identity = {"browser_identity": {"driver": "camoucat"}}
     monkeypatch.setattr(promotion_batch, "CFG", {})
     monkeypatch.setattr(
         "sms_tool.storage.get_account_record",

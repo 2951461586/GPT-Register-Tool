@@ -201,7 +201,7 @@ public sealed class DesktopWindowSmokeTests
                 && editor.DataContext is SettingFieldViewModel field
                 && field.Key == "registration_driver");
         // Keep in sync with SettingsCatalog's registration_driver options:
-        // protocol / playwright / roxy / cloak / camoufox.
+        // protocol / playwright / roxy / cloak / camoucat.
         Assert.Equal(5, driverEditor.Items.Count);
         Assert.True(contentScrollViewer.ScrollableHeight > 0);
         Assert.Equal(Visibility.Visible, outerVerticalBar.Visibility);

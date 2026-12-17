@@ -35,7 +35,7 @@ body:
       label: 涉及哪条链路
       options:
         - 协议注册（protocol 驱动）
-        - 浏览器注册（playwright / camoufox / cloak / roxy）
+        - 浏览器注册（playwright / camoucat / cloak / roxy）
         - 邮箱 / OTP（ReMail / iCloud / CFWorker / Graph / IMAP）
         - 协议支付 / 支付链接提取
         - 账号管理与测活

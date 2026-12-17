@@ -19,7 +19,7 @@ This is a **ratchet, not a cleanup task**. Every delayed import is frozen by
 ``startup``
     The importer is the CLI/command seam (``cli.py``, ``commands/``,
     ``cli_parsers/``) or the target is a heavy optional stack (``requests``,
-    ``curl_cffi``, ``playwright``, ``camoufox``, ``psutil``, ...): paying for it
+    ``curl_cffi``, ``playwright``, ``camoucat``, ``psutil``, ...): paying for it
     at import time would slow every command, including ``--help``.
 ``provider``
     The target is a provider/browser subsystem (``providers.*``,
@@ -101,7 +101,7 @@ HEAVY_TARGETS: frozenset[str] = frozenset(
         "requests",
         "curl_cffi",
         "playwright",
-        "camoufox",
+        "camoucat",
         "nodriver",
         "selenium",
         "cloakbrowser",

@@ -58,9 +58,9 @@ class BuildRegistrationFailureResultTests(unittest.TestCase):
         result = build_registration_failure_result(
             error="registration_cancelled",
             registration_state="cancelled",
-            extra={"registration_driver": "camoufox", "browser_diagnostics": {"dom": []}},
+            extra={"registration_driver": "camoucat", "browser_diagnostics": {"dom": []}},
         )
-        self.assertEqual(result["registration_driver"], "camoufox")
+        self.assertEqual(result["registration_driver"], "camoucat")
         self.assertEqual(result["browser_diagnostics"], {"dom": []})
         self.assertEqual(result["registration_state"], "cancelled")
 
@@ -133,9 +133,9 @@ class BuildRegistrationResultTests(unittest.TestCase):
             success=False,
             registration_mode="browser",
             registration_state="failed",
-            extra={"registration_driver": "camoufox"},
+            extra={"registration_driver": "camoucat"},
         )
-        self.assertEqual(result["registration_driver"], "camoufox")
+        self.assertEqual(result["registration_driver"], "camoucat")
         self.assertFalse(result["success"])
 
     def test_free_text_fields_are_sanitized(self):

@@ -43,7 +43,7 @@ def _browser_access_token_probe(browser: Any, account: Mapping[str, Any], *, tim
             mode="browser",
             transport_ok=False,
         )
-    if os.environ.get("CAMOUFOX_PROBE_TRACE"):
+    if os.environ.get("CAMOUCAT_PROBE_TRACE"):
         try:
             page_url = str(getattr(getattr(browser, "page", None), "url", "") or "")
         except Exception:
@@ -88,7 +88,7 @@ def _browser_access_token_probe(browser: Any, account: Mapping[str, Any], *, tim
             status_code = (
                 int(payload.get("status") or payload.get("status_code") or 0) if isinstance(payload, Mapping) else 0
             )
-            if os.environ.get("CAMOUFOX_PROBE_TRACE"):
+            if os.environ.get("CAMOUCAT_PROBE_TRACE"):
                 logger.warning(
                     "[AT_PROBE_TRACE] raw payload status=%s body=%s",
                     status_code,
