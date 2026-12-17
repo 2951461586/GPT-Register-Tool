@@ -33,6 +33,13 @@ Current release notes: [v2026.12.08](./docs/releases/release-v2026.12.08.md)
 
 ## Sponsor
 
+### Oxylabs
+
+<a href="https://oxylabs.go2cloud.org/aff_c?offer_id=7&aff_id=2970"><img width="728" height="90" alt="Oxylabs" src="./docs/sponsors/oxylabs.png" /></a>
+
+- [Oxylabs Global](https://oxylabs.go2cloud.org/aff_c?offer_id=7&aff_id=2970): 100M+ residential IPs, 2M+ datacenter IPs and 4G mobile proxies across 195+ countries/regions, with country and city-level targeting for account registration, cross-border operations and data collection.
+- [Oxylabs China](https://oxylabs.go2cloud.org/aff_c?offer_id=17&aff_id=2970): residential, datacenter and mobile proxies for the China market with a Chinese dashboard for localized onboarding.
+
 ### Tencent Cloud International
 
 <a href="https://www.tencentcloud.com/act/pro/cps?intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd"><img width="1024" height="120" alt="Tencent Cloud International" src="./docs/sponsors/tencentcloud.png" /></a>

@@ -34,6 +34,13 @@
 
 ## 赞助商
 
+### Oxylabs
+
+<a href="https://oxylabs.go2cloud.org/aff_c?offer_id=7&aff_id=2970"><img width="728" height="90" alt="Oxylabs" src="./docs/sponsors/oxylabs.png" /></a>
+
+- [Oxylabs 全球版](https://oxylabs.go2cloud.org/aff_c?offer_id=7&aff_id=2970)：100M+ 住宅 IP、2M+ 数据中心 IP 与 4G 移动代理，覆盖 195+ 国家/地区，支持国家与城市级定向，适合账号注册、跨境业务与数据采集。
+- [Oxylabs China 版](https://oxylabs.go2cloud.org/aff_c?offer_id=17&aff_id=2970)：面向中国市场的住宅 / 数据中心 / 移动代理，搭配中文控制台，本地化接入更省心。
+
 ### 腾讯云国际站
 
 <a href="https://www.tencentcloud.com/act/pro/cps?intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd"><img width="1024" height="120" alt="腾讯云国际站" src="./docs/sponsors/tencentcloud.png" /></a>
