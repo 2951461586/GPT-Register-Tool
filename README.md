@@ -34,6 +34,13 @@
 
 ## 赞助商
 
+### IPOasis
+
+<img width="1024" height="120" alt="IPOasis 全球代理" src="./docs/sponsors/ipoasis.png" />
+
+[IPOasis](https://www.ipoasis.com/?utm_source=github&utm_medium=sponsor&utm_campaign=github_sponsor&utm_content=GPT-Register-Tool) 覆盖全球 195+ 个国家和地区，拥有 8000 万+ IP 资源，提供动态住宅、静态住宅、移动及数据中心代理。<br>
+支持灵活的地区定位与购买规格选择，提供稳定可靠的代理连接，满足账号管理、网页自动化和数据采集等多种需求。[立即免费试用 IPOasis](https://www.ipoasis.com/?utm_source=github&utm_medium=sponsor&utm_campaign=github_sponsor&utm_content=GPT-Register-Tool)，解锁灵活可靠的全球代理资源。
+
 ### Oxylabs
 
 <a href="https://oxylabs.go2cloud.org/aff_c?offer_id=7&aff_id=2970"><img width="728" height="90" alt="Oxylabs" src="./docs/sponsors/oxylabs.png" /></a>

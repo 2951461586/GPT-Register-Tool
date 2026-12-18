@@ -33,6 +33,13 @@ Current release notes: [v2026.12.08](./docs/releases/release-v2026.12.08.md)
 
 ## Sponsor
 
+### IPOasis
+
+<img width="1024" height="120" alt="IPOasis global proxy" src="./docs/sponsors/ipoasis.png" />
+
+[IPOasis](https://www.ipoasis.com/?utm_source=github&utm_medium=sponsor&utm_campaign=github_sponsor&utm_content=GPT-Register-Tool) covers 195+ countries and regions with 80M+ IPs across rotating residential, static residential, mobile, and datacenter proxies.<br>
+With flexible geo-targeting, customizable plans, and stable connections for account management, web automation, and data collection, [start your free IPOasis trial](https://www.ipoasis.com/?utm_source=github&utm_medium=sponsor&utm_campaign=github_sponsor&utm_content=GPT-Register-Tool) to unlock reliable global proxy resources.
+
 ### Oxylabs
 
 <a href="https://oxylabs.go2cloud.org/aff_c?offer_id=7&aff_id=2970"><img width="728" height="90" alt="Oxylabs" src="./docs/sponsors/oxylabs.png" /></a>
