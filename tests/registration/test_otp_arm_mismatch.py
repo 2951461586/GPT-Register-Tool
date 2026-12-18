@@ -10,13 +10,16 @@ P2-2, ``docs/audits/landings/landing-2026-10-08-signin-*.md``).
 Three pieces must line up or the change is inert:
 
 1. ``auth_state.passwordless_arm_armed`` reads the dump;
-2. ``registration_otp_stages.wait_email_otp`` writes the ``arm_mismatch`` suffix;
+2. ``registration_otp_stages.wait_email_otp`` polls the mailbox on the password
+   lane instead of aborting with ``email_otp_send_stuck`` when the server left a
+   pending passwordless dispatch flag in the transaction;
 3. ``registration_pulse._is_otp_ban_signal`` short-circuits on that suffix
    **before** the ``otp_send_stuck`` substring it contains.
 """
 
 from __future__ import annotations
 
+from typing import Any, cast
 from unittest.mock import Mock
 
 import pytest
@@ -99,9 +102,13 @@ def _wait(dump, registration_mode):
     return str(excinfo.value)
 
 
-def test_the_password_lane_flags_the_arm_mismatch():
-    error = _wait(_summary(mode="passwordless_login"), "password")
-    assert error == f"email_otp_send_stuck:{OTP_ARM_MISMATCH_MARKER}"
+def test_the_password_lane_polls_instead_of_aborting_on_pending():
+    workflow = _workflow("password")
+    workflow.runtime.otp_send_dump = _summary(mode="passwordless_login")
+    cast(Any, workflow.r).otp_poll.poll = Mock(return_value="123456")
+    workflow.wait_email_otp()
+    assert workflow.runtime.email_code == "123456"
+    cast(Any, workflow.r).otp_poll.poll.assert_called_once()
 
 
 def test_the_passwordless_lane_keeps_the_plain_name():
@@ -110,8 +117,8 @@ def test_the_passwordless_lane_keeps_the_plain_name():
     assert error == "email_otp_send_stuck"
 
 
-def test_an_unreadable_arm_keeps_the_plain_name():
-    error = _wait(_summary(mode="login_challenge"), "password")
+def test_an_unreadable_arm_keeps_the_plain_name_on_the_passwordless_lane():
+    error = _wait(_summary(mode="login_challenge"), "passwordless")
     assert error == "email_otp_send_stuck"
 
 

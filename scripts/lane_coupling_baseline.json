@@ -33,6 +33,10 @@
     ],
     [
       "sms_tool.cli",
+      "sms_tool.cli_parsers.password"
+    ],
+    [
+      "sms_tool.cli",
       "sms_tool.cli_parsers.payment"
     ],
     [
@@ -66,6 +70,10 @@
     [
       "sms_tool.cli",
       "sms_tool.commands.helpers"
+    ],
+    [
+      "sms_tool.cli",
+      "sms_tool.commands.password_set"
     ]
   ],
   "registration_facade_fanout": [

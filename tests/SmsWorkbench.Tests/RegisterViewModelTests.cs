@@ -134,6 +134,7 @@ namespace SmsWorkbench.Tests
             Assert.False(options.Disable2fa);
             Assert.Equal("pool", options.Source);
             Assert.False(options.CheckPromotion);
+            Assert.False(options.PasswordMode);
         }
     }
 }

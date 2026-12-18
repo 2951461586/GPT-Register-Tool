@@ -26,6 +26,7 @@ namespace SmsWorkbench.Views
             ["importmail"] = ImportChataiMailbox,
             ["inbox"] = ViewInbox,
             ["changeemail"] = ChangeEmail,
+            ["setpassword"] = ChangePassword,
             ["importcpa"] = ImportPaidCpa,
             ["export"] = ExportAccounts,
             ["delete"] = DeleteSelected,

@@ -20,6 +20,7 @@ namespace SmsWorkbench.Models
         // TOTP enrollment while the UI said otherwise.
         public bool Disable2fa { get; set; }
         public bool CheckPromotion { get; set; }
+        public bool PasswordMode { get; set; }
     }
 
     /// <summary>What the operator chose in the account-scan dialog.</summary>

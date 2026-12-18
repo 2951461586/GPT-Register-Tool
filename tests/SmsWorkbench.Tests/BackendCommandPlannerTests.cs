@@ -70,6 +70,28 @@ public sealed class BackendCommandPlannerTests
     }
 
     [Fact]
+    public void CreateMailboxFileRegistration_WithPasswordMode_AddsRegistrationModePassword()
+    {
+        var plan = BackendCommandPlanner.CreateMailboxFileRegistration(
+            "测试", "--mailbox-file", "C:\\test.txt", 1, 1,
+            registrationAtOnly: true, proxyPool: Array.Empty<string>(), passwordMode: true);
+
+        int index = plan.Arguments.ToList().IndexOf("--registration-mode");
+        Assert.True(index >= 0);
+        Assert.Equal("password", plan.Arguments[index + 1]);
+    }
+
+    [Fact]
+    public void CreateMailboxFileRegistration_DefaultOmitsRegistrationMode()
+    {
+        var plan = BackendCommandPlanner.CreateMailboxFileRegistration(
+            "测试", "--mailbox-file", "C:\\test.txt", 1, 1,
+            registrationAtOnly: true, proxyPool: Array.Empty<string>());
+
+        Assert.DoesNotContain("--registration-mode", plan.Arguments);
+    }
+
+    [Fact]
     public void CreateRemailTargetRegistration_WithDisable2fa_AddsNo2faFlag()
     {
         var plan = BackendCommandPlanner.CreateRemailTargetRegistration(
@@ -229,6 +251,39 @@ public sealed class BackendCommandPlannerTests
 
             Assert.DoesNotContain("--phone-source", plan.Arguments);
         }
+    }
+
+    // ── Password setup ──────────────────────────────────────────────────
+
+    [Fact]
+    public void CreateSetPassword_IncludesWorkersForceAndEmailFile()
+    {
+        var plan = BackendCommandPlanner.CreateSetPassword(
+            new[] { "a@example.com", "b@example.com" },
+            workers: 5,
+            force: true,
+            proxyPool: new[] { "http://proxy:8080" });
+
+        Assert.Equal("批量设置密码(2)", plan.TaskName);
+        Assert.Contains("--set-password", plan.Arguments);
+        Assert.Contains("--set-password-force", plan.Arguments);
+        Assert.Contains("--set-password-workers", plan.Arguments);
+        Assert.Contains("5", plan.Arguments);
+        Assert.Contains("--email-file", plan.Arguments);
+        Assert.Contains("--desktop-ipc", plan.Arguments);
+        Assert.Single(plan.TempFiles);
+    }
+
+    [Fact]
+    public void CreateSetPassword_WithoutForce_OmitsForceFlag()
+    {
+        var plan = BackendCommandPlanner.CreateSetPassword(
+            new[] { "a@example.com" },
+            workers: 1,
+            force: false,
+            proxyPool: Array.Empty<string>());
+
+        Assert.DoesNotContain("--set-password-force", plan.Arguments);
     }
 
     // ── Account liveness ────────────────────────────────────────────────

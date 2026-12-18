@@ -4,9 +4,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="{loc:Tr Key='选中邮箱注册'}"
         Width="560"
-        Height="278"
+        Height="308"
         MinWidth="480"
-        MinHeight="260"
+        MinHeight="290"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource AppBg}">
@@ -22,6 +22,7 @@
         <ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
       <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
@@ -54,6 +55,13 @@
                 Grid.Row="3" Grid.Column="1"
                 Content="{loc:Tr Key='注册完成后查询试用优惠'}"
                 IsChecked="True"
+                Margin="0,0,0,10"
+                Foreground="{DynamicResource TextMain}"/>
+
+      <CheckBox x:Name="PasswordModeBox"
+                Grid.Row="4" Grid.Column="1"
+                Content="{loc:Tr Key='注册时设置密码（随机强密码）'}"
+                IsChecked="False"
                 Margin="0,0,0,10"
                 Foreground="{DynamicResource TextMain}"/>
     </Grid>

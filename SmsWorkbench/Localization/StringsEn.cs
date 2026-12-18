@@ -857,6 +857,16 @@ namespace SmsWorkbench.Localization
             ["对比度 AA {0:F1}:1"] = "Contrast AA {0:F1}:1",
             ["对比度偏低 {0:F1}:1"] = "Low contrast {0:F1}:1",
 
+            // ── Password setup ───────────────────────────────────────────────
+            ["注册时设置密码（随机强密码）"] = "Set a password during registration (random strong password)",
+            ["批量设置密码"] = "Batch set passwords",
+            ["同时重置已有密码账号"] = "Also reset accounts that already have a password",
+            ["密码通过邮箱验证码设置并自动生成，结果写回本地账号库。"] = "Passwords are set through the email verification code and generated automatically; the result is written back to the local account store.",
+            ["将为所选 {0} 个账号通过邮箱验证码设置密码。"] = "Set passwords for the {0} selected accounts via the email verification code.",
+            ["请先勾选要设置密码的账号。"] = "Select the accounts to set passwords for first.",
+            ["密码设置完成：成功 {0}，跳过 {1}，失败 {2}。"] = "Password setup finished: {0} succeeded, {1} skipped, {2} failed.",
+            ["密码设置部分失败：成功 {0}，跳过 {1}，失败 {2}。"] = "Password setup partially failed: {0} succeeded, {1} skipped, {2} failed.",
+
             // ── Phase 3: WorkflowStepper & placeholders ──────────────────────
             ["配置与报价"] = "Configure & quote",
             ["核账 / 提交"] = "Verify / submit",

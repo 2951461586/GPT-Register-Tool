@@ -327,6 +327,30 @@
     "sms_tool/transport/tls_fingerprint.py -> sms_tool.config": {
       "reason": "deferred",
       "why": "``_section`` falls back to the live ``CFG`` only when a caller passes no config; importing ``sms_tool.config`` at module scope would resolve the config shards while ``sms_tool.transport.tls_fingerprint`` is imported by the registration package itself"
+    },
+    "sms_tool/accounts/account_password_set.py -> sms_tool.auth_flow": {
+      "reason": "deferred",
+      "why": "密码补设 (2026-12-13): the batch password-set workflow is a leaf reached only from --set-password; keeping its cross-package protocol, mailbox, storage and operator-output dependencies function-local preserves the frozen accounts module-level edge counts."
+    },
+    "sms_tool/accounts/account_password_set.py -> sms_tool.codex": {
+      "reason": "deferred",
+      "why": "密码补设 (2026-12-13): the batch password-set workflow is a leaf reached only from --set-password; keeping its cross-package protocol, mailbox, storage and operator-output dependencies function-local preserves the frozen accounts module-level edge counts."
+    },
+    "sms_tool/accounts/account_password_set.py -> sms_tool.observability": {
+      "reason": "deferred",
+      "why": "密码补设 (2026-12-13): the batch password-set workflow is a leaf reached only from --set-password; keeping its cross-package protocol, mailbox, storage and operator-output dependencies function-local preserves the frozen accounts module-level edge counts."
+    },
+    "sms_tool/accounts/account_password_set.py -> sms_tool.storage": {
+      "reason": "deferred",
+      "why": "密码补设 (2026-12-13): the batch password-set workflow is a leaf reached only from --set-password; keeping its cross-package protocol, mailbox, storage and operator-output dependencies function-local preserves the frozen accounts module-level edge counts."
+    },
+    "sms_tool/accounts/account_password_set.py -> sms_tool.transport": {
+      "reason": "deferred",
+      "why": "密码补设 (2026-12-13): the batch password-set workflow is a leaf reached only from --set-password; keeping its cross-package protocol, mailbox, storage and operator-output dependencies function-local preserves the frozen accounts module-level edge counts."
+    },
+    "sms_tool/accounts/account_password_set.py -> sms_tool.mailbox": {
+      "reason": "deferred",
+      "why": "密码补设 (2026-12-13): mailbox pool fallback is only used when the stored account row has no inbox credentials; imported inside the lookup so the frozen accounts module-level edge count is preserved."
     }
   }
 }

@@ -163,7 +163,7 @@ Registration flows registered there are `username_password_create`
 Registered there are both checkout flows, and they are
 **not** interchangeable:
 
-- **Checkout create** mints `chatgpt_checkout` — `CHECKOUT_SENTINEL_FLOW` at `sms_tool/sentinel/client.py:63`, issued by `issue_checkout_sentinel` at `sms_tool/sentinel/client.py:835`.
+- **Checkout create** mints `chatgpt_checkout` — `CHECKOUT_SENTINEL_FLOW` at `sms_tool/sentinel/client.py:63`, issued by `issue_checkout_sentinel` at `sms_tool/sentinel/client.py:836`.
 - **Checkout approve** mints `checkout_session_approval` — `PPLinkExtractor._fresh_approval_sentinel` mints it at `sms_tool/paypal/extract.py:286` (the retired UPI approve lane previously used the same flow).
 
   🔴 **How to write a guardable pointer here** — two rules, both learned the hard
@@ -524,6 +524,18 @@ delta 0.0333 is inside the pre-registered 0.05, so `compare` returns
 the switch buys nothing and stays off. Note what this did **not** test -- the
 `otp_validate_sentinel` default (`false`, no pair at all) is unchanged.
 
+## Batch password setting (补设, `--set-password`)
+
+`--set-password`（WPF 侧栏/右键「批量设置密码」）通过邮箱验证码为账号批量设置或重置密码。
+账号先试探 `POST /api/accounts/password/send-otp`（body `{}`）：200 走已有密码的重置路径
+（`authorize/continue` → `/log-in/password?auth_page=...` → `password/send-otp {}` →
+邮箱验证码 → `password/reset`）；400 走真·无密码的新增路径（`GET /oauth/authorize` 带
+`post_login_add_password=true` → `/email-verification` → `email-otp/send` →
+邮箱验证码 → `password/add`）。有 2FA 的账号在验证码通过后用本地 `totp_secret` 完成
+`mfa_challenge`；成功后把新密码写入 `accounts.password` 与 session JSON。`--set-password-force`
+才会处理已有本地密码的账号，默认跳过它们。Sentinel flow 为 `password_reset`
+（`sms_tool/sentinel/client.py`）。
+
 ## Reference lane (default off)
 
 `registration.reference_lane` (default `false`, `sms_tool/registration/reference_lane.py`)
@@ -543,11 +555,15 @@ and turns on the existing toggles it needs (`registration_reference_lane.LANE_FL
 configs list every toggle explicitly. Markers: `Reference lane: pre-signin bootstrap`,
 `Anonymous bootstrap: statuses=...`, `Auth providers: status=...`.
 
-On this lane a `passwordless_email_otp_send_pending` flag left in the post-send
+On the reference lane **and the password lane**, a
+`passwordless_email_otp_send_pending` flag left in the post-send
 `client_auth_session` dump does **not** abort the run (`email_otp_send_stuck` is kept
-for the other lanes): the reference never reads it, and in the 2026-10-12 lane5 run
-all three runs stopped by it had a verification mail in the mailbox. Marker:
-`Email OTP send still shows pending; reference lane polls the mailbox anyway`.
+for the passwordless lane): the reference never reads it, and in the 2026-10-12
+lane5 run all three runs stopped by it had a verification mail in the mailbox.
+The password lane is included because `user/register` has already accepted the
+password there, so stopping before the mailbox poll spends the address for no
+reason. Marker: `Email OTP send still shows pending; reference lane polls the
+mailbox anyway` / `... password lane polls the mailbox anyway`.
 
 Sentinel is on SDK `20260810913b`. That SDK no longer folds the session-observer
 output into `token()`; the runner calls `sessionObserverToken(flow)` and emits it as

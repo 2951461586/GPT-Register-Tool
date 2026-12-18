@@ -276,14 +276,14 @@ _PENDING_DUMP = {
 }
 
 
-def _otp_workflow(config):
+def _otp_workflow(config, *, registration_mode="password"):
     workflow = RegistrationEmailWorkflow(
         RegistrationStateMachine(lambda *_: None),
         operations=Mock(),
         config=config,
     )
     workflow.runtime.resources.mailbox_service = Mock()
-    workflow.runtime.registration_mode = "password"
+    workflow.runtime.registration_mode = registration_mode
     workflow.runtime.otp_send_dump = _PENDING_DUMP
     workflow.runtime.otp_issued_after = 0
     return workflow
@@ -297,12 +297,19 @@ def test_reference_lane_polls_the_mailbox_even_when_dispatch_still_shows_pending
     cast(Any, workflow.r).otp_poll.poll.assert_called_once()
 
 
-def test_without_the_lane_a_pending_dispatch_still_stops_before_polling():
+def test_password_lane_polls_the_mailbox_even_when_dispatch_still_shows_pending():
+    workflow = _otp_workflow({"registration": {}}, registration_mode="password")
+    cast(Any, workflow.r).otp_poll.poll = Mock(return_value="123456")
+    workflow.wait_email_otp()
+    assert workflow.runtime.email_code == "123456"
+    cast(Any, workflow.r).otp_poll.poll.assert_called_once()
+
+
+def test_default_passwordless_lane_a_pending_dispatch_still_stops_before_polling():
     from sms_tool.registration.handlers import RegistrationAbort
 
-    workflow = _otp_workflow({"registration": {}})
+    workflow = _otp_workflow({"registration": {}}, registration_mode="passwordless")
     cast(Any, workflow.r).otp_poll.poll = Mock(return_value="123456")
-    cast(Any, workflow.r)._is_signup_password_step = Mock(return_value=True)
     with pytest.raises(RegistrationAbort):
         workflow.wait_email_otp()
     workflow.r.otp_poll.poll.assert_not_called()

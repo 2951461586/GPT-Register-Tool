@@ -56,6 +56,7 @@ namespace SmsWorkbench.Dialogs
                 Workers = workers,
                 Disable2fa = No2faBox.IsChecked == true,
                 CheckPromotion = PromotionBox.IsChecked == true,
+                PasswordMode = PasswordModeBox.IsChecked == true,
             };
             accept(selected);
             onCountChosen?.Invoke(count);

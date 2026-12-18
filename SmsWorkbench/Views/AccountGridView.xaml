@@ -201,6 +201,11 @@
                 <Path Style="{StaticResource MenuIconPath}" Data="{StaticResource Glyph.ChangeEmail}"/>
               </MenuItem.Icon>
             </MenuItem>
+            <MenuItem Header="{loc:Tr Key='批量设置密码'}" Command="{Binding PlacementTarget.DataContext.CtxSetPasswordCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Style="{StaticResource AccountContextMenuItemStyle}">
+              <MenuItem.Icon>
+                <Path Style="{StaticResource MenuIconPath}" Data="{StaticResource Glyph.Key}"/>
+              </MenuItem.Icon>
+            </MenuItem>
             <Separator/>
             <MenuItem Header="{loc:Tr Key='测活当前账号'}" Command="{Binding PlacementTarget.DataContext.CtxCheckAccountAliveCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" Style="{StaticResource AccountContextMenuItemStyle}">
               <MenuItem.Icon>

@@ -82,7 +82,8 @@ namespace SmsWorkbench
             IReadOnlyList<string> proxyPool,
             bool disable2fa = false,
             bool checkPromotion = false,
-            IReadOnlyList<string>? temporaryFiles = null)
+            IReadOnlyList<string>? temporaryFiles = null,
+            bool passwordMode = false)
         {
             RequireArgument(mailboxArgument, nameof(mailboxArgument));
             RequireArgument(mailboxFile, nameof(mailboxFile));
@@ -97,6 +98,7 @@ namespace SmsWorkbench
             AppendNoPhoneReuse(args);
             AppendNo2fa(args, disable2fa);
             AppendCheckPromotion(args, checkPromotion);
+            AppendRegistrationMode(args, passwordMode);
             AppendProxyPool(args, proxyPool);
             return new BackendCommandPlan(taskName, args, TemporaryFiles: temporaryFiles);
         }
@@ -105,11 +107,13 @@ namespace SmsWorkbench
             int count,
             IReadOnlyList<string> proxyPool,
             bool disable2fa = false,
-            bool checkPromotion = false)
+            bool checkPromotion = false,
+            bool passwordMode = false)
         {
             var args = new List<string> { "--desktop-ipc", "--phone-register", "--count", Count(count) };
             AppendNo2fa(args, disable2fa);
             AppendCheckPromotion(args, checkPromotion);
+            AppendRegistrationMode(args, passwordMode);
             AppendProxyPool(args, proxyPool);
             // No vendor in the label: the provider is whatever
             // `phone_reuse.source` selects, and this plan does not override it.
@@ -122,7 +126,8 @@ namespace SmsWorkbench
             int workers,
             IReadOnlyList<string> proxyPool,
             bool disable2fa = false,
-            bool checkPromotion = false)
+            bool checkPromotion = false,
+            bool passwordMode = false)
         {
             var args = new List<string>
             {
@@ -135,6 +140,7 @@ namespace SmsWorkbench
             AppendRegistrationAtOnly(args);
             AppendNo2fa(args, disable2fa);
             AppendCheckPromotion(args, checkPromotion);
+            AppendRegistrationMode(args, passwordMode);
             AppendProxyPool(args, proxyPool);
             return new BackendCommandPlan("CFWorker邮箱注册", args);
         }
@@ -144,7 +150,8 @@ namespace SmsWorkbench
             int workers,
             IReadOnlyList<string> proxyPool,
             bool disable2fa = false,
-            bool checkPromotion = false)
+            bool checkPromotion = false,
+            bool passwordMode = false)
         {
             var args = new List<string>
             {
@@ -157,6 +164,7 @@ namespace SmsWorkbench
             AppendNoPhoneReuse(args);
             AppendNo2fa(args, disable2fa);
             AppendCheckPromotion(args, checkPromotion);
+            AppendRegistrationMode(args, passwordMode);
             AppendProxyPool(args, proxyPool);
             return new BackendCommandPlan("ReMail 长效邮箱注册 (" + Count(count) + ")", args);
         }
@@ -167,7 +175,8 @@ namespace SmsWorkbench
             int workers,
             IReadOnlyList<string> proxyPool,
             bool disable2fa = false,
-            bool checkPromotion = false)
+            bool checkPromotion = false,
+            bool passwordMode = false)
         {
             var args = new List<string>
             {
@@ -180,6 +189,7 @@ namespace SmsWorkbench
             AppendRegistrationAtOnly(args);
             AppendNo2fa(args, disable2fa);
             AppendCheckPromotion(args, checkPromotion);
+            AppendRegistrationMode(args, passwordMode);
             AppendProxyPool(args, proxyPool);
             return new BackendCommandPlan("Smailr 邮箱注册", args);
         }
@@ -375,6 +385,31 @@ namespace SmsWorkbench
                 args.AddRange(new[] { "--cfworker-domain", cfworkerDomain.Trim() });
             AppendProxyPool(args, proxyPool);
             return new BackendCommandPlan("批量邮箱换绑(" + Count(targets.Count) + ")", args, TemporaryFiles: tempFiles, TimeoutMilliseconds: 900000);
+        }
+
+        public static BackendCommandPlan CreateSetPassword(
+            IReadOnlyList<string> emails,
+            int workers,
+            bool force,
+            IReadOnlyList<string> proxyPool,
+            string? tempDirectory = null)
+        {
+            List<string> targets = RequireEmails(emails);
+            var args = new List<string>
+            {
+                "--set-password",
+                "--set-password-workers", Count(workers),
+                "--desktop-ipc",
+            };
+            if (force) args.Add("--set-password-force");
+            string emailFile = WriteEmailFile(tempDirectory, "set_password_emails_", targets);
+            args.AddRange(new[] { "--email-file", emailFile });
+            AppendProxyPool(args, proxyPool);
+            return new BackendCommandPlan(
+                "批量设置密码(" + Count(targets.Count) + ")",
+                args,
+                TemporaryFiles: new[] { emailFile },
+                TimeoutMilliseconds: 2 * 60 * 60 * 1000);
         }
 
         public static BackendCommandPlan CreatePromotionCheck(
@@ -822,6 +857,11 @@ namespace SmsWorkbench
         private static void AppendNo2fa(List<string> args, bool disable2fa)
         {
             if (disable2fa) args.Add("--no-2fa");
+        }
+
+        private static void AppendRegistrationMode(List<string> args, bool passwordMode)
+        {
+            if (passwordMode) args.AddRange(new[] { "--registration-mode", "password" });
         }
 
         private static void AppendCheckPromotion(List<string> args, bool checkPromotion)

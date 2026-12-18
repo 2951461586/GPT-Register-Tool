@@ -30,7 +30,7 @@
 - **账号与支付工作流**：内置账号测活、401 分层恢复、离线 JWT 巡检、Plus / GPT Team 5 席位试用检测、原生 Team 托管提链、协议绑卡支付与统一外部提链服务器对接，支持 Codex / CPA / SUB2API 导入导出。
 - **高性能与本机隔离**：内置进程内 Rust Sentinel VM（零 Node.js 依赖）与 [5 个领域 PyO3 扩展（89 个热点单元）](docs/current/rust-acceleration.md)；配置分片、Session 与运行数据默认存放在本机用户目录，不写入 Git。
 
-当前发布说明：[release-v2026.12.08.md](docs/releases/release-v2026.12.08.md)
+当前发布说明：[release-v2026.12.19.md](docs/releases/release-v2026.12.19.md)
 
 ## 赞助商
 

@@ -15,7 +15,7 @@
 | 服务 | `Services/`（`ConfigStore`、`SettingsService`、`WorkbenchSettingsResolver`、`PaymentBatchService`、`ProtocolCardPaymentService`、`MailboxPoolFileStore`、`WindowThemeService`、`ThemePresetEngine`、`ThemeResourceApplier`、`DesktopAppearancePreference`、`ApplicationPaths`、`FileLauncher`、`LegacyConfigMigration`、`BackendTaskCoordinator`、`BackendBatchCoordinator`、`BackendLogPresenter`、`AccountStatusInterpreter`、`MailBodyFormatter`、`RegistrationRequestBuilder`、`AccountExportAssembler`、`AccountDeleteService`、`AccountRowFactory`、`TransientArtifactCleanup`、`AppVersion`、`VersionComparer`、`UpdateChecker`） | 读写本地配置/池文件、主题预设与 tweakcn CSS 解析、设置与路由解析、组装后端任务与展示解释、迁移旧配置、清理临时凭据 | 解析厂商协议 |
 | 后端边界 | `Interop/`（`PythonBackendClient`、`DesktopReadClient`、`BackendResultInterpreter`、`PythonPathResolver`、`SmsVendorPayloadMapper`） | 启动 Python 进程、只读快照、把 JSON 结果翻译成领域对象 | 业务规则 |
 | 模型 | `Models/` | 桌面侧契约（`AccountBatchProgress`、`DesktopThemePreference`、`PaymentBatchModels`、`ProtocolCardPaymentModels`、`RegistrationModels`、`SettingsModels`、`SmsProviderCatalog`…）**不含窗口**（窗口在 `Views/` 或 `Dialogs/`） | 与 `SmsWorkbench.Contracts` 重复的定义 |
-| 对话框 | `Dialogs/`（`DialogFactory`、`SettingsDialogService`、`RegisterDialogService`、`ExportDialogService`、`SmsProviderDialogService`、`PaymentBatchDialogService`、`ProtocolCardPaymentDialogService`、`ChangeEmailDialogService`、`AccountBatchProgressDialog`） | 代码构造的对话框：窗口外壳、表单行、动作行、异步信息/确认框 | 业务流程；对话框里不拼 CLI 参数 |
+| 对话框 | `Dialogs/`（`DialogFactory`、`SettingsDialogService`、`RegisterDialogService`、`ExportDialogService`、`SmsProviderDialogService`、`PaymentBatchDialogService`、`ProtocolCardPaymentDialogService`、`ChangeEmailDialogService`、`SetPasswordDialogService`、`AccountBatchProgressDialog`） | 代码构造的对话框：窗口外壳、表单行、动作行、异步信息/确认框 | 业务流程；对话框里不拼 CLI 参数 |
 
 硬边界：界面只**发起**命令并展示结果，注册/支付/邮箱改写全部在 `sms_tool`。
 `SmsWorkbench/` 不得内联协议端点、重试策略或代理串解析（Rule 03/05/13；
@@ -114,6 +114,8 @@ Wpf.Ui.xaml -> Wpf.Ui Theme/Light.xaml -> Themes/Tokens.xaml -> Themes/Glyphs.xa
 | `MainWindow.Payment.cs` | 95 | 支付链接提取与协议绑卡支付窗口入场 |
 | `MainWindow.Pools.cs` | 53 | 池文件切池与刷新委托（协调逻辑在 `Services/PoolRefreshCoordinator.cs`，行映射在 `AccountRowFactory`） |
 | `MainWindow.Register.cs` | 232 | 注册/接码/测活动作接线：CLI 参数交给 `BackendCommandPlanner`，批次文件交给 `RegistrationRequestBuilder`，选项弹窗交给 `RegisterDialogService` |
+| `MainWindow.SetPassword.cs` | 62 | 批量设置密码动作接线：选择账号、弹窗选项、`BackendCommandPlanner.CreateSetPassword`、结果汇总与刷新 |
+| `Dialogs/SetPasswordDialog.cs` | 105 | 批量设置密码对话框（代码构建）：并发、强制重置已有密码选项 |
 | `Services/RegistrationRequestBuilder.cs` | 115 | 选中行 → 临时邮箱批次文件；不引用任何 WPF 类型（`ModuleSizeTests` 钉住） |
 | `Models/RegistrationModels.cs` | 58 | `RegisterOptions` / `ScanOptions` / `MailboxFileSelection` / `PendingMailboxSelection` |
 | `Dialogs/RegisterDialogService.cs` | 241 | 一键注册 / 选中邮箱注册 / 账号测活三个 XAML 选项对话框服务 |
@@ -359,7 +361,8 @@ Wpf.Ui.xaml -> Wpf.Ui Theme/Light.xaml -> Themes/Tokens.xaml -> Themes/Glyphs.xa
    `ScanOptionsDialog`、`SelectedRegisterOptionsDialog`、`ShellSettingsDialog`、`SmsProviderDialog`
    均采用独立 `.xaml` 模板（`DialogFactory` 仅保留打开 XAML 弹窗的薄辅助入口），行为经
    `DesktopWindowSmokeTests` 在真实模板上断言：格式选择器 9 个 tag 与 CPA 预选、详情面板 4 个按钮各自只到一个
-   command、`CanStart=false` 时「开始接码」不可确认。
+   command、`CanStart=false` 时「开始接码」不可确认。新增的 `SetPasswordDialog` 为代码构建窗口
+   （`Dialogs/SetPasswordDialog.cs`），复用同一套主题资源与本地化键。
 
 
 1. **`MainWindow.xaml` 已从早期 874 行收敛至 127 行骨架（A0–A5 全部落地）。**

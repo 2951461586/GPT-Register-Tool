@@ -84,6 +84,7 @@ FLOW_PAGE_URLS = {
     "username_password_create": endpoints.AUTH_CREATE_ACCOUNT_PASSWORD,
     "authorize_continue": endpoints.AUTH_EMAIL_VERIFICATION,
     EMAIL_OTP_VALIDATE_FLOW: endpoints.AUTH_EMAIL_VERIFICATION,
+    "password_reset": endpoints.AUTH_BASE + "/reset-password",
     "oauth_create_account": endpoints.AUTH_ABOUT_YOU,
     "checkout_session_approval": endpoints.CHATGPT_ORIGIN,
     "checkout_approve": endpoints.CHATGPT_ORIGIN,

@@ -54,7 +54,8 @@ namespace SmsWorkbench.Services
                     options.Count,
                     registrationProxyPool,
                     disable2fa: options.Disable2fa,
-                    checkPromotion: options.CheckPromotion);
+                    checkPromotion: options.CheckPromotion,
+                    passwordMode: options.PasswordMode);
             }
 
             if (options.Source == "cfworker")
@@ -65,7 +66,8 @@ namespace SmsWorkbench.Services
                     options.Workers,
                     registrationProxyPool,
                     disable2fa: options.Disable2fa,
-                    checkPromotion: options.CheckPromotion);
+                    checkPromotion: options.CheckPromotion,
+                    passwordMode: options.PasswordMode);
             }
 
             if (options.Source == "remail_target")
@@ -75,7 +77,8 @@ namespace SmsWorkbench.Services
                     options.Workers,
                     registrationProxyPool,
                     disable2fa: options.Disable2fa,
-                    checkPromotion: options.CheckPromotion);
+                    checkPromotion: options.CheckPromotion,
+                    passwordMode: options.PasswordMode);
             }
 
             if (options.Source == "smailr")
@@ -86,7 +89,8 @@ namespace SmsWorkbench.Services
                     options.Workers,
                     registrationProxyPool,
                     disable2fa: options.Disable2fa,
-                    checkPromotion: options.CheckPromotion);
+                    checkPromotion: options.CheckPromotion,
+                    passwordMode: options.PasswordMode);
             }
 
             if (options.Source != "pool")
@@ -114,7 +118,8 @@ namespace SmsWorkbench.Services
                 registrationAtOnly: true,
                 registrationProxyPool,
                 disable2fa: options.Disable2fa,
-                checkPromotion: options.CheckPromotion);
+                checkPromotion: options.CheckPromotion,
+                passwordMode: options.PasswordMode);
         }
 
         public async Task<string> FindMailboxLineForRowAsync(

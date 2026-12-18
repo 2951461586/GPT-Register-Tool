@@ -331,6 +331,7 @@ def build_parser():
         core,
         email_change,
         one_click,
+        password,
         payment,
         paypal,
         proxy,
@@ -350,6 +351,7 @@ def build_parser():
     codex.register(parser)
     one_click.register(parser)
     email_change.register(parser)
+    password.register(parser)
     proxy.register(parser)
 
     return parser
@@ -431,17 +433,7 @@ def main():
         if failures:
             raise SystemExit(3)
         return
-    if args.change_email:
-        from .accounts.account_email_change import EmailChangeRequest, change_email_batch, load_change_email_accounts
-        from .commands.email_change import run_change_email
-
-        run_change_email(
-            args,
-            load_accounts=load_change_email_accounts,
-            change_email_batch=change_email_batch,
-            request_type=EmailChangeRequest,
-            emit_result=emit_result,
-        )
+    if _dispatch_protocol_account_commands(args):
         return
     if args.rebuild_sqlite:
         _load_storage_deps()
@@ -523,6 +515,39 @@ def main():
         raise SystemExit(2) from None
 
     _main_registration_pipeline(args, base_dir)
+
+
+def _dispatch_protocol_account_commands(args) -> bool:
+    """Protocol account commands (email change, batch password setting)."""
+    if args.change_email:
+        from .accounts.account_email_change import EmailChangeRequest, change_email_batch, load_change_email_accounts
+        from .commands.email_change import run_change_email
+
+        run_change_email(
+            args,
+            load_accounts=load_change_email_accounts,
+            change_email_batch=change_email_batch,
+            request_type=EmailChangeRequest,
+            emit_result=emit_result,
+        )
+        return True
+    if getattr(args, "set_password", False):
+        from .accounts.account_password_set import (
+            PasswordSetRequest,
+            load_password_set_accounts,
+            set_password_batch,
+        )
+        from .commands.password_set import run_set_password
+
+        run_set_password(
+            args,
+            load_accounts=load_password_set_accounts,
+            password_batch=set_password_batch,
+            request_type=PasswordSetRequest,
+            emit_result=emit_result,
+        )
+        return True
+    return False
 
 
 def _main_early_commands(args) -> bool:

@@ -71,7 +71,8 @@ namespace SmsWorkbench.Views
                     GetRegistrationProxyPool(),
                     disable2fa: selectedOptions.Disable2fa,
                     checkPromotion: selectedOptions.CheckPromotion,
-                    temporaryFiles: new[] { pendingSelection.File });
+                    temporaryFiles: new[] { pendingSelection.File },
+                    passwordMode: selectedOptions.PasswordMode);
                 RunBackend(plan);
                 return;
             }
@@ -106,7 +107,8 @@ namespace SmsWorkbench.Views
                     GetRegistrationProxyPool(),
                     disable2fa: selectedOptions.Disable2fa,
                     checkPromotion: selectedOptions.CheckPromotion,
-                    temporaryFiles: new[] { selectedSelection.File });
+                    temporaryFiles: new[] { selectedSelection.File },
+                    passwordMode: selectedOptions.PasswordMode);
                 RunBackend(plan);
                 return;
             }

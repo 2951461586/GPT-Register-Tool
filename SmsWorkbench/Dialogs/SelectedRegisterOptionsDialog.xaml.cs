@@ -43,6 +43,7 @@ namespace SmsWorkbench.Dialogs
                 Workers = RegisterViewModel.ParsePositiveInt(WorkerBox.Text, 1, 20, defaultWorkers),
                 Disable2fa = No2faBox.IsChecked == true,
                 CheckPromotion = PromotionBox.IsChecked == true,
+                PasswordMode = PasswordModeBox.IsChecked == true,
             };
             accept(selected);
             DialogResult = true;

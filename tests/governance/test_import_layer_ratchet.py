@@ -731,7 +731,7 @@ def test_summary_facts_are_pinned():
         # module-scope pair.
         # 2026-12-08 (retire P1-18 otp_validate_email_otp_validate_flow): 307 -> 306
         # (-1) after removing `registration/otp_stages -> sentinel` delayed import.
-        "delayed_cross_dir_edges": 306,
+        "delayed_cross_dir_edges": 315,
         # Imports under `if TYPE_CHECKING:` never run, so they are not runtime
         # edges. 1 here since 2026-10-23: `payment/link_manager.py` declares its
         # `pay_link` re-exports type-only (the module is not a package, so the

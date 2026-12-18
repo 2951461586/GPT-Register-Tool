@@ -232,6 +232,7 @@ def _workflow(ops=None) -> RegistrationEmailWorkflow:
         config={},
     )
     workflow.runtime.resources.mailbox_service = Mock()
+    workflow.runtime.registration_mode = "passwordless"
     return workflow
 
 

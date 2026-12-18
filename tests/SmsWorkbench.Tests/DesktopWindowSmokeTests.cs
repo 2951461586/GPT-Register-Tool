@@ -619,7 +619,7 @@ public sealed class DesktopWindowSmokeTests
                         .ToArray();
                 });
             Assert.Equal(0, selectedComboBoxCount);
-            Assert.Equal(2, selectedCheckBoxCount);
+            Assert.Equal(3, selectedCheckBoxCount);
             // checkedCount(3) > usable(1) must surface the local-exclusion count
             // (added 2026-09-19; see docs/audits/scans/scan-2026-09-19-selected-22-vs-reported-3of6.md).
             Assert.Contains(selectedDialogTexts, text => text.Contains("本地排除 2 个", StringComparison.Ordinal));

@@ -42,6 +42,9 @@ namespace SmsWorkbench.Views
         private RelayCommand? ctxChangeEmailCommand;
         public RelayCommand CtxChangeEmailCommand => ctxChangeEmailCommand ??= new RelayCommand(CtxChangeEmail);
 
+        private RelayCommand? ctxSetPasswordCommand;
+        public RelayCommand CtxSetPasswordCommand => ctxSetPasswordCommand ??= new RelayCommand(ChangePassword);
+
         private RelayCommand<PoolRow>? accountDetailCommand;
         public RelayCommand<PoolRow> AccountDetailCommand => accountDetailCommand ??= new RelayCommand<PoolRow>(row =>
         {

@@ -5,6 +5,7 @@ import logging
 from collections.abc import Mapping
 from pathlib import Path
 import json
+import sqlite3
 import time
 
 from ..accounts.account_models import AccountSessionModel
@@ -28,6 +29,7 @@ from .normalize import (
     _resolve_account_email,
     _status,
     _success_value,
+    _update_session_json,
 )
 
 
@@ -245,6 +247,8 @@ def upsert_account(
     conn = _connect(runtime_config=runtime_config)
     try:
         row["email"] = _resolve_account_email(conn, email)
+        # Column names come from the fixed row/_COALESCE_IF_BLANK tables, values stay bound.
+        # pi-lens-ignore: python-sql-injection
         conn.execute(sql, row)
         conn.commit()
     finally:
@@ -354,6 +358,7 @@ def list_paypal_accounts(email="", *, runtime_config: ConfigInput = None):
     try:
         if email:
             params[0] = _find_existing_account_email(conn, email) or _normalize_account_email(email)
+        # pi-lens-ignore: python-sql-injection
         return [dict(row) for row in conn.execute(query, params)]
     finally:
         conn.close()
@@ -450,6 +455,7 @@ def get_account_records(emails, *, runtime_config: ConfigInput = None):
     conn = _connect(runtime_config=runtime_config)
     try:
         placeholders = ",".join("?" for _ in wanted)
+        # pi-lens-ignore: python-sql-injection
         rows = conn.execute(
             f"SELECT * FROM accounts WHERE lower(email) IN ({placeholders})",
             tuple(e.lower() for e in wanted),
@@ -473,6 +479,63 @@ def list_account_records(*, runtime_config: ConfigInput = None):
     finally:
         conn.close()
     return [dict(row) for row in rows]
+
+
+def update_account_password(email, password, *, runtime_config: ConfigInput = None):
+    """Persist a newly set account password in SQLite and its session JSON.
+
+    Password setting runs through the email-OTP protocol and only touches the
+    password, so it must not go through ``upsert_account`` (which rebuilds the
+    whole row from a session model). The session file keeps a readable copy for
+    exports and relogin; a missing/unreadable file is not an error.
+    """
+    normalized = _normalize_account_email(email)
+    new_password = str(password or "").strip()
+    if not normalized or not new_password:
+        return False
+    init_database(runtime_config=runtime_config)
+    conn = _connect(runtime_config=runtime_config)
+    session_path = ""
+    session_payload = None
+    try:
+        row = conn.execute(
+            "SELECT * FROM accounts WHERE lower(email)=lower(?)",
+            (normalized,),
+        ).fetchone()
+        if row is None:
+            return False
+        record = dict(row)
+        session_path = str(record.get("json_path") or "").strip()
+        if session_path:
+            target = Path(session_path)
+            if target.is_file():
+                try:
+                    existing = json.loads(target.read_text(encoding="utf-8-sig"))
+                except (OSError, TypeError, ValueError):
+                    existing = None
+                if isinstance(existing, dict):
+                    existing["password"] = new_password
+                    session_payload = existing
+        now = int(time.time())
+        cursor = conn.execute(
+            "UPDATE accounts SET password=?, updated_at=? WHERE lower(email)=lower(?)",
+            (new_password, now, normalized),
+        )
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return False
+        conn.commit()
+    except (sqlite3.Error, OSError, TypeError, ValueError):
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            pass
+        return False
+    finally:
+        conn.close()
+    if session_payload is not None:
+        _update_session_json(session_path, session_payload)
+    return True
 
 
 def get_device_context(email, *, runtime_config: ConfigInput = None):
@@ -593,6 +656,8 @@ def migrate_account_email(old_email, new_email, verified_data, *, runtime_config
             temp.write_text(json.dumps(session_payload, ensure_ascii=False, indent=2), encoding="utf-8")
             temp.replace(session_target)
             session_replaced = True
+        # Column names come from the fixed updates dict, values stay bound.
+        # pi-lens-ignore: python-sql-injection
         cursor = conn.execute(
             "UPDATE accounts SET " + ", ".join(f"{key}=:{key}" for key in updates) + " WHERE lower(email)=lower(:old)",
             {**updates, "old": old},
