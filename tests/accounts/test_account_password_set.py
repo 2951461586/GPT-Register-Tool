@@ -2,7 +2,7 @@ import json
 from argparse import Namespace
 from types import SimpleNamespace
 
-from sms_tool.accounts.account_password_set import (
+from sms_tool.accounts.password_set import (
     PasswordSetRequest,
     _add_password_authorize_url,
     _auth_page_of,

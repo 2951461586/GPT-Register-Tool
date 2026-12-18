@@ -172,7 +172,7 @@
       "sms_tool/accounts/account_health_queue.py",
       "sms_tool/accounts/account_lifecycle.py",
       "sms_tool/accounts/account_import.py",
-      "sms_tool/accounts/account_password_set.py"
+      "sms_tool/accounts/password_set.py"
     ],
     "Payment contracts, catalog and stage gates": [
       "sms_tool/operation_journal.py",

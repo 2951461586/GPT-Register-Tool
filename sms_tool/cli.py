@@ -532,7 +532,7 @@ def _dispatch_protocol_account_commands(args) -> bool:
         )
         return True
     if getattr(args, "set_password", False):
-        from .accounts.account_password_set import (
+        from .accounts.password_set import (
             PasswordSetRequest,
             load_password_set_accounts,
             set_password_batch,
