@@ -12,6 +12,7 @@ fn invalid_auth_re() -> &'static Regex {
         Regex::new(
             r"\b401\b|unauthorized|auth_unavailable|authentication token has been invalidated|token has been invalidated|refresh_token_expired|refresh token expired|refresh_token_reused|refresh_token_invalidated|invalid_grant",
         )
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
         .expect("valid regex")
     })
 }
@@ -22,12 +23,14 @@ fn banned_re() -> &'static Regex {
         Regex::new(
             r"\bbanned\b|\bsuspended\b|\bdeactivated\b|\bterminated\b|account closed|account_locked|fraud|abuse|违反|封禁",
         )
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
         .expect("valid regex")
     })
 }
 
 fn transient_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
+    // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
     RE.get_or_init(|| Regex::new(r"timeout|temporarily|context canceled").expect("valid regex"))
 }
 

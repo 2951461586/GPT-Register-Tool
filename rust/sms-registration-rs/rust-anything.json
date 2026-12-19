@@ -46,7 +46,7 @@
           "params": [
             {
               "name": "url",
-              "ts_type": "unknown",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             }
@@ -64,7 +64,7 @@
           "params": [
             {
               "name": "url",
-              "ts_type": "unknown",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             }
@@ -82,7 +82,7 @@
           "params": [
             {
               "name": "url",
-              "ts_type": "unknown",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             }
@@ -100,7 +100,7 @@
           "params": [
             {
               "name": "url",
-              "ts_type": "unknown",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             }
@@ -118,7 +118,7 @@
           "params": [
             {
               "name": "token",
-              "ts_type": "unknown",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             }
@@ -136,13 +136,13 @@
           "params": [
             {
               "name": "token",
-              "ts_type": "unknown",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             },
             {
               "name": "expected_flow",
-              "ts_type": "unknown",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             }
@@ -227,7 +227,7 @@
             },
             {
               "name": "exit_ips",
-              "ts_type": "Record<string, string>",
+              "ts_type": "Record<string, unknown>",
               "optional": false,
               "rest": false
             }
@@ -341,7 +341,7 @@
           "params": [
             {
               "name": "status",
-              "ts_type": "number",
+              "ts_type": "int",
               "optional": false,
               "rest": false
             },
@@ -373,8 +373,8 @@
           "line": 15,
           "params": [
             {
-              "name": "err",
-              "ts_type": "string",
+              "name": "error",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             }
@@ -446,7 +446,7 @@
           "params": [
             {
               "name": "proxy_url",
-              "ts_type": "unknown",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             }
@@ -489,14 +489,16 @@
             {
               "name": "merchant_id",
               "ts_type": "string",
-              "optional": false,
-              "rest": false
+              "optional": true,
+              "rest": false,
+              "default": "''"
             },
             {
               "name": "locale",
               "ts_type": "string",
-              "optional": false,
-              "rest": false
+              "optional": true,
+              "rest": false,
+              "default": "'en-US'"
             }
           ],
           "returns": "string",
@@ -521,21 +523,24 @@
           "params": [
             {
               "name": "url",
-              "ts_type": "unknown",
+              "ts_type": "string",
               "optional": false,
               "rest": false
             },
             {
               "name": "resource_type",
-              "ts_type": "unknown",
+              "ts_type": "string",
               "optional": true,
-              "rest": false
+              "rest": false,
+              "default": "''"
             },
             {
               "name": "method",
-              "ts_type": "unknown",
+              "ts_type": "string",
               "optional": true,
-              "rest": false
+              "rest": false,
+              "keyword_only": true,
+              "default": "'GET'"
             }
           ],
           "returns": "boolean",
@@ -602,14 +607,16 @@
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"GET\""
+              "keyword_only": true,
+              "default": "'GET'"
             },
             {
               "name": "cache_enabled",
               "ts_type": "boolean",
               "optional": true,
               "rest": false,
-              "default": "true"
+              "keyword_only": true,
+              "default": "True"
             }
           ],
           "returns": "unknown",
@@ -634,7 +641,7 @@
           "params": [
             {
               "name": "proxy",
-              "ts_type": "unknown",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             }
@@ -886,21 +893,24 @@
           "params": [
             {
               "name": "results",
-              "ts_type": "unknown[]",
+              "ts_type": "Record<string, unknown>[]",
               "optional": false,
               "rest": false
             },
             {
               "name": "attempted",
-              "ts_type": "number",
+              "ts_type": "int",
               "optional": false,
-              "rest": false
+              "rest": false,
+              "keyword_only": true
             },
             {
               "name": "promotion",
-              "ts_type": "unknown",
+              "ts_type": "Record<string, unknown> | null",
               "optional": true,
-              "rest": false
+              "rest": false,
+              "keyword_only": true,
+              "default": "None"
             }
           ],
           "returns": "Record<string, unknown>",
@@ -916,12 +926,39 @@
           "params": [
             {
               "name": "funnels",
-              "ts_type": "unknown[]",
+              "ts_type": "Record<string, unknown>[]",
               "optional": false,
               "rest": false
             }
           ],
           "returns": "Record<string, unknown>",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "browser-fingerprint-validate-rs",
+      "module": "sms_registration_rs.browser_fingerprint_validate",
+      "unit": "sms_tool/browser/fingerprint_pool.py",
+      "cases": 36,
+      "speedup": "0.5×",
+      "exports": [
+        {
+          "name": "validate_browser_profile",
+          "file": "sms_tool/browser/fingerprint_pool.py",
+          "line": 573,
+          "params": [
+            {
+              "name": "profile",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string[]",
           "is_async": false,
           "is_generator": false,
           "type_params": [],

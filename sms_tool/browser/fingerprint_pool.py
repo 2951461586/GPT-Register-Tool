@@ -40,6 +40,7 @@ from zoneinfo import ZoneInfo
 from .. import geo as _geo
 from ..geo import clock as _clock
 from ..geo.profiles import MARKET_PROFILES, WINDOWS_TIMEZONE_BY_IANA
+from ..kernel.native_loader import load_native_module
 
 logger = logging.getLogger(__name__)
 
@@ -541,6 +542,13 @@ _HARDWARE_CONCURRENCY_RANGE = (1, 128)
 _DEVICE_MEMORY_RANGE = (1, 128)
 _DEVICE_PIXEL_RATIO_RANGE = (1.0, 4.0)
 
+_NATIVE_BROWSER_FINGERPRINT_VALIDATE = load_native_module(
+    "sms-registration-rs",
+    "sms_registration_rs.browser_fingerprint_validate",
+    "RUST_ANYTHING_UNIT_BROWSER_FINGERPRINT_VALIDATE",
+)
+_NATIVE_VALIDATE_BROWSER_PROFILE = getattr(_NATIVE_BROWSER_FINGERPRINT_VALIDATE, "validate_browser_profile", None)
+
 
 def _range_issue(profile: Mapping[str, Any], key: str, bounds: tuple[float, float]) -> list[str]:
     """Return an issue for ``key`` when it is present but out of range.
@@ -571,6 +579,11 @@ def validate_browser_profile(profile: Any) -> list[str]:
     """
     if not isinstance(profile, Mapping):
         return [f"profile must be a mapping, got {type(profile).__name__}"]
+    if _NATIVE_VALIDATE_BROWSER_PROFILE is not None and isinstance(profile, dict):
+        try:
+            return list(_NATIVE_VALIDATE_BROWSER_PROFILE(profile))
+        except TypeError:
+            pass
     issues: list[str] = []
 
     language = str(profile.get("navigator_language") or "").strip()

@@ -3,7 +3,7 @@
 
 #![forbid(unsafe_code)]
 
-use sms_py_common::proxy::normalize_proxy_str as normalize_str;
+use sms_py_common::proxy::{normalize_proxy_str as normalize_str, py_urlsplit_parts};
 
 const NETWORK_ERROR_MARKERS: [&str; 19] = [
     "timed out",
@@ -42,34 +42,14 @@ pub fn is_retryable_network_error(err_text: Option<String>) -> Result<bool, Stri
     Ok(NETWORK_ERROR_MARKERS.iter().any(|m| lowered.contains(m)))
 }
 
-fn urlsplit_scheme(url: &str) -> String {
-    let cleaned: String = url
-        .chars()
-        .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
-        .collect();
-    let Some(idx) = cleaned.find(':') else {
-        return String::new();
-    };
-    let cand = &cleaned[..idx];
-    if !cand.is_empty()
-        && cand.as_bytes()[0].is_ascii_alphabetic()
-        && cand
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-    {
-        return cand.to_ascii_lowercase();
-    }
-    String::new()
-}
-
 pub fn _proxy_scheme_candidates(proxy: Option<String>) -> Result<Vec<String>, String> {
     let raw = proxy.unwrap_or_default();
     let value = normalize_str(&raw, "http");
     if value.is_empty() {
         return Ok(Vec::new());
     }
-    let scheme = urlsplit_scheme(&value);
-    let alternates: &[&str] = match scheme.as_str() {
+    let parsed = py_urlsplit_parts(&value)?;
+    let alternates: &[&str] = match parsed.scheme.as_str() {
         "http" => &["socks5h", "socks5"],
         "https" => &["http", "socks5h", "socks5"],
         "socks5" => &["socks5h", "http"],

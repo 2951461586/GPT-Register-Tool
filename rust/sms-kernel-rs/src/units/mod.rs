@@ -10,6 +10,7 @@ pub mod operation_journal;
 pub mod proxy_bridge_parse;
 pub mod proxy_edge_probe;
 pub mod proxy_health_rank;
+pub mod proxy_routing;
 pub mod proxy_screening;
 pub mod registration_policy;
 pub mod sanitize_text;

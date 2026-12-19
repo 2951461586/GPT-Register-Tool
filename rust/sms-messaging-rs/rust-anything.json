@@ -64,7 +64,7 @@
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"\""
+              "default": "''"
             }
           ],
           "returns": "string[]",
@@ -107,25 +107,25 @@
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"\""
+              "default": "''"
             },
             {
               "name": "allow_missing_recipient",
               "ts_type": "boolean",
               "optional": true,
               "rest": false,
-              "default": "false"
+              "default": "False"
             },
             {
               "name": "filter_mailbox",
               "ts_type": "boolean",
               "optional": true,
               "rest": false,
-              "default": "true"
+              "default": "True"
             },
             {
               "name": "limit",
-              "ts_type": "number",
+              "ts_type": "int",
               "optional": true,
               "rest": false,
               "default": "0"
@@ -198,7 +198,7 @@
           "params": [
             {
               "name": "raw_html",
-              "ts_type": "unknown",
+              "ts_type": "string",
               "optional": false,
               "rest": false
             }
@@ -216,7 +216,7 @@
           "params": [
             {
               "name": "value",
-              "ts_type": "unknown",
+              "ts_type": "string",
               "optional": false,
               "rest": false
             }
@@ -258,7 +258,7 @@
             },
             {
               "name": "limit",
-              "ts_type": "unknown",
+              "ts_type": "int",
               "optional": false,
               "rest": false
             }
@@ -350,14 +350,15 @@
               "name": "email",
               "ts_type": "string",
               "optional": false,
-              "rest": false
+              "rest": false,
+              "keyword_only": true
             },
             {
               "name": "limit",
-              "ts_type": "number",
-              "optional": true,
+              "ts_type": "int",
+              "optional": false,
               "rest": false,
-              "default": "25"
+              "keyword_only": true
             }
           ],
           "returns": "unknown[]",
@@ -381,14 +382,15 @@
               "name": "email",
               "ts_type": "string",
               "optional": false,
-              "rest": false
+              "rest": false,
+              "keyword_only": true
             },
             {
               "name": "limit",
-              "ts_type": "number",
-              "optional": true,
+              "ts_type": "int",
+              "optional": false,
               "rest": false,
-              "default": "25"
+              "keyword_only": true
             }
           ],
           "returns": "unknown[]",
@@ -545,47 +547,56 @@
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"\""
+              "keyword_only": true,
+              "default": "''"
             },
             {
               "name": "requires_sender_filter",
               "ts_type": "boolean",
               "optional": true,
               "rest": false,
-              "default": "false"
+              "keyword_only": true,
+              "default": "False"
             },
             {
               "name": "keyword",
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"\""
+              "keyword_only": true,
+              "default": "''"
             },
             {
               "name": "issued_after_unix",
               "ts_type": "number",
               "optional": true,
               "rest": false,
+              "keyword_only": true,
               "default": "0"
             },
             {
               "name": "seen_message_ids",
               "ts_type": "unknown",
               "optional": true,
-              "rest": false
+              "rest": false,
+              "keyword_only": true,
+              "default": "()"
             },
             {
               "name": "seen_message_received_ts",
               "ts_type": "number",
               "optional": true,
               "rest": false,
+              "keyword_only": true,
               "default": "0"
             },
             {
               "name": "excluded_otps",
               "ts_type": "unknown",
               "optional": true,
-              "rest": false
+              "rest": false,
+              "keyword_only": true,
+              "default": "()"
             }
           ],
           "returns": "unknown",
@@ -619,7 +630,7 @@
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"\""
+              "default": "''"
             }
           ],
           "returns": "unknown",
@@ -644,7 +655,7 @@
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"\""
+              "default": "''"
             }
           ],
           "returns": "unknown",
@@ -669,7 +680,7 @@
           "params": [
             {
               "name": "phone",
-              "ts_type": "string",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             }
@@ -729,7 +740,7 @@
           "params": [
             {
               "name": "text",
-              "ts_type": "unknown",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             }

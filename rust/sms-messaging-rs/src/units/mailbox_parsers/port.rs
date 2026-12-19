@@ -296,7 +296,9 @@ fn screen_refresh_token<'a>(
 }
 
 fn starts_with_ascii_ci(s: &str, prefix: &str) -> bool {
-    s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix)
+    s.len() >= prefix.len()
+        && s.is_char_boundary(prefix.len())
+        && s[..prefix.len()].eq_ignore_ascii_case(prefix)
 }
 
 fn ends_with_ascii_ci(s: &str, suffix: &str) -> bool {
@@ -435,9 +437,7 @@ fn parse_one_pool_line(
         if email.is_empty() || url.is_empty() {
             events.push(MailboxParseEvent::Plain {
                 line_no,
-                message: format!(
-                    "[!] Skip malformed iCloud OTP URL line {source_path}:{line_no}"
-                ),
+                message: format!("[!] Skip malformed iCloud OTP URL line {source_path}:{line_no}"),
             });
             return None;
         }

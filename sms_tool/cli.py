@@ -980,6 +980,14 @@ def _extract_payment_link(args):
     return payment_commands.extract_payment_link(args, _payment_command_context())
 
 
+def _extract_server_quota(args):
+    return payment_commands.extract_server_quota(args, _payment_command_context())
+
+
+def _seashore_quota(args):
+    return payment_commands.seashore_quota(args, _payment_command_context())
+
+
 def _dispatch_payment_cli(args) -> bool:
     if args.list_payment_methods:
         _list_payment_methods()
@@ -989,6 +997,12 @@ def _dispatch_payment_cli(args) -> bool:
         return True
     if args.extract_payment_link:
         _extract_payment_link(args)
+        return True
+    if getattr(args, "extract_server_quota", False):
+        _extract_server_quota(args)
+        return True
+    if getattr(args, "seashore_quota", False):
+        _seashore_quota(args)
         return True
     if getattr(args, "protocol_card_quote", False) or getattr(args, "protocol_card_pay", False):
         _protocol_card_payment(args)

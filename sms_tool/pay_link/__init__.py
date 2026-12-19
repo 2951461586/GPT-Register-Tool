@@ -29,11 +29,24 @@ if TYPE_CHECKING:
     from .extract_server import (  # noqa: F401
         ExtractLinkServerConfig,
         extract_link_via_server,
+        query_extract_server_cdk,
         resolve_extract_server_config,
     )
     from .team_trial import (  # noqa: F401
         extract_team_trial_link,
         probe_team_trial_eligibility,
+    )
+    from .seashore import (  # noqa: F401
+        SeashoreConfig,
+        extract_link_via_seashore,
+        list_seashore_onestop_tasks,
+        list_seashore_team_tasks,
+        query_seashore_quota,
+        resolve_seashore_config,
+        seashore_cdk_kind,
+        seashore_login,
+        submit_seashore_onestop,
+        submit_seashore_team_tasks,
     )
     from .normalize import (  # noqa: F401
         _canonical_terminal_state,
@@ -86,7 +99,19 @@ _LAZY: dict[str, str] = {
     # extract_server
     "ExtractLinkServerConfig": "extract_server",
     "extract_link_via_server": "extract_server",
+    "query_extract_server_cdk": "extract_server",
     "resolve_extract_server_config": "extract_server",
+    # seashore
+    "SeashoreConfig": "seashore",
+    "extract_link_via_seashore": "seashore",
+    "list_seashore_onestop_tasks": "seashore",
+    "list_seashore_team_tasks": "seashore",
+    "query_seashore_quota": "seashore",
+    "resolve_seashore_config": "seashore",
+    "seashore_cdk_kind": "seashore",
+    "seashore_login": "seashore",
+    "submit_seashore_onestop": "seashore",
+    "submit_seashore_team_tasks": "seashore",
     # team_trial
     "extract_team_trial_link": "team_trial",
     "probe_team_trial_eligibility": "team_trial",
@@ -123,6 +148,17 @@ __all__ = [
     "build_default_payment_registry",
     "extract_link_via_server",
     "extract_team_trial_link",
+    "extract_link_via_seashore",
+    "list_seashore_onestop_tasks",
+    "list_seashore_team_tasks",
+    "query_extract_server_cdk",
+    "query_seashore_quota",
+    "resolve_seashore_config",
+    "seashore_cdk_kind",
+    "seashore_login",
+    "submit_seashore_onestop",
+    "submit_seashore_team_tasks",
+    "SeashoreConfig",
     "normalize_payment_method",
     "payment_proxy_pools",
     "payment_method_label",

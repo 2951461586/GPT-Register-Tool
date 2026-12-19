@@ -26,7 +26,7 @@
     "sms_tool/auth_flow -> sms_tool/transport": 5,
     "sms_tool/browser -> sms_tool": 1,
     "sms_tool/browser -> sms_tool/geo": 2,
-    "sms_tool/browser -> sms_tool/kernel": 2,
+    "sms_tool/browser -> sms_tool/kernel": 3,
     "sms_tool/browser -> sms_tool/phone": 1,
     "sms_tool/browser -> sms_tool/registration_drivers": 2,
     "sms_tool/cli_parsers -> sms_tool/payment": 1,
@@ -92,7 +92,7 @@
     "sms_tool/providers -> sms_tool/kernel": 7,
     "sms_tool/providers -> sms_tool/mailbox": 8,
     "sms_tool/providers -> sms_tool/proxy": 3,
-    "sms_tool/proxy -> sms_tool/kernel": 10,
+    "sms_tool/proxy -> sms_tool/kernel": 11,
     "sms_tool/proxy -> sms_tool/transport": 1,
     "sms_tool/registration -> sms_tool": 15,
     "sms_tool/registration -> sms_tool/accounts": 4,
@@ -131,6 +131,6 @@
     "sms_tool/transport -> sms_tool/kernel": 8,
     "sms_tool/transport -> sms_tool/observability": 1
   },
-  "total_module_edges": 579,
+  "total_module_edges": 581,
   "type_only_edges": 13
 }

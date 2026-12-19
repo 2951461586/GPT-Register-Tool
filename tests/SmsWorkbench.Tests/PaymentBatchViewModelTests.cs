@@ -105,6 +105,46 @@ public sealed class PaymentBatchViewModelTests
     }
 
     [Fact]
+    public async Task ExtractServerQuotaCommandReportsQuotaAndFailures()
+    {
+        var service = new StubPaymentBatchService();
+        var viewModel = new PaymentBatchViewModel(
+            service,
+            new StubFileLauncher(),
+            new[] { new PaymentBatchAccount("user@example.com", true) });
+
+        await viewModel.QueryExtractServerQuotaCommand.ExecuteAsync(null);
+        Assert.True(service.QuotaQueried);
+        Assert.Contains("42", viewModel.Status);
+
+        service.QuotaReport = JsonDocument
+            .Parse("""{"ok":false,"error_code":"extract_server_not_configured","error":"missing"}""")
+            .RootElement.Clone();
+        await viewModel.QueryExtractServerQuotaCommand.ExecuteAsync(null);
+        Assert.Contains("extract_server_not_configured", viewModel.Status);
+    }
+
+    [Fact]
+    public async Task SeashoreQuotaCommandReportsQuotaAndFailures()
+    {
+        var service = new StubPaymentBatchService();
+        var viewModel = new PaymentBatchViewModel(
+            service,
+            new StubFileLauncher(),
+            new[] { new PaymentBatchAccount("user@example.com", true) });
+
+        await viewModel.QuerySeashoreQuotaCommand.ExecuteAsync(null);
+        Assert.True(service.SeashoreQuotaQueried);
+        Assert.Contains("42", viewModel.Status);
+
+        service.SeashoreQuotaReport = JsonDocument
+            .Parse("""{"ok":false,"error_code":"seashore_turnstile_required","error":"need turnstile"}""")
+            .RootElement.Clone();
+        await viewModel.QuerySeashoreQuotaCommand.ExecuteAsync(null);
+        Assert.Contains("seashore_turnstile_required", viewModel.Status);
+    }
+
+    [Fact]
     public async Task ExtractServerSettingsLoadSaveAndFlowIntoRequest()
     {
         var service = new StubPaymentBatchService
@@ -505,6 +545,30 @@ public sealed class PaymentBatchViewModelTests
         public string? LastProbeMethod { get; private set; }
         public string? LastProbeCheckoutCountry { get; private set; }
         public string? LastProbeApproveCountry { get; private set; }
+
+        public bool QuotaQueried { get; private set; }
+
+        public JsonElement QuotaReport { get; set; } = JsonDocument
+            .Parse("""{"ok":true,"status":"completed","quota":{"remaining":42}}""")
+            .RootElement.Clone();
+
+        public Task<JsonElement> QueryExtractServerQuotaAsync(CancellationToken cancellationToken)
+        {
+            QuotaQueried = true;
+            return Task.FromResult(QuotaReport);
+        }
+
+        public bool SeashoreQuotaQueried { get; private set; }
+
+        public JsonElement SeashoreQuotaReport { get; set; } = JsonDocument
+            .Parse("""{"ok":true,"status":"completed","quota":{"remaining_uses":42}}""")
+            .RootElement.Clone();
+
+        public Task<JsonElement> QuerySeashoreQuotaAsync(CancellationToken cancellationToken)
+        {
+            SeashoreQuotaQueried = true;
+            return Task.FromResult(SeashoreQuotaReport);
+        }
 
         public Task<JsonElement> ProbeProxiesAsync(
             string paymentMethod,

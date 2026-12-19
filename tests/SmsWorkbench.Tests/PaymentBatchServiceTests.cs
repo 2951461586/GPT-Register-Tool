@@ -104,6 +104,56 @@ public sealed class PaymentBatchServiceTests
     }
 
     [Fact]
+    public async Task QueryExtractServerQuotaUsesTheQuotaFlagAndReturnsThePayload()
+    {
+        using var fixture = new TemporaryDirectory();
+        File.WriteAllText(Path.Combine(fixture.Path, "config.json"), "{}");
+        var backend = new StubBackendClient
+        {
+            Handler = _ => new BackendCommandResult(
+                0,
+                "",
+                "",
+                JsonElementOf("""{"ok":true,"quota":{"remaining":42}}"""),
+                false)
+        };
+        var service = new PaymentBatchService(new TestApplicationPaths(fixture.Path), new BackendTaskCoordinator(backend));
+
+        JsonElement payload = await service.QueryExtractServerQuotaAsync(CancellationToken.None);
+
+        Assert.NotNull(backend.LastCommand);
+        Assert.Equal("--desktop-ipc", backend.LastCommand!.Arguments[0]);
+        Assert.Equal("--extract-server-quota", backend.LastCommand.Arguments[1]);
+        Assert.Equal(2, backend.LastCommand.Arguments.Count);
+        Assert.Equal(42, payload.GetProperty("quota").GetProperty("remaining").GetInt32());
+    }
+
+    [Fact]
+    public async Task QuerySeashoreQuotaUsesTheSeashoreFlagAndReturnsThePayload()
+    {
+        using var fixture = new TemporaryDirectory();
+        File.WriteAllText(Path.Combine(fixture.Path, "config.json"), "{}");
+        var backend = new StubBackendClient
+        {
+            Handler = _ => new BackendCommandResult(
+                0,
+                "",
+                "",
+                JsonElementOf("""{"ok":true,"quota":{"remaining_uses":42}}"""),
+                false)
+        };
+        var service = new PaymentBatchService(new TestApplicationPaths(fixture.Path), new BackendTaskCoordinator(backend));
+
+        JsonElement payload = await service.QuerySeashoreQuotaAsync(CancellationToken.None);
+
+        Assert.NotNull(backend.LastCommand);
+        Assert.Equal("--desktop-ipc", backend.LastCommand!.Arguments[0]);
+        Assert.Equal("--seashore-quota", backend.LastCommand.Arguments[1]);
+        Assert.Equal(2, backend.LastCommand.Arguments.Count);
+        Assert.Equal(42, payload.GetProperty("quota").GetProperty("remaining_uses").GetInt32());
+    }
+
+    [Fact]
     public async Task FormalModeSerializesValidatedMatrixAndOptions()
     {
         using var fixture = new TemporaryDirectory();

@@ -22,6 +22,7 @@ fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     units::proxy_bridge_parse::register(m)?;
     units::proxy_edge_probe::register(m)?;
     units::proxy_health_rank::register(m)?;
+    units::proxy_routing::register(m)?;
     units::proxy_screening::register(m)?;
     units::registration_policy::register(m)?;
     units::sanitize_text::register(m)?;

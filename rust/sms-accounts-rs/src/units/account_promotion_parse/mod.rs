@@ -57,7 +57,9 @@ fn parse_coupon_check(
             .detach(|| serde_json::from_str::<serde_json::Value>(&text))
             .map_err(|_| pyo3::exceptions::PyValueError::new_err("invalid_json"))?;
         if !parsed.is_object() {
-            return Err(pyo3::exceptions::PyTypeError::new_err("coupon_body_not_dict"));
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "coupon_body_not_dict",
+            ));
         }
         parsed
     } else {

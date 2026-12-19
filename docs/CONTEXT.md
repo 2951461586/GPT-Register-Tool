@@ -22,7 +22,7 @@
   `sms_tool/pay_link/registry.py`) that handles link extraction for all 15
   catalog payment methods after retiring the legacy in-repo source extractors.
 - **Protocol card payment**: in-repo offline Stripe/Checkout codec and card-payment
-  workflow owned by `sms_tool/payment/protocol_codec.py` (accelerated by
+  workflow owned by `sms_tool/payment/protocol_codec/` (accelerated by
   `rust/sms-payment-rs/`) and `sms_tool/payment/protocol_pay.py`, surfaced
   through CLI (`--protocol-card-pay` / `--protocol-card-quote`) and WPF (`ProtocolCardPaymentWindow`).
 

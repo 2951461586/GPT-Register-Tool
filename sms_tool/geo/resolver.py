@@ -274,7 +274,85 @@ def _normalize_geo_fields(data: Any) -> tuple[Any, ...] | None:
                 return out
         except TypeError:
             pass
-    return None
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except (ValueError, TypeError):
+            return None
+    if not isinstance(data, Mapping):
+        return None
+
+    def truthy(value: Any) -> bool:
+        return bool(value)
+
+    def str_or_empty(value: Any) -> str:
+        if not truthy(value):
+            return ""
+        if value is True:
+            return "True"
+        return str(value)
+
+    def first_truthy(*values: Any) -> Any:
+        for value in values:
+            if truthy(value):
+                return value
+        return None
+
+    timezone = data.get("timezone")
+    if isinstance(timezone, Mapping):
+        timezone = first_truthy(timezone.get("id"), timezone.get("name"))
+    timezone_text = str_or_empty(timezone).strip()
+
+    country = ""
+    rejected = ""
+    for field_name in ("country_code", "countryCode", "country"):
+        trimmed = str_or_empty(data.get(field_name)).strip()
+        if not trimmed:
+            continue
+        if len(trimmed) == 2 and trimmed.isalpha():
+            country = trimmed.upper()
+            rejected = ""
+            break
+        if not rejected:
+            rejected = trimmed
+
+    connection = data.get("connection")
+    if not isinstance(connection, Mapping):
+        connection = None
+    org = first_truthy(data.get("org"), data.get("isp"))
+    if not org and connection is not None:
+        org = connection.get("org")
+    isp = first_truthy(data.get("isp"))
+    if not isp and connection is not None:
+        isp = connection.get("isp")
+
+    blocks: list[Mapping[str, Any]] = []
+    privacy = data.get("privacy")
+    if isinstance(privacy, Mapping):
+        blocks.append(privacy)
+    security = data.get("security")
+    if isinstance(security, Mapping):
+        blocks.append(security)
+    blocks.append(data)
+
+    def flag(name: str) -> bool:
+        return any(block.get(name) is True for block in blocks)
+
+    return (
+        str_or_empty(first_truthy(data.get("ip"), data.get("query"))),
+        country,
+        rejected,
+        str_or_empty(first_truthy(data.get("region"), data.get("regionName"))),
+        str_or_empty(data.get("city")),
+        timezone_text,
+        str_or_empty(org),
+        _extract_asn(data),
+        str_or_empty(isp),
+        str_or_empty(data.get("hostname")).strip().lower(),
+        flag("proxy"),
+        flag("vpn"),
+        flag("hosting"),
+    )
 
 
 def _proxy_geo_from_fields(native_fields: tuple[Any, ...]) -> ProxyGeo:

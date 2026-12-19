@@ -128,6 +128,40 @@ pub fn split_pool_text(raw: &str) -> Vec<String> {
     out
 }
 
+/// Mirror the ValueError raised by `parse_proxy`'s bracketed IPv6 branch when
+/// the `]:` tail has no credential colon (`"...[::1]:8a80"`).
+pub fn parse_proxy_checked(raw: &str, default_scheme: &str) -> Result<Option<ParsedProxy>, String> {
+    let trimmed = py_trim(raw);
+    if !trimmed.is_empty() {
+        let owned_val;
+        let value = if trimmed.contains('：') {
+            owned_val = trimmed.replace('：', ":");
+            owned_val.as_str()
+        } else {
+            trimmed
+        };
+        let rest = match value.split_once("://") {
+            Some((_, after)) => after,
+            None => value,
+        };
+        if let Some(after_open) = rest.strip_prefix('[') {
+            let parts = rest.split(':').count();
+            let (_, port) = split_host_port(rest);
+            if port.is_none()
+                && parts > 2
+                && after_open
+                    .split_once("]:")
+                    .is_some_and(|(_, tail)| !tail.contains(':'))
+            {
+                return Err(
+                    "ValueError: not enough values to unpack (expected 2, got 1)".to_string(),
+                );
+            }
+        }
+    }
+    Ok(parse_proxy_internal(raw, default_scheme))
+}
+
 pub fn parse_proxy_internal(raw: &str, default_scheme: &str) -> Option<ParsedProxy> {
     let trimmed = py_trim(raw);
     if trimmed.is_empty() {
@@ -294,7 +328,8 @@ pub fn normalize_proxy_url_first(raw: &str, default_scheme: &str) -> String {
 
 /// Subset of `urllib.parse.urlsplit` matching Python's authority/hostname/port parsing.
 pub fn py_urlsplit(url: &str) -> Option<SplitUrl> {
-    let cleaned: String = url
+    let trimmed = url.trim_start_matches(|c: char| (c as u32) <= 0x20);
+    let cleaned: String = trimmed
         .chars()
         .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
         .collect();
@@ -359,7 +394,7 @@ pub fn py_urlsplit(url: &str) -> Option<SplitUrl> {
         (host, port)
     } else if hostport.contains('[') || hostport.contains(']') {
         return None;
-    } else if let Some((h, ps)) = hostport.rsplit_once(':') {
+    } else if let Some((h, ps)) = hostport.split_once(':') {
         let port = if ps.is_empty() {
             None
         } else {
@@ -393,7 +428,7 @@ pub fn py_urlsplit(url: &str) -> Option<SplitUrl> {
 /// Mirror `urllib.parse.urlsplit` structural validation (raises `ValueError` for bad
 /// IPv6 brackets), while deferring port validation to `parse_split_port`.
 pub fn py_urlsplit_parts(url: &str) -> Result<SplitParts, String> {
-    let trimmed = url.trim_matches(|c: char| (c as u32) <= 0x20);
+    let trimmed = url.trim_start_matches(|c: char| (c as u32) <= 0x20);
     let cleaned: String = trimmed
         .chars()
         .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
@@ -448,6 +483,9 @@ pub fn py_urlsplit_parts(url: &str) -> Result<SplitParts, String> {
             ));
         }
         let tail = &hostport[close + 1..];
+        if !tail.is_empty() && !tail.starts_with(':') {
+            return Err("ValueError: Invalid IPv6 URL".to_string());
+        }
         let raw_port = tail.strip_prefix(':').map(ToString::to_string);
         (host, raw_port)
     } else if hostport.contains('[') || hostport.contains(']') {
@@ -520,7 +558,7 @@ pub fn unsplit_url(scheme: &str, netloc: &str, path: &str, query: &str, fragment
 /// Playwright proxy dict via `normalize_proxy_url` + `urlsplit` (`browser_session._playwright_proxy`).
 pub fn playwright_proxy_normalized(proxy: &Value) -> Result<Option<Value>, String> {
     let raw = py_str_or_empty(proxy);
-    let value = normalize_proxy_url_first(&raw, "http");
+    let value = normalize_proxy_str(&raw, "http");
     if value.is_empty() {
         return Ok(None);
     }

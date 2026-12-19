@@ -63,6 +63,15 @@ def _python_defined_functions(path: Path) -> set[str]:
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             names.add(node.name)
+        elif isinstance(node, ast.ImportFrom):
+            # Facade packages re-export the implementation from a submodule; the
+            # declared unit file may name a re-exported function this way.
+            for alias in node.names:
+                if alias.name != "*":
+                    names.add(alias.asname or alias.name)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                names.add(alias.asname or alias.name.split(".")[0])
     for node in tree.body:
         if isinstance(node, ast.Assign):
             for target in node.targets:

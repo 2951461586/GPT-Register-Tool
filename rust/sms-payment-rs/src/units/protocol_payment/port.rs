@@ -54,9 +54,11 @@ fn rx() -> &'static CodecRegexes {
             Regex::new(&format!(
                 r#"(?s)(?:["']?{name}["']?)\s*:\s*{js_cmt}(?P<value>{js_val})"#
             ))
+            // INFALLIBLE: stringified Python value is always valid UTF-8 here
             .expect("valid field regex")
         };
         CodecRegexes {
+            // INFALLIBLE: stringified Python value is always valid UTF-8 here
             rvts_key: Regex::new(r#"(?:["']rvTs["']|\brvTs\b)\s*:"#).expect("valid regex"),
             rv_ts_field: field_pat("rvTs"),
             rv_field: field_pat("rv"),
@@ -64,7 +66,9 @@ fn rx() -> &'static CodecRegexes {
             assignment: Regex::new(&format!(
                 r#"(?s)(?:\b(?:var|let|const)\s+)?(?P<name>{js_id})\s*=\s*{js_cmt}(?P<value>{js_val})"#
             ))
+            // INFALLIBLE: stringified Python value is always valid UTF-8 here
             .expect("valid assignment regex"),
+            // INFALLIBLE: stringified Python value is always valid UTF-8 here
             identifier: Regex::new(&format!("^{js_id}$")).expect("valid identifier regex"),
         }
     })
@@ -323,6 +327,80 @@ pub fn _decode_rv_timestamp_dict(
     Ok(Some(json!({"rvTs": rv_ts, "rv": rv, "sv": sv})))
 }
 
+fn decode_backtick_body(body: &str) -> Option<String> {
+    // Python decodes JS template literals as `bytes(body, "utf-8").decode("unicode_escape")`.
+    let mut latin = String::with_capacity(body.len());
+    for &byte in body.as_bytes() {
+        latin.push(byte as char);
+    }
+    let mut out = String::with_capacity(latin.len());
+    let mut chars = latin.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        let next = chars.next()?;
+        match next {
+            '\\' => out.push('\\'),
+            '\'' => out.push('\''),
+            '"' => out.push('"'),
+            'a' => out.push('\u{0007}'),
+            'b' => out.push('\u{0008}'),
+            'f' => out.push('\u{000c}'),
+            'n' => out.push('\n'),
+            'r' => out.push('\r'),
+            't' => out.push('\t'),
+            'v' => out.push('\u{000b}'),
+            'x' => {
+                let mut hex = String::with_capacity(2);
+                for _ in 0..2 {
+                    hex.push(chars.next()?);
+                }
+                let code = u32::from_str_radix(&hex, 16).ok()?;
+                out.push(char::from_u32(code)?);
+            }
+            'u' => {
+                let mut hex = String::with_capacity(4);
+                for _ in 0..4 {
+                    hex.push(chars.next()?);
+                }
+                let code = u32::from_str_radix(&hex, 16).ok()?;
+                out.push(char::from_u32(code)?);
+            }
+            'U' => {
+                let mut hex = String::with_capacity(8);
+                for _ in 0..8 {
+                    hex.push(chars.next()?);
+                }
+                let code = u32::from_str_radix(&hex, 16).ok()?;
+                out.push(char::from_u32(code)?);
+            }
+            '0'..='7' => {
+                let mut digits = String::with_capacity(3);
+                digits.push(next);
+                for _ in 0..2 {
+                    let Some(peek) = chars.clone().next() else {
+                        break;
+                    };
+                    if !('0'..='7').contains(&peek) {
+                        break;
+                    }
+                    chars.next();
+                    digits.push(peek);
+                }
+                let code = u32::from_str_radix(&digits, 8).ok()?;
+                out.push(char::from_u32(code)?);
+            }
+            other => {
+                out.push('\\');
+                out.push(other);
+            }
+        }
+    }
+    Some(out)
+}
+
 fn decode_js_string_literal(token: &str) -> Option<String> {
     let t = py_trim(token);
     let bytes = t.as_bytes();
@@ -336,6 +414,9 @@ fn decode_js_string_literal(token: &str) -> Option<String> {
     let body = &t[1..t.len() - 1];
     if q == b'`' && body.contains("${") {
         return None;
+    }
+    if q == b'`' {
+        return decode_backtick_body(body);
     }
     let mut out = String::with_capacity(body.len());
     let mut chars = body.chars().peekable();
@@ -770,6 +851,7 @@ fn py_val_str_or_empty(v: Option<&Value>) -> String {
     if !py_val_truthy(v) {
         return String::new();
     }
+    // INFALLIBLE: stringified Python value is always valid UTF-8 here
     match v.expect("truthy") {
         Value::Bool(true) => "True".to_string(),
         Value::String(s) => s.clone(),
@@ -791,8 +873,7 @@ pub fn normalize_card(card: Value) -> Result<Value, String> {
     let Value::Object(map) = card else {
         return Err("ValueError: missing card payload".to_string());
     };
-    let number = py_val_str_or_empty(map.get("number"))
-        .replace([' ', '-'], "");
+    let number = py_val_str_or_empty(map.get("number")).replace([' ', '-'], "");
     let cvc = py_trim(&py_val_str_or_empty(map.get("cvc"))).to_string();
     let month = py_trim(&py_val_str_or_empty(map.get("exp_month"))).to_string();
     let mut year = py_trim(&py_val_str_or_empty(map.get("exp_year"))).to_string();
@@ -803,9 +884,7 @@ pub fn normalize_card(card: Value) -> Result<Value, String> {
     {
         return Err("ValueError: invalid card number format".to_string());
     }
-    if !cvc.is_ascii()
-        || !cvc.bytes().all(|b| b.is_ascii_digit())
-        || !(3..=4).contains(&cvc.len())
+    if !cvc.is_ascii() || !cvc.bytes().all(|b| b.is_ascii_digit()) || !(3..=4).contains(&cvc.len())
     {
         return Err("ValueError: invalid card CVC format".to_string());
     }
@@ -818,9 +897,7 @@ pub fn normalize_card(card: Value) -> Result<Value, String> {
     if !(1..=12).contains(&month_int) {
         return Err("ValueError: invalid card expiry month".to_string());
     }
-    if !year.is_ascii()
-        || !year.bytes().all(|b| b.is_ascii_digit())
-        || !matches!(year.len(), 2 | 4)
+    if !year.is_ascii() || !year.bytes().all(|b| b.is_ascii_digit()) || !matches!(year.len(), 2 | 4)
     {
         return Err("ValueError: invalid card expiry year".to_string());
     }
@@ -847,7 +924,9 @@ fn intent_id_from_secret_str(secret: &str) -> String {
     }
 }
 
-fn find_intent_object(payload: &serde_json::Map<String, Value>) -> Option<&serde_json::Map<String, Value>> {
+fn find_intent_object(
+    payload: &serde_json::Map<String, Value>,
+) -> Option<&serde_json::Map<String, Value>> {
     for key in ["payment_intent", "setup_intent"] {
         if let Some(Value::Object(sub)) = payload.get(key)
             && (py_val_truthy(sub.get("id"))
@@ -1069,15 +1148,11 @@ pub fn project_elements_context(payload: Value) -> Result<Value, String> {
     );
     out.insert(
         "merchant_country".into(),
-        Value::String(
-            py_trim(&py_val_str_or_empty(data.get("merchant_country"))).to_uppercase(),
-        ),
+        Value::String(py_trim(&py_val_str_or_empty(data.get("merchant_country"))).to_uppercase()),
     );
     out.insert(
         "merchant_currency".into(),
-        Value::String(
-            py_trim(&py_val_str_or_empty(data.get("merchant_currency"))).to_lowercase(),
-        ),
+        Value::String(py_trim(&py_val_str_or_empty(data.get("merchant_currency"))).to_lowercase()),
     );
     out.insert("experiment_assignments".into(), Value::Object(assignments));
     out.insert("payment_method_types".into(), Value::Array(methods_val));

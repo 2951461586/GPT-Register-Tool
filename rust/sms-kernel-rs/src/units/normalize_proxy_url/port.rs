@@ -10,8 +10,8 @@ use fancy_regex::Regex as FancyRegex;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 pub(crate) use sms_py_common::proxy::{
-    SplitUrl, normalize_proxy_str as normalize_str, parse_proxy_internal, proxy_to_url_internal,
-    py_urlsplit, unsplit_url,
+    SplitUrl, normalize_proxy_str as normalize_str, parse_proxy_checked, parse_proxy_internal,
+    proxy_to_url_internal, py_urlsplit, py_urlsplit_parts, unsplit_url,
 };
 use sms_py_common::pytext::{percent_decode, percent_encode, py_trim};
 
@@ -486,7 +486,7 @@ pub fn infer_region(proxy: String) -> Result<String, String> {
     if proxy.is_empty() {
         return Ok(String::new());
     }
-    let Some(parsed) = py_urlsplit(&proxy) else {
+    let Ok(parsed) = py_urlsplit_parts(&proxy) else {
         return Ok(String::new());
     };
     let username = percent_decode(&parsed.username);
@@ -659,16 +659,18 @@ pub fn parse_proxy_tuple(
     if clean.is_empty() {
         return Ok(None);
     }
-    Ok(parse_proxy_internal(&clean, &default_scheme).map(|e| {
-        (
-            e.host,
-            e.port,
-            e.username,
-            e.password,
-            e.scheme.to_string(),
-            clean,
-        )
-    }))
+    parse_proxy_checked(&clean, &default_scheme).map(|entry| {
+        entry.map(|e| {
+            (
+                e.host,
+                e.port,
+                e.username,
+                e.password,
+                e.scheme.to_string(),
+                clean,
+            )
+        })
+    })
 }
 
 /// Port of `parse_proxy_list` (`sms_tool/proxy/entry.py:890`).
@@ -683,7 +685,7 @@ pub fn parse_proxy_list_tuples(
         if clean.is_empty() {
             continue;
         }
-        let Some(entry) = parse_proxy_internal(&clean, &default_scheme) else {
+        let Some(entry) = parse_proxy_checked(&clean, &default_scheme)? else {
             continue;
         };
         let key = (
@@ -738,7 +740,7 @@ pub fn proxy_endpoints_batch(items: Vec<String>) -> Result<(Vec<String>, Vec<Str
             continue;
         }
         let clean = parse_raw_clean(trimmed);
-        if let Some(entry) = parse_proxy_internal(&clean, "http")
+        if let Some(entry) = parse_proxy_checked(&clean, "http")?
             && !entry.host.is_empty()
             && entry.port != 0
         {

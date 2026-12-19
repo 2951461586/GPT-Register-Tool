@@ -2,6 +2,7 @@ pub mod account_stages_url;
 pub mod auth_flow_steps;
 pub mod auth_password_step;
 pub mod batch_proxy;
+pub mod browser_fingerprint_validate;
 pub mod browser_flow_decisions;
 pub mod browser_flow_dom;
 pub mod browser_flow_recovery;

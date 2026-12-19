@@ -17,10 +17,10 @@ the *gate* (per-pair, only-down); this file is the *view*.
 
 | Measure | Value |
 | --- | ---: |
-| Modules | 313 |
-| Module-level import edges | 1056 |
+| Modules | 321 |
+| Module-level import edges | 1072 |
 | Delayed (function-local) edges | 320 |
-| Type-only (`if TYPE_CHECKING`) edges | 66 |
+| Type-only (`if TYPE_CHECKING`) edges | 67 |
 | Strongly connected components (size > 1) | 1 |
 | Modules inside a cycle | 2 |
 | Mutually dependent directory pairs | 7 |
@@ -47,7 +47,7 @@ the *gate* (per-pair, only-down); this file is the *view*.
 
 | Module | Importers |
 | --- | ---: |
-| `sms_tool.kernel.native_loader` | 80 |
+| `sms_tool.kernel.native_loader` | 82 |
 | `sms_tool.config` | 60 |
 | `sms_tool.transport` | 35 |
 | `sms_tool.proxy.entry` | 33 |

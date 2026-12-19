@@ -53,7 +53,11 @@ fn normalize_geo_fields(py: Python<'_>, data: Bound<'_, PyAny>) -> PyResult<Py<P
         f.reverse_dns.into_pyobject(py)?.into_any().unbind(),
         f.is_proxy.into_pyobject(py)?.to_owned().into_any().unbind(),
         f.is_vpn.into_pyobject(py)?.to_owned().into_any().unbind(),
-        f.is_hosting.into_pyobject(py)?.to_owned().into_any().unbind(),
+        f.is_hosting
+            .into_pyobject(py)?
+            .to_owned()
+            .into_any()
+            .unbind(),
     ];
     Ok(PyTuple::new(py, items)?.into_any().unbind())
 }

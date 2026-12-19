@@ -272,6 +272,62 @@ namespace SmsWorkbench.ViewModels
             }
         }
 
+        [RelayCommand(CanExecute = nameof(CanSaveExtractServerConfiguration))]
+        private async Task QueryExtractServerQuotaAsync(CancellationToken cancellationToken)
+        {
+            Status = Loc.T("正在查询 CDK 额度...");
+            IsRunning = true;
+            try
+            {
+                JsonElement report = await _paymentBatchService.QueryExtractServerQuotaAsync(cancellationToken);
+                Status = PaymentBatchReportParser.FormatExtractServerQuota(report);
+            }
+            catch (OperationCanceledException)
+            {
+                Status = Loc.T("CDK 额度查询已取消。");
+            }
+            catch (TimeoutException)
+            {
+                Status = Loc.T("CDK 额度查询超时。");
+            }
+            catch (Exception exception)
+            {
+                Status = Loc.T("CDK 额度查询失败：") + exception.Message;
+            }
+            finally
+            {
+                IsRunning = false;
+            }
+        }
+
+        [RelayCommand(CanExecute = nameof(CanSaveExtractServerConfiguration))]
+        private async Task QuerySeashoreQuotaAsync(CancellationToken cancellationToken)
+        {
+            Status = Loc.T("正在查询 Seashore 额度...");
+            IsRunning = true;
+            try
+            {
+                JsonElement report = await _paymentBatchService.QuerySeashoreQuotaAsync(cancellationToken);
+                Status = PaymentBatchReportParser.FormatSeashoreQuota(report);
+            }
+            catch (OperationCanceledException)
+            {
+                Status = Loc.T("Seashore 额度查询已取消。");
+            }
+            catch (TimeoutException)
+            {
+                Status = Loc.T("Seashore 额度查询超时。");
+            }
+            catch (Exception exception)
+            {
+                Status = Loc.T("Seashore 额度查询失败：") + exception.Message;
+            }
+            finally
+            {
+                IsRunning = false;
+            }
+        }
+
         [RelayCommand(IncludeCancelCommand = true, CanExecute = nameof(CanRun))]
         private async Task RunAsync(CancellationToken cancellationToken)
         {

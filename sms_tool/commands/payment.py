@@ -521,6 +521,28 @@ def list_payment_methods() -> None:
     _emit(json.dumps({"ok": True, "methods": methods}, ensure_ascii=False, indent=2))
 
 
+def extract_server_quota(args: Any, context: PaymentCommandContext) -> None:
+    """Print the external paylink server's remaining CDK quota as JSON."""
+    result = _link_manager().query_extract_server_cdk(runtime_config=context.runtime_config)
+    if bool(getattr(args, "desktop_ipc", False)):
+        _emit_desktop_ipc(result, args)
+    else:
+        _emit(json.dumps(result, ensure_ascii=False, indent=2))
+    if not result.get("ok"):
+        raise SystemExit(1)
+
+
+def seashore_quota(args: Any, context: PaymentCommandContext) -> None:
+    """Sign in to the Seashore publisher API and print the CDK quota as JSON."""
+    result = _link_manager().query_seashore_quota(runtime_config=context.runtime_config)
+    if bool(getattr(args, "desktop_ipc", False)):
+        _emit_desktop_ipc(result, args)
+    else:
+        _emit(json.dumps(result, ensure_ascii=False, indent=2))
+    if not result.get("ok"):
+        raise SystemExit(1)
+
+
 def test_payment_proxies(args: Any, context: PaymentCommandContext) -> None:
     from ..paypal.proxy import (
         probe_proxy,

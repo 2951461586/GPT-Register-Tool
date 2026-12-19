@@ -107,12 +107,21 @@
             <TextBlock Text="{loc:Tr Key='提链超时秒'}" Style="{StaticResource FieldLabel}"/>
             <TextBox Text="{Binding ExtractServerTimeoutText, UpdateSourceTrigger=PropertyChanged}"/>
           </StackPanel>
-          <Button Grid.Column="4"
-                  Content="{loc:Tr Key='保存提链配置'}"
-                  Command="{Binding SaveExtractServerConfigurationCommand}"
-                  VerticalAlignment="Bottom"
-                  Margin="0,0,0,6"
-                  MinWidth="96"/>
+          <StackPanel Grid.Column="4" VerticalAlignment="Bottom" Margin="0,0,0,6">
+            <Button Content="{loc:Tr Key='保存提链配置'}"
+                    Command="{Binding SaveExtractServerConfigurationCommand}"
+                    MinWidth="96"/>
+            <Button Content="{loc:Tr Key='查询 CDK 额度'}"
+                    Command="{Binding QueryExtractServerQuotaCommand}"
+                    ToolTip="{loc:Tr Key='按已保存的服务器地址与 CDK 查询剩余额度（GET /api/cdk）'}"
+                    MinWidth="96"
+                    Margin="0,6,0,0"/>
+            <Button Content="{loc:Tr Key='查询 Seashore 额度'}"
+                    Command="{Binding QuerySeashoreQuotaCommand}"
+                    ToolTip="{loc:Tr Key='用已保存的 Seashore CDK 登录并查询剩余次数'}"
+                    MinWidth="96"
+                    Margin="0,6,0,0"/>
+          </StackPanel>
           <StackPanel Grid.Row="1" Grid.ColumnSpan="5" Orientation="Horizontal">
             <CheckBox Content="{loc:Tr Key='透传代理到提链服务器'}" IsChecked="{Binding ExtractServerPassProxy}" Margin="0,0,22,0"/>
             <CheckBox Content="{loc:Tr Key='校验证书 (TLS)'}" IsChecked="{Binding ExtractServerVerifyTls}"/>

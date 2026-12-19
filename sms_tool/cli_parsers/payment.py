@@ -26,6 +26,19 @@ def _payment_proxy_countries() -> list[str]:
 PAYMENT_PROXY_COUNTRIES = _payment_proxy_countries()
 
 
+def _register_quota_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--extract-server-quota",
+        action="store_true",
+        help="Query remaining CDK quota from the external paylink server (GET /api/cdk) and print JSON",
+    )
+    parser.add_argument(
+        "--seashore-quota",
+        action="store_true",
+        help="Sign in to the Seashore publisher API with the configured CDK and print quota JSON",
+    )
+
+
 def register(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--payment-method",
@@ -39,6 +52,7 @@ def register(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="Extract a protocol payment link through the unified manager",
     )
+    _register_quota_args(parser)
     parser.add_argument(
         "--payment-batch-id", default=None, help="Batch ID; reused only together with --payment-resume-checkpoint"
     )

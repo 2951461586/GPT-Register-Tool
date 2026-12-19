@@ -146,6 +146,44 @@ namespace SmsWorkbench.Services
                 + Loc.F("  ·  断点恢复 {0}", JsonInt(report, "resumed"));
         }
 
+        public static string FormatExtractServerQuota(JsonElement report)
+        {
+            if (report.ValueKind != JsonValueKind.Object)
+                return Loc.T("CDK 额度查询失败：") + Loc.T("未知错误");
+            bool ok = report.TryGetProperty("ok", out JsonElement okElement)
+                && okElement.ValueKind == JsonValueKind.True;
+            if (!ok)
+            {
+                string code = JsonString(report, "error_code");
+                string error = JsonString(report, "error");
+                string detail = code.Length > 0 ? code + (error.Length > 0 ? "：" + error : "") : error;
+                return Loc.T("CDK 额度查询失败：") + (detail.Length > 0 ? detail : Loc.T("未知错误"));
+            }
+            string quota = report.TryGetProperty("quota", out JsonElement quotaElement)
+                ? quotaElement.GetRawText()
+                : "{}";
+            return Loc.T("CDK 额度：") + quota;
+        }
+
+        public static string FormatSeashoreQuota(JsonElement report)
+        {
+            if (report.ValueKind != JsonValueKind.Object)
+                return Loc.T("Seashore 额度查询失败：") + Loc.T("未知错误");
+            bool ok = report.TryGetProperty("ok", out JsonElement okElement)
+                && okElement.ValueKind == JsonValueKind.True;
+            if (!ok)
+            {
+                string code = JsonString(report, "error_code");
+                string error = JsonString(report, "error");
+                string detail = code.Length > 0 ? code + (error.Length > 0 ? "：" + error : "") : error;
+                return Loc.T("Seashore 额度查询失败：") + (detail.Length > 0 ? detail : Loc.T("未知错误"));
+            }
+            string quota = report.TryGetProperty("quota", out JsonElement quotaElement)
+                ? quotaElement.GetRawText()
+                : "{}";
+            return Loc.T("Seashore 额度：") + quota;
+        }
+
         public static string JsonString(JsonElement element, string name)
         {
             if (!element.TryGetProperty(name, out JsonElement value)) return "";

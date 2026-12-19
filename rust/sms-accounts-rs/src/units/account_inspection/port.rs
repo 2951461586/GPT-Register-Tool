@@ -230,16 +230,22 @@ pub fn _partition_accounts_batch(
         // 2. Token-revoked unrecoverable drop check (reuses parsed_raw_obj!)
         let revoked = [&row.terminal_failure]
             .into_iter()
-            .chain(parsed_raw_obj.as_ref().and_then(|m| m.get("terminal_failure")))
+            .chain(
+                parsed_raw_obj
+                    .as_ref()
+                    .and_then(|m| m.get("terminal_failure")),
+            )
             .any(|cand| {
                 cand.as_object()
                     .and_then(|m| m.get("code"))
                     .is_some_and(|c| py_trim(&py_str_or_empty(c)) == "token_revoked")
             });
         if revoked {
-            result
-                .skipped_deactivated
-                .push((email, "token_invalid", "token_revoked_unrecoverable"));
+            result.skipped_deactivated.push((
+                email,
+                "token_invalid",
+                "token_revoked_unrecoverable",
+            ));
             continue;
         }
 
@@ -264,9 +270,7 @@ pub fn _partition_accounts_batch(
             continue;
         }
         if is_marked_token_invalid(row) {
-            result
-                .candidates
-                .push((row.index, email, "marked_invalid"));
+            result.candidates.push((row.index, email, "marked_invalid"));
             continue;
         }
         result.skipped_valid.push((email, exp as i64));
@@ -295,8 +299,7 @@ mod tests {
 
     #[test]
     fn partitions_accounts_in_single_pass() {
-        let valid_tok =
-            "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c3JfMSIsImV4cCI6MTg5MzQ1NjAwMH0.sig";
+        let valid_tok = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c3JfMSIsImV4cCI6MTg5MzQ1NjAwMH0.sig";
         let rows = vec![
             AccountInspectRow {
                 index: 0,
@@ -348,8 +351,14 @@ mod tests {
             },
         ];
         let out = _partition_accounts_batch(&rows, 1_700_000_000.0, 300).expect("ok");
-        assert_eq!(out.skipped_valid, vec![("ok@example.com".into(), 1_893_456_000)]);
+        assert_eq!(
+            out.skipped_valid,
+            vec![("ok@example.com".into(), 1_893_456_000)]
+        );
         assert_eq!(out.skipped_deactivated.len(), 2);
-        assert_eq!(out.candidates, vec![(3, "marked@example.com".into(), "marked_invalid")]);
+        assert_eq!(
+            out.candidates,
+            vec![(3, "marked@example.com".into(), "marked_invalid")]
+        );
     }
 }

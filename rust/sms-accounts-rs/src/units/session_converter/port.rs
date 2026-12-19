@@ -301,7 +301,11 @@ fn parse_iso_seconds(raw: &str) -> Option<(i64, bool)> {
     let year = parse_ascii_u32(&b[0..4])? as i32;
     let month = parse_ascii_u32(&b[5..7])?;
     let day = parse_ascii_u32(&b[8..10])?;
-    if !(1..=9999).contains(&year) || !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month) {
+    if !(1..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || day < 1
+        || day > days_in_month(year, month)
+    {
         return None;
     }
     if b.len() == 10 {
@@ -370,7 +374,10 @@ fn parse_iso_seconds(raw: &str) -> Option<(i64, bool)> {
             if oh > 23 || om > 59 || os > 59 {
                 return None;
             }
-            (sign * (i64::from(oh) * 3600 + i64::from(om) * 60 + i64::from(os)), true)
+            (
+                sign * (i64::from(oh) * 3600 + i64::from(om) * 60 + i64::from(os)),
+                true,
+            )
         }
     };
     let secs = days_from_civil(year, month, day) * 86_400
@@ -381,7 +388,7 @@ fn parse_iso_seconds(raw: &str) -> Option<(i64, bool)> {
     Some((secs, aware))
 }
 
-fn first_non_empty_val<'a>(candidates: &[Option<&'a Value>]) -> String {
+fn first_non_empty_val(candidates: &[Option<&Value>]) -> String {
     for cand in candidates.iter().flatten() {
         match cand {
             Value::String(s) => {
@@ -398,7 +405,7 @@ fn first_non_empty_val<'a>(candidates: &[Option<&'a Value>]) -> String {
     String::new()
 }
 
-fn first_non_empty_str<'a>(candidates: &[&'a str]) -> String {
+fn first_non_empty_str(candidates: &[&str]) -> String {
     for &s in candidates {
         let t = py_trim(s);
         if !t.is_empty() {
@@ -1124,6 +1131,9 @@ mod tests {
         .expect("some");
         let parsed_out: Value = serde_json::from_str(&batch).expect("json");
         assert_eq!(parsed_out["converted"].as_array().unwrap().len(), 1);
-        assert_eq!(parsed_out["output"]["accounts"][0]["credentials"]["chatgpt_account_id"], "acc_1");
+        assert_eq!(
+            parsed_out["output"]["accounts"][0]["credentials"]["chatgpt_account_id"],
+            "acc_1"
+        );
     }
 }

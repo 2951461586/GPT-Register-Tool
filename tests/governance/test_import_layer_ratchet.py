@@ -563,6 +563,10 @@ def test_summary_facts_are_pinned():
         # 551 -> 552 (+1 strictly inward Layer 4 -> Layer 5 leaf edge
         # `paypal/proxy -> kernel.payment_contract`, eliminating delayed
         # `paypal/proxy -> payment.method_config`; delayed_cross_dir_edges 303 -> 302).
+        # 2026-12-19 (Wave-24 Rust PyO3 migrations): 579 -> 581 edges (+2 strictly
+        # inward -> kernel.native_loader edges for proxy/routing.py and
+        # browser/fingerprint_pool.py; ordered_pairs=126, mutual_pairs=7,
+        # minority_edges=19, delayed_cross_dir_edges=303 unchanged).
         # 2026-12-02 (Transitive load_native_module cleanup, 3 mutual-pair breaks,
         # and CURRENCY_MAP single-source unification):
         # 552 -> 579 (+27 net: +31 strictly inward -> kernel leaf edges replacing
@@ -572,7 +576,7 @@ def test_summary_facts_are_pinned():
         # ordered_pairs 128 -> 126 (-2), mutual_pairs 10 -> 7 (-3, breaking
         # `sms_tool <-> payment`, `proxy <-> transport`, `desktop <-> registration`),
         # minority_edges 22 -> 19 (-3), delayed_cross_dir_edges=302 unchanged.
-        "total_module_edges": 579,
+        "total_module_edges": 581,
         "ordered_pairs": 126,
         "mutual_pairs": 7,
         "minority_edges": 19,

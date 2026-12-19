@@ -47,14 +47,14 @@ def test_protocol_payment_rs_rv_timestamp_and_quote_match_python_fallback(monkey
     rust_from_script = [protocol_codec.rv_timestamp_from_script(s) for s in scripts]
     rust_quotes = [protocol_codec._quote_from_payload_str(p, cur) for p, cur in quote_inputs]
 
-    for attr in (
-        "_NATIVE_ENCODE_RV_TIMESTAMP",
-        "_NATIVE_DECODE_RV_TIMESTAMP_DICT",
-        "_NATIVE_EXTRACT_RV_BUILD_FIELDS_DICT",
-        "_NATIVE_RV_TIMESTAMP_FROM_SCRIPT",
-        "_NATIVE_QUOTE_FROM_PAYLOAD_STR",
+    for module, attr in (
+        (protocol_codec.js_codec, "_NATIVE_ENCODE_RV_TIMESTAMP"),
+        (protocol_codec.js_codec, "_NATIVE_DECODE_RV_TIMESTAMP_DICT"),
+        (protocol_codec.js_codec, "_NATIVE_EXTRACT_RV_BUILD_FIELDS_DICT"),
+        (protocol_codec.js_codec, "_NATIVE_RV_TIMESTAMP_FROM_SCRIPT"),
+        (protocol_codec.money, "_NATIVE_QUOTE_FROM_PAYLOAD_STR"),
     ):
-        monkeypatch.setattr(protocol_codec, attr, None)
+        monkeypatch.setattr(module, attr, None)
 
     assert rust_encoded == [protocol_codec.encode_rv_timestamp(a, b, c) for a, b, c in triples]
     assert rust_decoded == [protocol_codec._decode_rv_timestamp_dict(v) for v in decode_inputs]

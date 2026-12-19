@@ -328,7 +328,11 @@ fn extract_one_desktop_bundle(
     let raw_promo_status = map
         .get("promotion_status")
         .filter(|v| is_py_truthy(v))
-        .or_else(|| promo_obj.and_then(|p| p.get("status")).filter(|v| is_py_truthy(v)))
+        .or_else(|| {
+            promo_obj
+                .and_then(|p| p.get("status"))
+                .filter(|v| is_py_truthy(v))
+        })
         .map(py_str_or_empty)
         .unwrap_or_default();
     let promo_status_trimmed = trim_py_whitespace(&raw_promo_status);
@@ -339,7 +343,11 @@ fn extract_one_desktop_bundle(
     let raw_promo_state = map
         .get("promotion_state")
         .filter(|v| is_py_truthy(v))
-        .or_else(|| promo_obj.and_then(|p| p.get("state")).filter(|v| is_py_truthy(v)))
+        .or_else(|| {
+            promo_obj
+                .and_then(|p| p.get("state"))
+                .filter(|v| is_py_truthy(v))
+        })
         .map(py_str_or_empty)
         .unwrap_or_default();
     let promotion_state = trim_py_whitespace(&raw_promo_state).to_string();
@@ -511,6 +519,7 @@ fn numeric_timestamp(value: Option<&Value>) -> f64 {
 }
 
 fn access_token_probe_status_code(data: &Value) -> String {
+    #[allow(clippy::type_complexity)]
     const SOURCES: [(&[&str], &[&str], &[&str], i32); 4] = [
         (
             &["account_scan", "token_probe"],
@@ -969,9 +978,7 @@ fn valid_mailbox_url(value: &str) -> bool {
         None => authority,
     };
     if let Some(after_bracket) = hostport.strip_prefix('[') {
-        after_bracket
-            .find(']')
-            .is_some_and(|close| close > 0)
+        after_bracket.find(']').is_some_and(|close| close > 0)
     } else {
         let host = match hostport.split_once(':') {
             Some((h, _)) => h,
@@ -1014,7 +1021,9 @@ fn is_icloud_url_line(line: &str) -> Option<(String, String)> {
 }
 
 fn starts_with_ascii_ci(s: &str, prefix: &str) -> bool {
-    s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix)
+    s.len() >= prefix.len()
+        && s.is_char_boundary(prefix.len())
+        && s[..prefix.len()].eq_ignore_ascii_case(prefix)
 }
 
 fn ends_with_ascii_ci(s: &str, suffix: &str) -> bool {
@@ -1106,9 +1115,7 @@ fn parse_one_pool_line(
         if email.is_empty() || url.is_empty() {
             events.push(PoolParseEvent::Plain {
                 line_no,
-                message: format!(
-                    "[!] Skip malformed iCloud OTP URL line {source_path}:{line_no}"
-                ),
+                message: format!("[!] Skip malformed iCloud OTP URL line {source_path}:{line_no}"),
             });
             return None;
         }
@@ -1274,13 +1281,8 @@ fn parse_one_pool_line(
             }
             return None;
         }
-        let refresh_token = screen_refresh_token(
-            refresh_token,
-            "microsoft",
-            line_no,
-            "chatai line",
-            events,
-        )?;
+        let refresh_token =
+            screen_refresh_token(refresh_token, "microsoft", line_no, "chatai line", events)?;
         let mut row = make_pool_line(line_no, raw_line, email, "chatai");
         row.password = password.to_string();
         row.refresh_token = refresh_token.to_string();
@@ -1311,13 +1313,8 @@ fn parse_one_pool_line(
         }
         return None;
     }
-    let refresh_token = screen_refresh_token(
-        refresh_token,
-        "microsoft",
-        line_no,
-        "mailbox line",
-        events,
-    )?;
+    let refresh_token =
+        screen_refresh_token(refresh_token, "microsoft", line_no, "mailbox line", events)?;
     let mut row = make_pool_line(line_no, raw_line, email, "graph");
     row.password = password.to_string();
     row.refresh_token = refresh_token.to_string();

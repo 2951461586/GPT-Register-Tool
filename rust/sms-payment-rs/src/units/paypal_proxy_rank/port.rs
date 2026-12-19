@@ -48,7 +48,7 @@ fn zero_status_from_record(
     if checked_at == 0 {
         return "";
     }
-    if ttl_seconds > 0 && now - checked_at > ttl_seconds {
+    if ttl_seconds > 0 && now as i128 - checked_at as i128 > ttl_seconds as i128 {
         return "";
     }
     if val_as_str(record.get("zero_country")).to_uppercase() != country_upper {
@@ -130,7 +130,8 @@ pub fn rank_stage_proxies_json(
             .and_then(Value::as_object);
         let fail = record.map_or(0, |r| val_as_i64(r.get("fail")));
         let last_fail = record.map_or(0, |r| val_as_i64(r.get("last_fail")));
-        let in_cooldown = cooldown_sec <= 0 || now - last_fail <= cooldown_sec;
+        let in_cooldown =
+            cooldown_sec <= 0 || now as i128 - last_fail as i128 <= cooldown_sec as i128;
         if fail >= skip_after && last_fail != 0 && in_cooldown {
             continue;
         }

@@ -1,6 +1,6 @@
 {
   "threshold": 150,
-  "total": 24,
+  "total": 23,
   "functions": {
     "scripts/registration_ab.py::_rule": 192,
     "sms_tool/accounts/promotion_batch.py::refresh_promotion_statuses": 202,
@@ -17,7 +17,6 @@
     "sms_tool/commands/one_click.py::one_click_sms": 276,
     "sms_tool/commands/payment.py::extract_payment_link": 208,
     "sms_tool/commands/registration.py::_persist_registration_result_core": 202,
-    "sms_tool/payment/batch.py::_run_one_row": 354,
     "sms_tool/payment/batch.py::run_payment_batch": 216,
     "sms_tool/payment/capability.py::payment_method_capability_probe": 247,
     "sms_tool/payment/routing.py::PaymentRoutePlanner.plan": 231,
@@ -30,7 +29,6 @@
   "reasons": {
     "scripts/registration_ab.py::_rule": "P1-18: _rule's dispatch gains a two-line branch that delegates the whole decision to _rule_otp_validate_flow, so the growth is dispatch only (189 -> 192), not new decision logic; splitting further would move the remaining experiment chain without shrinking any body.",
     "sms_tool/auth_flow/otp.py::_existing_login_otp": "growth is 3 explanatory comments plus one real narrowing (except Exception -> except TRANSPORT_ERRORS) in _existing_login_otp; no logic added",
-    "sms_tool/config/schema.py::validate_config": "validate_config: one call line for the extracted _validate_tls_fingerprint_block helper (P0-1 tls_fingerprint config surface)",
-    "sms_tool/payment/batch.py::_run_one_row": "P0-1/P0-2/P0-3/P1-2/P2: the approve stage now runs cycles (each with a fresh session/Sentinel) and the runtime resolver delegates identity policy to _upi_resolve_identity; both grew by the switch/counter plumbing the reference implementation also carries"
+    "sms_tool/config/schema.py::validate_config": "validate_config: one call line for the extracted _validate_tls_fingerprint_block helper (P0-1 tls_fingerprint config surface)"
   }
 }

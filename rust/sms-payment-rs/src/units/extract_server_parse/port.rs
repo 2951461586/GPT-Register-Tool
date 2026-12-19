@@ -252,9 +252,17 @@ fn http_error_result(
     let (code, stage, retryable) = if matches!(status_code, 401 | 403) {
         ("extract_server_auth_failed", "extract_server_auth", false)
     } else if status_code == 429 {
-        ("extract_server_rate_limited", "extract_server_request", true)
+        (
+            "extract_server_rate_limited",
+            "extract_server_request",
+            true,
+        )
     } else if status_code == 501 {
-        ("extract_server_not_configured", "extract_server_config", false)
+        (
+            "extract_server_not_configured",
+            "extract_server_config",
+            false,
+        )
     } else if (500..=599).contains(&status_code) {
         ("extract_server_unavailable", "extract_server_request", true)
     } else {

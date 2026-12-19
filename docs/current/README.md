@@ -17,6 +17,7 @@
 | ReMail 供应商的 HTTP 契约（下单/批量幂等/取件/`fetch` 状态机） | [remail-api.md](remail-api.md) | provider 能力与错误处置（看 `mailbox.md`） |
 | 一键接码的供应商与租号 | [one-click-sms.md](one-click-sms.md) | 注册流程 |
 | 反复出现的疑问（无试用 / iCloud 取码 / 密码与 2FA / 提链风控 / 导出导入） | [faq.md](faq.md) | 新功能设计与阶段细节（看对应专题文档） |
+| 提链服务器从哪来、HTTP 契约、失败怎么读 | [paylink-extract-server.md](paylink-extract-server.md) | 支付方式目录与协议卡付（看 `protocol-payment-enhancement.md`） |
 
 **事实的唯一归属**（改一处就别改第二处）：
 
@@ -28,6 +29,8 @@
 | 代理串解析、车道选择、驱动→池映射 | `registration-and-proxy-architecture.md` | `proxy/entry.py`、`proxy/routing.py` |
 | 取消 / 并发 / 恢复流程 | `registration-recovery.md` | `registration/cancel.py`、`registration/concurrency.py` |
 | A/B 开关与判定口径 | `registration-ab-runbook.md` | `config.example.json` 中对应开关 |
+| 提链服务器 HTTP 契约、错误码、端点默认值 | `paylink-extract-server.md` | `sms_tool/pay_link/extract_server.py` |
+| Seashore 发布者 API（登录/一条龙/任务）与配置 | `paylink-extract-server.md` 第 6 节 | `sms_tool/pay_link/seashore.py` |
 
 The current architecture and operating entry points remain at the stable paths
 below so existing links do not break:
@@ -42,7 +45,7 @@ below so existing links do not break:
 - [`configuration.md`](configuration.md) - 配置分片优先级与迁移约定
 - [`telemetry-and-runtime.md`](telemetry-and-runtime.md) - 日志关联、测试隔离与只读清理清单
 - [`runtime-packaging.md`](runtime-packaging.md) - 自包含安装包里的 CPython 固定版本、校验与解释器优先级
-- [`rust-acceleration.md`](rust-acceleration.md) - 原生 Rust Sentinel FFI（零 Node.js 依赖）与 5 个领域 PyO3 扩展（89 个热点单元）的实测收益、回退开关与验证命令
+- [`rust-acceleration.md`](rust-acceleration.md) - 原生 Rust Sentinel FFI（零 Node.js 依赖）与 5 个领域 PyO3 扩展（91 个热点单元）的实测收益、回退开关与验证命令
 - [`typing.md`](typing.md) - pyright 类型门禁（逐文件 ratchet）的安装、运行与修复约定
 - [`dotnet-gates.md`](dotnet-gates.md) - C# 构建告警门禁：为什么是零基线、为什么解析控制台而不是 SARIF、如何退债
 - [`ui-architecture.md`](ui-architecture.md) - WPF 桌面端的层次、资源字典（`Themes/` 的 `Tokens` / `Glyphs` / `Colors.Light|Dark` / `Controls`）、`MainWindow` 分部类、命令→后端路径、外壳能力（主题三态 / 托盘与热键 / 指标条 / 工作区备份）与 UI 门禁
@@ -58,6 +61,7 @@ below so existing links do not break:
 - [`one-click-sms.md`](one-click-sms.md) - 一键接码供应商、租号与持久化当前契约
 - [`registration-and-proxy-architecture.md`](registration-and-proxy-architecture.md) - runtime control flow and code locations for registration and the proxy lanes
 - [`protocol-payment-enhancement.md`](protocol-payment-enhancement.md) - protocol payment architecture (routing/executor/normalisation); design proposal archived under `docs/audits/plans/`
+- [`paylink-extract-server.md`](paylink-extract-server.md) - 外部提链服务器：API Base / CDK 来源、HTTP 契约、错误码与网关模式
 - [`paypal-zero-due-link.md`](paypal-zero-due-link.md) - PayPal zero-due link contract
 - [`../README.md`](../README.md)
 

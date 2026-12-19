@@ -62,7 +62,7 @@ fn split_endpoint_and_auth(proxy: &str) -> (String, u16, String, String) {
         after_open
             .find(']')
             .map_or_else(String::new, |close| after_open[..close].to_lowercase())
-    } else if let Some((h, _)) = hostport.rsplit_once(':') {
+    } else if let Some((h, _)) = hostport.split_once(':') {
         h.to_lowercase()
     } else {
         hostport.to_lowercase()
@@ -225,7 +225,13 @@ pub fn rank_proxies(
                     (0u8, -rate, failure)
                 }
             }
-            None => (0u8, -0.5, 0i64),
+            None => {
+                if 0.0 > now {
+                    (1u8, 0.0, 0i64)
+                } else {
+                    (0u8, -0.5, 0i64)
+                }
+            }
         };
         scored.push((bucket, metric, failure, proxy));
     }

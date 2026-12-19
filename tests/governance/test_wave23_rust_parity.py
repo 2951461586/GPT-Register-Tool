@@ -355,9 +355,9 @@ def test_wave23_protocol_payment_extensions_match_python_fallback(monkeypatch: p
     assert hosted_ctx["customer_id"] == "cus_nested99"
     assert hosted_ctx["session_id"] == "elements_session_123"
 
-    monkeypatch.setattr(protocol_codec, "_NATIVE_NORMALIZE_CARD", None)
-    monkeypatch.setattr(protocol_codec, "_NATIVE_PAYMENT_INTENT_FROM_CONFIRM", None)
-    monkeypatch.setattr(protocol_codec, "_NATIVE_PROJECT_ELEMENTS_CONTEXT", None)
+    monkeypatch.setattr(protocol_codec.card, "_NATIVE_NORMALIZE_CARD", None)
+    monkeypatch.setattr(protocol_codec.checkout, "_NATIVE_PAYMENT_INTENT_FROM_CONFIRM", None)
+    monkeypatch.setattr(protocol_codec.elements, "_NATIVE_PROJECT_ELEMENTS_CONTEXT", None)
 
     py_cards = [_eval_card(protocol_codec.normalize_card, c) for c in cards]
     py_confirms = [protocol_codec.payment_intent_from_confirm(c) for c in confirms]

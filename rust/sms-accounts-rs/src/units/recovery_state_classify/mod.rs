@@ -16,7 +16,13 @@ fn extract_relevant_account_fields(obj: &Bound<'_, PyAny>) -> Result<Value, Stri
         return Ok(Value::Null);
     };
     let mut map = Map::new();
-    for key in ["status", "error", "account_scan_status", "terminal_failure", "raw_json"] {
+    for key in [
+        "status",
+        "error",
+        "account_scan_status",
+        "terminal_failure",
+        "raw_json",
+    ] {
         if let Ok(Some(val)) = dict.get_item(key) {
             map.insert(key.to_string(), crate::pyconv::from_py(&val)?);
         }

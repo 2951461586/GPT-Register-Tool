@@ -148,6 +148,62 @@ def _parse_addr_port(addr_text: str) -> int:
         return 0
 
 
+def _spawn_native_bridge(
+    binary: Path, payload: dict[str, Any], *, label: str
+) -> tuple[subprocess.Popen[bytes], int, int]:
+    """Start the native ``proxy-pool-rs`` binary and wait for its ``READY`` line.
+
+    Returns ``(proc, port, stats_port)``. On any failure the process is
+    terminated and a ``RuntimeError`` naming ``label`` is raised, so both
+    callers keep their own context in the message.
+    """
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    proc = subprocess.Popen(
+        [str(binary), "--config-stdin", "--print-ready"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        creationflags=creationflags,
+    )
+    assert proc.stdin is not None and proc.stdout is not None
+    try:
+        proc.stdin.write(json.dumps(payload).encode("utf-8"))
+        proc.stdin.close()
+    except OSError:
+        proc.kill()
+        proc.wait(timeout=3)
+        raise
+
+    ready_line: list[bytes] = []
+
+    def _read_ready() -> None:
+        assert proc.stdout is not None
+        try:
+            ready_line.append(proc.stdout.readline())
+        except OSError:
+            pass
+
+    reader_thread = threading.Thread(target=_read_ready, daemon=True)
+    reader_thread.start()
+    reader_thread.join(timeout=10.0)
+    try:
+        proc.stdout.close()
+    except OSError:
+        pass
+    line = ready_line[0].decode("utf-8", errors="replace").strip() if ready_line else ""
+    parts = line.split()
+    port = _parse_addr_port(parts[1]) if len(parts) >= 2 and parts[0] == "READY" else 0
+    if port <= 0:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        raise RuntimeError(f"proxy_bridge: {label} did not report READY ({line!r})")
+    stats_port = _parse_addr_port(parts[2]) if len(parts) >= 3 else 0
+    return proc, port, stats_port
+
+
 def _as_upstream_proxy(entry: ProxyEntry) -> UpstreamProxy:
     scheme = _normalize_scheme(entry.scheme) or "http"
     return UpstreamProxy(
@@ -346,60 +402,10 @@ class LocalProxyBridge:
             return None
 
     def _start_native(self, binary: Path, mode_label: str) -> int:
-        payload = self._build_native_payload()
-        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-        proc = subprocess.Popen(
-            [str(binary), "--config-stdin", "--print-ready"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            creationflags=creationflags,
-        )
-        assert proc.stdin is not None and proc.stdout is not None
-        try:
-            proc.stdin.write(json.dumps(payload).encode("utf-8"))
-            proc.stdin.close()
-        except OSError:
-            proc.kill()
-            proc.wait(timeout=3)
-            raise
-
-        ready_line: list[bytes] = []
-
-        def _read_ready() -> None:
-            assert proc.stdout is not None
-            try:
-                ready_line.append(proc.stdout.readline())
-            except OSError:
-                pass
-
-        reader_thread = threading.Thread(target=_read_ready, daemon=True)
-        reader_thread.start()
-        reader_thread.join(timeout=10.0)
-        try:
-            proc.stdout.close()
-        except OSError:
-            pass
-        line = ready_line[0].decode("utf-8", errors="replace").strip() if ready_line else ""
-        parts = line.split()
-        if len(parts) < 2 or parts[0] != "READY":
-            proc.terminate()
-            try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-            raise RuntimeError(f"proxy_bridge: native rust binary did not report READY ({line!r})")
-        port = _parse_addr_port(parts[1])
-        if port <= 0:
-            proc.terminate()
-            try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-            raise RuntimeError("proxy_bridge: native rust binary bound invalid port")
+        proc, port, stats_port = _spawn_native_bridge(binary, self._build_native_payload(), label="native rust binary")
         self._native_proc = proc
         self._port = port
-        self._native_stats_port = _parse_addr_port(parts[2]) if len(parts) >= 3 else 0
+        self._native_stats_port = stats_port
         self._final_traffic = None
         logger.info(
             "proxy_bridge listening on %s:%s -> %s (%s, rust-tokio)",
@@ -1255,51 +1261,10 @@ class ProtocolProxyPoolBridge:
         }
         if isinstance(self.hop_proxy, ProxyEntry):
             payload["hop_proxy"] = _upstream_spec_dict(self.hop_proxy)
-        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-        proc = subprocess.Popen(
-            [str(binary), "--config-stdin", "--print-ready"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            creationflags=creationflags,
-        )
-        assert proc.stdin is not None and proc.stdout is not None
-        try:
-            proc.stdin.write(json.dumps(payload).encode("utf-8"))
-            proc.stdin.close()
-        except OSError:
-            proc.kill()
-            proc.wait(timeout=3)
-            raise
-        ready_line: list[bytes] = []
-
-        def _read_ready() -> None:
-            assert proc.stdout is not None
-            try:
-                ready_line.append(proc.stdout.readline())
-            except OSError:
-                pass
-
-        reader = threading.Thread(target=_read_ready, daemon=True)
-        reader.start()
-        reader.join(timeout=10.0)
-        try:
-            proc.stdout.close()
-        except OSError:
-            pass
-        line = ready_line[0].decode("utf-8", errors="replace").strip() if ready_line else ""
-        parts = line.split()
-        port = _parse_addr_port(parts[1]) if len(parts) >= 2 and parts[0] == "READY" else 0
-        if port <= 0:
-            proc.terminate()
-            try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-            raise RuntimeError(f"proxy_bridge: protocol pool rust binary did not report READY ({line!r})")
+        proc, port, stats_port = _spawn_native_bridge(binary, payload, label="protocol pool rust binary")
         self._native_proc = proc
         self._port = port
-        self._native_stats_port = _parse_addr_port(parts[2]) if len(parts) >= 3 else 0
+        self._native_stats_port = stats_port
         logger.info(
             "protocol proxy_pool_rs bridge listening on %s:%s (upstreams=%d, retries=%d)",
             self.listen_host,

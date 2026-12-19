@@ -489,7 +489,11 @@ pub(crate) fn parse_iso_datetime(raw: &str) -> Option<ParsedDateTime> {
     let year = parse_ascii_u32(&b[0..4])? as i32;
     let month = parse_ascii_u32(&b[5..7])?;
     let day = parse_ascii_u32(&b[8..10])?;
-    if !(1..=9999).contains(&year) || !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month) {
+    if !(1..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || day < 1
+        || day > days_in_month(year, month)
+    {
         return None;
     }
     if b.len() == 10 {
@@ -712,7 +716,10 @@ fn message_sender(map: &Map<String, Value>) -> String {
             if let Value::Object(hmap) = hdr {
                 let name = py_trim(&hmap.get("name").map(py_str_or_empty).unwrap_or_default())
                     .to_lowercase();
-                if matches!(name.as_str(), "from" | "sender" | "return-path" | "reply-to") {
+                if matches!(
+                    name.as_str(),
+                    "from" | "sender" | "return-path" | "reply-to"
+                ) {
                     values.push(hmap.get("value").map(py_str_or_empty).unwrap_or_default());
                 }
             }

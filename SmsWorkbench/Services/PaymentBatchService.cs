@@ -21,6 +21,10 @@ namespace SmsWorkbench.Services
             string checkoutCountry,
             string approveCountry,
             CancellationToken cancellationToken);
+        Task<JsonElement> QueryExtractServerQuotaAsync(CancellationToken cancellationToken)
+            => Task.FromResult(default(JsonElement));
+        Task<JsonElement> QuerySeashoreQuotaAsync(CancellationToken cancellationToken)
+            => Task.FromResult(default(JsonElement));
     }
 
     public interface IPaymentBatchProgressService
@@ -452,6 +456,40 @@ namespace SmsWorkbench.Services
             if (!string.IsNullOrWhiteSpace(result.StandardError))
                 throw new InvalidOperationException(result.StandardError);
             throw new InvalidOperationException(Loc.T("后端未返回代理探测结果。"));
+        }
+
+        public async Task<JsonElement> QueryExtractServerQuotaAsync(CancellationToken cancellationToken)
+        {
+            // The backend reads the saved shards itself, so the query reflects
+            // the persisted extract server config, not unsaved edits.
+            var arguments = new List<string> { "--desktop-ipc", "--extract-server-quota" };
+            BackendCommandResult result = await _backendTasks.RunAsync(
+                BackendCommand.Create(Loc.T("查询 CDK 额度"), arguments, 30000),
+                cancellationToken: cancellationToken);
+
+            if (result.TimedOut)
+                throw new TimeoutException(Loc.T("CDK 额度查询超时（30s）"));
+            if (result.Payload.HasValue)
+                return result.Payload.Value;
+            if (!string.IsNullOrWhiteSpace(result.StandardError))
+                throw new InvalidOperationException(result.StandardError);
+            throw new InvalidOperationException(Loc.T("后端未返回 CDK 额度结果。"));
+        }
+
+        public async Task<JsonElement> QuerySeashoreQuotaAsync(CancellationToken cancellationToken)
+        {
+            var arguments = new List<string> { "--desktop-ipc", "--seashore-quota" };
+            BackendCommandResult result = await _backendTasks.RunAsync(
+                BackendCommand.Create(Loc.T("查询 Seashore 额度"), arguments, 60000),
+                cancellationToken: cancellationToken);
+
+            if (result.TimedOut)
+                throw new TimeoutException(Loc.T("Seashore 额度查询超时（60s）"));
+            if (result.Payload.HasValue)
+                return result.Payload.Value;
+            if (!string.IsNullOrWhiteSpace(result.StandardError))
+                throw new InvalidOperationException(result.StandardError);
+            throw new InvalidOperationException(Loc.T("后端未返回 Seashore 额度结果。"));
         }
 
         private int GetMethodTimeoutMilliseconds(string paymentMethod)

@@ -237,7 +237,9 @@ pub fn is_paypal_ba_approve_url(url: serde_json::Value) -> Result<bool, String> 
     };
     let host = parsed.netloc.as_str();
     let is_paypal_host = host.eq_ignore_ascii_case("paypal.com")
-        || (host.len() > 11 && host[host.len() - 11..].eq_ignore_ascii_case(".paypal.com"));
+        || (host.len() > 11
+            && host.is_char_boundary(host.len() - 11)
+            && host[host.len() - 11..].eq_ignore_ascii_case(".paypal.com"));
     if !is_paypal_host {
         return Ok(false);
     }

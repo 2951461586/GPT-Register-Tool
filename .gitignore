@@ -143,6 +143,8 @@ native/proxy_pool_rs/target/
 rust/target/
 rust/*/target/
 rust/*/.rust-anything/
+rust/unit-bridge/
+rust/audit.jsonl
 rust/*/test-inputs.jsonl
 rust/*/python/**/__pycache__/
 rust/*/python/**/*.pyd

@@ -161,8 +161,7 @@ pub fn normalize_geo_fields(data: Value) -> Result<Option<NormalizedGeoFields>, 
     let conn = map.get("connection").and_then(Value::as_object);
     let org_val = py_or(&[map.get("org"), map.get("isp")])
         .or_else(|| conn.and_then(|c| py_or(&[c.get("org")])));
-    let isp_val =
-        py_or(&[map.get("isp")]).or_else(|| conn.and_then(|c| py_or(&[c.get("isp")])));
+    let isp_val = py_or(&[map.get("isp")]).or_else(|| conn.and_then(|c| py_or(&[c.get("isp")])));
 
     let mut blocks: Vec<&Map<String, Value>> = Vec::with_capacity(3);
     if let Some(p) = map.get("privacy").and_then(Value::as_object) {

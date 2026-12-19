@@ -29,7 +29,7 @@ from sms_tool.kernel import native_loader
 ROOT = Path(__file__).resolve().parents[2]
 RUST_DIR = ROOT / "rust"
 
-GATES_PER_UNIT = 12
+GATES_PER_UNIT = 19
 _UNSAFE_RE = re.compile(r"\bunsafe\b")
 _TABLE_ROW_RE = re.compile(
     r"^\|\s*`rust/([a-z0-9_-]+-rs)/`\s*\|\s*(\d+)\s*units\s*\|\s*(\d+)\s*functions\s*\|\s*([\d,]+)\s*/\s*([\d,]+)\s*\|\s*0 unsafe\s*\|$"

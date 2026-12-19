@@ -110,8 +110,7 @@ fn parse_usage_window(body: &Map<String, Value>, window_key: &str) -> Option<Map
             let r = remaining.unwrap_or(0);
             let percent = if l != 0 {
                 let raw = (u as f64) * 100.0 / (l as f64);
-                let rounded = (raw * 10.0).round_ties_even() / 10.0;
-                if rounded == 0.0 { 0.0 } else { rounded }
+                (raw * 10.0).round_ties_even() / 10.0
             } else {
                 0.0
             };

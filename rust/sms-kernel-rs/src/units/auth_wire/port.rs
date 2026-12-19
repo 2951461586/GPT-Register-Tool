@@ -27,7 +27,7 @@ fn uses_params_scheme(scheme: &str) -> bool {
 }
 
 fn urlparse_netloc_path(raw: &str) -> (String, String) {
-    let trimmed = raw.trim_matches(|c: char| (c as u32) <= 0x20);
+    let trimmed = raw.trim_start_matches(|c: char| (c as u32) <= 0x20);
     let cleaned: String = if trimmed.bytes().any(|b| matches!(b, b'\t' | b'\r' | b'\n')) {
         trimmed
             .chars()

@@ -93,6 +93,22 @@ fn stats_value(values: &[f64]) -> Value {
     Value::Object(map)
 }
 
+fn escape_non_ascii_json(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_ascii() {
+            out.push(ch);
+            continue;
+        }
+        let mut buf = [0u16; 2];
+        for unit in ch.encode_utf16(&mut buf) {
+            use std::fmt::Write as _;
+            let _ = write!(&mut out, "\\u{:04x}", unit);
+        }
+    }
+    out
+}
+
 pub fn _aggregate_progress_jsonl(raw_jsonl: String) -> String {
     let mut runs: usize = 0;
     let mut success_count: usize = 0;
@@ -175,5 +191,7 @@ pub fn _aggregate_progress_jsonl(raw_jsonl: String) -> String {
     root.insert("retry_count".to_owned(), Value::from(retry_count as u64));
     root.insert("auth_session".to_owned(), stats_value(&auth_durations));
     root.insert("stages".to_owned(), Value::Object(stages_map));
-    serde_json::to_string(&Value::Object(root)).unwrap_or_else(|_| empty_metrics_json())
+    escape_non_ascii_json(
+        &serde_json::to_string(&Value::Object(root)).unwrap_or_else(|_| empty_metrics_json()),
+    )
 }

@@ -98,7 +98,10 @@ fn _yangyang_api_paths(py: Python<'_>, text: String) -> PyResult<Py<PyAny>> {
         .and_then(|v| crate::pyconv::ToPy::to_py(&v, py))
 }
 
-fn icloud_messages_to_py(py: Python<'_>, messages: Vec<port::IcloudMessage>) -> PyResult<Py<PyAny>> {
+fn icloud_messages_to_py(
+    py: Python<'_>,
+    messages: Vec<port::IcloudMessage>,
+) -> PyResult<Py<PyAny>> {
     let k_id = intern!(py, "id");
     let k_subject = intern!(py, "subject");
     let k_from = intern!(py, "from");
@@ -147,16 +150,15 @@ fn _parse_card_messages(
     });
     let msgs = match fast {
         Ok(v) => v,
-        Err(PickOtpError::NeedNaiveFallback) => port::parse_card_messages_with_resolver(
-            text,
-            email,
-            limit,
-            |dt| resolve_naive_datetime_py(py, dt),
-        )
-        .map_err(|e| match e {
-            PickOtpError::Message(m) => error(m),
-            PickOtpError::NeedNaiveFallback => error("ValueError: naive datetime".to_string()),
-        })?,
+        Err(PickOtpError::NeedNaiveFallback) => {
+            port::parse_card_messages_with_resolver(text, email, limit, |dt| {
+                resolve_naive_datetime_py(py, dt)
+            })
+            .map_err(|e| match e {
+                PickOtpError::Message(m) => error(m),
+                PickOtpError::NeedNaiveFallback => error("ValueError: naive datetime".to_string()),
+            })?
+        }
         Err(PickOtpError::Message(m)) => return Err(error(m)),
     };
     icloud_messages_to_py(py, msgs)
@@ -179,15 +181,15 @@ fn _parse_generic_html_messages(
     });
     let msgs = match fast {
         Ok(v) => v,
-        Err(PickOtpError::NeedNaiveFallback) => port::parse_generic_html_messages_with_resolver(
-            text,
-            email,
-            |dt| resolve_naive_datetime_py(py, dt),
-        )
-        .map_err(|e| match e {
-            PickOtpError::Message(m) => error(m),
-            PickOtpError::NeedNaiveFallback => error("ValueError: naive datetime".to_string()),
-        })?,
+        Err(PickOtpError::NeedNaiveFallback) => {
+            port::parse_generic_html_messages_with_resolver(text, email, |dt| {
+                resolve_naive_datetime_py(py, dt)
+            })
+            .map_err(|e| match e {
+                PickOtpError::Message(m) => error(m),
+                PickOtpError::NeedNaiveFallback => error("ValueError: naive datetime".to_string()),
+            })?
+        }
         Err(PickOtpError::Message(m)) => return Err(error(m)),
     };
     icloud_messages_to_py(py, msgs)

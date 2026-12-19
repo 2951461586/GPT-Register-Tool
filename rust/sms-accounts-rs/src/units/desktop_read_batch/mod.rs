@@ -107,11 +107,7 @@ fn _batch_read_session_file_states(py: Python<'_>, paths: Vec<String>) -> PyResu
 /// `emit_lines` are `(line_no, raw_line)` pairs that triggered a repair/warn/skip log.
 #[pyfunction]
 #[pyo3(name = "_parse_mailbox_pool_text", signature = (text, source_path=""))]
-fn _parse_mailbox_pool_text(
-    py: Python<'_>,
-    text: &str,
-    source_path: &str,
-) -> PyResult<Py<PyAny>> {
+fn _parse_mailbox_pool_text(py: Python<'_>, text: &str, source_path: &str) -> PyResult<Py<PyAny>> {
     let (rows, events) = py.detach(|| port::_parse_mailbox_pool_text(text, source_path));
 
     let k_line_no = intern!(py, "line_no");
@@ -261,10 +257,7 @@ fn py_numeric_ts(obj: Option<Bound<'_, PyAny>>) -> f64 {
 /// `_access_token_probe_status_code` directly on a Python `dict`.
 #[pyfunction]
 #[pyo3(name = "_access_token_probe_status_code", signature = (data))]
-fn _access_token_probe_status_code(
-    py: Python<'_>,
-    data: &Bound<'_, PyAny>,
-) -> PyResult<String> {
+fn _access_token_probe_status_code(py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<String> {
     let Ok(root) = data.cast::<PyDict>() else {
         return Ok(String::new());
     };
@@ -280,6 +273,7 @@ fn _access_token_probe_status_code(
     let k_status_code = intern!(py, "status_code");
     let k_status = intern!(py, "status");
 
+    #[allow(clippy::type_complexity)]
     let sources: [(
         Option<Bound<'_, PyAny>>,
         Option<Bound<'_, PyAny>>,

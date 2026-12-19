@@ -28,7 +28,7 @@
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"\""
+              "default": "''"
             }
           ],
           "returns": "string",
@@ -65,7 +65,7 @@
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"\""
+              "default": "''"
             }
           ],
           "returns": "string",
@@ -100,7 +100,7 @@
             {
               "name": "html",
               "ts_type": "string | null",
-              "optional": true,
+              "optional": false,
               "rest": false
             }
           ],
@@ -144,7 +144,7 @@
           "params": [
             {
               "name": "url",
-              "ts_type": "unknown",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             }
@@ -242,8 +242,8 @@
           "line": 227,
           "params": [
             {
-              "name": "err",
-              "ts_type": "string",
+              "name": "error",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             }
@@ -270,19 +270,19 @@
           "params": [
             {
               "name": "url",
-              "ts_type": "unknown",
+              "ts_type": "string",
               "optional": false,
               "rest": false
             },
             {
               "name": "auth_base",
-              "ts_type": "unknown",
+              "ts_type": "string",
               "optional": false,
               "rest": false
             },
             {
               "name": "chat_base",
-              "ts_type": "unknown",
+              "ts_type": "string",
               "optional": false,
               "rest": false
             }
@@ -327,7 +327,7 @@
           "params": [
             {
               "name": "proxy",
-              "ts_type": "string | undefined",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             },
@@ -336,7 +336,7 @@
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"http\""
+              "default": "'http'"
             }
           ],
           "returns": "string",
@@ -352,7 +352,7 @@
           "params": [
             {
               "name": "proxy",
-              "ts_type": "string | undefined",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             },
@@ -361,7 +361,7 @@
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"DIRECT\""
+              "default": "'DIRECT'"
             }
           ],
           "returns": "string",
@@ -431,13 +431,13 @@
           "params": [
             {
               "name": "value",
-              "ts_type": "string | undefined",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             },
             {
               "name": "proxy",
-              "ts_type": "string | undefined",
+              "ts_type": "string | null",
               "optional": true,
               "rest": false,
               "default": "None"
@@ -498,7 +498,7 @@
           "params": [
             {
               "name": "raw",
-              "ts_type": "unknown",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             },
@@ -507,7 +507,7 @@
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"http\""
+              "default": "'http'"
             }
           ],
           "returns": "unknown",
@@ -523,7 +523,7 @@
           "params": [
             {
               "name": "raw",
-              "ts_type": "unknown",
+              "ts_type": "string[]",
               "optional": false,
               "rest": false
             },
@@ -532,7 +532,7 @@
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"http\""
+              "default": "'http'"
             }
           ],
           "returns": "unknown",
@@ -557,7 +557,7 @@
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"\""
+              "default": "''"
             }
           ],
           "returns": "string",
@@ -573,7 +573,7 @@
           "params": [
             {
               "name": "raw",
-              "ts_type": "unknown",
+              "ts_type": "string[]",
               "optional": false,
               "rest": false
             },
@@ -582,7 +582,7 @@
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"http\""
+              "default": "'http'"
             }
           ],
           "returns": "string[]",
@@ -598,7 +598,7 @@
           "params": [
             {
               "name": "raw",
-              "ts_type": "unknown",
+              "ts_type": "string[]",
               "optional": false,
               "rest": false
             }
@@ -625,7 +625,7 @@
           "params": [
             {
               "name": "raw",
-              "ts_type": "string",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             }
@@ -712,11 +712,11 @@
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"\""
+              "default": "''"
             },
             {
               "name": "headers",
-              "ts_type": "Record<string, unknown> | tuple[] | undefined",
+              "ts_type": "unknown",
               "optional": true,
               "rest": false,
               "default": "None"
@@ -744,11 +744,11 @@
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"\""
+              "default": "''"
             },
             {
               "name": "headers",
-              "ts_type": "Record<string, unknown> | tuple[] | undefined",
+              "ts_type": "unknown",
               "optional": true,
               "rest": false,
               "default": "None"
@@ -869,7 +869,7 @@
           "params": [
             {
               "name": "samples",
-              "ts_type": "unknown[]",
+              "ts_type": "unknown",
               "optional": false,
               "rest": false
             }
@@ -905,7 +905,7 @@
               "ts_type": "string",
               "optional": true,
               "rest": false,
-              "default": "\"\""
+              "default": "''"
             }
           ],
           "returns": "tuple",
@@ -974,13 +974,17 @@
               "name": "key",
               "ts_type": "string",
               "optional": true,
-              "rest": false
+              "rest": false,
+              "keyword_only": true,
+              "default": "''"
             },
             {
               "name": "path",
               "ts_type": "string",
               "optional": true,
-              "rest": false
+              "rest": false,
+              "keyword_only": true,
+              "default": "''"
             }
           ],
           "returns": "unknown",
@@ -1083,7 +1087,7 @@
           "params": [
             {
               "name": "token",
-              "ts_type": "string",
+              "ts_type": "string | null",
               "optional": false,
               "rest": false
             }
@@ -1152,6 +1156,174 @@
             }
           ],
           "returns": "tuple | undefined",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "proxy-routing-rs",
+      "module": "sms_kernel_rs.proxy_routing",
+      "unit": "sms_tool/proxy/routing.py",
+      "cases": 93,
+      "speedup": "1.3×",
+      "exports": [
+        {
+          "name": "parse_lane_proxy_pool",
+          "file": "sms_tool/proxy/routing.py",
+          "line": 44,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "canonical_lane_pool",
+          "file": "sms_tool/proxy/routing.py",
+          "line": 68,
+          "params": [
+            {
+              "name": "config",
+              "ts_type": "Record<string, unknown> | null",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "lane",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string[] | null",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "canonical_payment_pools",
+          "file": "sms_tool/proxy/routing.py",
+          "line": 95,
+          "params": [
+            {
+              "name": "config",
+              "ts_type": "Record<string, unknown> | null",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "Record<string, string[]> | null",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "proxy_pool_for",
+          "file": "sms_tool/proxy/routing.py",
+          "line": 126,
+          "params": [
+            {
+              "name": "config",
+              "ts_type": "Record<string, unknown> | null",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "lane",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "proxy_affinity",
+          "file": "sms_tool/proxy/routing.py",
+          "line": 354,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "string | null",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "pool_index",
+              "ts_type": "int",
+              "optional": false,
+              "rest": false,
+              "keyword_only": true
+            }
+          ],
+          "returns": "Record<string, unknown>",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_endpoint_matches",
+          "file": "sms_tool/proxy/routing.py",
+          "line": 403,
+          "params": [
+            {
+              "name": "proxy",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "affinity",
+              "ts_type": "Record<string, unknown>",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "boolean",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "legacy_mailbox_proxy_candidates",
+          "file": "sms_tool/proxy/routing.py",
+          "line": 486,
+          "params": [
+            {
+              "name": "config",
+              "ts_type": "Record<string, unknown> | null",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "operation_proxy",
+              "ts_type": "string | null",
+              "optional": true,
+              "rest": false,
+              "keyword_only": true,
+              "default": "None"
+            }
+          ],
+          "returns": "string[]",
           "is_async": false,
           "is_generator": false,
           "type_params": [],

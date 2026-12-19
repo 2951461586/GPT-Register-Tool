@@ -52,11 +52,7 @@ fn events_to_py(py: Python<'_>, events: &[port::MailboxParseEvent]) -> PyResult<
 /// `_parse_mailbox_pool_text`.
 #[pyfunction]
 #[pyo3(name = "_parse_mailbox_pool_text", signature = (text, source_path = ""))]
-fn _parse_mailbox_pool_text(
-    py: Python<'_>,
-    text: &str,
-    source_path: &str,
-) -> PyResult<Py<PyAny>> {
+fn _parse_mailbox_pool_text(py: Python<'_>, text: &str, source_path: &str) -> PyResult<Py<PyAny>> {
     let (rows, events) = py.detach(|| port::_parse_mailbox_pool_text(text, source_path));
     let mut py_rows = Vec::with_capacity(rows.len());
     for row in rows {
@@ -80,9 +76,12 @@ fn _parse_mailbox_pool_text(
         py_rows.push(tup);
     }
     let py_events = events_to_py(py, &events)?;
-    Ok(PyTuple::new(py, [PyList::new(py, py_rows)?.into_any().unbind(), py_events])?
-        .into_any()
-        .unbind())
+    Ok(PyTuple::new(
+        py,
+        [PyList::new(py, py_rows)?.into_any().unbind(), py_events],
+    )?
+    .into_any()
+    .unbind())
 }
 
 /// `_parse_mailbox_password_text`.
@@ -103,9 +102,12 @@ fn _parse_mailbox_password_text(
         py_rows.push(tup);
     }
     let py_events = events_to_py(py, &events)?;
-    Ok(PyTuple::new(py, [PyList::new(py, py_rows)?.into_any().unbind(), py_events])?
-        .into_any()
-        .unbind())
+    Ok(PyTuple::new(
+        py,
+        [PyList::new(py, py_rows)?.into_any().unbind(), py_events],
+    )?
+    .into_any()
+    .unbind())
 }
 
 pub fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {

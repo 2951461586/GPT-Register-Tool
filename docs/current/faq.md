@@ -113,3 +113,27 @@ python -m sms_tool --import-account-json runtime/account_json/account-cpa-202611
   `runtime/sentinel-sdk/<version>/`。
 - 传输层是 `curl_cffi 0.17.1`（可用 `PROTOCOL_HTTP_CLIENT=wreq` 切换）。先跑
   `python -m sms_tool --doctor`：它会校验安装版本、指纹档位和 Sentinel 自检。
+
+## 9. 提链报 `extract_server_not_configured` / `extract_server_disabled`
+
+**原因**：这不是链接提取失败，而是外部提链服务器没配好。仓库只含客户端，**不带**可用的
+API Base 和 CDK，示例里的 `paylink.example.test` 也只是占位。
+
+**对照处理**：
+
+- `extract_server_not_configured`（HTTP 501 语义）：缺 `api_base` 或 `cdk`。在桌面端
+  **设置 → 提链服务器**或环境变量 `EXTRACT_LINK_API_BASE` / `EXTRACT_LINK_CDK` 补齐；
+  两个值必须来自一个实现了 `/api/v1/extract` 契约的服务（自建或第三方）。
+- `extract_server_disabled`：配置块显式写了 `enabled: false` 或 `mode: off`。改回 `only`。
+- `extract_server_auth_failed`（401/403）：CDK 无效或已过期，找服务提供方核对。
+- `extract_server_http_error`（404）：服务端没实现该路径 —— 确认 `endpoint` 是
+  `/api/v1/extract`，或你用的服务根本不是这个契约。
+- 批量开跑前先 `python -m sms_tool --extract-server-quota`（桌面端是「支付链接提取」窗口的
+  「查询 CDK 额度」按钮）看 CDK 是否有效、额度够不够
+  （该查询需要服务端实现 `GET /api/cdk`；返回 404 说明它不支持，不影响提链）。
+
+契约、错误码表与自建说明见 [paylink-extract-server.md](paylink-extract-server.md)。
+第三方 Seashore（UPI 一条龙，非 `/api/v1/extract` 契约）是独立适配器：开启
+`protocol_payments.seashore_server`，用 `python -m sms_tool --seashore-quota`（或桌面设置页条目）
+查额度；登录受 Turnstile 保护，需要 `SEASHORE_TURNSTILE_TOKEN`。
+CDK 的计费与配额由服务提供方决定，本仓库不做规定。

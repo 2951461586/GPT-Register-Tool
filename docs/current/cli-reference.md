@@ -56,6 +56,7 @@ are omitted.
 | `--email-refresh-token` | value | Mailbox refresh token |
 | `--export-codex-json` | — | Export paid account session as Codex JSON |
 | `--extract-payment-link` | — | Extract a protocol payment link through the unified manager |
+| `--extract-server-quota` | — | Query remaining CDK quota from the external paylink server (GET /api/cdk) and print JSON |
 | `--generate-ba-link` | — | Generate PayPal BA link directly from Access Token |
 | `--generate-upi-qr` | — | Generate India UPI hosted payment link and QR directly from Access Token |
 | `--gmail-send` | — | Send mail through a configured/selected Gmail mailbox |
@@ -153,6 +154,7 @@ are omitted.
 | `--require-ba-token` | — | Require a PayPal BA approve URL/token; fail instead of returning hosted fallback |
 | `--scan-deep-probe` | — | Allow --one-click-scan to run OAuth/email-OTP deep probing; default is AT probe-only |
 | `--scan-relogin-mode` | choices: `auto`, `web_session`, `codex_oauth` | Relogin mode for --one-click-scan --quota-auto-relogin; auto tries RT, web session, protocol email-OTP, then Codex OAuth |
+| `--seashore-quota` | — | Sign in to the Seashore publisher API with the configured CDK and print quota JSON |
 | `--session-file` | value | Session JSON path for account and payment operations |
 | `--session-token` | value | ChatGPT __Secure-next-auth.session-token for the UPI lane. The Checkout is a same-site action: without the session cookies the access token was issued with it answers 400 unusual activity |
 | `--set-password` | — | Batch set/reset account passwords through the email-OTP protocol |

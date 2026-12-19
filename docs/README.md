@@ -48,11 +48,13 @@ Directory layout (since 2026-09-06):
   protocol, config keys, and region matrix search.
 - [Protocol Payment Architecture](current/protocol-payment-enhancement.md) - 协议支付提链的现行路由/执行/归一契约
   提取器与终端报告契约。
+- [Paylink Extraction Server](current/paylink-extract-server.md) - 外部提链服务器的
+  API Base / CDK 来源、HTTP 契约与错误码（仓库只含客户端）。
 - [Troubleshooting](TROUBLESHOOTING.md) - 故障 → 编号检查清单（先跑
   `python -m sms_tool --doctor`）。每条清单按顺序可执行，并指向负责该行为的
   `file.py:line`。排错时**先读这个**，再去读契约文档。
 - [Rust Acceleration](current/rust-acceleration.md) - `native/sentinel_vm/` 进程内
-  Rust Sentinel FFI（零 Node.js 依赖）与 5 个领域 PyO3 扩展（89 个热点单元）的覆盖范围、实测加速比与开关约定。
+  Rust Sentinel FFI（零 Node.js 依赖）与 5 个领域 PyO3 扩展（91 个热点单元）的覆盖范围、实测加速比与开关约定。
 - [Type Checking](current/typing.md) - pyright 逐文件 ratchet：为什么是 ratchet、
   如何安装与运行、修一条类型错误的首选写法。
 - [C# Gates](current/dotnet-gates.md) - C# 构建告警门禁：零基线、为什么解析控制台

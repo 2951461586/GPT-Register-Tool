@@ -110,12 +110,11 @@ pub fn is_permanently_deactivated(account: Value) -> Result<bool, String> {
             return Ok(true);
         }
     }
-    if let Some(Value::Object(term)) = map.get("terminal_failure") {
-        if value_has_deactivated_marker(term.get("code"))?
-            || value_has_deactivated_marker(term.get("reason"))?
-        {
-            return Ok(true);
-        }
+    if let Some(Value::Object(term)) = map.get("terminal_failure")
+        && (value_has_deactivated_marker(term.get("code"))?
+            || value_has_deactivated_marker(term.get("reason"))?)
+    {
+        return Ok(true);
     }
     let raw_json = py_str_or_empty(map.get("raw_json"));
     let trimmed = raw_json.trim();
@@ -198,8 +197,12 @@ pub fn is_pre_otp_proxy_retryable(result: Value) -> Result<bool, String> {
 }
 
 fn relogin_attempt_shape_map(attempt: Option<&serde_json::Map<String, Value>>) -> String {
-    let mode = attempt.map(|m| py_str_or_empty(m.get("mode"))).unwrap_or_default();
-    let error = attempt.map(|m| py_str_or_empty(m.get("error"))).unwrap_or_default();
+    let mode = attempt
+        .map(|m| py_str_or_empty(m.get("mode")))
+        .unwrap_or_default();
+    let error = attempt
+        .map(|m| py_str_or_empty(m.get("error")))
+        .unwrap_or_default();
     let head_raw = error.split('{').next().unwrap_or("").trim();
     let head: String = head_raw.chars().take(80).collect();
     let mut marks: Vec<String> = Vec::new();
@@ -293,20 +296,29 @@ mod tests {
             ]
         }))
         .unwrap();
-        assert_eq!(shape, "chatgpt_email_otp=login_failed(status=403,code=invalid_otp,last=403)");
+        assert_eq!(
+            shape,
+            "chatgpt_email_otp=login_failed(status=403,code=invalid_otp,last=403)"
+        );
         assert!(
-            is_pre_otp_proxy_retryable(json!({"ok": false, "error": "session_circuit_open:http_429"}))
+            is_pre_otp_proxy_retryable(
+                json!({"ok": false, "error": "session_circuit_open:http_429"})
+            )
+            .unwrap()
+        );
+        assert!(
+            is_pre_otp_proxy_retryable(
+                json!({"ok": false, "error": "curl: (35) TLS connect error"})
+            )
+            .unwrap()
+        );
+        assert!(
+            !is_pre_otp_proxy_retryable(json!({"ok": false, "error": "email_otp_timeout"}))
                 .unwrap()
         );
         assert!(
-            is_pre_otp_proxy_retryable(json!({"ok": false, "error": "curl: (35) TLS connect error"}))
+            !is_pre_otp_proxy_retryable(json!({"ok": false, "error": "account_deactivated"}))
                 .unwrap()
-        );
-        assert!(
-            !is_pre_otp_proxy_retryable(json!({"ok": false, "error": "email_otp_timeout"})).unwrap()
-        );
-        assert!(
-            !is_pre_otp_proxy_retryable(json!({"ok": false, "error": "account_deactivated"})).unwrap()
         );
     }
 }

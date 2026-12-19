@@ -22,12 +22,14 @@ const CP1252_EXTRA: [char; 32] = [
 fn email_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
         Regex::new(r"(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}").expect("valid regex")
     })
 }
 
 fn tag_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
+    // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
     RE.get_or_init(|| Regex::new(r"(?s)<[^>]+>").expect("valid regex"))
 }
 
@@ -35,25 +37,27 @@ fn rfc822_header_probe_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(r"(?mi)^(from|subject|content-type|mime-version|received|dkim-signature|arc-|return-path|sender|to|date):")
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
             .expect("valid regex")
     })
 }
 
 fn folder_quoted_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
+    // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
     RE.get_or_init(|| Regex::new(r#""([^"]+)"\s*$"#).expect("valid regex"))
 }
 
 fn folder_bare_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
+    // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
     RE.get_or_init(|| Regex::new(r"\s(\S+)\s*$").expect("valid regex"))
 }
 
 fn rfc2047_word_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"=\?([^?\s]+)\?([bBqQ])\?([^?\s]*)\?=").expect("valid regex")
-    })
+    // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
+    RE.get_or_init(|| Regex::new(r"=\?([^?]*?)\?([qQbB])\?(.*?)\?=").expect("valid regex"))
 }
 
 #[inline]
@@ -68,13 +72,13 @@ fn decode_bytes_charset(bytes: &[u8], charset: &str) -> Option<String> {
         .trim_matches('\'')
         .to_ascii_lowercase();
     match norm.as_str() {
-        "" | "utf-8" | "utf8" | "utf_8" | "us-ascii" | "ascii" => {
-            Some(String::from_utf8_lossy(bytes).into_owned())
-        }
-        "iso-8859-1" | "iso8859-1" | "latin-1" | "latin1" | "l1" => {
+        "" | "utf-8" | "utf8" | "utf_8" | "utf" | "utf-" | "utf_" | "us-ascii" | "us_ascii"
+        | "ascii" => Some(String::from_utf8_lossy(bytes).into_owned()),
+        "iso-8859-1" | "iso8859-1" | "iso_8859-1" | "iso_8859_1" | "iso-8859_1" | "iso8859_1"
+        | "latin-1" | "latin1" | "latin_1" | "l1" => {
             Some(bytes.iter().map(|&b| b as char).collect())
         }
-        "windows-1252" | "cp1252" | "win-1252" => Some(
+        "windows-1252" | "windows_1252" | "cp1252" | "win-1252" | "win_1252" => Some(
             bytes
                 .iter()
                 .map(|&b| {
@@ -88,6 +92,20 @@ fn decode_bytes_charset(bytes: &[u8], charset: &str) -> Option<String> {
         ),
         _ => None,
     }
+}
+
+fn py_email_str_bytes(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut buf = [0u8; 4];
+    for ch in text.chars() {
+        let code = ch as u32;
+        if code <= 0xFF {
+            out.push(code as u8);
+        } else {
+            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+        }
+    }
+    out
 }
 
 fn b64_val(b: u8) -> Option<u8> {
@@ -119,6 +137,26 @@ fn decode_base64_lenient(input: &[u8]) -> Vec<u8> {
         }
     }
     out
+}
+
+fn decode_base64_header_payload(input: &str) -> Option<Vec<u8>> {
+    if !input.is_ascii() {
+        return None;
+    }
+    let padding_needed = (4 - input.len() % 4) % 4;
+    let trailing_pad = input.len() - input.trim_end_matches('=').len() + padding_needed;
+    let mut clean = String::with_capacity(input.len());
+    for ch in input.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '+' | '/') {
+            clean.push(ch);
+        }
+    }
+    let clean_pad = (4 - clean.len() % 4) % 4;
+    if clean_pad > trailing_pad {
+        return None;
+    }
+    clean.push_str(&"=".repeat(clean_pad));
+    Some(decode_base64_lenient(clean.as_bytes()))
 }
 
 fn hex_nibble(b: u8) -> Option<u8> {
@@ -190,18 +228,39 @@ pub fn _decode_header_text(value: String) -> Option<String> {
                 .bytes()
                 .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'));
             if !(prev_was_encoded && only_lws) {
-                out.push_str(between);
+                let between_bytes = py_email_str_bytes(between);
+                let converted = String::from_utf8_lossy(&between_bytes);
+                out.push_str(&converted);
             }
         }
         let charset = caps.get(1).map_or("", |m| m.as_str());
         let enc = caps.get(2).map_or("", |m| m.as_str());
         let payload = caps.get(3).map_or("", |m| m.as_str());
         let decoded_bytes = if enc.eq_ignore_ascii_case("b") {
-            decode_base64_lenient(payload.as_bytes())
+            match decode_base64_header_payload(payload) {
+                Some(bytes) => bytes,
+                None => return Some(value.trim_matches(is_py_ws).to_string()),
+            }
         } else {
-            decode_quoted_printable(payload.as_bytes(), true)
+            decode_quoted_printable(&py_email_str_bytes(payload), true)
         };
-        let text = decode_bytes_charset(&decoded_bytes, charset)?;
+        let normalized: String = charset
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'')
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() {
+                    ch.to_ascii_lowercase()
+                } else if ch == '.' {
+                    '.'
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let text = decode_bytes_charset(&decoded_bytes, &normalized)
+            .unwrap_or_else(|| String::from_utf8_lossy(&decoded_bytes).into_owned());
         out.push_str(&text);
         last_end = full.end();
         prev_was_encoded = true;
@@ -211,7 +270,9 @@ pub fn _decode_header_text(value: String) -> Option<String> {
         return Some(value.trim_matches(is_py_ws).to_string());
     }
     if last_end < value.len() {
-        out.push_str(&value[last_end..]);
+        let tail_bytes = py_email_str_bytes(&value[last_end..]);
+        let converted = String::from_utf8_lossy(&tail_bytes);
+        out.push_str(&converted);
     }
     Some(out.trim_matches(is_py_ws).to_string())
 }
@@ -314,6 +375,7 @@ pub fn _select_imap_folders(raw_lines: Vec<String>, configured: Vec<String>) -> 
 /// Split raw RFC822 message into `(header_block, body_bytes)`.
 fn split_header_body(raw: &[u8]) -> (&[u8], &[u8]) {
     let mut i = 0;
+    let mut malformed: Option<usize> = None;
     while i < raw.len() {
         if raw[i] == b'\r' {
             if i + 3 < raw.len()
@@ -321,15 +383,49 @@ fn split_header_body(raw: &[u8]) -> (&[u8], &[u8]) {
                 && raw[i + 2] == b'\r'
                 && raw[i + 3] == b'\n'
             {
+                if let Some(m) = malformed {
+                    return (&raw[..m], &raw[m..]);
+                }
                 return (&raw[..i], &raw[i + 4..]);
             }
             if i + 1 < raw.len() && raw[i + 1] == b'\r' {
+                if let Some(m) = malformed {
+                    return (&raw[..m], &raw[m..]);
+                }
                 return (&raw[..i], &raw[i + 2..]);
             }
         } else if raw[i] == b'\n' && i + 1 < raw.len() && raw[i + 1] == b'\n' {
+            if let Some(m) = malformed {
+                return (&raw[..m], &raw[m..]);
+            }
             return (&raw[..i], &raw[i + 2..]);
         }
+        if malformed.is_none() && (i == 0 || raw[i - 1] == b'\n') {
+            let line_start = i;
+            let mut j = i;
+            while j < raw.len() && raw[j] != b'\n' && raw[j] != b'\r' {
+                j += 1;
+            }
+            let line = &raw[line_start..j];
+            let continuation = line.first().is_some_and(|b| matches!(b, b' ' | b'\t'));
+            let valid = if continuation {
+                true
+            } else if let Some(colon) = line.iter().position(|&b| b == b':') {
+                colon > 0
+                    && line[..colon]
+                        .iter()
+                        .all(|&b| (33..=126).contains(&b) && b != b':')
+            } else {
+                false
+            };
+            if !valid {
+                malformed = Some(line_start);
+            }
+        }
         i += 1;
+    }
+    if let Some(m) = malformed {
+        return (&raw[..m], &raw[m..]);
     }
     (raw, &[])
 }
@@ -376,19 +472,30 @@ fn parse_content_type(ct_val: &str) -> (String, Option<String>, Option<String>) 
         return ("text/plain".to_string(), None, None);
     }
     let mut segments = ct_val.split(';');
-    let mime = segments
+    let raw_mime = segments
         .next()
         .unwrap_or("text/plain")
         .trim()
         .to_ascii_lowercase();
+    let mime = if raw_mime.matches('/').count() == 1 {
+        raw_mime
+    } else {
+        "text/plain".to_string()
+    };
     let mut charset: Option<String> = None;
     let mut boundary: Option<String> = None;
     for seg in segments {
         let trimmed = seg.trim();
         if let Some((k, v)) = trimmed.split_once('=') {
             let key = k.trim().to_ascii_lowercase();
-            let val = v.trim().trim_matches('"').trim_matches('\'').to_string();
-            if key == "charset" && !val.is_empty() {
+            let raw_val = v.trim();
+            let unmatched_quote = (raw_val.starts_with('"') && !raw_val.ends_with('"'))
+                || (raw_val.starts_with('\'') && !raw_val.ends_with('\''));
+            if unmatched_quote {
+                continue;
+            }
+            let val = raw_val.trim_matches('"').trim_matches('\'').to_string();
+            if key == "charset" && !val.is_empty() && val.is_ascii() {
                 charset = Some(val);
             } else if key == "boundary" && !val.is_empty() {
                 boundary = Some(val);
@@ -415,13 +522,14 @@ fn split_multipart_parts<'a>(body: &'a [u8], boundary: &str) -> Vec<&'a [u8]> {
 
         if let Some(after) = line.strip_prefix(delim_bytes) {
             let is_end = after.starts_with(b"--");
-            let is_boundary = is_end || after.is_empty() || after.iter().all(|b| matches!(b, b' ' | b'\t'));
+            let is_boundary =
+                is_end || after.is_empty() || after.iter().all(|b| matches!(b, b' ' | b'\t'));
             if is_boundary {
                 if let Some(start) = part_start {
                     let mut end = pos;
                     if end >= start + 2 && body[end - 2] == b'\r' && body[end - 1] == b'\n' {
                         end -= 2;
-                    } else if end >= start + 1 && body[end - 1] == b'\n' {
+                    } else if end > start && body[end - 1] == b'\n' {
                         end -= 1;
                     }
                     parts.push(&body[start..end]);
@@ -440,11 +548,7 @@ fn split_multipart_parts<'a>(body: &'a [u8], boundary: &str) -> Vec<&'a [u8]> {
     parts
 }
 
-fn collect_mime_parts(
-    raw: &[u8],
-    depth: usize,
-    out: &mut Vec<(bool, String)>,
-) -> Option<()> {
+fn collect_mime_parts(raw: &[u8], depth: usize, out: &mut Vec<(bool, String)>) -> Option<()> {
     if depth > 8 {
         return None;
     }
@@ -471,7 +575,7 @@ fn collect_mime_parts(
         "base64" => decode_base64_lenient(body),
         "quoted-printable" => decode_quoted_printable(body, false),
         "" | "7bit" | "8bit" | "binary" => body.to_vec(),
-        _ => return None,
+        _ => body.to_vec(),
     };
     if decoded_bytes.is_empty() {
         return Some(());
@@ -661,8 +765,9 @@ pub fn decode_rfc822_body(raw: String) -> Result<Option<String>, String> {
     if raw.is_empty() || !rfc822_header_probe_re().is_match(&raw) {
         return Ok(Some(String::new()));
     }
+    let raw_bytes = py_email_str_bytes(&raw);
     let mut parts: Vec<(bool, String)> = Vec::new();
-    if collect_mime_parts(raw.as_bytes(), 0, &mut parts).is_none() {
+    if collect_mime_parts(&raw_bytes, 0, &mut parts).is_none() {
         return Ok(None);
     }
     let mut plain_parts: Vec<String> = Vec::new();
@@ -694,10 +799,9 @@ mod tests {
 
     #[test]
     fn decodes_rfc2047_and_parses_multipart_html_message() {
-        let subj = _decode_header_text(
-            "=?utf-8?B?WW91ciBDaGF0R1BUIGNvZGUgaXMgMTIzNDU2?=".to_string(),
-        )
-        .expect("b64");
+        let subj =
+            _decode_header_text("=?utf-8?B?WW91ciBDaGF0R1BUIGNvZGUgaXMgMTIzNDU2?=".to_string())
+                .expect("b64");
         assert_eq!(subj, "Your ChatGPT code is 123456");
 
         let qp = _decode_header_text("=?utf-8?Q?Code:_=31=32=33?=".to_string()).expect("qp");
@@ -721,12 +825,19 @@ mod tests {
         let parsed = _parse_imap_rfc822(raw.as_bytes().to_vec()).expect("parsed");
         let obj = parsed.as_object().expect("obj");
         assert_eq!(obj["subject"], "Your ChatGPT code");
-        assert!(obj["body_text"].as_str().unwrap().contains("654321  & valid"));
+        assert!(
+            obj["body_text"]
+                .as_str()
+                .unwrap()
+                .contains("654321  & valid")
+        );
         assert!(!obj["body_text"].as_str().unwrap().contains("color:red"));
         assert_eq!(obj["recipients"], serde_json::json!(["target@hotmail.com"]));
         assert_eq!(obj["received_ts"], 1_783_134_000);
 
-        let cf_body = decode_rfc822_body(raw.to_string()).expect("ok").expect("some");
+        let cf_body = decode_rfc822_body(raw.to_string())
+            .expect("ok")
+            .expect("some");
         assert!(cf_body.contains("654321"));
 
         let folders = _select_imap_folders(
@@ -735,7 +846,11 @@ mod tests {
                 "(\\Junk) \"/\" \"Junk Email\"".to_string(),
                 "(\\HasNoChildren) \"/\" \"Bulk Mail\"".to_string(),
             ],
-            vec!["INBOX".to_string(), "Junk".to_string(), "Junk Email".to_string()],
+            vec![
+                "INBOX".to_string(),
+                "Junk".to_string(),
+                "Junk Email".to_string(),
+            ],
         );
         assert_eq!(folders, vec!["INBOX", "Junk Email", "Bulk Mail"]);
     }

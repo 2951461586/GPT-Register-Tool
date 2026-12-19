@@ -23,14 +23,17 @@ fn rx() -> &'static IdentityRegexes {
         user_sid: Regex::new(
             r"(?i)(?:-sid-|_sid_|-sess-|_sess_|-sessid-|_sessid_|-session-|_session_)([A-Za-z0-9]+)(?:[_-]|$)",
         )
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
         .expect("valid regex"),
         rola_sid: Regex::new(
             r"_([A-Za-z0-9]+)-(?:region|geo|country)-[A-Za-z]{2}(?:[_:]|$)",
         )
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
         .expect("valid regex"),
         kookeey_pw: Regex::new(
             r"^(?P<base>.+?)-(?P<cc>[A-Za-z]{2})-(?P<sid>[A-Za-z0-9]+)-(?P<ttl>\d+[smhd])$",
         )
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
         .expect("valid regex"),
     })
 }

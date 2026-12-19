@@ -107,7 +107,23 @@ pub fn html_unescape(s: &str) -> String {
             probe.push('&');
             probe.push_str(inner);
             let decoded = html_escape::decode_html_entities(&probe);
-            out.push_str(&decoded);
+            if decoded != probe {
+                out.push_str(&decoded);
+            } else {
+                let mut resolved = format!("&{inner}");
+                for x in (2..inner.len()).rev() {
+                    if !inner.is_char_boundary(x) {
+                        continue;
+                    }
+                    let candidate = format!("&{};", &inner[..x]);
+                    let decoded = html_escape::decode_html_entities(&candidate);
+                    if decoded != candidate {
+                        resolved = format!("{decoded}{}", &inner[x..]);
+                        break;
+                    }
+                }
+                out.push_str(&resolved);
+            }
         }
     }
     out.push_str(&s[last..]);
@@ -120,7 +136,10 @@ mod tests {
 
     #[test]
     fn unescapes_named_and_numeric_entities() {
-        assert_eq!(html_unescape("a &amp; b &#x27;c&#39; &#x80;"), "a & b 'c' €");
+        assert_eq!(
+            html_unescape("a &amp; b &#x27;c&#39; &#x80;"),
+            "a & b 'c' €"
+        );
         assert_eq!(html_unescape("plain text"), "plain text");
     }
 }

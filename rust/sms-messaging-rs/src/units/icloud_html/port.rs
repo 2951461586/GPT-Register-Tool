@@ -23,6 +23,7 @@ const API_OTP_SUBJECT: &str = "Your temporary ChatGPT verification code";
 
 fn comment_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
+    // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
     RE.get_or_init(|| Regex::new(r"(?s)<!--.*?-->").expect("valid regex"))
 }
 
@@ -32,6 +33,7 @@ fn noise_block_re() -> &'static Regex {
         Regex::new(
             r"(?is)<(?:head|style|script|noscript|svg)\b[^>]*>.*?</(?:head|style|script|noscript|svg)>",
         )
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
         .expect("valid regex")
     })
 }
@@ -42,12 +44,14 @@ fn block_break_re() -> &'static Regex {
         Regex::new(
             r"(?i)(?:</(?:p|div|tr|li|h[1-6]|section|article|blockquote|pre|td|th)>|<br\s*/?>|<hr\s*/?>)",
         )
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
         .expect("valid regex")
     })
 }
 
 fn tag_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
+    // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
     RE.get_or_init(|| Regex::new(r"<[^>]+>").expect("valid regex"))
 }
 
@@ -57,6 +61,7 @@ fn cn_time_re() -> &'static Regex {
         Regex::new(
             r"([0-9]{4})\s*年\s*([0-9]{1,2})\s*月\s*([0-9]{1,2})\s*日\s*([0-9]{1,2})\s*:\s*([0-9]{2})\s*:\s*([0-9]{2})",
         )
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
         .expect("valid regex")
     })
 }
@@ -586,14 +591,17 @@ fn yangyang_re() -> &'static YangyangRegexes {
         detail_base: Regex::new(
             r#"var[\s\x1c-\x1f]+detailBase[\s\x1c-\x1f]*=[\s\x1c-\x1f]*['"]([^'"]+)['"]"#,
         )
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
         .expect("valid regex"),
         detail_suffix: Regex::new(
             r#"var[\s\x1c-\x1f]+detailSuffix[\s\x1c-\x1f]*=[\s\x1c-\x1f]*['"]([^'"]+)['"]"#,
         )
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
         .expect("valid regex"),
         page_base: Regex::new(
             r#"var[\s\x1c-\x1f]+pageBase[\s\x1c-\x1f]*=[\s\x1c-\x1f]*['"]([^'"]+)['"]"#,
         )
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
         .expect("valid regex"),
     })
 }
@@ -626,6 +634,7 @@ fn otp_context_re() -> &'static Regex {
         Regex::new(
             r"(?i)openai|chatgpt|login[\s\x1c-\x1f]+code|verification[\s\x1c-\x1f]+code|temporary[\s\x1c-\x1f]+code|临时.{0,12}代码|登录.{0,12}代码|验证码",
         )
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
         .expect("valid regex")
     })
 }
@@ -634,6 +643,7 @@ fn generic_sender_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(r"(?i)\b[a-z0-9._%+\-]+@(?:[a-z0-9\-]+\.)*(?:openai|chatgpt)\.com\b")
+            // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
             .expect("valid regex")
     })
 }
@@ -650,12 +660,15 @@ fn generic_ts_patterns() -> &'static GenericTsPatterns {
         iso_tz: Regex::new(
             r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})\b",
         )
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
         .expect("valid regex"),
         rfc2822: Regex::new(
             r"(?i)\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),[\s\x1c-\x1f]+\d{1,2}[\s\x1c-\x1f]+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[\s\x1c-\x1f]+\d{4}[\s\x1c-\x1f]+\d{2}:\d{2}:\d{2}[\s\x1c-\x1f]+[+-]\d{4}\b",
         )
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
         .expect("valid regex"),
         naive_space: Regex::new(r"\b\d{4}-\d{2}-\d{2}[\s\x1c-\x1f]+\d{2}:\d{2}:\d{2}\b")
+            // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
             .expect("valid regex"),
     })
 }
@@ -969,7 +982,8 @@ impl CardParserState {
         if self.current.is_some() && self.field.is_some() && tag.contains('@') {
             return;
         }
-        if (tag == "script" || tag == "style") && !self.ignored_tags.is_empty()
+        if (tag == "script" || tag == "style")
+            && !self.ignored_tags.is_empty()
             && let Some(pos) = self.ignored_tags.iter().rposition(|t| t == tag)
         {
             self.ignored_tags.remove(pos);
@@ -982,7 +996,9 @@ impl CardParserState {
             self.field_depth = None;
             self.field_tag.clear();
         }
-        if self.current.is_some() && self.card_tag == tag && self.card_depth == Some(self.depth)
+        if self.current.is_some()
+            && self.card_tag == tag
+            && self.card_depth == Some(self.depth)
             && let Some(cur) = self.current.take()
         {
             self.cards.push(ParsedCard {
@@ -1031,8 +1047,7 @@ fn parse_card_html(input: &str) -> Vec<ParsedCard> {
                     && input[pos + 2..pos + 2 + elem.len()].eq_ignore_ascii_case(elem)
                 {
                     let mut after = pos + 2 + elem.len();
-                    while after < len
-                        && matches!(bytes[after], b' ' | b'\t' | b'\r' | b'\n' | 0x0c)
+                    while after < len && matches!(bytes[after], b' ' | b'\t' | b'\r' | b'\n' | 0x0c)
                     {
                         after += 1;
                     }
@@ -1232,13 +1247,12 @@ fn build_icloud_message(
     body: String,
 ) -> Result<IcloudMessage, String> {
     let combined = format!("{subject}\n{body}");
-    let normalized_subject = if !extract_otp_str(&combined)?.is_empty()
-        && otp_context_re().is_match(&combined)
-    {
-        py_trim(&format!("{subject} login code")).to_string()
-    } else {
-        subject.to_string()
-    };
+    let normalized_subject =
+        if !extract_otp_str(&combined)?.is_empty() && otp_context_re().is_match(&combined) {
+            py_trim(&format!("{subject} login code")).to_string()
+        } else {
+            subject.to_string()
+        };
     let received_datetime = iso_datetime_str(received_at);
     let body_preview = take_chars(&clean_text_str(&body), 1000);
     Ok(IcloudMessage {
@@ -1269,7 +1283,7 @@ where
         keyed.push((ts, card));
     }
     // Stable sort descending by received_ts (matching Python `sorted(..., reverse=True)`).
-    keyed.sort_by(|a, b| b.0.cmp(&a.0));
+    keyed.sort_by_key(|item| std::cmp::Reverse(item.0));
     let eff = if limit == 0 { 25 } else { limit };
     let clamped = eff.clamp(1, 50) as usize;
     let mut out = Vec::with_capacity(clamped.min(keyed.len()));

@@ -13,6 +13,7 @@ import requests
 from sms_tool.pay_link.extract_server import (
     ExtractLinkServerConfig,
     extract_link_via_server,
+    query_extract_server_cdk,
     resolve_extract_server_config,
 )
 from sms_tool.payment import link_manager as manager
@@ -329,6 +330,103 @@ class ExtractServerManagerRoutingTests(unittest.TestCase):
         self.assertEqual(seen_new_session[0][1]["device_id"], "did-pp-123")
         self.assertEqual(seen_new_session[0][1]["profile_name"], "firefox155")
         self.assertEqual(sorted(closed_handles), ["sess-1", "sess-2"])
+
+
+class ExtractServerQuotaTests(unittest.TestCase):
+    """``query_extract_server_cdk`` diagnostics: never a prerequisite, never leaks the CDK."""
+
+    def _cfg(self) -> ExtractLinkServerConfig:
+        return ExtractLinkServerConfig(api_base="https://paylink.example.test", cdk="cdk-demo-token")
+
+    def test_unconfigured_server_reports_not_configured(self):
+        result = query_extract_server_cdk(runtime_config={"chatgpt": {}, "protocol_payments": {}}, options={})
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error_code"], "extract_server_not_configured")
+        self.assertEqual(result["operation"], "query_cdk_quota")
+
+    def test_quota_request_uses_the_cdk_endpoint_and_redacts_echoed_cdk(self):
+        seen: list[tuple[Any, ...]] = []
+
+        def transport(url: str, payload: Any, headers: dict[str, str], timeout: int, verify: bool):
+            seen.append((url, payload, headers, timeout, verify))
+            return 200, {"data": {"remaining": 12, "cdk": "cdk-demo-token"}}
+
+        result = query_extract_server_cdk(config=self._cfg(), transport=transport)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["quota"]["data"]["remaining"], 12)
+        self.assertEqual(result["quota"]["data"]["cdk"], "[REDACTED]")
+        url, payload, headers, _, _ = seen[0]
+        self.assertEqual(url, "https://paylink.example.test/api/cdk?code=cdk-demo-token")
+        self.assertIsNone(payload)
+        self.assertEqual(headers["X-CDK-Token"], "cdk-demo-token")
+
+    def test_http_404_is_a_plain_http_error_not_a_fallback(self):
+        result = query_extract_server_cdk(config=self._cfg(), transport=lambda *_: (404, {"error": "no such endpoint"}))
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error_code"], "extract_server_http_error")
+        self.assertEqual(result["status_code"], 404)
+        self.assertNotIn("payment_method", result)
+
+    def test_timeout_is_retryable(self):
+        def transport(*_):
+            raise requests.Timeout("slow")
+
+        result = query_extract_server_cdk(config=self._cfg(), transport=transport)
+        self.assertEqual(result["error_code"], "extract_server_timeout")
+        self.assertTrue(result["retryable"])
+
+
+class ExtractServerQuotaCommandTests(unittest.TestCase):
+    """The desktop reads one IPC frame; the CLI reads pretty JSON and a non-zero exit."""
+
+    def _context(self):
+        from sms_tool.commands import payment as payment_commands
+
+        return payment_commands.PaymentCommandContext(
+            read_email_file=lambda _: [],
+            payment_method=lambda _args: "paypal",
+            resolve_access_token=lambda _args: ("", None),
+            payment_stage_args=lambda *a, **k: (None, None, None, None),
+            promotion_proxy_arg=lambda *a, **k: None,
+            stage_country_overrides=lambda *a, **k: {},
+            payment_country=lambda *a, **k: "US",
+            protocol_proxy_pool=lambda: [],
+            has_explicit_payment_proxy=lambda _args: False,
+            runtime_config={"chatgpt": {}, "protocol_payments": {}},
+        )
+
+    def _run(self, *, report: dict[str, Any], desktop_ipc: bool) -> str:
+        import contextlib
+        import io
+        from argparse import Namespace
+
+        from sms_tool.commands import payment as payment_commands
+
+        class _StubLinkManager:
+            def query_extract_server_cdk(self, *, runtime_config=None):
+                return report
+
+        buffer = io.StringIO()
+        with (
+            patch.object(payment_commands, "_link_manager", return_value=_StubLinkManager()),
+            contextlib.redirect_stdout(buffer),
+        ):
+            payment_commands.extract_server_quota(Namespace(desktop_ipc=desktop_ipc), self._context())
+        return buffer.getvalue()
+
+    def test_desktop_ipc_emits_one_single_line_frame(self):
+        from sms_tool.desktop.ipc import IPC_PREFIX
+
+        output = self._run(report={"ok": True, "quota": {"remaining": 42}}, desktop_ipc=True)
+        lines = [line for line in output.splitlines() if line.strip()]
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith(IPC_PREFIX))
+        self.assertIn('"remaining":42', lines[0])
+
+    def test_failed_query_exits_non_zero(self):
+        with self.assertRaises(SystemExit) as raised:
+            self._run(report={"ok": False, "error_code": "extract_server_not_configured"}, desktop_ipc=True)
+        self.assertEqual(raised.exception.code, 1)
 
 
 if __name__ == "__main__":

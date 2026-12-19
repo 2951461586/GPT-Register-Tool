@@ -27,7 +27,7 @@ import os
 import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -36,6 +36,7 @@ from ..kernel.native_loader import load_native_module
 from .base import _LOGGER, _as_bool, _config_data, _protocol_cfg, _redact_sensitive_text, safe_int
 
 _REAL_REQUESTS_POST = requests.post
+_REAL_REQUESTS_GET = requests.get
 _HTTP_SESSION_LOCAL = threading.local()
 
 
@@ -62,6 +63,7 @@ _NATIVE_PARSE_SERVER_BODY = getattr(_NATIVE_EXTRACT_SERVER_PARSE, "_parse_server
 _ORIG_REDACT_SENSITIVE_TEXT = _redact_sensitive_text
 
 DEFAULT_EXTRACT_SERVER_ENDPOINT = "/api/v1/extract"
+DEFAULT_EXTRACT_SERVER_QUOTA_ENDPOINT = "/api/cdk"
 DEFAULT_EXTRACT_SERVER_TIMEOUT_SECONDS = 60
 DEFAULT_EXTRACT_SERVER_WORKERS = 3
 
@@ -661,12 +663,138 @@ def extract_link_via_server(
     return _parse_server_body(method, status_code, body, cdk=cfg.cdk, access_token=token)
 
 
+def _scrub_payload(value: Any, *, cdk: str) -> Any:
+    """Redact the CDK out of string leaves the server echoed back."""
+    if isinstance(value, str):
+        return _scrub_secret_text(value, cdk=cdk)
+    if isinstance(value, Mapping):
+        return {key: _scrub_payload(item, cdk=cdk) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_scrub_payload(item, cdk=cdk) for item in value]
+    return value
+
+
+def _quota_failure(status_code: int, code: str, stage: str, error: str, *, retryable: bool) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "ok": False,
+        "status": "failed",
+        "operation": "query_cdk_quota",
+        "source": "extract_link_server",
+        "error": error,
+        "error_code": code,
+        "error_stage": stage,
+        "retryable": retryable,
+    }
+    if status_code:
+        result["status_code"] = status_code
+    return result
+
+
+def query_extract_server_cdk(
+    *,
+    runtime_config: Mapping[str, Any] | None = None,
+    options: Mapping[str, Any] | None = None,
+    config: ExtractLinkServerConfig | None = None,
+    transport: Callable[..., tuple[int, Any]] | None = None,
+) -> dict[str, Any]:
+    """Ask the paylink server how much CDK quota is left (``GET {api_base}/api/cdk?code=``).
+
+    Diagnostic only: link extraction never depends on it, and a server that does
+    not implement the endpoint answers 404 (``extract_server_http_error``).
+    """
+    cfg = config if config is not None else resolve_extract_server_config(runtime_config, options=options)
+    if not cfg.configured:
+        return _quota_failure(
+            501,
+            "extract_server_not_configured",
+            "extract_server_config",
+            "extract link server is not configured (requires EXTRACT_LINK_API_BASE and EXTRACT_LINK_CDK)",
+            retryable=False,
+        )
+    if not _validate_api_base(cfg.api_base):
+        return _quota_failure(
+            0,
+            "extract_server_invalid_url",
+            "extract_server_config",
+            "extract link server api_base must be an http:// or https:// URL",
+            retryable=False,
+        )
+    url = f"{cfg.api_base.rstrip('/')}{DEFAULT_EXTRACT_SERVER_QUOTA_ENDPOINT}?{urlencode({'code': cfg.cdk})}"
+    headers = {
+        "Authorization": f"Bearer {cfg.cdk}",
+        "X-CDK-Token": cfg.cdk,
+        "Accept": "application/json",
+    }
+    try:
+        if transport is not None:
+            status_code, body = transport(url, None, headers, cfg.timeout_seconds, cfg.verify_tls)
+        else:
+            getter = _pooled_http_session().get if requests.get is _REAL_REQUESTS_GET else requests.get
+            response = getter(url, headers=headers, timeout=cfg.timeout_seconds, verify=cfg.verify_tls)
+            status_code = int(response.status_code)
+            try:
+                body = response.json()
+            except ValueError:
+                body = response.text
+    except (requests.Timeout, TimeoutError) as exc:
+        safe_msg = _scrub_secret_text(str(exc), cdk=cfg.cdk)
+        return _quota_failure(
+            0,
+            "extract_server_timeout",
+            "extract_server_request",
+            f"extract link server timed out after {cfg.timeout_seconds}s" + (f": {safe_msg}" if safe_msg else ""),
+            retryable=True,
+        )
+    except (requests.RequestException, OSError) as exc:
+        safe_msg = _scrub_secret_text(str(exc), cdk=cfg.cdk)
+        return _quota_failure(
+            0,
+            "extract_server_transport_error",
+            "extract_server_request",
+            f"extract link server request failed: {safe_msg or type(exc).__name__}",
+            retryable=True,
+        )
+
+    payload: Any = body
+    if isinstance(body, str):
+        try:
+            payload = json.loads(body) if body.strip() else {}
+        except ValueError:
+            payload = {}
+    detail = ""
+    if isinstance(payload, Mapping):
+        detail = str(payload.get("error") or payload.get("detail") or payload.get("message") or "").strip()
+    if status_code >= 400:
+        error_result = _http_error_result("", status_code, detail, cdk=cfg.cdk, access_token="")
+        error_result.pop("payment_method", None)
+        error_result["operation"] = "query_cdk_quota"
+        return error_result
+    if not isinstance(payload, Mapping) or not payload:
+        return _quota_failure(
+            status_code,
+            "extract_server_invalid_response",
+            "extract_server_response",
+            "extract link server returned an empty or non-JSON quota response",
+            retryable=True,
+        )
+    return {
+        "ok": True,
+        "status": "completed",
+        "operation": "query_cdk_quota",
+        "source": "extract_link_server",
+        "status_code": status_code,
+        "quota": _scrub_payload(payload, cdk=cfg.cdk),
+    }
+
+
 __all__ = [
     "DEFAULT_EXTRACT_SERVER_ENDPOINT",
+    "DEFAULT_EXTRACT_SERVER_QUOTA_ENDPOINT",
     "DEFAULT_EXTRACT_SERVER_TIMEOUT_SECONDS",
     "DEFAULT_EXTRACT_SERVER_WORKERS",
     "EXTRACT_SERVER_FALLBACK_CODES",
     "ExtractLinkServerConfig",
     "extract_link_via_server",
+    "query_extract_server_cdk",
     "resolve_extract_server_config",
 ]

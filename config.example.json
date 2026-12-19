@@ -409,6 +409,16 @@
       "pass_proxy": true,
       "verify_tls": true
     },
+    "seashore_server": {
+      "enabled": false,
+      "api_base": "https://seashore.lol",
+      "cdk": "",
+      "turnstile_token": "",
+      "methods": ["upi"],
+      "timeout_seconds": 30,
+      "wait_seconds": 180,
+      "poll_interval_seconds": 5
+    },
     "batch": {
       "method_workers": {
         "momo": 2,

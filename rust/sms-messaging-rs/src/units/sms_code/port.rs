@@ -8,6 +8,7 @@ use serde_json::Value;
 fn keyword_re_1() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
         Regex::new(r"(?i)(?:code|otp|verification|verify)[:\s]+(\d{4,6})").expect("valid regex")
     })
 }
@@ -16,12 +17,14 @@ fn keyword_re_2() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         // In Python `re`, `$` without MULTILINE matches `\z` or before a final `\n`.
+        // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
         Regex::new(r"(?i)(?:is|:)\s*(\d{4,6})\s*(?:for|to|\.|\n?\z)").expect("valid regex")
     })
 }
 
 fn unicode_digit_run_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
+    // INFALLIBLE: literal regex pattern was valid before this call and cannot fail
     RE.get_or_init(|| Regex::new(r"\d+").expect("valid regex"))
 }
 

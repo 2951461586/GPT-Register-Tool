@@ -117,8 +117,8 @@ Sentinel 不是纯 Python 简化实现，而是通过进程内纯 Rust `cdylib`�
 | ② 邮箱/OTP 代理 | OTP 轮询收件 | `mailbox_proxy` / `mailbox_proxy_pool` 优先；`email_registration.mailbox_proxy_fallback_to_operation_proxy=true` 时把本次 operation proxy 追加为故障回退 |
 | ③ 协议支付代理 | Checkout/Approve | **随用户选择的 checkout/approve 出口动态选择**：取 `protocol_payments.methods.<method>.checkout_proxy_pool` / `approve_proxy_pool` 持有的候选池（如 IPWO US/JP/GB），**非固定 JP/US/GB 混用** |
 
-- **按 lane 选池**：`proxy_pool_for()`（`proxy/routing.py:91`）返回 lane 专属池 + 单向回退。已知 lane：`browser_registration`、`protocol_registration`、`liveness`、`promotion`、`health_browser`。
-- **统一操作代理候选**：`select_operation_proxy()`（`proxy/routing.py:274`）按显式输入、可选 registration affinity、operation pool 和文档化回退取首项，并保留非敏感来源标签。
+- **按 lane 选池**：`proxy_pool_for()`（`proxy/routing.py:126`）返回 lane 专属池 + 单向回退。已知 lane：`browser_registration`、`protocol_registration`、`liveness`、`promotion`、`health_browser`。
+- **统一操作代理候选**：`select_operation_proxy()`（`proxy/routing.py:314`）按显式输入、可选 registration affinity、operation pool 和文档化回退取首项，并保留非敏感来源标签。
 - **统一读面 / 可选单一声明点**：`proxy/registry.py` 是三条 lane 的唯一 façade（`resolve` / `census`，凭据永不输出），提供 `scripts/proxy_census.py` 一键普查。可选段 `proxy.lanes` 存在时对匹配 lane **权威**，缺省则完全走旧键；三条实路径（`proxy_pool_for`、`mailbox._mailbox_proxy_candidates`、`PaymentRoutePlanner._named_pools`）均已接通。详见 `PROXY_GUIDE.md` 的 *Unified Proxy Registry*。
 - **桌面端转发也先读 lane**：`WorkbenchSettingsResolver.GetRegistrationProxyPool` / `GetRegistrationProxy` 先读 `proxy.lanes.<lane>`（`registration.driver` 为 `protocol` 或空 → `protocol_registration`，否则 `browser_registration`），无 lane 时才回退 `proxy.registration` + `proxy.pool`。非空 `--proxy-pool` 会压掉后端的 lane 解析（`cli_dispatch.proxy_pool_values`），旧实现只读旧键，所以只改 lane 的编辑对 UI 批次不可见（2026-12-16 修复）。
 
@@ -275,8 +275,8 @@ WPF 桌面端（`SmsWorkbench/`）通过 `PythonBackendClient` 启动 `python -m
 | `OPENAI_SENTINEL_BACKEND` | `sentinel/client.py:59`（默认 `node_runner`） | Sentinel 后端选择 |
 | `_get_cached_sentinel` / `_save_sentinel_cache` | `registration/sentinel_tokens.py:94` / `:112` | 线程安全缓存 |
 | `_sentinel_device_id` / `assert_sentinel_device_id` | `registration/sentinel_tokens.py:839` / `:201` | DID 一致性 |
-| `proxy_pool_for` | `proxy/routing.py:91` | 按 lane 选池 + 单向回退 |
-| `select_operation_proxy` | `proxy/routing.py:274` | 从统一候选序列选择操作代理 |
+| `proxy_pool_for` | `proxy/routing.py:126` | 按 lane 选池 + 单向回退 |
+| `select_operation_proxy` | `proxy/routing.py:314` | 从统一候选序列选择操作代理 |
 | `ProxyEntry` | `proxy/entry.py:100` | 规范代理模型 |
 | `parse_proxy` | `proxy/entry.py:161` | 6 形式解析 |
 | `rebuild_proxy_credentials` | `proxy/entry.py:567` | 凭据重建 |
@@ -287,10 +287,10 @@ WPF 桌面端（`SmsWorkbench/`）通过 `PythonBackendClient` 启动 `python -m
 | `_resolve_proxy_scheme` | `registration/preflight.py:170` | socks5↔http 纠错 |
 | `shared_fingerprint_pool` | `transport/fingerprint_pool.py:428` | 协议路径指纹池单例 |
 | `FingerprintPool` / `ProtocolEnvironmentProfile` | `transport/fingerprint_pool.py:130` / `:39` | 协议路径 TLS/UA 档案 |
-| `shared_browser_profile_pool` | `browser/fingerprint_pool.py:293` | 浏览器路径内置指纹池单例 |
-| `select_browser_profile` | `browser/fingerprint_pool.py:607` | 取浏览器硬件档案（seed 稳定） |
-| `detect_proxy_exit_geo` | `browser/fingerprint_pool.py:369` | 穿透代理查出口地理 |
-| `BrowserProfilePool` / `BROWSER_PROFILE_POOL` | `browser/fingerprint_pool.py:254` / `:155` | 7 个内置桌面硬件档案（4 个浏览器驱动共享） |
+| `shared_browser_profile_pool` | `browser/fingerprint_pool.py:294` | 浏览器路径内置指纹池单例 |
+| `select_browser_profile` | `browser/fingerprint_pool.py:620` | 取浏览器硬件档案（seed 稳定） |
+| `detect_proxy_exit_geo` | `browser/fingerprint_pool.py:370` | 穿透代理查出口地理 |
+| `BrowserProfilePool` / `BROWSER_PROFILE_POOL` | `browser/fingerprint_pool.py:255` / `:156` | 7 个内置桌面硬件档案（4 个浏览器驱动共享） |
 | `run_browser_registration` | `registration_drivers/browser_flow/orchestrator.py:70` | 4 浏览器驱动统一入口 |
 | `PoolConfig`（进程池） | `browser/pool.py:67` | `registration.browser_process_pool` 解析 |
 

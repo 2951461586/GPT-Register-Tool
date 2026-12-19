@@ -2,8 +2,8 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
 use sms_py_common::pytext::py_trim;
+use std::collections::BTreeMap;
 
 const PREFIXES: [&str; 2] = [
     "__Secure-next-auth.session-token",

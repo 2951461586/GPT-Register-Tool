@@ -25,6 +25,7 @@ from .base import (
     _protocol_cfg,
 )
 from .extract_server import extract_link_via_server, resolve_extract_server_config
+from .seashore import extract_link_via_seashore, resolve_seashore_config
 from . import team_trial as _team_trial
 
 
@@ -63,6 +64,13 @@ def build_default_payment_registry() -> PaymentAdapterRegistry:
                     "error_stage": "validation",
                     "retryable": False,
                 }
+        seashore_cfg = resolve_seashore_config(runtime_config, options=kwargs)
+        if seashore_cfg.applies_to(method):
+            return extract_link_via_seashore(
+                access_token,
+                payment_method=method,
+                config=seashore_cfg,
+            )
         server_cfg = resolve_extract_server_config(runtime_config, options=kwargs)
         if server_cfg.mode == "off":
             return {
