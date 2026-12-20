@@ -161,7 +161,7 @@ def test_read_accounts_parity_between_rust_and_python_fallback(monkeypatch, tmp_
         },
     ]
     monkeypatch.setattr(desktop_read, "resolve_runtime_config", lambda cfg, workflow="storage": cfg)
-    monkeypatch.setattr(desktop_read, "list_account_records", lambda runtime_config=None: fake_records)
+    monkeypatch.setattr(desktop_read, "list_account_records", lambda runtime_config=None, **kwargs: fake_records)
 
     rust_rows = desktop_read.read_accounts(include_session=True)
     rust_warm = desktop_read.read_accounts(include_session=True)

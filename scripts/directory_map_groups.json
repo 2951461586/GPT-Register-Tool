@@ -45,7 +45,8 @@
       "sms_tool/phone/*.py"
     ],
     "Mailbox facades and polling primitives": [
-      "sms_tool/mailbox/*.py"
+      "sms_tool/mailbox/*.py",
+      "sms_tool/mailbox_vocab/*.py"
     ],
     "Browser registration drivers": [
       "sms_tool/registration_drivers/*.py",

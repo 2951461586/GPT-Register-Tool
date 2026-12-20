@@ -129,6 +129,181 @@ def _run_promotion_preflight(
     return None
 
 
+def _probe_promotion_account(
+    account: dict[str, Any],
+    *,
+    proxy: str | None,
+    timeout: int,
+    proxy_pool: str | list[str] | None,
+    browser_fetch: Any,
+    emit_if_enabled: Callable[..., None],
+    total: int,
+    email: str,
+) -> tuple[dict[str, Any], str | None]:
+    """Run the proxy-candidate promotion probe for one account."""
+    used_proxy = proxy
+    candidates = _promotion_proxy_candidates(account, proxy, proxy_pool)
+    probe: dict[str, Any] | None = None
+    for index, candidate in enumerate(candidates):
+        emit_if_enabled(
+            "proxy_attempt",
+            "running",
+            account_ref=email,
+            total=total,
+            detail=f"代理 {index + 1}/{len(candidates)}",
+        )
+        probe = check_account_promotion(
+            account,
+            proxy=candidate,
+            timeout=timeout,
+            browser_fetch=browser_fetch,
+            coupon_probe=True,
+            team_coupon_probe=True,
+        )
+        used_proxy = candidate
+        if probe.get("ok"):
+            break
+        backoff = _promotion_throttle_backoff(probe)
+        if backoff is not None:
+            time.sleep(backoff)
+            if index >= len(candidates) - 1:
+                probe = check_account_promotion(
+                    account,
+                    proxy=candidate,
+                    timeout=timeout,
+                    browser_fetch=browser_fetch,
+                    coupon_probe=True,
+                    team_coupon_probe=True,
+                )
+                break
+            continue
+        if not _retryable_promotion_transport(probe) or index >= len(candidates) - 1:
+            break
+    probe = probe or {
+        "ok": False,
+        "promotion_status": "检测失败",
+        "error": "no_promotion_proxy_available",
+    }
+    return probe, used_proxy
+
+
+def _run_promotion_account(
+    account: dict[str, Any],
+    *,
+    proxy: str | None,
+    timeout: int,
+    proxy_pool: str | list[str] | None,
+    breaker: Any,
+    emit_if_enabled: Callable[..., None],
+    total: int,
+    mark_promotion_status: Callable[..., Any],
+) -> dict[str, Any]:
+    email = str(account.get("email") or "").strip().lower()
+    if breaker.tripped:
+        emit_if_enabled(
+            "account_completed",
+            "skipped",
+            account_ref=email,
+            total=total,
+            detail="批次已熔断，跳过",
+        )
+        return {
+            "email": email,
+            "ok": False,
+            "promotion_status": "批次已熔断",
+            "promotion_state": PROMOTION_STATE_PROBE_FAILED,
+            "persisted": False,
+            "skipped": True,
+            "probe": {"ok": False, "error": "batch_circuit_open"},
+        }
+    try:
+        with browser_fetch_for_account(account, proxy=proxy, timeout=timeout) as browser_fetch:
+            browser_identity = account_identity(account).get("browser_identity") or {}
+            # Prefer saved browser context; fall back to protocol transport cleanly.
+            browser_fallback = ("browser" if browser_fetch is not None else "unavailable") if browser_identity else ""
+            probe, _used_proxy = _probe_promotion_account(
+                account,
+                proxy=proxy,
+                timeout=timeout,
+                proxy_pool=proxy_pool,
+                browser_fetch=browser_fetch,
+                emit_if_enabled=emit_if_enabled,
+                total=total,
+                email=email,
+            )
+            if browser_fallback == "unavailable":
+                probe.setdefault("browser_fallback", "unavailable")
+        label = str(probe.get("promotion_status") or "")
+        if not str(probe.get("promotion_state") or "").strip():
+            probe["promotion_state"] = promotion_status_code(probe)
+        persisted = mark_promotion_status(email, label, promotion_result=probe) if email else False
+        result = {
+            "email": email,
+            "ok": bool(probe.get("ok")),
+            "promotion_status": label,
+            "promotion_state": str(probe.get("promotion_state") or ""),
+            "team_trial_eligible": bool(probe.get("team_trial_eligible")),
+            "team_trial_state": str(probe.get("team_trial_state") or ""),
+            "persisted": bool(persisted),
+            "probe": probe,
+            "promotion_display": label,
+        }
+    except Exception as exc:
+        result = {
+            "email": email,
+            "ok": False,
+            "promotion_status": "检测失败",
+            "promotion_state": PROMOTION_STATE_PROBE_FAILED,
+            "persisted": False,
+            "probe": {"ok": False, "error": str(exc)[:200]},
+        }
+    if result.get("ok") and result.get("persisted"):
+        breaker.record_success()
+    else:
+        breaker.record(_promotion_env_failure_class(result))
+    emit_if_enabled(
+        "account_completed",
+        "completed" if result.get("ok") and result.get("persisted") else "failed",
+        account_ref=email,
+        total=total,
+        detail=str(result.get("promotion_status") or "检测完成"),
+    )
+    return result
+
+
+def _run_promotion_workers(
+    accounts: list[dict[str, Any]], run: Callable[[dict[str, Any]], dict[str, Any]], max_workers: int
+):
+    if max_workers <= 1 or len(accounts) <= 1:
+        return [run(account) for account in accounts]
+    results: list[dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = [executor.submit(run, account) for account in accounts]
+        for future in as_completed(futures):
+            results.append(future.result())
+    return results
+
+
+def _promotion_batch_counts(results: list[dict[str, Any]]) -> dict[str, int]:
+    return {
+        "success": sum(1 for item in results if item.get("ok")),
+        "unauthorized": sum(1 for item in results if _promotion_status_code(item) == 401),
+        "transport_failed": sum(1 for item in results if _promotion_failure_class(item) == "transport"),
+        "persist_failed": sum(1 for item in results if not item.get("persisted") and not item.get("skipped")),
+        "trial_eligible": sum(
+            1
+            for item in results
+            if isinstance(item.get("probe"), dict)
+            and (bool(item["probe"].get("plus_trial_eligible")) or bool(item["probe"].get("team_trial_eligible")))
+        ),
+        "team_trial_eligible": sum(
+            1
+            for item in results
+            if isinstance(item.get("probe"), dict) and bool(item["probe"].get("team_trial_eligible"))
+        ),
+    }
+
+
 def refresh_promotion_statuses(
     emails: list[str] | None = None,
     workers: int = 4,
@@ -150,7 +325,6 @@ def refresh_promotion_statuses(
     except (TypeError, ValueError):
         requested_workers = 1
     max_workers = max(1, min(requested_workers, 16, len(accounts) or 1))
-    results: list[dict[str, Any]] = []
     run_id = uuid.uuid4().hex
 
     def _emit_if_enabled(
@@ -179,134 +353,25 @@ def refresh_promotion_statuses(
             return aborted
 
     def run(account: dict[str, Any]) -> dict[str, Any]:
-        email = str(account.get("email") or "").strip().lower()
-        if breaker.tripped:
-            _emit_if_enabled(
-                "account_completed",
-                "skipped",
-                account_ref=email,
-                total=len(accounts),
-                detail="批次已熔断，跳过",
-            )
-            return {
-                "email": email,
-                "ok": False,
-                "promotion_status": "批次已熔断",
-                "promotion_state": PROMOTION_STATE_PROBE_FAILED,
-                "persisted": False,
-                "skipped": True,
-                "probe": {"ok": False, "error": "batch_circuit_open"},
-            }
-        used_proxy = proxy
-        try:
-            with browser_fetch_for_account(account, proxy=proxy, timeout=timeout) as browser_fetch:
-                browser_identity = account_identity(account).get("browser_identity") or {}
-                # Prefer saved browser context; fall back to protocol transport cleanly.
-                browser_fallback = (
-                    ("browser" if browser_fetch is not None else "unavailable") if browser_identity else ""
-                )
-                candidates = _promotion_proxy_candidates(account, proxy, proxy_pool)
-                probe = None
-                for index, candidate in enumerate(candidates):
-                    _emit_if_enabled(
-                        "proxy_attempt",
-                        "running",
-                        account_ref=email,
-                        total=len(accounts),
-                        detail=f"代理 {index + 1}/{len(candidates)}",
-                    )
-                    probe = check_account_promotion(
-                        account,
-                        proxy=candidate,
-                        timeout=timeout,
-                        browser_fetch=browser_fetch,
-                        coupon_probe=True,
-                        team_coupon_probe=True,
-                    )
-                    used_proxy = candidate
-                    if probe.get("ok"):
-                        break
-                    backoff = _promotion_throttle_backoff(probe)
-                    if backoff is not None:
-                        time.sleep(backoff)
-                        if index >= len(candidates) - 1:
-                            probe = check_account_promotion(
-                                account,
-                                proxy=candidate,
-                                timeout=timeout,
-                                browser_fetch=browser_fetch,
-                                coupon_probe=True,
-                                team_coupon_probe=True,
-                            )
-                            break
-                        continue
-                    if not _retryable_promotion_transport(probe) or index >= len(candidates) - 1:
-                        break
-                probe = probe or {
-                    "ok": False,
-                    "promotion_status": "检测失败",
-                    "error": "no_promotion_proxy_available",
-                }
-                if browser_fallback == "unavailable":
-                    probe.setdefault("browser_fallback", "unavailable")
-            label = str(probe.get("promotion_status") or "")
-            if not str(probe.get("promotion_state") or "").strip():
-                probe["promotion_state"] = promotion_status_code(probe)
-            persisted = mark_promotion_status(email, label, promotion_result=probe) if email else False
-            result = {
-                "email": email,
-                "ok": bool(probe.get("ok")),
-                "promotion_status": label,
-                "promotion_state": str(probe.get("promotion_state") or ""),
-                "team_trial_eligible": bool(probe.get("team_trial_eligible")),
-                "team_trial_state": str(probe.get("team_trial_state") or ""),
-                "persisted": bool(persisted),
-                "probe": probe,
-                "promotion_display": label,
-            }
-        except Exception as exc:
-            result = {
-                "email": email,
-                "ok": False,
-                "promotion_status": "检测失败",
-                "promotion_state": PROMOTION_STATE_PROBE_FAILED,
-                "persisted": False,
-                "probe": {"ok": False, "error": str(exc)[:200]},
-            }
-        if result.get("ok") and result.get("persisted"):
-            breaker.record_success()
-        else:
-            breaker.record(_promotion_env_failure_class(result))
-        _emit_if_enabled(
-            "account_completed",
-            "completed" if result.get("ok") and result.get("persisted") else "failed",
-            account_ref=email,
+        return _run_promotion_account(
+            account,
+            proxy=proxy,
+            timeout=timeout,
+            proxy_pool=proxy_pool,
+            breaker=breaker,
+            emit_if_enabled=_emit_if_enabled,
             total=len(accounts),
-            detail=str(result.get("promotion_status") or "检测完成"),
+            mark_promotion_status=mark_promotion_status,
         )
-        return result
 
-    if max_workers <= 1 or len(accounts) <= 1:
-        results = [run(account) for account in accounts]
-    else:
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            futures = [executor.submit(run, account) for account in accounts]
-            for future in as_completed(futures):
-                results.append(future.result())
-
-    success = sum(1 for item in results if item.get("ok"))
-    unauthorized = sum(1 for item in results if _promotion_status_code(item) == 401)
-    transport_failed = sum(1 for item in results if _promotion_failure_class(item) == "transport")
-    persist_failed = sum(1 for item in results if not item.get("persisted") and not item.get("skipped"))
-    trial_eligible = sum(
-        1
-        for item in results
-        if isinstance(item.get("probe"), dict)
-        and (bool(item["probe"].get("plus_trial_eligible")) or bool(item["probe"].get("team_trial_eligible")))
-    )
-    team_trial_eligible = sum(
-        1 for item in results if isinstance(item.get("probe"), dict) and bool(item["probe"].get("team_trial_eligible"))
-    )
+    results = _run_promotion_workers(accounts, run, max_workers)
+    counts = _promotion_batch_counts(results)
+    success = counts["success"]
+    unauthorized = counts["unauthorized"]
+    transport_failed = counts["transport_failed"]
+    persist_failed = counts["persist_failed"]
+    trial_eligible = counts["trial_eligible"]
+    team_trial_eligible = counts["team_trial_eligible"]
     _emit_if_enabled(
         "batch_completed",
         "completed" if success == len(results) and not persist_failed and not breaker.tripped else "failed",

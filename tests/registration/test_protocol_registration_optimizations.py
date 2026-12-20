@@ -2168,6 +2168,49 @@ def test_static_registration_pool_skips_duplicate_geo_scheme_probes_when_openai_
         rp.clear_preflight_cache()
 
 
+def test_static_registration_pool_measures_geo_when_the_reused_preflight_verdict_has_no_country(tmp_path):
+    """2026-12-20 scan P1-1: a reused verdict without ``cf-ipcountry`` measured nothing.
+
+    Every attempt in the 12-12..12-19 batches audited ``egress_country_consistency``
+    as ``unknown``: the reuse shortcut returned ``country_code=""`` instead of
+    falling through to the geo probe, so ``actual_country`` (and the exit IP used
+    by the interleave) stayed empty for the whole batch.
+    """
+    from sms_tool.phone import phone_proxy
+    from sms_tool.registration import batch_runner, preflight as rp
+
+    rp.clear_preflight_cache()
+    proxies = [
+        "http://user_sidaaaaaa-country-us:pw@proxyus.example:2000",
+        "http://user_sidbbbbbb-country-us:pw@proxyus.example:2000",
+    ]
+    store_key = (rp._gateway_cache_key(proxies[0]), "https://chatgpt.com", "https://auth.openai.com", "browser")
+    with rp._PREFLIGHT_CACHE_LOCK:
+        rp._PREFLIGHT_CACHE[store_key] = (
+            rp.time.monotonic() + 120.0,
+            {"ok": True, "profile": "firefox144"},
+        )
+
+    def fake_live(candidate, expected_country=""):
+        return {"ok": True, "ip": "198.51.100.9", "country_code": "US", "country": "US"}
+
+    try:
+        with (
+            patch.object(batch_runner, "ProxyHealthTracker") as tracker_cls,
+            patch.object(phone_proxy, "_cache_path", return_value=tmp_path / "probe.json"),
+            patch.object(phone_proxy, "_TRANSIENT_CACHE", {}),
+            patch.object(phone_proxy, "_probe_proxy_live", side_effect=fake_live) as live_probe,
+        ):
+            tracker = tracker_cls.return_value
+            tracker.rank.side_effect = lambda items: list(items)
+            selected = batch_runner._select_static_registration_pool(proxies)
+
+        assert selected.actual_countries == {p: "US" for p in proxies}
+        assert live_probe.call_count >= 1
+    finally:
+        rp.clear_preflight_cache()
+
+
 def test_phone_proxy_rotates_dead_sticky_sid_and_avoids_follower_stampede(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     import threading

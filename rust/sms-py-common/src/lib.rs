@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod jwt;
+pub mod mailbox_pool;
 pub mod proxy;
 pub mod pyconv;
 pub mod pyerr;

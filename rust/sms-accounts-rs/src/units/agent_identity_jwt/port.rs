@@ -2,8 +2,8 @@
 
 #![forbid(unsafe_code)]
 
-use serde_json::{Map, Value};
-use sms_py_common::jwt::py_urlsafe_b64decode_ascii;
+use serde_json::Value;
+use sms_py_common::jwt::jwt_claims_value;
 use sms_py_common::pytext::py_trim;
 
 fn py_str_repr(s: &str, out: &mut String) {
@@ -83,22 +83,11 @@ fn py_str_or_empty(value: &Value) -> String {
 }
 
 fn decode_claims(access_token: &str) -> Value {
-    let mut parts = access_token.split('.');
-    let _header = parts.next();
-    let Some(segment) = parts.next() else {
-        return Value::Object(Map::new());
-    };
-    let Some(decoded) = py_urlsafe_b64decode_ascii(segment) else {
-        return Value::Object(Map::new());
-    };
-    let Ok(text) = std::str::from_utf8(&decoded) else {
-        return Value::Object(Map::new());
-    };
-    serde_json::from_str::<Value>(text).unwrap_or_else(|_| Value::Object(Map::new()))
+    jwt_claims_value(access_token)
 }
 
 pub fn _jwt_claims(access_token: String) -> Result<serde_json::Value, String> {
-    Ok(decode_claims(&access_token))
+    Ok(jwt_claims_value(&access_token))
 }
 
 pub fn _chatgpt_user_id(access_token: String) -> Result<String, String> {

@@ -27,7 +27,6 @@ _NATIVE_PROXY_EDGE_PROBE = load_native_module(
     "sms-kernel-rs", "sms_kernel_rs.proxy_edge_probe", "RUST_ANYTHING_UNIT_PROXY_EDGE_PROBE"
 )
 _NATIVE_CLASSIFY_EDGE_RESPONSE = getattr(_NATIVE_PROXY_EDGE_PROBE, "classify_edge_response", None)
-_NATIVE_CLASSIFY_EDGE_CHALLENGE = getattr(_NATIVE_PROXY_EDGE_PROBE, "classify_edge_challenge", None)
 _UNSET = object()
 
 # 注册表顺序即匹配优先序（cancelled 最先）。以下公共元组名被多个模块与测试
@@ -337,7 +336,7 @@ def classify_edge_challenge(
     _native_fn: Any = _UNSET,
 ) -> str:
     """Fused pure classification of an in-flow ``403``/``429`` edge challenge."""
-    native_fn = _NATIVE_CLASSIFY_EDGE_CHALLENGE if _native_fn is _UNSET else _native_fn
+    native_fn = None if _native_fn is _UNSET else _native_fn
     if (
         native_fn is not None
         and (status_code is None or isinstance(status_code, (int, float, str, bool)))

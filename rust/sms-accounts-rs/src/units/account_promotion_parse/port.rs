@@ -134,7 +134,19 @@ pub fn extract_personal_account_id(
     fallback_account_id: Option<String>,
 ) -> Result<String, String> {
     let Value::Object(map) = accounts else {
-        return Err("TypeError: accounts must be a dict".to_string());
+        // Python's fallback iterates ``accounts.items()`` and raises
+        // AttributeError for any non-mapping; mirror the class and message so
+        // recorded parity holds for non-dict inputs too.
+        let ty = match &accounts {
+            Value::Null => "NoneType",
+            Value::Bool(_) => "bool",
+            Value::String(_) => "str",
+            Value::Array(_) => "list",
+            Value::Number(n) if n.is_f64() && n.as_i64().is_none() && n.as_u64().is_none() => "float",
+            Value::Number(_) => "int",
+            Value::Object(_) => unreachable!(),
+        };
+        return Err(format!("AttributeError: '{ty}' object has no attribute 'items'"));
     };
     Ok(extract_personal_account_id_map(
         &map,

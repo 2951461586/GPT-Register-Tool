@@ -266,8 +266,14 @@ pub fn extract_stripe_capability_evidence(
     payload: &Value,
     fallback_currency: &str,
 ) -> Result<CapabilityEvidenceOut, String> {
-    let Value::Object(root) = payload else {
-        return Err("TypeError: payload must be a JSON object".to_string());
+    // The Python original tolerates a non-object payload: every walker yields
+    // nothing and the defaults come back (unknown_amount + the fallback
+    // currency).  It used to raise here, which the 2026-12-20 recorded-case
+    // expansion caught on `extract_stripe_capability_evidence(true)`.
+    let empty = Map::new();
+    let root: &Map<String, Value> = match payload {
+        Value::Object(map) => map,
+        _ => &empty,
     };
     let mut acc = ScanAcc::default();
     walk_tree(payload, 0, &mut acc);

@@ -9,7 +9,7 @@
       "name": "auth-headers-rs",
       "module": "sms_kernel_rs.auth_headers",
       "unit": "sms_tool/transport/auth_headers.py",
-      "cases": 934,
+      "cases": 940,
       "speedup": "2.8×",
       "exports": [
         {
@@ -134,7 +134,7 @@
       "name": "auth-wire-rs",
       "module": "sms_kernel_rs.auth_wire",
       "unit": "sms_tool/transport/auth_wire.py",
-      "cases": 32,
+      "cases": 211,
       "speedup": "1.9×",
       "exports": [
         {
@@ -260,7 +260,7 @@
       "name": "http-utils-rs",
       "module": "sms_kernel_rs.http_utils",
       "unit": "sms_tool/transport/http_utils.py",
-      "cases": 76,
+      "cases": 235,
       "speedup": "1.8×",
       "exports": [
         {
@@ -693,45 +693,13 @@
       "name": "proxy-edge-probe-rs",
       "module": "sms_kernel_rs.proxy_edge_probe",
       "unit": "sms_tool/proxy/edge_probe.py",
-      "cases": 474,
+      "cases": 314,
       "speedup": "1.3×",
       "exports": [
         {
           "name": "classify_edge_response",
           "file": "sms_tool/proxy/edge_probe.py",
           "line": 110,
-          "params": [
-            {
-              "name": "status_code",
-              "ts_type": "int",
-              "optional": false,
-              "rest": false
-            },
-            {
-              "name": "body",
-              "ts_type": "string",
-              "optional": true,
-              "rest": false,
-              "default": "''"
-            },
-            {
-              "name": "headers",
-              "ts_type": "unknown",
-              "optional": true,
-              "rest": false,
-              "default": "None"
-            }
-          ],
-          "returns": "string",
-          "is_async": false,
-          "is_generator": false,
-          "type_params": [],
-          "uses_instanceof": false
-        },
-        {
-          "name": "classify_edge_challenge",
-          "file": "sms_tool/proxy/edge_probe.py",
-          "line": 124,
           "params": [
             {
               "name": "status_code",
@@ -766,7 +734,7 @@
       "name": "proxy-health-rank-rs",
       "module": "sms_kernel_rs.proxy_health_rank",
       "unit": "sms_tool/proxy/health.py",
-      "cases": 14,
+      "cases": 231,
       "speedup": "2.0×",
       "exports": [
         {
@@ -841,7 +809,7 @@
       "name": "proxy-screening-rs",
       "module": "sms_kernel_rs.proxy_screening",
       "unit": "sms_tool/proxy/screening.py",
-      "cases": 47,
+      "cases": 137,
       "speedup": "2.6×",
       "exports": [
         {
@@ -1104,7 +1072,7 @@
       "name": "geo-payload-parse-rs",
       "module": "sms_kernel_rs.geo_payload_parse",
       "unit": "sms_tool/geo/resolver.py",
-      "cases": 18,
+      "cases": 165,
       "speedup": "5.8×",
       "exports": [
         {
@@ -1167,7 +1135,7 @@
       "name": "proxy-routing-rs",
       "module": "sms_kernel_rs.proxy_routing",
       "unit": "sms_tool/proxy/routing.py",
-      "cases": 93,
+      "cases": 748,
       "speedup": "1.3×",
       "exports": [
         {
@@ -1249,55 +1217,6 @@
             }
           ],
           "returns": "string[]",
-          "is_async": false,
-          "is_generator": false,
-          "type_params": [],
-          "uses_instanceof": false
-        },
-        {
-          "name": "proxy_affinity",
-          "file": "sms_tool/proxy/routing.py",
-          "line": 354,
-          "params": [
-            {
-              "name": "proxy",
-              "ts_type": "string | null",
-              "optional": false,
-              "rest": false
-            },
-            {
-              "name": "pool_index",
-              "ts_type": "int",
-              "optional": false,
-              "rest": false,
-              "keyword_only": true
-            }
-          ],
-          "returns": "Record<string, unknown>",
-          "is_async": false,
-          "is_generator": false,
-          "type_params": [],
-          "uses_instanceof": false
-        },
-        {
-          "name": "_endpoint_matches",
-          "file": "sms_tool/proxy/routing.py",
-          "line": 403,
-          "params": [
-            {
-              "name": "proxy",
-              "ts_type": "string",
-              "optional": false,
-              "rest": false
-            },
-            {
-              "name": "affinity",
-              "ts_type": "Record<string, unknown>",
-              "optional": false,
-              "rest": false
-            }
-          ],
-          "returns": "boolean",
           "is_async": false,
           "is_generator": false,
           "type_params": [],

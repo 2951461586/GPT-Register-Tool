@@ -246,14 +246,22 @@ def _select_static_registration_pool(candidates: list[str]) -> RegistrationProxy
         if reuse_openai_preflight:
             verdict = fresh_preflight_verdict(base)
             if verdict is not None:
-                return {
-                    "ok": True,
-                    "proxy": base,
-                    "country_code": str(verdict.get("country_code") or "").strip().upper(),
-                    "ip": _cached_exit_ip(base),
-                    "cache": True,
-                    "preflight_reused": True,
-                }
+                country = str(verdict.get("country_code") or "").strip().upper()
+                # A reused verdict proves reachability but carries no measured
+                # exit unless the edge answered ``cf-ipcountry``.  Returning it
+                # with an empty country left ``actual_country`` empty on every
+                # attempt (699/699 egress audits "unknown", 2026-12-20 scan) and
+                # silently disabled the exit-IP interleave, so an unmeasured
+                # verdict must fall through to the geo probe.
+                if country:
+                    return {
+                        "ok": True,
+                        "proxy": base,
+                        "country_code": country,
+                        "ip": _cached_exit_ip(base),
+                        "cache": True,
+                        "preflight_reused": True,
+                    }
         candidate = refresh_proxy_sid(base)
         expected = infer_proxy_country(candidate)
         return probe_proxy_with_scheme_detection(candidate, expected, use_cache=True)

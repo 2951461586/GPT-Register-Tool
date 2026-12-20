@@ -576,10 +576,60 @@ def test_summary_facts_are_pinned():
         # ordered_pairs 128 -> 126 (-2), mutual_pairs 10 -> 7 (-3, breaking
         # `sms_tool <-> payment`, `proxy <-> transport`, `desktop <-> registration`),
         # minority_edges 22 -> 19 (-3), delayed_cross_dir_edges=302 unchanged.
-        "total_module_edges": 581,
-        "ordered_pairs": 126,
-        "mutual_pairs": 7,
-        "minority_edges": 19,
+        # 2026-12-20 (deep-scan T1 cleanup): 581 -> 580 (-1). Retiring the
+        # 0.5x `browser-fingerprint-validate-rs` unit dropped the only
+        # `kernel.native_loader` import in `browser/fingerprint_pool.py`, so the
+        # `browser -> kernel` pair goes 3 -> 2 (strictly downward, no new edge).
+        # 2026-12-20 (deep-scan T2 / D2 `paypal/extract.py` split): 580 -> 599
+        # (+19, reviewed increase; ordered_pairs 126, mutual_pairs 7,
+        # minority_edges 19 unchanged). Splitting the 1,119-line class into
+        # `paypal/extract_{proxy,checkout,stripe,approve}.py` duplicates its
+        # inward imports per stage module (`paypal -> payment` 6 -> 20,
+        # `paypal -> transport` 4 -> 7, `paypal -> kernel` 9 -> 10,
+        # `paypal -> proxy` 3 -> 4); every added edge points inward at a Layer-5
+        # leaf. The alternative -- routing all four stage modules through one
+        # shared imports module -- would only move the same edges behind an
+        # extra module.
+        # 2026-12-20 (deep-scan T3 / D3+D7 splits): 599 -> 620 (+21, reviewed
+        # increase; ordered_pairs 126, mutual_pairs 7, minority_edges 19,
+        # delayed_cross_dir_edges 316 unchanged). Splitting
+        # `commands/registration.py` into `registration_{contract,promotion,persist,at200}.py`
+        # and `mailbox/router.py` into `mailbox/{config,polling}.py` repeats the
+        # parent module's inward imports per stage module:
+        # `commands -> sms_tool` 2 -> 3, `commands -> kernel` 2 -> 4,
+        # `commands -> registration` 4 -> 11, `mailbox -> sms_tool` 3 -> 6,
+        # `mailbox -> providers` 10 -> 18. Every added edge points inward at a
+        # Layer-4/5 leaf (config, kernel, providers, registration), and the
+        # alternative -- routing all moved functions through one shared imports
+        # module -- only hides the same edges behind an extra module.
+        # 2026-12-20 (deep-scan T4 / D8 mailbox vocabulary leaf): 620 -> 624
+        # (+4, reviewed increase; ordered_pairs 126 -> 129, mutual_pairs
+        # 7 -> 6, minority_edges 19 -> 11, delayed_cross_dir_edges 316 -> 317).
+        # The provider-independent vocabulary (`mailbox_vocab/{types,errors,
+        # quarantine,mail_otp}.py`) moved out of `sms_tool/mailbox/`, so the
+        # 8 `providers -> mailbox` edges became `providers -> mailbox_vocab`
+        # and the `mailbox <-> providers` mutual pair is gone. Four shims in
+        # `sms_tool/mailbox/` re-export the old paths (4 new `mailbox ->
+        # mailbox_vocab` edges), and `mailbox_vocab` imports two Layer-5 leaves
+        # (`config`, `kernel`) plus one root (`sms_tool` via `quarantine`).
+        # 2026-12-20 (A2 retirement): 628 -> 627 (-1). Retiring the below-1.1x
+        # `wham-usage-rs` unit removed its only `kernel.native_loader` import in
+        # `accounts/wham_usage.py`, so `accounts -> kernel` drops by one.
+        # The net +4 is the shim re-export cost of keeping historical import
+        # paths alive, paid once instead of rewriting ~41 test call sites.
+        # 2026-12-20 (deep-scan T4 / D10 materialized derived columns):
+        # 624 -> 628 (+4, reviewed increase; ordered_pairs 129, mutual_pairs 6,
+        # minority_edges 11, delayed 317 unchanged). The single derivation
+        # owner `kernel/session_derived.py` is imported at module scope by
+        # `desktop/read.py` (+1 `desktop -> kernel`) and by the write path
+        # `store/{connection,accounts,markers}.py` (+3 `store -> kernel`).
+        # Every added edge points inward at Layer 5; the alternative (keeping
+        # the derivation duplicated in desktop and store) is the drift risk
+        # the materialization exists to remove.
+        "total_module_edges": 627,
+        "ordered_pairs": 129,
+        "mutual_pairs": 6,
+        "minority_edges": 11,
         # 2026-10-21: 188 -> 190 when the provider ports seam (providers/ports.py)
         # took over the mailbox_pool_writer and desktop_ipc imports as delayed
         # ones. Before that, 190 -> 188 when store/connection.py stopped
@@ -735,7 +785,20 @@ def test_summary_facts_are_pinned():
         # module-scope pair.
         # 2026-12-08 (retire P1-18 otp_validate_email_otp_validate_flow): 307 -> 306
         # (-1) after removing `registration/otp_stages -> sentinel` delayed import.
-        "delayed_cross_dir_edges": 315,
+        # 2026-12-20 (P1-3 cycle break): 315 -> 316 (+1, reviewed increase).
+        # `transport.auth_headers <-> transport.tls_fingerprint` was a module-level
+        # cycle (dependency_graph: 1 -> 0). The session wrapper moved to its owner
+        # `tls_fingerprint.apply_to_session`, and `accounts/account_promotion.py`
+        # imports it inside `_promotion_http_session` so the frozen
+        # `accounts -> transport` module-level pair stays at 14; reason recorded in
+        # `scripts/delayed_import_reasons.json`.
+        # 2026-12-20 (deep-scan T4 / D8): 316 -> 317 (+1). `mailbox_vocab/
+        # quarantine.py` keeps the lazy `providers.mailbox_graph`/`mailbox_remail`
+        # imports (`provider` class, no reason needed) and `mailbox_vocab/
+        # mail_otp.py` imports `kernel.native_loader` at module scope; the one
+        # deferred edge is the `mailbox/mail_otp.py` shim lazily resolving
+        # `_`-prefixed names so it is not a private consumer of the watched hub.
+        "delayed_cross_dir_edges": 317,
         # Imports under `if TYPE_CHECKING:` never run, so they are not runtime
         # edges. 1 here since 2026-10-23: `payment/link_manager.py` declares its
         # `pay_link` re-exports type-only (the module is not a package, so the

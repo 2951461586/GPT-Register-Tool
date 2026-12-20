@@ -14,12 +14,16 @@ use crate::units::mail_otp::port::civil_from_days;
 
 fn otp_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(^|[^0-9])([0-9]{6})([^0-9]|$)").expect("valid regex"))
+    RE.get_or_init(|| {
+        // INFALLIBLE: static literal regex; compilation cannot fail
+        Regex::new(r"(^|[^0-9])([0-9]{6})([^0-9]|$)").expect("valid regex")
+    })
 }
 
 fn email_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
+        // INFALLIBLE: static literal regex; compilation cannot fail
         Regex::new(r"(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}").expect("valid regex")
     })
 }
@@ -27,6 +31,7 @@ fn email_re() -> &'static Regex {
 fn email_full_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
+        // INFALLIBLE: static literal regex; compilation cannot fail
         Regex::new(r"(?i)^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$").expect("valid regex")
     })
 }
@@ -34,6 +39,7 @@ fn email_full_re() -> &'static Regex {
 fn html_detect_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
+        // INFALLIBLE: static literal regex; compilation cannot fail
         Regex::new(r"(?is)<(?:html|body|div|table|p|span|strong|title|br)\b").expect("valid regex")
     })
 }
@@ -41,13 +47,17 @@ fn html_detect_re() -> &'static Regex {
 fn simple_selector_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
+        // INFALLIBLE: static literal regex; compilation cannot fail
         Regex::new(r"(?i)^(?:[#.]?[a-z][\w-]*)(?:\s*,\s*[#.]?[a-z][\w-]*)*$").expect("valid regex")
     })
 }
 
 fn at_media_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)^@media\b").expect("valid regex"))
+    RE.get_or_init(|| {
+        // INFALLIBLE: static literal regex; compilation cannot fail
+        Regex::new(r"(?i)^@media\b").expect("valid regex")
+    })
 }
 
 #[inline]

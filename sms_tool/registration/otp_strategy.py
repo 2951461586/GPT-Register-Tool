@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from ..config import CFG, current_config_data
 from ..transport.auth_headers import AUTH_IMPERSONATE, auth_impersonate, openai_auth_headers
 from ..transport.auth_wire import _invalid_state_auth_response
-from ..transport.http_utils import absolute_url, json_or_raw
+from ..transport.http_utils import absolute_url, follow_continue_url, json_or_raw
 from ..transport.http_client import request_with_retry
 from ..mailbox.router import default_otp_timeout_for_provider as default_otp_timeout_for_provider, poll_email_otp
 from .progress import registration_stage
@@ -108,6 +108,19 @@ def otp_resend_eligible(provider) -> bool:
     return str(provider or "").strip().lower() in otp_resend_providers()
 
 
+def _otp_resend_reported_failure(body) -> bool:
+    """True when a 2xx OTP resend body reports a business failure.
+
+    Reference (turb ``resend_registration_otp``): ``HTTP 200`` with
+    ``{"success": false}`` or an ``error`` field is **not** a dispatch.  Taking
+    it as success would report the resend as accepted while the challenge was
+    never re-armed.
+    """
+    if not isinstance(body, Mapping):
+        return False
+    return body.get("success") is False or bool(body.get("error"))
+
+
 def send_registration_email_otp(session, auth_base, base_headers, current_url="", mode="passwordless"):
     referer = current_url if str(current_url or "").startswith(auth_base) else f"{auth_base}/email-verification"
     did = str((base_headers or {}).get("oai-device-id") or (base_headers or {}).get("Oai-Device-Id") or "").strip()
@@ -133,9 +146,16 @@ def send_registration_email_otp(session, auth_base, base_headers, current_url=""
                 ]
             )
     else:
+        # Password lane: re-arm the **existing** challenge in place, exactly
+        # like the reference ``resend_registration_otp`` (turb
+        # core/protocol_registration.py).  Re-posting ``/email-otp/send`` --
+        # the endpoint that opened the challenge -- dispatches a second code on
+        # a live transaction: batch 20261219_222818 paid for it with
+        # resend 200 -> ``email-otp/validate`` 409 ``invalid_state`` -> the
+        # address burned as ``password_claimed_unfinished`` (dead_end).
         endpoints = [
-            ("/api/accounts/email-otp/send", {}),
             ("/api/accounts/email-otp/resend", {}),
+            ("/api/accounts/passwordless/send-otp", {}),
         ]
     last = None
     for endpoint, payload in endpoints:
@@ -163,9 +183,9 @@ def send_registration_email_otp(session, auth_base, base_headers, current_url=""
         )
         print(f"  Email OTP {endpoint}: {response.status_code}")
         last = response
-        if response.status_code in (200, 202, 204):
-            return response
         body = json_or_raw(response, limit=500)
+        if response.status_code in (200, 202, 204) and not _otp_resend_reported_failure(body):
+            return response
         print(f"    Response: {json.dumps(body, ensure_ascii=False)[:500]}")
         if mode == "passwordless" and _invalid_state_auth_response(body):
             return response
@@ -179,8 +199,25 @@ def send_registration_email_otp(session, auth_base, base_headers, current_url=""
                 {"assumed_pre_sent": True, "resend_status": response.status_code, "resend_body": body},
                 url=absolute_url(auth_base, endpoint),
             )
-        if response.status_code not in (404, 405):
+        rejected = (400, 404, 405, 409) if mode != "passwordless" else (404, 405)
+        if response.status_code in (200, 202, 204):
+            # 2xx that reported a business failure: try the next candidate
+            # endpoint instead of returning a non-dispatch as if it worked.
+            continue
+        if response.status_code not in rejected:
             return response
+    if mode != "passwordless":
+        # Every challenge-scoped endpoint was rejected.  Re-establish the
+        # verification page with the same GET navigation the first send uses
+        # (turb's ``auth.send_email_otp``): a fresh page is a fresh dispatch,
+        # not a second code on the live challenge.
+        return follow_continue_url(
+            session,
+            absolute_url(auth_base, "/api/accounts/email-otp/send"),
+            base_headers,
+            referer=referer,
+            label="Email OTP send page",
+        )
     return last
 
 

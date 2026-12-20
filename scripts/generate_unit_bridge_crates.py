@@ -145,19 +145,41 @@ class MailboxAccount:
     port: int = 0
 
 
+import re as _re
+
+_EMAIL_RE = _re.compile(
+    r"(?i)(?<![A-Z0-9._%+\-])([A-Z0-9._%+\-]{1,64})@([A-Z0-9.\-]+\.[A-Z]{2,})"
+)
+
+
+def _mask_emails(text):
+    def repl(match):
+        local, domain = match.group(1), match.group(2)
+        visible = local[:2] if len(local) > 2 else local[:1]
+        return f"{visible}***@{domain}"
+
+    return _EMAIL_RE.sub(repl, text)
+
+
 def _emit_events(events, source_path):
     for ev in events:
         kind = ev[0]
         if kind == "plain":
-            print(ev[2])
+            print(_mask_emails(ev[2]))
         elif kind == "reject":
             _, line_no, label, provider, reason, measured = ev
             print(
-                f"[!] Skip {label} {source_path}:{line_no}: refresh_token {reason} (len={measured})"
+                _mask_emails(
+                    f"[!] Skip {label} {source_path}:{line_no}: refresh_token {reason} (len={measured})"
+                )
             )
         elif kind == "warn":
             _, line_no, label, provider, reason = ev
-            print(f"[!] Suspicious {label} {source_path}:{line_no}: refresh_token {reason}")
+            print(
+                _mask_emails(
+                    f"[!] Suspicious {label} {source_path}:{line_no}: refresh_token {reason}"
+                )
+            )
 
 
 def _parse_mailbox_pool_text(text, source_path=""):
@@ -200,6 +222,30 @@ def _parse_mailbox_password_text(text, source_path=""):
         )
         for row in rows
     ]
+
+
+def parse_mailbox_pool_line(line, source_path="", line_no=0):
+    source = str(source_path)
+    row, events = _unit.parse_mailbox_pool_line(str(line or ""), source, int(line_no or 0))
+    if events:
+        _emit_events(events, source_path)
+    if row is None:
+        return None
+    return MailboxAccount(
+        email=row[0],
+        password=row[1],
+        login_password=row[2],
+        refresh_token=row[3],
+        access_token=row[4],
+        source=source,
+        provider=row[5],
+        order_no=row[6],
+        token=row[7],
+        client_secret=row[8],
+        auth_mode=row[9],
+        sender_name=row[10],
+        purchase_id=row[11],
+    )
 """
 
 _SESSION_WRAPPER = """\

@@ -30,6 +30,7 @@ from typing import cast
 from unittest import mock
 
 from sms_tool.providers import mailbox_icloud_url
+from sms_tool.mailbox import polling as mailbox_polling
 from sms_tool.mailbox import router as mailbox
 from sms_tool.mailbox.types import MailboxAccount
 
@@ -260,7 +261,7 @@ class MailboxBaselineSnapshotLogTests(unittest.TestCase):
     def setUp(self):
         self.records: list[logging.LogRecord] = []
         self.handler = _RecordingHandler(self.records)
-        self.logger = logging.getLogger(mailbox.__name__)
+        self.logger = logging.getLogger(mailbox_polling.__name__)
         self.old_level = self.logger.level
         self.logger.setLevel(logging.INFO)
         self.logger.addHandler(self.handler)

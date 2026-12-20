@@ -687,7 +687,7 @@ class ReMailPickupTests(unittest.TestCase):
                 "mailbox_proxy_fallback_to_operation_proxy": True,
             },
         }
-        with patch.object(mailbox_router, "_config_data", return_value=config):
+        with patch("sms_tool.mailbox.config._config_data", return_value=config):
             candidates = mailbox_router.mailbox_proxy_candidates(
                 "http://registration.example:8080",
                 config,

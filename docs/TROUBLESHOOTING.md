@@ -31,12 +31,12 @@
 4. 邮箱代理是否可达。`email_registration.mailbox_proxy_fallback_to_operation_proxy`
    （默认开启）会把 operation proxy 追加为兜底候选，但它**不是**「邮箱与注册一定同出口」的承诺
    （`docs/current/mailbox.md`）。
-5. 看轮询失败的**处置类别**。`sms_tool/mailbox/errors.py:25` 是唯一 owner：
+5. 看轮询失败的**处置类别**。`sms_tool/mailbox_vocab/errors.py:25` 是唯一 owner：
    - 凭据失效 / token 过期 → 立即终止轮询并**隔离**该邮箱；
    - endpoint 不可达 → 终止轮询并打开 endpoint 冷却；
    - transport 抖动 / 收件箱为空 → **可重试**，直到轮询截止。
 6. 是否被隔离区挡掉了。隔离是 token-free 的；per-account 模式下按凭据过滤，
-   只有**隔离凭据数达到阈值**才允许熔断整批（`sms_tool/mailbox/quarantine.py`）。
+   只有**隔离凭据数达到阈值**才允许熔断整批（`sms_tool/mailbox_vocab/quarantine.py`）。
 7. `MAILBOX_RT_WRITEBACK` 是否被设成了 `0`。设成 `0` 会关掉 RT 回写，见下一节。
 
 ---

@@ -216,3 +216,14 @@ surfaced in credential/auth failures.
 - Re-capture the upstream document and diff it against this file whenever a
   supplier change is suspected; a new `status`/`failureCode`/error `code` value
   must be added here **and** to the constants that classify it.
+
+
+## Poll loop structure
+
+`providers/mailbox_remail.py::_poll_remail_otp` is a thin loop over five pure
+helpers: `_remail_poll_interval` (graduated backoff), `_remail_structured_otp_code`
+(trusted structured `verificationCode` fast path), `_remail_poll_code`
+(structured fast path then normalized-text fallback), `_remail_next_poll_interval`
+(server rate-limit hint / `lastStatus` / unchanged-mail backoff) and
+`_remail_poll_proxy_candidates` + `_remail_rotate_proxy` (health-ranked proxy
+failover). They are covered offline by `tests/registration/test_remail_poll_helpers.py`.

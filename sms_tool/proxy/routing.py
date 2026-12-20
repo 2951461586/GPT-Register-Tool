@@ -36,8 +36,6 @@ _NATIVE_PARSE_LANE_PROXY_POOL = getattr(_NATIVE_PROXY_ROUTING, "parse_lane_proxy
 _NATIVE_CANONICAL_LANE_POOL = getattr(_NATIVE_PROXY_ROUTING, "canonical_lane_pool", None)
 _NATIVE_CANONICAL_PAYMENT_POOLS = getattr(_NATIVE_PROXY_ROUTING, "canonical_payment_pools", None)
 _NATIVE_PROXY_POOL_FOR = getattr(_NATIVE_PROXY_ROUTING, "proxy_pool_for", None)
-_NATIVE_PROXY_AFFINITY = getattr(_NATIVE_PROXY_ROUTING, "proxy_affinity", None)
-_NATIVE_ENDPOINT_MATCHES = getattr(_NATIVE_PROXY_ROUTING, "_endpoint_matches", None)
 _NATIVE_LEGACY_MAILBOX_PROXY_CANDIDATES = getattr(_NATIVE_PROXY_ROUTING, "legacy_mailbox_proxy_candidates", None)
 
 
@@ -352,11 +350,6 @@ def _as_int(value: Any, default: int = 0) -> int:
 
 
 def proxy_affinity(proxy: str | None, *, pool_index: int) -> dict[str, Any]:
-    if _NATIVE_PROXY_AFFINITY is not None and (proxy is None or isinstance(proxy, str)) and isinstance(pool_index, int):
-        try:
-            return dict(_NATIVE_PROXY_AFFINITY(proxy, pool_index))
-        except TypeError:
-            pass
     normalized = normalize_proxy_url(proxy or "")
     if not normalized:
         return {}
@@ -401,11 +394,6 @@ def _configured_affinity_base(
 
 
 def _endpoint_matches(proxy: str, affinity: Mapping[str, Any]) -> bool:
-    if _NATIVE_ENDPOINT_MATCHES is not None and isinstance(proxy, str) and isinstance(affinity, dict):
-        try:
-            return bool(_NATIVE_ENDPOINT_MATCHES(proxy, affinity))
-        except TypeError:
-            pass
     if not proxy:
         return False
     parsed = urlsplit(proxy)

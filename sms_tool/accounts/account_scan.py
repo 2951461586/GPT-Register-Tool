@@ -454,40 +454,38 @@ def _finalize_scan_outcome(
     return result
 
 
-def _persist_scan(data: dict[str, Any] | None, json_path: str, result: dict[str, Any]) -> dict[str, Any]:
-    now = int(time.time())
-    updated = dict(data or {})
-    updated["email"] = result.get("email") or updated.get("email", "")
-    updated["account_scan_status"] = result.get("scan_status", "")
-    updated["account_scan_updated_at"] = now
-    updated["account_scan"] = _public_scan_result(result)
-    updated["account_scan_overview"] = _scan_overview(result)
+def _apply_workspace_scan(updated: dict[str, Any], result: dict[str, Any], now: int) -> None:
     _raw_workspace: object = result.get("workspace")
     workspace: dict = _raw_workspace if isinstance(_raw_workspace, dict) else {}
-    if workspace:
-        is_free_workspace = str(workspace.get("account_type_after") or "").strip().lower() == "free"
-        updated["workspace_scan"] = workspace
-        updated["workspace_status"] = str(workspace.get("status") or "")
-        updated["workspace_id"] = "" if is_free_workspace else str(workspace.get("actual_workspace_id") or "")
-        updated["workspace_name"] = (
-            ""
-            if is_free_workspace
-            else str(workspace.get("workspace_name") or workspace.get("actual_workspace_name") or "")
-        )
-        updated["workspace_switch_result"] = str(workspace.get("switch_status") or workspace.get("switch_error") or "")
-        updated["workspace_updated_at"] = now
-        if workspace.get("account_type_after"):
-            updated["account_type"] = str(workspace.get("account_type_after") or "")
+    if not workspace:
+        return
+    is_free_workspace = str(workspace.get("account_type_after") or "").strip().lower() == "free"
+    updated["workspace_scan"] = workspace
+    updated["workspace_status"] = str(workspace.get("status") or "")
+    updated["workspace_id"] = "" if is_free_workspace else str(workspace.get("actual_workspace_id") or "")
+    updated["workspace_name"] = (
+        ""
+        if is_free_workspace
+        else str(workspace.get("workspace_name") or workspace.get("actual_workspace_name") or "")
+    )
+    updated["workspace_switch_result"] = str(workspace.get("switch_status") or workspace.get("switch_error") or "")
+    updated["workspace_updated_at"] = now
+    if workspace.get("account_type_after"):
+        updated["account_type"] = str(workspace.get("account_type_after") or "")
 
+
+def _apply_scan_status(updated: dict[str, Any], result: dict[str, Any]) -> None:
     status = result.get("scan_status")
     if status == "account_deactivated":
         updated["success"] = False
         updated["status"] = "account_deactivated"
         updated["error"] = "account_deactivated"
-    elif result.get("secondary_phone_verification_required"):
+        return
+    if result.get("secondary_phone_verification_required"):
         updated["status"] = "at_invalid"
         updated["error"] = "secondary_phone_verification_required:add_phone_required"
-    elif result.get("phone_verification_required"):
+        return
+    if result.get("phone_verification_required"):
         # No-RT accounts are expected to hit add-phone during the scan. This
         # means "not yet SMS/RT verified", not AT invalidation. Keep the paid
         # account visible as alive/paid unless the scan detected deactivation.
@@ -507,7 +505,8 @@ def _persist_scan(data: dict[str, Any] | None, json_path: str, result: dict[str,
             "token_invalidated",
         }:
             updated["status"] = "registered"
-    elif result.get("ok"):
+        return
+    if result.get("ok"):
         updated["success"] = True
         # An active token probe *is* the liveness verdict, so every earlier
         # failure recorded in ``error`` is stale -- the same rule
@@ -543,33 +542,36 @@ def _persist_scan(data: dict[str, Any] | None, json_path: str, result: dict[str,
             "retry_pending",
         }:
             updated["registration_state"] = "active"
-    elif status in {"relogin_failed", "scan_failed"} and _token_probe_is_invalid(
-        (result or {}).get("token_probe") or {}
-    ):
+        return
+    if status in {"relogin_failed", "scan_failed"} and _token_probe_is_invalid((result or {}).get("token_probe") or {}):
         updated["success"] = False
         updated["status"] = "at_invalid"
         updated["error"] = _oauth_error(
             (result or {}).get("relogin") or (result or {}).get("oauth") or (result or {}).get("refresh") or {}
         )
-    elif status not in {
+        return
+    if status in {
         "alive",
         "alive_probe_inconclusive",
         "account_deactivated",
         "phone_verification_required",
         "secondary_phone_verification_required",
     }:
-        # A transient scan failure must not inherit a stale registration
-        # status/success bit from an earlier run.
-        updated["success"] = False
-        updated["status"] = status or "scan_failed"
-        updated["error"] = (
-            _oauth_error(
-                (result or {}).get("relogin") or (result or {}).get("oauth") or (result or {}).get("refresh") or {}
-            )
-            or status
-            or "scan_failed"
+        return
+    # A transient scan failure must not inherit a stale registration
+    # status/success bit from an earlier run.
+    updated["success"] = False
+    updated["status"] = status or "scan_failed"
+    updated["error"] = (
+        _oauth_error(
+            (result or {}).get("relogin") or (result or {}).get("oauth") or (result or {}).get("refresh") or {}
         )
+        or status
+        or "scan_failed"
+    )
 
+
+def _persist_scan_files(updated: dict[str, Any], json_path: str, result: dict[str, Any]) -> dict[str, Any]:
     if json_path:
         try:
             atomic_write_text(json_path, json.dumps(updated, ensure_ascii=False, indent=2))
@@ -593,6 +595,19 @@ def _persist_scan(data: dict[str, Any] | None, json_path: str, result: dict[str,
         persistence["error_code"] = "account_write_failed"
     result["persistence"] = persistence
     return persistence
+
+
+def _persist_scan(data: dict[str, Any] | None, json_path: str, result: dict[str, Any]) -> dict[str, Any]:
+    now = int(time.time())
+    updated = dict(data or {})
+    updated["email"] = result.get("email") or updated.get("email", "")
+    updated["account_scan_status"] = result.get("scan_status", "")
+    updated["account_scan_updated_at"] = now
+    updated["account_scan"] = _public_scan_result(result)
+    updated["account_scan_overview"] = _scan_overview(result)
+    _apply_workspace_scan(updated, result, now)
+    _apply_scan_status(updated, result)
+    return _persist_scan_files(updated, json_path, result)
 
 
 def _result(

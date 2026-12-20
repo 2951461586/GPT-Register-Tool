@@ -32,6 +32,5 @@ fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     units::session_refresh_parse::register(m)?;
     units::store_normalize::register(m)?;
     units::sub2api_parse::register(m)?;
-    units::wham_usage::register(m)?;
     Ok(())
 }

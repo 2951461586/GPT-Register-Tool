@@ -9,7 +9,7 @@
   "sms_tool/desktop/ipc.py": 3,
   "sms_tool/doctor.py": 5,
   "sms_tool/mailbox/poll.py": 4,
-  "sms_tool/mailbox/router.py": 3,
+  "sms_tool/mailbox/polling.py": 3,
   "sms_tool/observability/diagnostics.py": 1,
   "sms_tool/observability/logging_setup.py": 2,
   "sms_tool/paypal/flow_steps.py": 6,

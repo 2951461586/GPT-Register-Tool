@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from pathlib import Path
+import json
 import os
 import sqlite3
 import threading
@@ -12,6 +13,11 @@ from ..config import current_config_data
 from ..config import resolve_runtime_config
 from ..kernel.paths import project_path
 from ..kernel.paths import runtime_file
+from ..kernel.session_derived import (
+    DERIVED_COLUMN_NAMES,
+    derived_column_values,
+    derived_columns,
+)
 from .constants import EXTRA_COLUMNS, SCHEMA_VERSION
 
 
@@ -328,11 +334,30 @@ def _init_database_uncached(path=None, runtime_config: ConfigInput = None):
         conn.close()
 
 
+def _backfill_derived_columns(conn):
+    """One-time backfill of the D10 materialized columns from existing raw_json."""
+    assignments = ", ".join(f"{name}=?" for name in DERIVED_COLUMN_NAMES)
+    rows = conn.execute("SELECT id, raw_json FROM accounts WHERE raw_json IS NOT NULL AND raw_json <> ''").fetchall()
+    for row in rows:
+        try:
+            data = json.loads(row["raw_json"])
+        except (TypeError, ValueError):
+            continue
+        derived = derived_columns(data if isinstance(data, dict) else {})
+        conn.execute(
+            f"UPDATE accounts SET {assignments} WHERE id=?",
+            (*derived_column_values(derived), row["id"]),
+        )
+
+
 def _ensure_extra_columns(conn):
     existing = {row["name"] for row in conn.execute("PRAGMA table_info(accounts)")}
+    added = [name for name in EXTRA_COLUMNS if name not in existing]
     for name, definition in EXTRA_COLUMNS.items():
         if name not in existing:
             conn.execute(f"ALTER TABLE accounts ADD COLUMN {name} {definition}")
+    if any(name in DERIVED_COLUMN_NAMES for name in added):
+        _backfill_derived_columns(conn)
     conn.execute("""
         UPDATE accounts
         SET paypal_status='link_ready'

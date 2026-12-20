@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from sms_tool.mailbox import parsers as mailbox_parsers
 from sms_tool.mailbox import router as mailbox_module
+from sms_tool.mailbox import config as mailbox_config
 from sms_tool.providers import mailbox_gmail
 from sms_tool.mailbox.types import MailboxAccount
 
@@ -144,8 +145,8 @@ class GmailMailboxTests(unittest.TestCase):
         )
 
         with (
-            patch.object(mailbox_module, "CFG", {"mailbox_proxy": "socks5h://127.0.0.1:7897"}),
-            patch.object(mailbox_module, "mailbox_email_config", return_value={"gmail": {"imap_enabled": True}}),
+            patch.object(mailbox_config, "CFG", {"mailbox_proxy": "socks5h://127.0.0.1:7897"}),
+            patch.object(mailbox_config, "mailbox_email_config", return_value={"gmail": {"imap_enabled": True}}),
             patch.object(mailbox_module.mailbox_gmail, "fetch_gmail_imap_messages", return_value=[]) as fetch,
         ):
             messages = mailbox_module.fetch_mailbox_messages(
@@ -159,7 +160,7 @@ class GmailMailboxTests(unittest.TestCase):
 
     def test_gmail_config_requires_exact_login_email(self):
         with patch.object(
-            mailbox_module,
+            mailbox_config,
             "mailbox_email_config",
             return_value={
                 "gmail": {
@@ -184,7 +185,7 @@ class GmailMailboxTests(unittest.TestCase):
                 encoding="utf-8",
             )
             with patch.object(
-                mailbox_module,
+                mailbox_config,
                 "mailbox_email_config",
                 return_value={
                     "token_file": str(token_file),

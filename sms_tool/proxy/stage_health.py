@@ -31,14 +31,6 @@ _NATIVE_STAGE_PROXY_KEY = load_native_module(
     "sms-kernel-rs", "sms_kernel_rs.stage_proxy_key", "RUST_ANYTHING_UNIT_STAGE_PROXY_KEY"
 )
 _NATIVE_PROXY_KEY = getattr(_NATIVE_STAGE_PROXY_KEY, "proxy_key", None) if _NATIVE_STAGE_PROXY_KEY is not None else None
-_NATIVE_PAYPAL_PROXY_RANK = load_native_module(
-    "sms-payment-rs", "sms_payment_rs.paypal_proxy_rank", "RUST_ANYTHING_UNIT_PAYPAL_PROXY_RANK"
-)
-_NATIVE_RANK_STAGE_PROXIES_JSON = (
-    getattr(_NATIVE_PAYPAL_PROXY_RANK, "rank_stage_proxies_json", None)
-    if _NATIVE_PAYPAL_PROXY_RANK is not None
-    else None
-)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -401,32 +393,6 @@ def rank_stage_proxies_json(
     zero_cache_ttl_seconds: int = 1800,
 ) -> list[str]:
     """Batch-rank stage proxies directly from serialized ``paypal_proxy_state.json``."""
-    if (
-        _NATIVE_RANK_STAGE_PROXIES_JSON is not None
-        and isinstance(state_json, str)
-        and isinstance(stage, str)
-        and isinstance(proxies, list)
-        and all(isinstance(p, str) for p in proxies)
-        and isinstance(country, str)
-        and isinstance(checkout_proxy, str)
-        and isinstance(now, int)
-        and isinstance(fail_skip_after, int)
-        and isinstance(fail_cooldown_seconds, int)
-        and isinstance(zero_cache_ttl_seconds, int)
-    ):
-        return list(
-            _NATIVE_RANK_STAGE_PROXIES_JSON(
-                state_json,
-                stage,
-                proxies,
-                country,
-                checkout_proxy,
-                now,
-                fail_skip_after,
-                fail_cooldown_seconds,
-                zero_cache_ttl_seconds,
-            )
-        )
     try:
         parsed = json.loads(state_json)
         data: Mapping[str, Any] = parsed if isinstance(parsed, Mapping) else {}

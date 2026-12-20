@@ -622,15 +622,27 @@ class TestRustBridgeEngineParity(unittest.TestCase):
             self.assertEqual(snap["upload_bytes"], len(b"parity-msg"))
             self.assertEqual(snap["download_bytes"], len(b"ECHO:parity-msg"))
 
-    def test_https_upstream_auto_falls_back_to_python_and_rejects_forced_rust(self):
+    def test_https_upstream_is_native_capable_and_python_still_opt_in(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from sms_tool.proxy import bridge as bridge_module
+
         https_entry = parse_proxy("https://user:pass@127.0.0.1:8443")
         assert https_entry is not None
-        auto_bridge = LocalProxyBridge(upstream=https_entry, engine="auto")
-        self.assertIsNone(auto_bridge._select_native_binary())
+        fake_binary = Path(__file__)
+        with patch.object(bridge_module, "_find_rust_bridge_binary", return_value=fake_binary):
+            auto_bridge = LocalProxyBridge(upstream=https_entry, engine="auto")
+            self.assertEqual(auto_bridge._select_native_binary(), fake_binary)
+            forced_bridge = LocalProxyBridge(upstream=https_entry, engine="rust")
+            self.assertEqual(forced_bridge._select_native_binary(), fake_binary)
 
-        forced_bridge = LocalProxyBridge(upstream=https_entry, engine="rust")
-        with self.assertRaises(RuntimeError):
-            forced_bridge._select_native_binary()
+        python_bridge = LocalProxyBridge(upstream=https_entry, engine="python")
+        self.assertIsNone(python_bridge._select_native_binary())
+
+        with patch.object(bridge_module, "_find_rust_bridge_binary", return_value=None):
+            missing_bridge = LocalProxyBridge(upstream=https_entry, engine="rust")
+            with self.assertRaises(RuntimeError):
+                missing_bridge._select_native_binary()
 
     def test_protocol_proxy_pool_scope_pins_each_session_to_its_own_upstream_slot(self):
         import http.server

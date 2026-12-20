@@ -31,7 +31,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
-import json
 import logging
 import os
 import socket
@@ -39,18 +38,13 @@ import ssl
 import subprocess
 import threading
 import time
-import urllib.request
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
-from ..kernel.native_loader import load_native_module
 from .entry import ProxyEntry, _SOCKS_DEFAULT_PORT, _normalize_scheme, parse_proxy, strip_session_id
 from .pool import (
     _ATYP_DOMAIN,
-    _ATYP_IPV4,
-    _ATYP_IPV6,
     _CMD_CONNECT,
     _NO_AUTH,
     _REP_ADDR_NOT_SUPPORTED,
@@ -58,7 +52,6 @@ from .pool import (
     _REP_CONN_REFUSED,
     _REP_SUCCEEDED,
     _SOCKS5_VER,
-    UpstreamProxy,
     _build_socks5_reply,
     _http_connect_handshake,
     _read_exact,
@@ -74,212 +67,29 @@ _HTTP_DEFAULT_PORT = 8080
 _REP_NOT_ALLOWED = 0x02
 _HOP_ENV_KEYS = ("GPT_PROXY_CHAIN_HOP", "PROXY_CHAIN_HOP")
 _BRIDGE_ENGINE_ENV_KEYS = ("GPT_PROXY_BRIDGE_ENGINE", "PROXY_BRIDGE_ENGINE")
-_MAX_DEST_STATS = 512
 _DEAD_IP_TTL_SECONDS = 60.0
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-_DIRECT_HTTP_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-_NATIVE_PROXY_BRIDGE_PARSE = load_native_module(
-    "sms-kernel-rs",
-    "sms_kernel_rs.proxy_bridge_parse",
-    "RUST_ANYTHING_UNIT_PROXY_BRIDGE_PARSE",
+# Native bridge plumbing (launcher / payload / traffic parsing) lives in
+# ``bridge_native``; each name is re-exported here so historical imports and
+# test patches on ``sms_tool.proxy.bridge.<name>`` keep working.
+from .bridge_native import (  # noqa: E402
+    _MAX_DEST_STATS as _MAX_DEST_STATS,
+    _DestinationStats as _DestinationStats,
+    _addr_type as _addr_type,
+    _as_upstream_proxy as _as_upstream_proxy,
+    _default_port_for_scheme as _default_port_for_scheme,
+    _find_rust_bridge_binary as _find_rust_bridge_binary,
+    _format_host_port as _format_host_port,
+    _host_matches_blocked as _host_matches_blocked,
+    _normalize_blocked_hosts as _normalize_blocked_hosts,
+    _parse_addr_port as _parse_addr_port,
+    _resolve_hop_proxy as _resolve_hop_proxy,
+    _spawn_native_bridge as _spawn_native_bridge,
+    _upstream_spec_dict as _upstream_spec_dict,
+    build_native_payload as build_native_payload,
+    fetch_native_traffic as fetch_native_traffic,
+    traffic_snapshot_from_stats as traffic_snapshot_from_stats,
 )
-_NATIVE_ADDR_TYPE = getattr(_NATIVE_PROXY_BRIDGE_PARSE, "_addr_type", None)
-_NATIVE_HOST_MATCHES_BLOCKED = getattr(_NATIVE_PROXY_BRIDGE_PARSE, "_host_matches_blocked", None)
-
-
-def _format_host_port(host: str, port: int) -> str:
-    clean = str(host or "").strip()
-    if ":" in clean and not clean.startswith("["):
-        return f"[{clean}]:{port}"
-    return f"{clean}:{port}"
-
-
-def _addr_type(host: str) -> int:
-    if _NATIVE_ADDR_TYPE is not None and isinstance(host, str):
-        return _NATIVE_ADDR_TYPE(host)
-    try:
-        socket.inet_aton(host)
-        return _ATYP_IPV4
-    except OSError:
-        pass
-    try:
-        socket.inet_pton(socket.AF_INET6, host)
-        return _ATYP_IPV6
-    except OSError:
-        return _ATYP_DOMAIN
-
-
-def _default_port_for_scheme(scheme: str) -> int:
-    return _HTTP_DEFAULT_PORT if scheme in _HTTP_SCHEMES else _SOCKS_DEFAULT_PORT
-
-
-def _find_rust_bridge_binary(repo_root: Path = _REPO_ROOT) -> Path | None:
-    """Return the compiled native Tokio ``proxy-pool-rs`` binary when present."""
-    names = ("proxy-pool-rs.exe", "proxy-pool-rs") if os.name == "nt" else ("proxy-pool-rs", "proxy-pool-rs.exe")
-    release_dir = repo_root / "native" / "proxy_pool_rs" / "target" / "release"
-    for name in names:
-        candidate = release_dir / name
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-def _upstream_spec_dict(entry: ProxyEntry) -> dict[str, Any]:
-    scheme = _normalize_scheme(entry.scheme) or "http"
-    return {
-        "host": entry.host,
-        "port": int(entry.port or _default_port_for_scheme(scheme)),
-        "username": entry.username,
-        "password": entry.password,
-        "label": entry.masked,
-        "priority": 0,
-        "scheme": scheme,
-    }
-
-
-def _parse_addr_port(addr_text: str) -> int:
-    text = addr_text.strip()
-    if not text or text == "none" or ":" not in text:
-        return 0
-    try:
-        return int(text.rsplit(":", 1)[1])
-    except ValueError:
-        return 0
-
-
-def _spawn_native_bridge(
-    binary: Path, payload: dict[str, Any], *, label: str
-) -> tuple[subprocess.Popen[bytes], int, int]:
-    """Start the native ``proxy-pool-rs`` binary and wait for its ``READY`` line.
-
-    Returns ``(proc, port, stats_port)``. On any failure the process is
-    terminated and a ``RuntimeError`` naming ``label`` is raised, so both
-    callers keep their own context in the message.
-    """
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-    proc = subprocess.Popen(
-        [str(binary), "--config-stdin", "--print-ready"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        creationflags=creationflags,
-    )
-    assert proc.stdin is not None and proc.stdout is not None
-    try:
-        proc.stdin.write(json.dumps(payload).encode("utf-8"))
-        proc.stdin.close()
-    except OSError:
-        proc.kill()
-        proc.wait(timeout=3)
-        raise
-
-    ready_line: list[bytes] = []
-
-    def _read_ready() -> None:
-        assert proc.stdout is not None
-        try:
-            ready_line.append(proc.stdout.readline())
-        except OSError:
-            pass
-
-    reader_thread = threading.Thread(target=_read_ready, daemon=True)
-    reader_thread.start()
-    reader_thread.join(timeout=10.0)
-    try:
-        proc.stdout.close()
-    except OSError:
-        pass
-    line = ready_line[0].decode("utf-8", errors="replace").strip() if ready_line else ""
-    parts = line.split()
-    port = _parse_addr_port(parts[1]) if len(parts) >= 2 and parts[0] == "READY" else 0
-    if port <= 0:
-        proc.terminate()
-        try:
-            proc.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        raise RuntimeError(f"proxy_bridge: {label} did not report READY ({line!r})")
-    stats_port = _parse_addr_port(parts[2]) if len(parts) >= 3 else 0
-    return proc, port, stats_port
-
-
-def _as_upstream_proxy(entry: ProxyEntry) -> UpstreamProxy:
-    scheme = _normalize_scheme(entry.scheme) or "http"
-    return UpstreamProxy(
-        host=entry.host,
-        port=entry.port or _default_port_for_scheme(scheme),
-        username=entry.username,
-        password=entry.password,
-        label=entry.masked,
-        scheme=scheme,
-    )
-
-
-def _resolve_hop_proxy(hop_proxy: Any, *, allow_env: bool = False) -> ProxyEntry | None:
-    """Normalize an explicit ``hop_proxy`` or optional environment chain hop."""
-    if isinstance(hop_proxy, ProxyEntry):
-        return hop_proxy
-    raw = str(hop_proxy or "").strip() if hop_proxy is not None else ""
-    if not raw and allow_env and hop_proxy is None:
-        for key in _HOP_ENV_KEYS:
-            candidate = str(os.environ.get(key) or "").strip()
-            if candidate:
-                raw = candidate
-                break
-    if not raw:
-        return None
-    parsed = parse_proxy(raw)
-    if parsed is None:
-        raise ValueError("proxy_bridge: invalid hop_proxy")
-    return parsed
-
-
-def _normalize_blocked_hosts(hosts: Any) -> tuple[str, ...]:
-    if not hosts:
-        return ()
-    if isinstance(hosts, str):
-        raw = [part.strip() for part in hosts.replace(",", "\n").splitlines()]
-    else:
-        raw = [str(part or "").strip() for part in hosts]
-    cleaned: list[str] = []
-    for item in raw:
-        host = item.lower().strip(".")
-        if host and host not in cleaned:
-            cleaned.append(host)
-    return tuple(cleaned)
-
-
-def _host_matches_blocked(host: str, rules: tuple[str, ...]) -> bool:
-    """Exact domain or subdomain-boundary match (never partial label prefix)."""
-    if (
-        _NATIVE_HOST_MATCHES_BLOCKED is not None
-        and (host is None or isinstance(host, str))
-        and isinstance(rules, (tuple, list))
-    ):
-        try:
-            return _NATIVE_HOST_MATCHES_BLOCKED(host, rules)
-        except TypeError:
-            pass
-    candidate = str(host or "").strip().lower().rstrip(".")
-    if not candidate or not rules:
-        return False
-    return any(candidate == rule or candidate.endswith("." + rule) for rule in rules)
-
-
-@dataclass
-class _DestinationStats:
-    upload_bytes: int = 0
-    download_bytes: int = 0
-    connections: int = 0
-    failed_connections: int = 0
-    blocked_connections: int = 0
-    retries: int = 0
-    recovered_connections: int = 0
-
-    @property
-    def total_bytes(self) -> int:
-        return self.upload_bytes + self.download_bytes
 
 
 async def _close_writer(w: asyncio.StreamWriter) -> None:
@@ -351,17 +161,15 @@ class LocalProxyBridge:
             self.upstream = parsed_upstream
         self.hop_proxy = _resolve_hop_proxy(self.hop_proxy, allow_env=False)
 
-    def _select_native_binary(self) -> Path | None:
+    def _select_native_binary(self) -> Any:
+        """Native binary when built; ``None`` forces the Python fallback engine.
+
+        ``https://`` upstreams and hops are supported natively since 2026-12-20
+        (native-tls TLS-to-proxy), so the only fallback reasons are
+        ``engine=python`` or a missing binary.
+        """
         if self.engine == "python":
             return None
-        entries = [self.upstream]
-        if isinstance(self.hop_proxy, ProxyEntry):
-            entries.append(self.hop_proxy)
-        for entry in entries:
-            if isinstance(entry, ProxyEntry) and (_normalize_scheme(entry.scheme) or "http") == "https":
-                if self.engine == "rust":
-                    raise RuntimeError("proxy_bridge: rust engine does not support https:// TLS-to-proxy upstreams")
-                return None
         binary = _find_rust_bridge_binary()
         if binary is None:
             if self.engine == "rust":
@@ -371,37 +179,21 @@ class LocalProxyBridge:
 
     def _build_native_payload(self) -> dict[str, Any]:
         assert isinstance(self.upstream, ProxyEntry)
-        payload: dict[str, Any] = {
-            "listen_host": self.listen_host,
-            "listen_port": int(self.listen_port),
-            "stats_host": "127.0.0.1",
-            "stats_port": 0,
-            "enable_stats": True,
-            "health_check_interval": 0.0,
-            "connect_timeout": float(self.connect_timeout),
-            "connect_retries": int(self.connect_retries),
-            "blocked_hosts": list(self.blocked_hosts),
-            "print_ready": True,
-            "upstreams": [_upstream_spec_dict(self.upstream)],
-        }
-        if isinstance(self.hop_proxy, ProxyEntry):
-            payload["hop_proxy"] = _upstream_spec_dict(self.hop_proxy)
-        return payload
+        hop = self.hop_proxy if isinstance(self.hop_proxy, ProxyEntry) else None
+        return build_native_payload(
+            listen_host=self.listen_host,
+            listen_port=self.listen_port,
+            connect_timeout=self.connect_timeout,
+            connect_retries=self.connect_retries,
+            upstreams=[self.upstream],
+            hop_proxy=hop,
+            blocked_hosts=self.blocked_hosts,
+        )
 
     def _fetch_native_traffic(self) -> dict[str, Any] | None:
-        if self._native_stats_port <= 0:
-            return None
-        try:
-            with _DIRECT_HTTP_OPENER.open(
-                f"http://127.0.0.1:{self._native_stats_port}/traffic",
-                timeout=1.5,
-            ) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                return data if isinstance(data, dict) else None
-        except (OSError, ValueError):
-            return None
+        return fetch_native_traffic(self._native_stats_port)
 
-    def _start_native(self, binary: Path, mode_label: str) -> int:
+    def _start_native(self, binary: Any, mode_label: str) -> int:
         proc, port, stats_port = _spawn_native_bridge(binary, self._build_native_payload(), label="native rust binary")
         self._native_proc = proc
         self._port = port
@@ -462,34 +254,8 @@ class LocalProxyBridge:
         if self._final_traffic is not None:
             return dict(self._final_traffic)
         with self._stats_lock:
-            items = [
-                {
-                    "target": target,
-                    "upload_bytes": stat.upload_bytes,
-                    "download_bytes": stat.download_bytes,
-                    "total_bytes": stat.total_bytes,
-                    "connections": stat.connections,
-                    "failed_connections": stat.failed_connections,
-                    "blocked_connections": stat.blocked_connections,
-                    "retries": stat.retries,
-                    "recovered_connections": stat.recovered_connections,
-                }
-                for target, stat in self._dest_stats.items()
-            ]
-        items.sort(key=lambda row: (row["total_bytes"], row["blocked_connections"], row["connections"]), reverse=True)
-        upload = sum(row["upload_bytes"] for row in items)
-        download = sum(row["download_bytes"] for row in items)
-        return {
-            "upload_bytes": upload,
-            "download_bytes": download,
-            "total_bytes": upload + download,
-            "connections": sum(row["connections"] for row in items),
-            "failed_connections": sum(row["failed_connections"] for row in items),
-            "blocked_connections": sum(row["blocked_connections"] for row in items),
-            "connect_retry_count": sum(row["retries"] for row in items),
-            "recovered_connection_count": sum(row["recovered_connections"] for row in items),
-            "destinations": items,
-        }
+            stats = dict(self._dest_stats)
+        return traffic_snapshot_from_stats(stats)
 
     # ── async lifecycle (run on the caller's loop) ─────────────────────────
 
@@ -1210,10 +976,6 @@ class ProtocolProxyPoolBridge:
             entry = parse_proxy(text)
             if entry is None:
                 continue
-            scheme = _normalize_scheme(entry.scheme) or "http"
-            if scheme == "https":
-                # TLS-to-proxy upstreams fall back to per-session Python LocalProxyBridge.
-                continue
             canonical = entry.url
             idx = seen_urls.get(canonical)
             if idx is None:
@@ -1239,28 +1001,20 @@ class ProtocolProxyPoolBridge:
             return self._port
         if not self._entries or str(self.engine or "auto").strip().lower() == "python":
             return 0
-        if isinstance(self.hop_proxy, ProxyEntry) and (_normalize_scheme(self.hop_proxy.scheme) or "http") == "https":
-            return 0
         binary = _find_rust_bridge_binary()
         if binary is None:
             if str(self.engine or "").strip().lower() == "rust":
                 raise RuntimeError("proxy_bridge: native/proxy_pool_rs binary not built")
             return 0
-        payload: dict[str, Any] = {
-            "listen_host": self.listen_host,
-            "listen_port": int(self.listen_port),
-            "stats_host": "127.0.0.1",
-            "stats_port": 0,
-            "enable_stats": True,
-            "health_check_interval": 0.0,
-            "connect_timeout": float(self.connect_timeout),
-            "connect_retries": int(self.connect_retries),
-            "sticky_session_ttl": max(60.0, float(self.sticky_session_ttl)),
-            "print_ready": True,
-            "upstreams": [_upstream_spec_dict(entry) for entry in self._entries],
-        }
-        if isinstance(self.hop_proxy, ProxyEntry):
-            payload["hop_proxy"] = _upstream_spec_dict(self.hop_proxy)
+        payload = build_native_payload(
+            listen_host=self.listen_host,
+            listen_port=self.listen_port,
+            connect_timeout=self.connect_timeout,
+            connect_retries=self.connect_retries,
+            upstreams=self._entries,
+            hop_proxy=self.hop_proxy if isinstance(self.hop_proxy, ProxyEntry) else None,
+            sticky_session_ttl=self.sticky_session_ttl,
+        )
         proc, port, stats_port = _spawn_native_bridge(binary, payload, label="protocol pool rust binary")
         self._native_proc = proc
         self._port = port
@@ -1297,8 +1051,6 @@ class ProtocolProxyPoolBridge:
         if parsed is None:
             return ""
         scheme = _normalize_scheme(parsed.scheme) or "http"
-        if scheme == "https":
-            return ""
         template_idx = self._template_index_by_key.get(strip_session_id(parsed.url))
         if template_idx is None:
             return ""

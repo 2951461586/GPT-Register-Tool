@@ -3,6 +3,8 @@ from typing import TypeVar
 from unittest.mock import MagicMock, patch
 
 from sms_tool.mailbox import router as mailbox_module
+from sms_tool.mailbox import config as mailbox_config
+from sms_tool.mailbox import polling as mailbox_polling
 
 # ``sms_tool/mailbox/cfworker.py`` is a compatibility facade that swaps itself
 # for the provider module in ``sys.modules``; import the implementation, which is
@@ -460,11 +462,11 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
         }
 
         with patch.object(
-            mailbox_module,
+            mailbox_config,
             "mailbox_email_config",
             return_value={"cfworker_otp_settle_seconds": 0.01, "otp_poll_interval": 0.01},
         ):
-            with patch.object(mailbox_module, "fetch_mailbox_messages", side_effect=[[old], [new], [new]]):
+            with patch.object(mailbox_polling, "fetch_mailbox_messages", side_effect=[[old], [new], [new]]):
                 code = mailbox_module.poll_email_otp(mailbox, timeout=1)
 
         self.assertEqual(code, "222222")
@@ -491,11 +493,11 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
         ]
 
         with patch.object(
-            mailbox_module,
+            mailbox_config,
             "mailbox_email_config",
             return_value={"cfworker_otp_settle_seconds": 0, "otp_poll_interval": 0.01},
         ):
-            with patch.object(mailbox_module, "fetch_mailbox_messages", return_value=messages):
+            with patch.object(mailbox_polling, "fetch_mailbox_messages", return_value=messages):
                 code = mailbox_module.poll_email_otp(
                     mailbox,
                     timeout=1,
@@ -569,14 +571,14 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
         mailbox = MailboxAccount(email="target@edu.liziai.cloud", provider="cfworker")
 
         with (
-            patch.object(mailbox_module, "CFG", {}),
+            patch.object(mailbox_config, "CFG", {}),
             patch.object(
-                mailbox_module,
+                mailbox_config,
                 "mailbox_email_config",
                 return_value={"cfworker_poll_proxy": True, "cfworker_direct_fallback": True},
             ),
         ):
-            with patch.object(mailbox_module, "_cfworker_client") as client_factory:
+            with patch.object(mailbox_config, "_cfworker_client") as client_factory:
                 proxy_client = MagicMock()
                 direct_client = MagicMock()
                 proxy_client.fetch_messages.side_effect = RuntimeError("proxy timeout")
@@ -593,10 +595,10 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
         mailbox = MailboxAccount(email="target@edu.liziai.cloud", provider="cfworker")
 
         with (
-            patch.object(mailbox_module, "CFG", {}),
-            patch.object(mailbox_module, "mailbox_email_config", return_value={"cfworker_poll_proxy": True}),
+            patch.object(mailbox_config, "CFG", {}),
+            patch.object(mailbox_config, "mailbox_email_config", return_value={"cfworker_poll_proxy": True}),
         ):
-            with patch.object(mailbox_module, "_cfworker_client") as client_factory:
+            with patch.object(mailbox_config, "_cfworker_client") as client_factory:
                 proxy_client = MagicMock()
                 proxy_client.fetch_messages.side_effect = RuntimeError("proxy timeout")
                 client_factory.return_value = proxy_client
@@ -611,10 +613,10 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
         mailbox = MailboxAccount(email="target@edu.liziai.cloud", provider="cfworker")
 
         with (
-            patch.object(mailbox_module, "CFG", {}),
-            patch.object(mailbox_module, "mailbox_email_config", return_value={"cfworker_poll_proxy": False}),
+            patch.object(mailbox_config, "CFG", {}),
+            patch.object(mailbox_config, "mailbox_email_config", return_value={"cfworker_poll_proxy": False}),
         ):
-            with patch.object(mailbox_module, "_cfworker_client") as client_factory:
+            with patch.object(mailbox_config, "_cfworker_client") as client_factory:
                 direct_client = MagicMock()
                 direct_client.fetch_messages.return_value = [{"id": "m1"}]
                 client_factory.return_value = direct_client

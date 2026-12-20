@@ -3,30 +3,36 @@
 This repository uses Rust in three complementary ways to eliminate external runtime dependencies, handle high-concurrency network I/O cleanly, and accelerate hot CPU-bound Python paths while preserving 100% behavioral parity and pure-Python fallbacks:
 
 1. **In-process Sentinel VM (`native/sentinel_vm/`)** — a compiled pure-Rust `cdylib` (`sms_tool/sentinel/runtime/sentinel_vm.dll`, loaded via `sms_tool/sentinel/native_ffi.py` and `sms_tool/sentinel/runner.py`) that executes OpenAI Sentinel PoW, Turnstile `dx`, Session Observer `so`, and single-authority `RequirementsToken` (`sdk.js getConfig()`) generation in-process with **zero Node.js runtime dependency**. Binary integrity is pinned by SHA-256 in `sms_tool/sentinel/bundle.py` (`NATIVE_LIB_SHA256`) and checked by `scripts/sentinel_asset_guard.py`.
-2. **Async Tokio SOCKS5 Proxy Pool & Local Bridge (`native/proxy_pool_rs/`)** — a standalone `tokio` SOCKS5 listener and upstream relay binary (`proxy-pool-rs.exe`, `0 unsafe`, `~0.88 MB`) supporting SOCKS5 / HTTP-CONNECT upstreams, dynamic per-slot sticky SID credential overrides (`pin-<idx>.<b64url>`), split `routing` / `traffic` mutexes so active relays never contend on slot selection, two-hop `hop_proxy -> upstream` chaining across all HTTP/SOCKS5 combinations, `blocked_hosts` domain/subdomain rejection (SOCKS5 `0x02 REP_NOT_ALLOWED`), sliding-TTL sticky sessions, hysteresis health probing, and the `/stats` + `/health` + `/traffic` HTTP JSON endpoints matching `sms_tool/proxy/pool.py` and `sms_tool/proxy/bridge.py`, selectable via `scripts/start_proxy_pool.py --engine auto|rust|python` and `LocalProxyBridge(engine=...)` / `GPT_PROXY_BRIDGE_ENGINE=auto|rust|python`.
-3. **Consolidated Domain PyO3 Extensions (`rust/*-rs/`)** — five consolidated domain Python extension crates (`sms-accounts-rs`, `sms-kernel-rs`, `sms-messaging-rs`, `sms-payment-rs`, `sms-registration-rs`) organizing 91 `rust-anything`-verified hot-path units and 204 functions under PyO3 `abi3-py39` (`0 unsafe`, static CRT with zero MinGW runtime DLL dependencies). Consolidating single-unit micro-crates into 5 domain `.pyd` binaries cuts compiled extension size from **223.9 MB to ~19.8 MB (-91.1%)** and loads 5 shared libraries instead of 89 while preserving per-unit `RUST_ANYTHING_UNIT_*` toggles.
+2. **Async Tokio SOCKS5 Proxy Pool & Local Bridge (`native/proxy_pool_rs/`)** — a standalone `tokio` SOCKS5 listener and upstream relay binary (`proxy-pool-rs.exe`, `0 unsafe`, `~0.95 MB`) supporting SOCKS5 / HTTP-CONNECT upstreams (including `https://` TLS-to-proxy upstreams and hops via `native-tls`), dynamic per-slot sticky SID credential overrides (`pin-<idx>.<b64url>`), split `routing` / `traffic` mutexes so active relays never contend on slot selection, two-hop `hop_proxy -> upstream` chaining across all HTTP/SOCKS5/HTTPS combinations, `blocked_hosts` domain/subdomain rejection (SOCKS5 `0x02 REP_NOT_ALLOWED`), sliding-TTL sticky sessions, hysteresis health probing (tunnel check, or the native TLS edge probe `--health-edge-probe` → `health_edge_probe` config field mirroring `sms_tool/proxy/edge_probe.py`), and the `/stats` + `/health` + `/traffic` HTTP JSON endpoints matching `sms_tool/proxy/pool.py` and `sms_tool/proxy/bridge.py`, selectable via `scripts/start_proxy_pool.py --engine auto|rust|python` and `LocalProxyBridge(engine=...)` / `GPT_PROXY_BRIDGE_ENGINE=auto|rust|python`.
+3. **Consolidated Domain PyO3 Extensions (`rust/*-rs/`)** — five consolidated domain Python extension crates (`sms-accounts-rs`, `sms-kernel-rs`, `sms-messaging-rs`, `sms-payment-rs`, `sms-registration-rs`) organizing 88 `rust-anything`-verified hot-path units and 199 functions under PyO3 `abi3-py39` (`0 unsafe`, static CRT with zero MinGW runtime DLL dependencies). Consolidating single-unit micro-crates into 5 domain `.pyd` binaries cuts compiled extension size from **223.9 MB to ~19.8 MB (-91.1%)** and loads 5 shared libraries instead of 89 while preserving per-unit `RUST_ANYTHING_UNIT_*` toggles.
 
-## Consolidated `rust-anything` PyO3 Crates (5 Domain Crates · 91 Units · 204 Functions)
+## Consolidated `rust-anything` PyO3 Crates (5 Domain Crates · 88 Units · 199 Functions)
 
 | Crate | Units | Functions | Recorded Cases | Safety |
 | --- | ---: | ---: | ---: | --- |
-| `rust/sms-accounts-rs/` | 23 units | 42 functions | 4,807 / 4,807 | 0 unsafe |
-| `rust/sms-kernel-rs/` | 19 units | 54 functions | 7,899 / 7,899 | 0 unsafe |
-| `rust/sms-messaging-rs/` | 10 units | 29 functions | 2,644 / 2,644 | 0 unsafe |
-| `rust/sms-payment-rs/` | 19 units | 45 functions | 6,400 / 6,400 | 0 unsafe |
-| `rust/sms-registration-rs/` | 20 units | 34 functions | 5,870 / 5,870 | 0 unsafe |
+| `rust/sms-accounts-rs/` | 22 units | 41 functions | 6,171 / 6,171 | 0 unsafe |
+| `rust/sms-kernel-rs/` | 19 units | 51 functions | 9,205 / 9,205 | 0 unsafe |
+| `rust/sms-messaging-rs/` | 10 units | 30 functions | 3,729 / 3,729 | 0 unsafe |
+| `rust/sms-payment-rs/` | 18 units | 44 functions | 6,518 / 6,518 | 0 unsafe |
+| `rust/sms-registration-rs/` | 19 units | 33 functions | 6,629 / 6,629 | 0 unsafe |
 
-Total across all 5 domain crates (91 units): **27,620 / 27,620 recorded cases matched (0.0% fallback)**, **1729 / 1729 `rust-anything gate` checks passing**, **0 `unsafe` blocks**, and **0 external MinGW runtime DLL dependencies**. Upstream `rust-anything` 6.3.0 only accepts single-unit `bridge@1` manifests (the five shipped domain crates remain consolidated `.pyd` aggregates), so `python scripts/generate_unit_bridge_crates.py --clean` materialises git-ignored `rust/unit-bridge/<unit-name>/` views from the checked-in domain manifests, ports, and recorded cases for per-unit gating; `rust/unit-cases/<unit-name>.jsonl` overrides individual unit recordings when two units export the same function name (currently `playwright-proxy-rs`). All five domain crates share their `pyconv` (lazy `PyDict` conversion), `pyerr`, `pytext`, `jwt`, `proxy`, and `sanitize` (single compiled `sensitive_policy.json` engine with ASCII SIMD fast-path) modules through the internal workspace library crate `rust/sms-py-common/` (`0 unsafe`, zero cross-crate duplication, dead `js.rs`/`pynum.rs` removed); `sms-messaging-rs` shares HTML entity unescaping via `html_common.rs`; large JSON parsers (`protocol_payment` and `account_promotion_parse`) accept raw HTTP JSON text directly via `raw_json=True` + `py.detach` without intermediate Python `json.loads()` DOM materialization; and Python callers share `NATIVE_SCALAR_TYPES` from `sms_tool/kernel/native_loader.py`. The 1729 gate checks are 91 single-unit bridge crates × 19 checks (recorded cases plus default held-out fuzz); upstream `rust-anything` 6.3.0 only accepts single-unit `bridge@1` manifests, so `python scripts/generate_unit_bridge_crates.py --clean` materialises git-ignored `rust/unit-bridge/<unit-name>/` views from the checked-in domain manifests, ports, and recorded cases while the five shipped `.pyd` crates remain consolidated aggregates. `rust/unit-cases/<unit-name>.jsonl` overrides individual unit recordings when two units export the same function name (currently `playwright-proxy-rs`).
+Total across all 5 domain crates (88 units): **32,252 / 32,252 recorded cases matched (0.0% fallback)**, **1672 / 1672 `rust-anything gate` checks passing**, **0 `unsafe` blocks**, and **0 external MinGW runtime DLL dependencies**. Upstream `rust-anything` 6.3.0 only accepts single-unit `bridge@1` manifests (the five shipped domain crates remain consolidated `.pyd` aggregates), so `python scripts/generate_unit_bridge_crates.py --clean` materialises git-ignored `rust/unit-bridge/<unit-name>/` views from the checked-in domain manifests, ports, and recorded cases for per-unit gating; `rust/unit-cases/<unit-name>.jsonl` overrides individual unit recordings when two units export the same function name (currently `playwright-proxy-rs`). All five domain crates share their `pyconv` (lazy `PyDict` conversion), `pyerr`, `pytext`, `jwt`, `proxy`, and `sanitize` (single compiled `sensitive_policy.json` engine with ASCII SIMD fast-path) modules through the internal workspace library crate `rust/sms-py-common/` (`0 unsafe`, zero cross-crate duplication, dead `js.rs`/`pynum.rs` removed; `jwt_claims_value` and the shared `mailbox_pool` line grammar live there too); `sms-messaging-rs` shares HTML entity unescaping via `html_common.rs`; large JSON parsers (`protocol_payment` and `account_promotion_parse`) accept raw HTTP JSON text directly via `raw_json=True` + `py.detach` without intermediate Python `json.loads()` DOM materialization; and Python callers share `NATIVE_SCALAR_TYPES` from `sms_tool/kernel/native_loader.py`. The 1672 gate checks are 88 single-unit bridge crates × 19 checks (recorded cases plus default held-out fuzz); upstream `rust-anything` 6.3.0 only accepts single-unit `bridge@1` manifests, so `python scripts/generate_unit_bridge_crates.py --clean` materialises git-ignored `rust/unit-bridge/<unit-name>/` views from the checked-in domain manifests, ports, and recorded cases while the five shipped `.pyd` crates remain consolidated aggregates. `rust/unit-cases/<unit-name>.jsonl` overrides individual unit recordings when two units export the same function name (currently `playwright-proxy-rs`).
 
 ### Domain Coverage Breakdown
 
-- **`rust/sms-kernel-rs/`** (`sms_kernel_rs`): `env_loader`, `error_classification`, `registration_policy`, `sanitize_text`, `operation_journal`, `token_telemetry`, `auth_headers`, `auth_wire`, `geo_payload_parse`, `http_client_parse`, `http_utils`, `tls_fingerprint`, `normalize_proxy_url`, `proxy_bridge_parse`, `proxy_edge_probe`, `proxy_health_rank`, `proxy_routing`, `proxy_screening`, `stage_proxy_key` (19 units · 54 functions).
-- **`rust/sms-accounts-rs/`** (`sms_accounts_rs`): `account_2fa_reauth`, `account_identity`, `account_inspection`, `account_lifecycle`, `account_promotion_parse`, `account_promotion_url`, `account_recovery`, `account_scan_jwt`, `account_terminal`, `desktop_read_batch`, `liveness_parse`, `recovery_state_classify`, `wham_usage`, `session_builder`, `session_converter`, `session_refresh_parse`, `store_normalize`, `agent_identity_jwt`, `cpa_classify`, `sub2api_parse`, `codex_jwt`, `codex_oauth_jwt`, `codex_oauth_stage` (23 units · 42 functions).
-- **`rust/sms-registration-rs/`** (`sms_registration_rs`): `account_stages_url`, `batch_proxy`, `registration_device_seed`, `registration_funnel`, `registration_quality`, `sentinel_device_check`, `sentinel_tokens`, `sentinel_client_digest`, `sentinel_runner_parse`, `auth_flow_steps`, `auth_password_step`, `browser_flow_decisions`, `browser_flow_dom`, `browser_flow_recovery`, `browser_flow_session`, `data_saver`, `playwright_proxy`, `captcha_config`, `profile_reclaim`, `browser_fingerprint_validate` (20 units · 34 functions).
-- **`rust/sms-payment-rs/`** (`sms_payment_rs`): `batch_report_parse`, `capability_browser_parse`, `checkout_contract_parse`, `payment_capability_parse`, `payment_wire`, `pp_link_helpers`, `protocol_payment`, `qualification_batch_parse`, `qualification_parse`, `qualification_states`, `extract_server_parse`, `pay_link_normalize`, `team_trial`, `paypal_auth_queue`, `paypal_config_picker`, `paypal_dom`, `paypal_proxy_parse`, `paypal_proxy_rank`, `paypal_reverse_html` (19 units · 45 functions).
+- **`rust/sms-kernel-rs/`** (`sms_kernel_rs`): `env_loader`, `error_classification`, `registration_policy`, `sanitize_text`, `operation_journal`, `token_telemetry`, `auth_headers`, `auth_wire`, `geo_payload_parse`, `http_client_parse`, `http_utils`, `tls_fingerprint`, `normalize_proxy_url`, `proxy_bridge_parse`, `proxy_edge_probe`, `proxy_health_rank`, `proxy_routing`, `proxy_screening`, `stage_proxy_key` (19 units · 51 functions).
+- **`rust/sms-accounts-rs/`** (`sms_accounts_rs`): `account_2fa_reauth`, `account_identity`, `account_inspection`, `account_lifecycle`, `account_promotion_parse`, `account_promotion_url`, `account_recovery`, `account_scan_jwt`, `account_terminal`, `desktop_read_batch`, `liveness_parse`, `recovery_state_classify`, `session_builder`, `session_converter`, `session_refresh_parse`, `store_normalize`, `agent_identity_jwt`, `cpa_classify`, `sub2api_parse`, `codex_jwt`, `codex_oauth_jwt`, `codex_oauth_stage` (22 units · 41 functions).
+- **`rust/sms-registration-rs/`** (`sms_registration_rs`): `account_stages_url`, `batch_proxy`, `registration_device_seed`, `registration_funnel`, `registration_quality`, `sentinel_device_check`, `sentinel_tokens`, `sentinel_client_digest`, `sentinel_runner_parse`, `auth_flow_steps`, `auth_password_step`, `browser_flow_decisions`, `browser_flow_dom`, `browser_flow_recovery`, `browser_flow_session`, `data_saver`, `playwright_proxy`, `captcha_config`, `profile_reclaim` (19 units · 33 functions).
+- **`rust/sms-payment-rs/`** (`sms_payment_rs`): `batch_report_parse`, `capability_browser_parse`, `checkout_contract_parse`, `payment_capability_parse`, `payment_wire`, `pp_link_helpers`, `protocol_payment`, `qualification_batch_parse`, `qualification_parse`, `qualification_states`, `extract_server_parse`, `pay_link_normalize`, `team_trial`, `paypal_auth_queue`, `paypal_config_picker`, `paypal_dom`, `paypal_proxy_parse`, `paypal_reverse_html` (18 units · 44 functions).
 - **`rust/sms-messaging-rs/`** (`sms_messaging_rs`): `cfworker_html`, `gmail_html`, `icloud_html`, `imap_rfc822_parse`, `mail_otp`, `mailbox_parsers`, `nexsms_phone`, `phone_proxy`, `sms_code`, `smsbower_phone` (10 units · 29 functions).
 
 Candidates benchmarked and deliberately left in Python (100% diff parity, but < 1.1× end-to-end speedup or tie due to PyO3 call-crossing cost on tiny dicts/strings/lists, or keyword-only harness mismatch): `kernel/promotion_states.py`, `transport/auth_state.py`, `session/converter.py::strip_unavailable`, `payment/checkout_contract.py::_collect_method_group`, `mailbox_icloud_url.py::{_api_payload_text,_walk_api_code,_decode_mail_body,_discover_spa_pickup_urls}`, `mailbox_gmail.py::_normalize_recipients`, `payment/pp_link_helpers.py::extract_paypal_approve_url`, `accounts/account_identity.py::_restore_session`, `accounts/account_recovery.py::_relogin_failure_shape`, `payment/qualification_states.py::{method_label,qualification_state_group}`, `browser/fingerprint_pool.py::{classify_proxy_org,_stable_index}`, `transport/auth_wire.py::_with_query_param`, `registration/batch_runner.py::_proxy_endpoint_group`, `importers/sub2api.py::_parse_name_list`, `kernel/env_loader.py::_decode_value`, `kernel/sanitizer.py::drop_sensitive_fields`, `proxy/screening.py::{score_probe_quality,evaluate_sample}`, `codex/sentinel.py::strip_cookie_names`, `accounts/account_lifecycle.py::_email_fuzzy_pattern`, `commands/accounts.py::_probe_reason_label`, `paypal/reverse_protocol.py::{extract_form_action,is_js_only_page}`, `accounts/wham_usage.py::format_wham_usage_label`, `payment/protocol_codec/money.py::expected_amount_minor`, `payment/protocol_codec/card.py::scrub_card_secrets`, `payment/protocol_codec/checkout.py::{submission_failure_detail,classify_stripe_outcome}`, `payment/capability_browser.py::_cookies_from_header`, `geo/resolver.py::_extract_asn`, `mailbox/pool_writer.py::_line_owner_email`, `payment/batch_report.py::unique_emails`, `paypal/protocol.py::{extract_ec_token,_mask_ba_token}`, `sentinel/runner.py::_impersonate_family`, `accounts/account_terminal.py::is_terminal_account_status`, `proxy/dynamic.py::_reason_token`, `store/accounts.py::_terminal_state_from`, `registration/policy.py::dead_end_reason`, and `paypal/config_picker.py::{_normalize_us_state,_sanitize_paypal_alias_local}`.
+
+**Retired after measuring (2026-12-20):** `browser-fingerprint-validate-rs`
+(`browser/fingerprint_pool.py::validate_browser_profile`) recorded a **0.5×**
+speedup — the PyO3 crossing plus the `list[str]` return cost more than the
+validation itself — so the unit and its 36 recorded cases were removed and the
+function is Python-only again (see `scan-2026-12-20-deep-module-upgrade-and-rust-units.md` §3.2).
 
 WPF / C# desktop frontend (`SmsWorkbench/` & `SmsWorkbench.Contracts/`) intentionally stays in C#/.NET 10: UI/MVVM/Dialog/Service/Interop modules are presentation & process orchestration (`keep`), and `SmsWorkbench.Contracts` pure helpers are already JIT-compiled by CoreCLR where `rust-anything`'s `dotnet-ffi` JSON-over-P/Invoke round-trip costs more than managed execution while adding native DLL packaging overhead.
 
@@ -34,7 +40,7 @@ WPF / C# desktop frontend (`SmsWorkbench/` & `SmsWorkbench.Contracts/`) intentio
 
 Every accelerated Python module loads its unit submodule from its domain extension at import time and falls back cleanly to the pure-Python implementation if the compiled `_native.pyd` is absent (for example in a pure-Python CI checkout without a Rust build):
 
-- `RUST_ANYTHING_MODE=old` (or `original`): force all 91 units onto their pure-Python implementations (used for differential testing and re-recording).
+- `RUST_ANYTHING_MODE=old` (or `original`): force all 90 units onto their pure-Python implementations (used for differential testing and re-recording).
 - `RUST_ANYTHING_MODE=new` (or `rust`): require native extensions to load and raise immediately on import error.
 - Per-unit override: `RUST_ANYTHING_UNIT_<UNIT>=old|new` (for example `RUST_ANYTHING_UNIT_PROTOCOL_PAYMENT=old`, `RUST_ANYTHING_UNIT_REGISTRATION_DEVICE_SEED=old`, `RUST_ANYTHING_UNIT_REGISTRATION_QUALITY=old`, `RUST_ANYTHING_UNIT_SENTINEL_DEVICE_CHECK=old`, `RUST_ANYTHING_UNIT_NORMALIZE_PROXY_URL=old`, `RUST_ANYTHING_UNIT_SANITIZE_TEXT=old`).
 
@@ -65,3 +71,76 @@ $env:RUST_ANYTHING_PYTHON = $env:PYO3_PYTHON
 python scripts/generate_unit_bridge_crates.py --clean
 Get-ChildItem rust\unit-bridge\*-rs | ForEach-Object { rust-anything gate $_.FullName }
 ```
+
+## Speedup threshold and re-measured low-multiplier units (2026-12-20)
+
+**Threshold:** a Rust unit is only kept on the native path when its end-to-end
+measurement (`rust-anything bench`, crossing included) is **≥ 1.1× faster** than
+the Python original. Units/functions at or below ~1.0–1.1× should be
+retired/optimized rather than kept as "free" acceleration, because the PyO3
+crossing dominates the gain.
+
+The 16 units historically recorded at 1.2–1.7× were re-measured with
+`rust-anything bench rust/unit-bridge/<unit>` (machine: 12 cores, Windows):
+
+| Unit | Function(s) | Re-measured speedup | Verdict |
+| --- | --- | --- | --- |
+| `cpa-classify-rs` | `classify_cpa_auth_file` | 2.5× | keep |
+| `wham-usage-rs` | `parse_wham_usage` | 1.01–1.1× (ties/slightly slower) | **retired 2026-12-20 → pure Python** |
+| `env-loader-rs` | `_parse_lines` | 1.4× | keep |
+| `proxy-edge-probe-rs` | `classify_edge_response` 1.3×; `classify_edge_challenge` 1.1× slower | mixed | keep `classify_edge_response`; **`classify_edge_challenge` retired 2026-12-20 → pure Python** |
+| `stage-proxy-key-rs` | `proxy_key` | 1.5× | keep |
+| `tls-fingerprint-rs` | `permute_extension_order` | 1.4× | keep |
+| `proxy-routing-rs` | 5/7 ≥1.1× (`parse_lane_proxy_pool` 1.8×, `canonical_lane_pool` 1.3×, `canonical_payment_pools` 1.3–1.8×, `proxy_pool_for` 2.8–3.0×, `legacy_mailbox_proxy_candidates` 1.4–1.6×); `proxy_affinity` 1.03–1.1× slower, `_endpoint_matches` 1.3–1.5× slower | mixed (unit geomean 1.3–1.4×) | keep 5 faster functions; **`proxy_affinity` / `_endpoint_matches` retired 2026-12-20 → pure Python** |
+| `phone-proxy-rs` | `_api_url_for_region` | 1.5× | keep |
+| `paypal-proxy-rank-rs` | `rank_stage_proxies_json` | 1.1–1.2× slower (port alone also slower) | **retired 2026-12-20 → pure Python** |
+| `pp-link-helpers-rs` | `normalize_proxy_template` 1.4×, `proxy_for_country_template` 1.6×, `is_paypal_ba_approve_url` 1.3× | 1.4× | keep |
+| `qualification-parse-rs` | `parse_method_selection` | 1.3× | keep |
+| `qualification-states-rs` | `qualification_state` 1.9×, `qualification_label` 2.2× | 2.0× | keep |
+| `browser-flow-decisions-rs` | `needs_chat_base_navigation` | 1.5× | keep |
+| `registration-quality-rs` | `_aggregate_progress_jsonl` | 1.6× | keep |
+| `sentinel-device-check-rs` | `_validate_sentinel_device_payload` | 1.9× | keep |
+| `sentinel-runner-parse-rs` | `_impersonate_version` | 1.5× | keep |
+
+### Corpus expansion (2026-12-20, §3.3)
+
+Low-case units were re-recorded with `RUST_ANYTHING_MODE=old rust-anything
+record rust/unit-bridge/<unit> --count 60|150` (old + new merged, deduped) and
+re-gated. Total recorded cases rose from **28,430 to 32,252**:
+
+- expanded: `account-promotion-parse-rs` (5→185), `geo-payload-parse-rs`
+  (6→165), `imap-rfc822-parse-rs` (12→222), `proxy-health-rank-rs` (14→231),
+  `recovery-state-classify-rs` (17→114), `auth-wire-rs` (25→96),
+  `account-inspection-rs` (39→140), `data-saver-rs` (47→321),
+  `account-recovery-rs` (53→225), `sms-code-rs` (58→216), `http-utils-rs`
+  (76→235), `session-converter-rs` (137→423), `cfworker-html-rs` (127→413),
+  `registration-funnel-rs` (139→319), `checkout-contract-parse-rs` (95→181),
+  `sentinel-tokens-rs` (98→306), `proxy-routing-rs` (93→1133),
+  `paypal-proxy-rank-rs` (142→292).
+- Real Rust port divergences exposed by the new corpora and fixed:
+  `account_promotion_parse::extract_personal_account_id` and
+  `geo_payload_parse::extract_asn` now raise `AttributeError: '<type>' object has
+  no attribute 'items'/'get'` for non-mapping input (matching Python's fallback);
+  `proxy_routing::endpoint_matches` raises the same AttributeError for a
+  non-mapping affinity; `cfworker_html::_normalize_cfworker_messages` treats any
+  falsy `messages` (0/False/""/None) as empty like `messages or ()`.
+- Remaining low-case units (`cpa-classify-rs` 37, `proxy-screening-rs` 79,
+  `gmail-html-rs` 78, `pay-link-normalize-rs` 114, `playwright-proxy` /
+  `capability-browser-parse` shared `_playwright_proxy`, plus the two below-1.1×
+  units above) are recorded in the scan backlog.
+
+### Duplicate export consolidation (§3.5)
+
+- `_jwt_claims` (2 units: `agent-identity-jwt-rs`, `codex-jwt-rs`): unified on
+  `sms_py_common::jwt::jwt_claims_value`; both ports are now thin wrappers.
+- `_playwright_proxy` (3 units) already share the low-level parsers in
+  `sms_py_common::proxy`, but their Python contracts intentionally differ
+  (strict `urlsplit` for payment capability, normalized `socks5h→socks5` for
+  browser session, `urlparse` + `bypass=127.0.0.1,localhost` for captcha solver),
+  so they stay three named wrappers over shared primitives.
+- `_parse_mailbox_pool_text` (desktop-read-batch vs mailbox-parsers): the line
+  grammar now lives once in `sms_py_common::mailbox_pool` (`ParsedPoolLine`,
+  `PoolParseEvent`, `parse_mailbox_pool_text`, `parse_mailbox_pool_line`,
+  `parse_mailbox_password_text`); both unit ports are thin delegates/adapters
+  (`dict` rows for desktop vs tuple rows for mailbox parsers). Both gates pass
+  against their recorded corpora (344 and 323 cases).

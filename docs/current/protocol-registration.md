@@ -92,6 +92,20 @@ It has never carried a challenge payload, and calling it after a bare `2xx`
 `send` acknowledgement dispatches a second code for the same transaction — stop
 on the acknowledgement instead.
 
+The **signup-lane resend** (`registration/otp_strategy.py::send_registration_email_otp`,
+the `otp_poll.resend` callback of `wait_email_otp`) follows the reference
+implementation (`turb-gpt-free-register` `resend_registration_otp`): it re-arms
+the live challenge with `POST {auth_base}/api/accounts/email-otp/resend` first,
+falls back to `POST {auth_base}/api/accounts/passwordless/send-otp` only when
+that is rejected (`400`/`404`/`405`/`409`, or a `2xx` whose JSON body reports
+`success: false` / `error`), and re-establishes the verification page with the
+same GET navigation as the first send only after both are rejected.  Re-posting
+`email-otp/send` over the live challenge is the 2026-12-19 failure: resend 200
+→ `email-otp/validate` 409 `invalid_state` → `password_claimed_unfinished`
+(`dead_end`, the paid address is burned).  After any resend,
+`otp_stages._resend_email_otp` re-reads the transaction dump so `otp_send_dump`
+(the timeout-attribution input) reflects the transaction the resend left behind.
+
 ## Existing-login lane phases
 
 1. `_existing_login_signin` mints a CSRF token on the session that will post
@@ -164,7 +178,7 @@ Registered there are both checkout flows, and they are
 **not** interchangeable:
 
 - **Checkout create** mints `chatgpt_checkout` — `CHECKOUT_SENTINEL_FLOW` at `sms_tool/sentinel/client.py:63`, issued by `issue_checkout_sentinel` at `sms_tool/sentinel/client.py:836`.
-- **Checkout approve** mints `checkout_session_approval` — `PPLinkExtractor._fresh_approval_sentinel` mints it at `sms_tool/paypal/extract.py:286` (the retired UPI approve lane previously used the same flow).
+- **Checkout approve** mints `checkout_session_approval` — `PPLinkExtractor._fresh_approval_sentinel` (delegate in `sms_tool/paypal/extract.py:239`) mints it in `sms_tool/paypal/extract_proxy.py:71` (the retired UPI approve lane previously used the same flow).
 
   🔴 **How to write a guardable pointer here** — two rules, both learned the hard
   way by watching this pair drift by 13 lines when an unrelated `paypal/extract.py`
@@ -233,7 +247,7 @@ that from the retained data, and the reason is worth keeping:
 
 | Source | Result |
 | --- | --- |
-| Source code | Conclusive for the **fact**: 6 of 7 call approve with no Sentinel (`direct_card` never calls approve). UPI and PayPal do mint `checkout_session_approval` (`sms_tool/paypal/extract.py:537`) |
+| Source code | Conclusive for the **fact**: 6 of 7 call approve with no Sentinel (`direct_card` never calls approve). UPI and PayPal do mint `checkout_session_approval` (`sms_tool/paypal/extract_proxy.py:77`) |
 | 391 retained `runtime/logs/processes/*/backend_stdout.jsonl` | The extractor approve **failure path never fired**: `approve 未通过`, `approve_http_`, `approve 失败`, `approve_result_blocked` = **0 occurrences**. Says nothing about whether a token would have been needed, because success is not logged |
 | Same logs, in-process side | The mint is exercised and healthy: **65** `checkout_session_approval Sentinel ready (bridge …)` lines and **0** `Sentinel unavailable` — but all 125 `Sentinel ready` lines are UPI's bridge form, so this is **UPI-only** evidence; PayPal's `_fresh_approval_sentinel` success line appears **0** times, so that rail did not reach approve in the window |
 | Extractor `dumps/` (`ideal/dumps`, `twint/dumps`) | **Empty** — the `approve` dump is written with `force=True`, so it existed, but it was purged |

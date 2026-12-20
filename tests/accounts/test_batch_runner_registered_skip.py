@@ -316,7 +316,8 @@ def test_the_target_at200_loop_filters_before_counting_purchases():
     re-load the same list every round: ``active`` never grows, so the loop keeps
     going until ``max_purchases``, and ``spent`` keeps accumulating.
     """
-    src = _source("sms_tool/commands/registration.py")
+    # 2026-12-20 deep scan D3: the AT-200 loop lives in ``registration_at200.py``.
+    src = _source("sms_tool/commands/registration_at200.py")
     assert "filter_registered_mailboxes(loaded_mailboxes)" in src
     assert src.index("filter_registered_mailboxes(loaded_mailboxes)") < src.index("purchased += len(mailboxes)")
 

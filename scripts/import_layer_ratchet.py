@@ -101,6 +101,7 @@ SUBPACKAGES = (
     "registration",
     "payment",
     "mailbox",
+    "mailbox_vocab",
     "proxy",
     "accounts",
     "auth_flow",

@@ -20,6 +20,10 @@
       "reason": "deferred",
       "why": "CPA 导出导入器 (2026-11-19): the importer is a leaf reached only from `--import-account-json`, and `accounts -> sms_tool` is a frozen module-level pair count (scripts/import_layer_ratchet.py). Importing upsert_account inside the function keeps that count intact and keeps `import sms_tool.accounts.account_import` free of the session/converter/storage stack."
     },
+    "sms_tool/accounts/account_promotion.py -> sms_tool.transport.tls_fingerprint": {
+      "reason": "deferred",
+      "why": "2026-12-20 scan P1-3: broke the module-level cycle `transport.auth_headers <-> transport.tls_fingerprint` by moving the session wrapper to tls_fingerprint (with which it belongs). Importing it inside `_promotion_http_session` keeps the frozen `accounts -> transport` module-level pair count at 14, and the per-account TLS extension order is only needed when this module creates its own keep-alive session."
+    },
     "sms_tool/browser/fingerprint_pool.py -> sms_tool.proxy.entry": {
       "reason": "deferred",
       "why": "Proxy authority consolidation (2026-11-24): replaces the retired phone_proxy delayed import with proxy.entry.infer_proxy_country inside the helper so importing browser.fingerprint_pool does not grow browser -> proxy at module scope."
@@ -351,6 +355,22 @@
     "sms_tool/accounts/password_set.py -> sms_tool.mailbox": {
       "reason": "deferred",
       "why": "密码补设 (2026-12-13): mailbox pool fallback is only used when the stored account row has no inbox credentials; imported inside the lookup so the frozen accounts module-level edge count is preserved."
+    },
+    "sms_tool/payment/capability_paypal.py -> sms_tool.paypal.extract": {
+      "reason": "deferred",
+      "why": "2026-12-20 deep scan D2: moved out of payment/capability.py into the payment-owned capability_paypal seam so payment->paypal stays one delayed edge; the PayPal probe constructs the extractor only when the method is paypal."
+    },
+    "sms_tool/mailbox/config.py -> sms_tool.proxy.routing": {
+      "reason": "deferred",
+      "why": "2026-12-20 deep scan D7: mailbox_proxy_candidates moved from mailbox/router.py into mailbox/config.py; the canonical-lane lookup was already function-local there to keep the mailbox->proxy edge out of the module-level count."
+    },
+    "sms_tool/mailbox/mail_otp.py -> sms_tool.mailbox_vocab": {
+      "reason": "deferred",
+      "why": "2026-12-20 deep scan D8: the mail_otp shim re-exports from the neutral mailbox_vocab leaf lazily (__getattr__) so the shim is not a private consumer of the watched mail_otp hub; the public names are imported eagerly at module scope and this edge is the lazy fallback path."
+    },
+    "sms_tool/kernel/session_derived.py -> decimal": {
+      "reason": "deferred",
+      "why": "2026-12-20 deep scan D10: decimal is only needed when paypal_amount formats a non-empty amount; keeping it function-local avoids paying its import cost on the desktop read startup path."
     }
   }
 }

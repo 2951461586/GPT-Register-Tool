@@ -127,7 +127,7 @@
       "name": "capability-browser-parse-rs",
       "module": "sms_payment_rs.capability_browser_parse",
       "unit": "sms_tool/payment/capability_browser.py",
-      "cases": 99,
+      "cases": 172,
       "speedup": "2.6×",
       "exports": [
         {
@@ -154,7 +154,7 @@
       "name": "checkout-contract-parse-rs",
       "module": "sms_payment_rs.checkout_contract_parse",
       "unit": "sms_tool/payment/checkout_contract.py",
-      "cases": 3,
+      "cases": 181,
       "speedup": "7.5×",
       "exports": [
         {
@@ -189,7 +189,7 @@
       "name": "extract-server-parse-rs",
       "module": "sms_payment_rs.extract_server_parse",
       "unit": "sms_tool/pay_link/extract_server.py",
-      "cases": 222,
+      "cases": 225,
       "speedup": "6.3×",
       "exports": [
         {
@@ -294,7 +294,7 @@
       "name": "pay-link-normalize-rs",
       "module": "sms_payment_rs.pay_link_normalize",
       "unit": "sms_tool/pay_link/normalize.py",
-      "cases": 84,
+      "cases": 166,
       "speedup": "2.0×",
       "exports": [
         {
@@ -547,87 +547,6 @@
       ]
     },
     {
-      "name": "paypal-proxy-rank-rs",
-      "module": "sms_payment_rs.paypal_proxy_rank",
-      "unit": "sms_tool/proxy/stage_health.py",
-      "cases": 142,
-      "speedup": "1.6×",
-      "exports": [
-        {
-          "name": "rank_stage_proxies_json",
-          "file": "sms_tool/proxy/stage_health.py",
-          "line": 392,
-          "params": [
-            {
-              "name": "state_json",
-              "ts_type": "string",
-              "optional": false,
-              "rest": false
-            },
-            {
-              "name": "stage",
-              "ts_type": "string",
-              "optional": false,
-              "rest": false
-            },
-            {
-              "name": "proxies",
-              "ts_type": "string[]",
-              "optional": false,
-              "rest": false
-            },
-            {
-              "name": "country",
-              "ts_type": "string",
-              "optional": true,
-              "rest": false,
-              "default": "''"
-            },
-            {
-              "name": "checkout_proxy",
-              "ts_type": "string",
-              "optional": true,
-              "rest": false,
-              "default": "''"
-            },
-            {
-              "name": "now",
-              "ts_type": "int",
-              "optional": true,
-              "rest": false,
-              "default": "0"
-            },
-            {
-              "name": "fail_skip_after",
-              "ts_type": "int",
-              "optional": true,
-              "rest": false,
-              "default": "2"
-            },
-            {
-              "name": "fail_cooldown_seconds",
-              "ts_type": "int",
-              "optional": true,
-              "rest": false,
-              "default": "180"
-            },
-            {
-              "name": "zero_cache_ttl_seconds",
-              "ts_type": "int",
-              "optional": true,
-              "rest": false,
-              "default": "1800"
-            }
-          ],
-          "returns": "string[]",
-          "is_async": false,
-          "is_generator": false,
-          "type_params": [],
-          "uses_instanceof": false
-        }
-      ]
-    },
-    {
       "name": "paypal-reverse-html-rs",
       "module": "sms_payment_rs.paypal_reverse_html",
       "unit": "sms_tool/paypal/reverse_protocol.py",
@@ -865,7 +784,7 @@
       "name": "protocol-payment-rs",
       "module": "sms_payment_rs.protocol_payment",
       "unit": "sms_tool/payment/protocol_codec/__init__.py",
-      "cases": 820,
+      "cases": 824,
       "speedup": "9.4×",
       "exports": [
         {

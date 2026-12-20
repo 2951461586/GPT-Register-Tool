@@ -9,6 +9,7 @@ import time
 
 from ..config import ConfigInput
 from ..kernel.promotion_states import PROMOTION_STATE_AUTH_INVALID
+from ..kernel.session_derived import DERIVED_COLUMN_NAMES, derived_columns
 
 from .connection import _connect, init_database
 from .normalize import (
@@ -84,6 +85,18 @@ def _strip_raw_json_credentials(data: dict) -> dict:
     if isinstance(response, dict) and "auth_session" in response:
         clean["response"] = {k: v for k, v in response.items() if k != "auth_session"}
     return clean
+
+
+_DERIVED_SET = ", ".join(f"{name}=?" for name in DERIVED_COLUMN_NAMES)
+_DERIVED_HOLDERS = ", ".join("?" for _ in DERIVED_COLUMN_NAMES)
+
+
+def _raw_json_with_derived(data: dict) -> tuple[str, tuple]:
+    """Serialize the credential-free raw_json and its materialized columns."""
+    clean = _strip_raw_json_credentials(data)
+    raw_json = json.dumps(clean, ensure_ascii=False, separators=(",", ":"))
+    derived = derived_columns(clean)
+    return raw_json, tuple(derived[name] for name in DERIVED_COLUMN_NAMES)
 
 
 _MARKER_LOCK = threading.RLock()
@@ -203,9 +216,9 @@ def mark_quota_status(
                 and _probe_is_token_invalid(quota_result)
             )
             data = _compact_session_payload(data)
-            raw_json = json.dumps(_strip_raw_json_credentials(data), ensure_ascii=False, separators=(",", ":"))
+            raw_json, derived_values = _raw_json_with_derived(data)
             conn.execute(
-                """
+                f"""
                 UPDATE accounts
                 SET quota_status=?,
                     status=CASE
@@ -213,7 +226,8 @@ def mark_quota_status(
                         WHEN status='at_invalid' AND ? THEN 'registered'
                         ELSE status END,
                     error=CASE WHEN ? THEN '' WHEN ? <> '' THEN ? ELSE error END,
-                    updated_at=?, raw_json=?
+                    updated_at=?, raw_json=?,
+                    {_DERIVED_SET}
                 WHERE email=?
                 """,
                 (
@@ -225,6 +239,7 @@ def mark_quota_status(
                     recorded_error,
                     now,
                     raw_json,
+                    *derived_values,
                     lookup_email,
                 ),
             )
@@ -285,19 +300,30 @@ def mark_account_health_result(
                 data["status"] = "account_deactivated"
                 data["error"] = "account_deactivated"
             data = _compact_session_payload(data)
-            raw_json = json.dumps(_strip_raw_json_credentials(data), ensure_ascii=False, separators=(",", ":"))
+            raw_json, derived_values = _raw_json_with_derived(data)
             conn.execute(
-                """
+                f"""
                 UPDATE accounts
                 SET plan_type=CASE WHEN ? <> '' THEN ? ELSE plan_type END,
                     status=CASE WHEN ? THEN 'account_deactivated' ELSE status END,
                     error=CASE WHEN ? THEN 'account_deactivated' ELSE error END,
                     terminal_state=CASE WHEN ? THEN 'account_deactivated' ELSE terminal_state END,
                     updated_at=?,
-                    raw_json=?
+                    raw_json=?,
+                    {_DERIVED_SET}
                 WHERE email=?
                 """,
-                (plan_type, plan_type, int(terminal), int(terminal), int(terminal), now, raw_json, lookup_email),
+                (
+                    plan_type,
+                    plan_type,
+                    int(terminal),
+                    int(terminal),
+                    int(terminal),
+                    now,
+                    raw_json,
+                    *derived_values,
+                    lookup_email,
+                ),
             )
             conn.execute("COMMIT")
         if json_path:
@@ -384,16 +410,17 @@ def mark_promotion_status(
                     data["plan_type"] = plan_type
             promotion["status_code"] = promotion_code
             data = _compact_session_payload(data)
-            raw_json = json.dumps(_strip_raw_json_credentials(data), ensure_ascii=False, separators=(",", ":"))
+            raw_json, derived_values = _raw_json_with_derived(data)
             conn.execute(
-                """
+                f"""
                 UPDATE accounts
                 SET plan_type=CASE WHEN ? <> '' THEN ? ELSE plan_type END,
                     updated_at=?,
-                    raw_json=?
+                    raw_json=?,
+                    {_DERIVED_SET}
                 WHERE email=?
                 """,
-                (plan_type, plan_type, now, raw_json, lookup_email),
+                (plan_type, plan_type, now, raw_json, *derived_values, lookup_email),
             )
             conn.execute("COMMIT")
         if json_path:
@@ -484,10 +511,10 @@ def mark_payment_qualification_status(
                 }
             data["payment_qualification"] = qualification
             data = _compact_session_payload(data)
-            raw_json = json.dumps(_strip_raw_json_credentials(data), ensure_ascii=False, separators=(",", ":"))
+            raw_json, derived_values = _raw_json_with_derived(data)
             conn.execute(
-                "UPDATE accounts SET updated_at=?, raw_json=? WHERE email=?",
-                (now, raw_json, lookup_email),
+                f"UPDATE accounts SET updated_at=?, raw_json=?, {_DERIVED_SET} WHERE email=?",
+                (now, raw_json, *derived_values, lookup_email),
             )
             conn.execute("COMMIT")
         if json_path:
@@ -547,10 +574,10 @@ def clear_stale_promotion_at_marker(email, *, verified_at: int | None = None, ru
                 return False
             data["promotion_updated_at"] = now
             data = _compact_session_payload(data)
-            raw_json = json.dumps(_strip_raw_json_credentials(data), ensure_ascii=False, separators=(",", ":"))
+            raw_json, derived_values = _raw_json_with_derived(data)
             conn.execute(
-                "UPDATE accounts SET updated_at=?, raw_json=? WHERE email=?",
-                (now, raw_json, lookup_email),
+                f"UPDATE accounts SET updated_at=?, raw_json=?, {_DERIVED_SET} WHERE email=?",
+                (now, raw_json, *derived_values, lookup_email),
             )
             conn.execute("COMMIT")
         if json_path:

@@ -240,7 +240,9 @@ def test_the_fix_is_pinned_in_both_directions():
     # still import `proxy.entry`, never the `paypal_proxy` shell.
     assert ("sms_tool.registration.bootstrap_stages", "sms_tool.proxy.entry") in found
     assert ("sms_tool.registration.identity_stages", "sms_tool.proxy.entry") in found
-    assert ("sms_tool.commands.registration", "sms_tool.operation_journal") in found
+    # 2026-12-20 deep scan D3: persist_registration_result moved to
+    # ``commands/registration_persist.py`` (same lane).
+    assert ("sms_tool.commands.registration_persist", "sms_tool.operation_journal") in found
 
 
 def test_cli_is_the_only_root_module_importing_the_adapter_layers():

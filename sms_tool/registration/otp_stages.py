@@ -249,6 +249,29 @@ def _password_lane_polls_anyway(workflow: RegistrationWorkflow) -> bool:
     return bool(callable(probe) and probe() is True)
 
 
+def _resend_email_otp(workflow: RegistrationWorkflow) -> Any:
+    """Ask for a second code, then re-read the transaction dump.
+
+    ``otp_send_dump`` is what ``passwordless_arm_armed`` and
+    ``_otp_timeout_error`` read.  Without the refresh a resend that re-armed
+    the challenge would leave the pre-resend shape in place, so the timeout
+    would be attributed to the transaction the resend just replaced.
+    """
+    r = workflow.r
+    s = workflow.runtime
+    response = r.otp_poll.resend(
+        s.session,
+        s.auth_base,
+        s.base_headers,
+        current_url=s.signup_state.get("url", ""),
+        mode="passwordless" if s.registration_mode == "passwordless" else "send",
+    )
+    dump = r._fetch_client_auth_session_dump(s.session, s.auth_base, s.base_headers, "after_otp_resend")
+    if isinstance(dump, dict) and dump:
+        s.otp_send_dump = dump
+    return response
+
+
 def wait_email_otp(workflow: RegistrationWorkflow) -> None:
     r = workflow.r
     s = workflow.runtime
@@ -293,13 +316,7 @@ def wait_email_otp(workflow: RegistrationWorkflow) -> None:
         timeout=workflow._otp_poll_timeout(),
         issued_after_unix=s.otp_issued_after,
         proxy=s.proxy,
-        resend_callback=lambda: r.otp_poll.resend(
-            s.session,
-            s.auth_base,
-            s.base_headers,
-            current_url=s.signup_state.get("url", ""),
-            mode="passwordless" if s.registration_mode == "passwordless" else "send",
-        ),
+        resend_callback=lambda: _resend_email_otp(workflow),
         resend_after_seconds=s.email_cfg.get(
             "remail_otp_resend_after_seconds", DEFAULT_REMAIL_OTP_RESEND_AFTER_SECONDS
         ),

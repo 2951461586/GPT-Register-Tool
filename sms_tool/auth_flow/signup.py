@@ -298,6 +298,319 @@ def _fatal_landing():
     return steps._prime_password_page_fatal_enabled()
 
 
+def _emit_signin_mechanism_lines(passwordless_web: bool) -> None:
+    if passwordless_web:
+        return
+    if steps._signin_screen_hint_login_or_signup_enabled():
+        # Mechanism line for ``p1-10-signin-screen-hint``: emitted inside the
+        # toggle's own branch, and only on the password lane.  The passwordless
+        # lane also sends ``login_or_signup`` (its first attempt), so without
+        # ``not passwordless_web`` a passwordless run would satisfy the check
+        # without the toggle being read.
+        _emit_operator_line(_LOGGER, "  Signin screen_hint=login_or_signup")
+    if steps._signin_prompt_login_enabled():
+        # Mechanism line for ``p1-11-signin-prompt-login``: emitted inside the
+        # toggle's own branch, and only on the password lane.
+        _emit_operator_line(_LOGGER, "  Signin prompt=login")
+    if steps._signin_locale_ja_jp_enabled():
+        # Mechanism line for ``p1-12-signin-locale``: emitted inside the
+        # toggle's own branch, and only on the password lane.
+        _emit_operator_line(_LOGGER, "  Signin locale=ja-JP")
+    if steps._turb_signin_authorize_context_enabled():
+        # Mechanism line for ``p1-13-turb-signin-authorize-context``: emitted
+        # inside the toggle's own branch, and only on the password lane.  It is
+        # unconditional within the branch (not only when a request differs) so
+        # the A/B mechanism gate can see the arm even when every request would
+        # have been identical by accident.
+        _emit_operator_line(_LOGGER, "  Turb signin/authorize context")
+
+
+def _signin_attempt(
+    session,
+    base_headers,
+    *,
+    chat_base: str,
+    did: str,
+    session_logging_id: str,
+    username: str,
+    attempt: dict,
+    signin_payload: dict,
+    signin_referer: str,
+) -> tuple[str, dict]:
+    name = attempt["name"]
+    signin_url = steps._openai_signin_url(
+        chat_base,
+        did,
+        session_logging_id,
+        username,
+        screen_hint=attempt.get("screen_hint", ""),
+        prompt=attempt.get("prompt", ""),
+        locale=attempt.get("locale", ""),
+    )
+    signin_resp = deps.request_with_retry(
+        session,
+        "post",
+        signin_url,
+        label=f"Auth signin {name}",
+        data=urlencode(signin_payload),
+        headers={
+            **base_headers,
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Origin": chat_base,
+            "Referer": signin_referer,
+        },
+        impersonate=deps.auth_impersonate(),
+    )
+    signin_body = deps._json_or_raw(signin_resp, limit=1000)
+    auth_session_url = signin_body.get("url") or signin_resp.headers.get("location") or signin_resp.url
+    auth_session_url = steps._ensure_authorize_context(
+        auth_session_url,
+        did,
+        session_logging_id,
+        username,
+        screen_hint=attempt.get("screen_hint", ""),
+        prompt=attempt.get("prompt", ""),
+        locale=attempt.get("locale", ""),
+        ui_locales=steps._ui_locales_from_headers(base_headers),
+    )
+    return auth_session_url, signin_body
+
+
+def _authorize_attempt(
+    session,
+    base_headers,
+    *,
+    chat_base: str,
+    auth_base: str,
+    auth_session_url: str,
+    attempt: dict,
+    proxy: str,
+):
+    name = attempt["name"]
+    authorize_resp = deps.request_with_retry(
+        session,
+        "get",
+        auth_session_url,
+        label=f"Auth authorize {name}",
+        headers={**base_headers, "Accept": "text/html,application/xhtml+xml", "Referer": f"{chat_base}/"},
+        allow_redirects=True,
+        impersonate=deps.auth_impersonate(),
+    )
+    current_url = str(authorize_resp.url or "")
+    location = (
+        getattr(authorize_resp, "headers", {}).get("location")
+        or getattr(authorize_resp, "headers", {}).get("Location")
+        or ""
+    )
+    # Some HTTP adapters retain the authorize URL even after a redirect;
+    # use Location as a compatibility fallback when no navigation occurred.
+    if location and urlparse(current_url).path.rstrip("/") in {"", "/api/accounts/authorize"}:
+        current_url = deps._absolute_url(auth_base, location)
+    redirect_path = urlparse(current_url).path or "/"
+    diagnostic = steps._protocol_diagnostic(
+        response=authorize_resp,
+        final_url=current_url,
+        session=session,
+        sentinel_source="",
+        sentinel_flow="",
+        proxy=proxy,
+        signin_attempt=name,
+    )
+    print(f"  Redirect[{name}]: {authorize_resp.status_code} {redirect_path} cookies={diagnostic['cookie_presence']}")
+    steps._print_protocol_diagnostic("authorize", diagnostic)
+    return authorize_resp, current_url, diagnostic
+
+
+def _passwordless_authorize_state(
+    session,
+    base_headers,
+    *,
+    auth_base: str,
+    username: str,
+    did: str,
+    name: str,
+    authorize_resp,
+    current_url: str,
+    diagnostic: dict,
+    sentinel_token: str,
+    authorize_sentinel_token: str,
+    sentinel_so_token: str,
+    proxy: str,
+) -> tuple[dict, bool]:
+    if steps._is_chatgpt_auth_login_landing(current_url):
+        return (
+            {
+                "ok": False,
+                "attempt": name,
+                "status": authorize_resp.status_code,
+                "url": current_url,
+                "error": "authorize_redirect_not_advanced",
+                "diagnostic": diagnostic,
+            },
+            False,
+        )
+    if steps._is_existing_login_redirect(current_url):
+        # The server can explicitly disable passwordless signup for an exit
+        # (the client_auth_session dump reports passwordless_disabled=true) and
+        # route to /log-in/password.  This is no longer the passwordless Web
+        # path; use the legacy username transition only for this explicit
+        # password fallback.
+        signup_state = _continue_signup_username(
+            session,
+            username,
+            did,
+            auth_base,
+            base_headers,
+            current_url,
+            sentinel_token=authorize_sentinel_token or sentinel_token,
+            sentinel_so_token=sentinel_so_token,
+            proxy=proxy,
+        )
+        signup_state["attempt"] = name
+        signup_state["password_fallback"] = True
+        signup_state.setdefault("diagnostic", diagnostic)
+        if signup_state.get("ok") and not steps._is_chatgpt_auth_login_landing(signup_state.get("url", "")):
+            return signup_state, True
+        return {**signup_state, "error": "authorize_login_page"}, False
+    # Only known auth steps are sufficient evidence that the server
+    # established the passwordless signup transaction.
+    return (
+        {
+            "ok": False,
+            "attempt": name,
+            "status": authorize_resp.status_code,
+            "url": current_url,
+            "error": "authorize_unrecognized_landing",
+            "diagnostic": diagnostic,
+        },
+        False,
+    )
+
+
+def _authorize_landing_state(
+    session,
+    base_headers,
+    *,
+    auth_base: str,
+    username: str,
+    did: str,
+    name: str,
+    authorize_resp,
+    current_url: str,
+    diagnostic: dict,
+    passwordless_web: bool,
+    sentinel_token: str,
+    authorize_sentinel_token: str,
+    sentinel_so_token: str,
+    proxy: str,
+) -> tuple[dict, bool]:
+    """Decide the next state from one authorize response.
+
+    ``(state, True)`` returns ``state`` to the caller; ``(state, False)`` keeps
+    it as ``last_state`` and continues the signin attempt loop.
+    """
+    login_redirect_seen = steps._is_existing_login_redirect(current_url)
+    # Do not infer a valid auth transaction from a landing URL alone: some
+    # adapters retain redirect URLs on 4xx/5xx responses.
+    if int(getattr(authorize_resp, "status_code", 0) or 0) >= 400:
+        return (
+            {
+                "ok": False,
+                "attempt": name,
+                "status": authorize_resp.status_code,
+                "url": current_url,
+                "error": f"authorize_http_{authorize_resp.status_code}",
+                "diagnostic": diagnostic,
+            },
+            False,
+        )
+    if steps._is_chatgpt_auth_login_landing(current_url):
+        return (
+            {"ok": False, "attempt": name, "error": "redirected_to_chatgpt_login", "url": current_url},
+            False,
+        )
+    if steps._is_signup_password_step(current_url) or steps._is_email_verification_step(current_url):
+        # The measured failure shape lands here (``/email-verification``) with
+        # the server's transaction armed on the passwordless arm even though
+        # the POST carried a password.  See
+        # ``steps._signup_email_verification_continue_hint_enabled``.
+        if (
+            not passwordless_web
+            and steps._is_email_verification_step(current_url)
+            and steps._signup_email_verification_continue_hint_enabled()
+        ):
+            hinted = _continue_signup_username(
+                session,
+                username,
+                did,
+                auth_base,
+                base_headers,
+                current_url,
+                sentinel_token=authorize_sentinel_token or sentinel_token,
+                sentinel_so_token=sentinel_so_token,
+                proxy=proxy,
+                force=True,
+            )
+            hinted["attempt"] = name
+            hinted["email_verification_continue_hint"] = True
+            hinted.setdefault("diagnostic", diagnostic)
+            if hinted.get("ok"):
+                return hinted, True
+            return {**hinted, "error": "email_verification_continue_hint_failed"}, False
+        return (
+            {
+                "ok": True,
+                "attempt": name,
+                "status": authorize_resp.status_code,
+                "url": current_url,
+                "skipped": True,
+                "diagnostic": diagnostic,
+            },
+            True,
+        )
+    # Passwordless Web/HAR flow is complete after authorize navigation.
+    # The browser sends the OTP from this state; do not POST authorize/continue.
+    if passwordless_web:
+        return _passwordless_authorize_state(
+            session,
+            base_headers,
+            auth_base=auth_base,
+            username=username,
+            did=did,
+            name=name,
+            authorize_resp=authorize_resp,
+            current_url=current_url,
+            diagnostic=diagnostic,
+            sentinel_token=sentinel_token,
+            authorize_sentinel_token=authorize_sentinel_token,
+            sentinel_so_token=sentinel_so_token,
+            proxy=proxy,
+        )
+    signup_state = _continue_signup_username(
+        session,
+        username,
+        did,
+        auth_base,
+        base_headers,
+        current_url,
+        sentinel_token=authorize_sentinel_token or sentinel_token,
+        sentinel_so_token=sentinel_so_token,
+        proxy=proxy,
+    )
+    signup_state["attempt"] = name
+    signup_state["login_redirect_seen"] = login_redirect_seen
+    signup_state.setdefault("diagnostic", diagnostic)
+    if login_redirect_seen and steps._is_existing_login_redirect(signup_state.get("url", "")):
+        return {**signup_state, "ok": False, "error": "login_redirect_not_advanced"}, False
+    if signup_state.get("ok") and not steps._is_chatgpt_auth_login_landing(signup_state.get("url", "")):
+        return signup_state, True
+    if signup_state.get("status") == 409 and steps._invalid_state_auth_response(signup_state.get("body")):
+        return signup_state, False
+    if steps._is_chatgpt_auth_login_landing(signup_state.get("url", "")):
+        return signup_state, False
+    return signup_state, True
+
+
 def _prepare_signup_auth_state(
     session,
     username,
@@ -324,247 +637,50 @@ def _prepare_signup_auth_state(
     }
     signin_referer = f"{chat_base}/auth/login" if reference_navigation else f"{chat_base}/"
     last_state = {"ok": False, "error": "signup_auth_not_started"}
-
-    if not passwordless_web and steps._signin_screen_hint_login_or_signup_enabled():
-        # Mechanism line for ``p1-10-signin-screen-hint``: emitted inside the
-        # toggle's own branch, and only on the password lane.  The passwordless
-        # lane also sends ``login_or_signup`` (its first attempt), so without
-        # ``not passwordless_web`` a passwordless run would satisfy the check
-        # without the toggle being read.
-        _emit_operator_line(_LOGGER, "  Signin screen_hint=login_or_signup")
-
-    if not passwordless_web and steps._signin_prompt_login_enabled():
-        # Mechanism line for ``p1-11-signin-prompt-login``: emitted inside the
-        # toggle's own branch, and only on the password lane.
-        _emit_operator_line(_LOGGER, "  Signin prompt=login")
-
-    if not passwordless_web and steps._signin_locale_ja_jp_enabled():
-        # Mechanism line for ``p1-12-signin-locale``: emitted inside the
-        # toggle's own branch, and only on the password lane.
-        _emit_operator_line(_LOGGER, "  Signin locale=ja-JP")
-
-    if not passwordless_web and steps._turb_signin_authorize_context_enabled():
-        # Mechanism line for ``p1-13-turb-signin-authorize-context``: emitted
-        # inside the toggle's own branch, and only on the password lane.  It is
-        # unconditional within the branch (not only when a request differs) so
-        # the A/B mechanism gate can see the arm even when every request would
-        # have been identical by accident.
-        _emit_operator_line(_LOGGER, "  Turb signin/authorize context")
+    _emit_signin_mechanism_lines(passwordless_web)
 
     for attempt in attempts or steps._signup_signin_attempts():
         name = attempt["name"]
-        signin_url = steps._openai_signin_url(
-            chat_base,
-            did,
-            session_logging_id,
-            username,
-            screen_hint=attempt.get("screen_hint", ""),
-            prompt=attempt.get("prompt", ""),
-            locale=attempt.get("locale", ""),
-        )
-        signin_resp = deps.request_with_retry(
+        auth_session_url, signin_body = _signin_attempt(
             session,
-            "post",
-            signin_url,
-            label=f"Auth signin {name}",
-            data=urlencode(signin_payload),
-            headers={
-                **base_headers,
-                "Content-Type": "application/x-www-form-urlencoded",
-                "Origin": chat_base,
-                "Referer": signin_referer,
-            },
-            impersonate=deps.auth_impersonate(),
-        )
-        signin_body = deps._json_or_raw(signin_resp, limit=1000)
-        auth_session_url = signin_body.get("url") or signin_resp.headers.get("location") or signin_resp.url
-        auth_session_url = steps._ensure_authorize_context(
-            auth_session_url,
-            did,
-            session_logging_id,
-            username,
-            screen_hint=attempt.get("screen_hint", ""),
-            prompt=attempt.get("prompt", ""),
-            locale=attempt.get("locale", ""),
-            ui_locales=steps._ui_locales_from_headers(base_headers),
+            base_headers,
+            chat_base=chat_base,
+            did=did,
+            session_logging_id=session_logging_id,
+            username=username,
+            attempt=attempt,
+            signin_payload=signin_payload,
+            signin_referer=signin_referer,
         )
         if not auth_session_url:
             last_state = {"ok": False, "attempt": name, "error": "missing_auth_session_url", "body": signin_body}
             continue
-
-        authorize_resp = deps.request_with_retry(
+        authorize_resp, current_url, diagnostic = _authorize_attempt(
             session,
-            "get",
-            auth_session_url,
-            label=f"Auth authorize {name}",
-            headers={**base_headers, "Accept": "text/html,application/xhtml+xml", "Referer": f"{chat_base}/"},
-            allow_redirects=True,
-            impersonate=deps.auth_impersonate(),
-        )
-        current_url = str(authorize_resp.url or "")
-        location = (
-            getattr(authorize_resp, "headers", {}).get("location")
-            or getattr(authorize_resp, "headers", {}).get("Location")
-            or ""
-        )
-        # Some HTTP adapters retain the authorize URL even after a redirect;
-        # use Location as a compatibility fallback when no navigation occurred.
-        if location and urlparse(current_url).path.rstrip("/") in {"", "/api/accounts/authorize"}:
-            current_url = deps._absolute_url(auth_base, location)
-        redirect_path = urlparse(current_url).path or "/"
-        diagnostic = steps._protocol_diagnostic(
-            response=authorize_resp,
-            final_url=current_url,
-            session=session,
-            sentinel_source="",
-            sentinel_flow="",
-            proxy=proxy,
-            signin_attempt=name,
-        )
-        print(
-            f"  Redirect[{name}]: {authorize_resp.status_code} {redirect_path} cookies={diagnostic['cookie_presence']}"
-        )
-        steps._print_protocol_diagnostic("authorize", diagnostic)
-
-        login_redirect_seen = steps._is_existing_login_redirect(current_url)
-
-        # Do not infer a valid auth transaction from a landing URL alone: some
-        # adapters retain redirect URLs on 4xx/5xx responses.
-        if int(getattr(authorize_resp, "status_code", 0) or 0) >= 400:
-            last_state = {
-                "ok": False,
-                "attempt": name,
-                "status": authorize_resp.status_code,
-                "url": current_url,
-                "error": f"authorize_http_{authorize_resp.status_code}",
-                "diagnostic": diagnostic,
-            }
-            continue
-
-        if steps._is_chatgpt_auth_login_landing(current_url):
-            last_state = {"ok": False, "attempt": name, "error": "redirected_to_chatgpt_login", "url": current_url}
-            continue
-
-        if steps._is_signup_password_step(current_url) or steps._is_email_verification_step(current_url):
-            # The measured failure shape lands here (``/email-verification``)
-            # with the server's transaction armed on the passwordless arm even
-            # though the POST carried a password.  ``signup_continue_screen_hint``
-            # cannot reach it -- its read point sits in
-            # ``_continue_signup_username``, which the return below skips -- so
-            # the declared-screen hypothesis gets its own gated POST here, on
-            # the password lane only.  See
-            # ``steps._signup_email_verification_continue_hint_enabled``.
-            if (
-                not passwordless_web
-                and steps._is_email_verification_step(current_url)
-                and steps._signup_email_verification_continue_hint_enabled()
-            ):
-                hinted = _continue_signup_username(
-                    session,
-                    username,
-                    did,
-                    auth_base,
-                    base_headers,
-                    current_url,
-                    sentinel_token=authorize_sentinel_token or sentinel_token,
-                    sentinel_so_token=sentinel_so_token,
-                    proxy=proxy,
-                    force=True,
-                )
-                hinted["attempt"] = name
-                hinted["email_verification_continue_hint"] = True
-                hinted.setdefault("diagnostic", diagnostic)
-                if hinted.get("ok"):
-                    return hinted
-                last_state = {**hinted, "error": "email_verification_continue_hint_failed"}
-                continue
-            return {
-                "ok": True,
-                "attempt": name,
-                "status": authorize_resp.status_code,
-                "url": current_url,
-                "skipped": True,
-                "diagnostic": diagnostic,
-            }
-
-        # Passwordless Web/HAR flow is complete after authorize navigation.
-        # The browser sends the OTP from this state; do not POST authorize/continue.
-        if passwordless_web:
-            if steps._is_chatgpt_auth_login_landing(current_url):
-                last_state = {
-                    "ok": False,
-                    "attempt": name,
-                    "status": authorize_resp.status_code,
-                    "url": current_url,
-                    "error": "authorize_redirect_not_advanced",
-                    "diagnostic": diagnostic,
-                }
-                continue
-            if steps._is_existing_login_redirect(current_url):
-                # The server can explicitly disable passwordless signup for an
-                # exit (the client_auth_session dump reports
-                # passwordless_disabled=true) and route to /log-in/password.
-                # This is no longer the passwordless Web path; use the legacy
-                # username transition only for this explicit password fallback.
-                signup_state = _continue_signup_username(
-                    session,
-                    username,
-                    did,
-                    auth_base,
-                    base_headers,
-                    current_url,
-                    sentinel_token=authorize_sentinel_token or sentinel_token,
-                    sentinel_so_token=sentinel_so_token,
-                    proxy=proxy,
-                )
-                signup_state["attempt"] = name
-                signup_state["password_fallback"] = True
-                signup_state.setdefault("diagnostic", diagnostic)
-                if signup_state.get("ok") and not steps._is_chatgpt_auth_login_landing(signup_state.get("url", "")):
-                    return signup_state
-                last_state = {**signup_state, "error": "authorize_login_page"}
-                continue
-            # Only known auth steps are sufficient evidence that the server
-            # established the passwordless signup transaction.
-            last_state = {
-                "ok": False,
-                "attempt": name,
-                "status": authorize_resp.status_code,
-                "url": current_url,
-                "error": "authorize_unrecognized_landing",
-                "diagnostic": diagnostic,
-            }
-            continue
-
-        signup_state = _continue_signup_username(
-            session,
-            username,
-            did,
-            auth_base,
             base_headers,
-            current_url,
-            sentinel_token=authorize_sentinel_token or sentinel_token,
+            chat_base=chat_base,
+            auth_base=auth_base,
+            auth_session_url=auth_session_url,
+            attempt=attempt,
+            proxy=proxy,
+        )
+        state, done = _authorize_landing_state(
+            session,
+            base_headers,
+            auth_base=auth_base,
+            username=username,
+            did=did,
+            name=name,
+            authorize_resp=authorize_resp,
+            current_url=current_url,
+            diagnostic=diagnostic,
+            passwordless_web=passwordless_web,
+            sentinel_token=sentinel_token,
+            authorize_sentinel_token=authorize_sentinel_token,
             sentinel_so_token=sentinel_so_token,
             proxy=proxy,
         )
-        signup_state["attempt"] = name
-        signup_state["login_redirect_seen"] = login_redirect_seen
-        signup_state.setdefault("diagnostic", diagnostic)
-        if login_redirect_seen and steps._is_existing_login_redirect(signup_state.get("url", "")):
-            last_state = {
-                **signup_state,
-                "ok": False,
-                "error": "login_redirect_not_advanced",
-            }
-            continue
-        if signup_state.get("ok") and not steps._is_chatgpt_auth_login_landing(signup_state.get("url", "")):
-            return signup_state
-
-        last_state = signup_state
-        if signup_state.get("status") == 409 and steps._invalid_state_auth_response(signup_state.get("body")):
-            continue
-        if steps._is_chatgpt_auth_login_landing(signup_state.get("url", "")):
-            continue
-        return signup_state
-
+        if done:
+            return state
+        last_state = state
     return last_state

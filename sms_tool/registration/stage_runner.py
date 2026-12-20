@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from .stage_contracts import STAGE_CONTRACTS, StageIO
 from .state import (
     RegistrationStage,
     RegistrationState,
@@ -38,9 +39,16 @@ class RegistrationStageRunner:
         self,
         context: Any,
         machine: RegistrationStateMachine,
+        *,
+        runtime: Any = None,
     ) -> None:
         self.context = context
         self.machine = machine
+        # D9: the runtime state the explicit stage contracts capture from. Kept
+        # separate from ``context`` because ``handlers._run_stage`` swaps
+        # ``context`` to the trimmed RegistrationContext once identity is ready.
+        self.runtime = runtime
+        self.last_stage_io: StageIO | None = None
 
     def run_stage(
         self,
@@ -49,11 +57,21 @@ class RegistrationStageRunner:
         *,
         timeout_seconds: float | None = None,
     ) -> Any:
-        return RegistrationStage(
-            state,
-            lambda _context: handler(),
-            timeout_seconds=timeout_seconds,
-        ).run(self.context, self.machine)
+        contract = STAGE_CONTRACTS.get(state)
+        inputs = contract.capture_inputs(self.runtime) if contract is not None and self.runtime is not None else None
+        try:
+            return RegistrationStage(
+                state,
+                lambda _context: handler(),
+                timeout_seconds=timeout_seconds,
+            ).run(self.context, self.machine)
+        finally:
+            if contract is not None and self.runtime is not None:
+                self.last_stage_io = StageIO(
+                    stage=state,
+                    inputs=inputs,
+                    outputs=contract.capture_outputs(self.runtime),
+                )
 
 
 __all__ = [

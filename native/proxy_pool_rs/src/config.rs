@@ -57,6 +57,14 @@ fn default_fail_threshold() -> u32 {
     3
 }
 
+fn default_health_edge_host() -> String {
+    "chatgpt.com".to_string()
+}
+
+fn default_health_edge_path() -> String {
+    "/login".to_string()
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PoolConfig {
     #[serde(default = "default_host")]
@@ -95,6 +103,14 @@ pub struct PoolConfig {
     /// Bounded connect retries (0..=3) before returning failure on a single upstream.
     #[serde(default)]
     pub connect_retries: u32,
+    /// Verify the ChatGPT edge with a real HTTPS request instead of a bare
+    /// tunnel check (`--health-edge-probe`).
+    #[serde(default)]
+    pub health_edge_probe: bool,
+    #[serde(default = "default_health_edge_host")]
+    pub health_edge_target_host: String,
+    #[serde(default = "default_health_edge_path")]
+    pub health_edge_target_path: String,
     /// Emit `READY <socks_addr> <stats_addr_or_none>` on stdout once bound.
     #[serde(default)]
     pub print_ready: bool,
@@ -119,6 +135,9 @@ impl Default for PoolConfig {
             hop_proxy: None,
             blocked_hosts: Vec::new(),
             connect_retries: 0,
+            health_edge_probe: false,
+            health_edge_target_host: default_health_edge_host(),
+            health_edge_target_path: default_health_edge_path(),
             print_ready: false,
         }
     }

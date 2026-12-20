@@ -1209,18 +1209,21 @@ class TestRustProxyPoolIntegration(unittest.TestCase):
         from scripts.start_proxy_pool import _build_rust_config_payload, _can_use_rust_engine
 
         u = UpstreamProxy.from_url("http://alice:topsecret@127.0.0.1:8080")
+        # D6: both former Python-only gaps are handled by the Rust engine now.
         ok, reason = _can_use_rust_engine(Namespace(health_edge_probe=True), [u], binary=Path(__file__))
-        self.assertFalse(ok)
-        self.assertIn("edge_probe", reason)
+        self.assertTrue(ok)
+        self.assertEqual(reason, "")
 
         https_u = UpstreamProxy.from_url("https://127.0.0.1:8443")
         ok2, reason2 = _can_use_rust_engine(Namespace(health_edge_probe=False), [https_u], binary=Path(__file__))
-        self.assertFalse(ok2)
-        self.assertIn("https://", reason2)
+        self.assertTrue(ok2)
+        self.assertEqual(reason2, "")
 
-        ok3, reason3 = _can_use_rust_engine(Namespace(health_edge_probe=False), [u], binary=Path(__file__))
-        self.assertTrue(ok3)
-        self.assertEqual(reason3, "")
+        ok3, reason3 = _can_use_rust_engine(
+            Namespace(health_edge_probe=False), [u], binary=Path("missing-binary-for-test")
+        )
+        self.assertFalse(ok3)
+        self.assertIn("not built", reason3)
 
         payload = _build_rust_config_payload(
             host="127.0.0.1",
@@ -1231,11 +1234,16 @@ class TestRustProxyPoolIntegration(unittest.TestCase):
             health_timeout=5.0,
             connect_timeout=10.0,
             sticky_ttl=900.0,
-            upstreams=[u],
+            upstreams=[u, https_u],
             hop_proxy=UpstreamProxy.from_url("socks5://hopu:hopsecret@127.0.0.1:7890"),
             blocked_hosts=("dl.google.com", "gvt1.com"),
+            health_edge_probe=True,
         )
         self.assertEqual(payload["sticky_session_ttl"], 900.0)
+        self.assertEqual(payload["health_edge_probe"], True)
+        self.assertEqual(payload["health_edge_target_host"], "chatgpt.com")
+        self.assertEqual(payload["health_edge_target_path"], "/login")
+        self.assertEqual([item["scheme"] for item in payload["upstreams"]], ["http", "https"])
         self.assertNotIn("topsecret", payload["upstreams"][0]["label"])
         self.assertEqual(payload["blocked_hosts"], ["dl.google.com", "gvt1.com"])
         self.assertNotIn("hopsecret", payload["hop_proxy"]["label"])

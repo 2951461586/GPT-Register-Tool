@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from ..mailbox.mail_otp import (
+from ..mailbox_vocab.mail_otp import (
     candidate_is_newer as candidate_is_newer,
     email_otp_candidate as email_otp_candidate,
     extract_otp_from_text as extract_otp_from_text,

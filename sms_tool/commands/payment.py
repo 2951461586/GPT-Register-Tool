@@ -731,6 +731,114 @@ def _apply_team_trial_options(args: Any, method: str, target: dict[str, Any]) ->
     target["verify_eligibility"] = not bool(getattr(args, "skip_team_eligibility_check", False))
 
 
+def _payment_route_kwargs(args: Any, route: Mapping[str, Any], *, include_plan: bool = False) -> dict[str, Any]:
+    """Build the per-stage proxy kwargs shared by the batch and single-link paths."""
+    kwargs: dict[str, Any] = {
+        "checkout_proxy": route["checkout_proxy"],
+        "checkout_proxy_pool": route.get("checkout_proxy_pool") or [],
+        "provider_proxy": route["provider_proxy"],
+        "stripe_init_proxy": getattr(args, "stripe_init_proxy", None),
+        "payment_method_proxy": getattr(args, "payment_method_proxy", None),
+        "confirm_proxy": getattr(args, "confirm_proxy", None),
+        "approve_proxy": route["approve_proxy"],
+        "approve_proxy_pool": route.get("approve_proxy_pool") or [],
+        "redirect_proxy": getattr(args, "redirect_proxy", None),
+        "promotion_proxy": route["promotion_proxy"],
+        "stage_proxy_countries": route["stage_countries"],
+        "auto_proxy_country": bool(getattr(args, "auto_proxy_country", False)),
+        "require_zero": not getattr(args, "no_require_zero", False),
+    }
+    if include_plan:
+        kwargs["payment_route_plan"] = route.get("payment_route_plan")
+    return kwargs
+
+
+def _queue_paypal_authorization(args: Any, result: dict[str, Any]) -> None:
+    """Enqueue the BA authorization for a freshly generated PayPal link."""
+    try:
+        from ..paypal.authorization_queue import enqueue_paypal_ba_authorization
+
+        queued = enqueue_paypal_ba_authorization(
+            email=str(getattr(args, "email", None) or ""),
+            approval_url=str(result.get("url") or ""),
+            batch_id=str(getattr(args, "payment_batch_id", None) or ""),
+        )
+        result["authorization_queued"] = True
+        result["authorization_queue_id"] = queued.get("id", "")
+        result["authorization_status"] = queued.get("status", "pending")
+    except ValueError as exc:
+        # The link itself is valid; report *why* no authorization was queued
+        # instead of silently omitting the fields the batch view reads.
+        result["authorization_queued"] = False
+        result["authorization_error"] = str(exc)
+
+
+def _extract_payment_link_batch(
+    args: Any,
+    context: PaymentCommandContext,
+    method: str,
+    output: Any,
+    payment_progress: Any,
+    selected_route: Any,
+) -> None:
+    """Run the email-file batch branch of ``extract_payment_link``."""
+    email_file = str(getattr(args, "email_file", None) or "").strip()
+    if method == "blik" and not getattr(args, "payment_probe_only", False):
+        err = "BLIK is single-account only; use --email or --session-file with --blik-code"
+        output({"ok": False, "error": err})
+        raise SystemExit(2)
+
+    from ..payment.batch import run_payment_batch
+
+    emails = context.read_email_file(email_file)
+    if getattr(args, "email", None):
+        emails.insert(0, str(args.email).strip())
+    if not emails:
+        output({"ok": False, "error": "email file contains no accounts"})
+        raise SystemExit(1)
+    token_map: dict[str, Any] = {}
+    token_map_file = str(getattr(args, "payment_token_map", None) or "").strip()
+    if token_map_file:
+        try:
+            loaded = json.loads(Path(token_map_file).read_text(encoding="utf-8-sig"))
+            _raw_token_map: object = loaded
+            token_map = _raw_token_map if isinstance(_raw_token_map, dict) else {}
+        except (OSError, ValueError, TypeError):
+            token_map = {}
+    route = selected_route()
+    payment_kwargs = _payment_route_kwargs(args, route)
+    payment_kwargs["target_country"] = route["target_country"]
+    payment_kwargs["checkout_country"] = route["checkout_country"]
+    _apply_team_trial_options(args, method, payment_kwargs)
+    try:
+        report = run_payment_batch(
+            emails,
+            payment_method=method,
+            workers=getattr(args, "workers", 1),
+            batch_id=getattr(args, "payment_batch_id", "") or "",
+            proxy=route["proxy"],
+            payment_kwargs=payment_kwargs,
+            jit_refresh=not getattr(args, "no_jit_at_refresh", False),
+            probe_only=bool(getattr(args, "payment_probe_only", False)),
+            matrix=getattr(args, "payment_matrix", None),
+            canary=getattr(args, "payment_canary", 0),
+            retries=getattr(args, "payment_retries", 3),
+            timeout=getattr(args, "refresh_timeout", 30),
+            progress=payment_progress,
+            access_tokens=token_map,
+            resume_checkpoint=bool(getattr(args, "payment_resume_checkpoint", False)),
+        )
+    except RuntimeError as exc:
+        output({"ok": False, "error": str(exc)})
+        raise SystemExit(3)
+    output(report)
+    counts = report.get("counts", {})
+    if (getattr(args, "payment_probe_only", False) and not report.get("ok")) or (
+        not getattr(args, "payment_probe_only", False) and not counts.get("completed")
+    ):
+        raise SystemExit(3)
+
+
 def extract_payment_link(args: Any, context: PaymentCommandContext) -> None:
     """Extract a supported protocol payment link from an AT or saved account."""
     from ..desktop.ipc import emit_event, emit_result
@@ -763,76 +871,8 @@ def extract_payment_link(args: Any, context: PaymentCommandContext) -> None:
             raise SystemExit(3)
         return route
 
-    email_file = str(getattr(args, "email_file", None) or "").strip()
-    if email_file:
-        if method == "blik" and not getattr(args, "payment_probe_only", False):
-            err = "BLIK is single-account only; use --email or --session-file with --blik-code"
-            output({"ok": False, "error": err})
-            raise SystemExit(2)
-
-        from ..payment.batch import run_payment_batch
-
-        emails = context.read_email_file(email_file)
-        if getattr(args, "email", None):
-            emails.insert(0, str(args.email).strip())
-        if not emails:
-            output({"ok": False, "error": "email file contains no accounts"})
-            raise SystemExit(1)
-        token_map = {}
-        token_map_file = str(getattr(args, "payment_token_map", None) or "").strip()
-        if token_map_file:
-            try:
-                loaded = json.loads(Path(token_map_file).read_text(encoding="utf-8-sig"))
-                _raw_token_map: object = loaded
-                token_map: dict = _raw_token_map if isinstance(_raw_token_map, dict) else {}
-            except (OSError, ValueError, TypeError):
-                token_map = {}
-        route = selected_route()
-        payment_kwargs = {
-            "checkout_proxy": route["checkout_proxy"],
-            "checkout_proxy_pool": route.get("checkout_proxy_pool") or [],
-            "provider_proxy": route["provider_proxy"],
-            "stripe_init_proxy": getattr(args, "stripe_init_proxy", None),
-            "payment_method_proxy": getattr(args, "payment_method_proxy", None),
-            "confirm_proxy": getattr(args, "confirm_proxy", None),
-            "approve_proxy": route["approve_proxy"],
-            "approve_proxy_pool": route.get("approve_proxy_pool") or [],
-            "redirect_proxy": getattr(args, "redirect_proxy", None),
-            "promotion_proxy": route["promotion_proxy"],
-            "stage_proxy_countries": route["stage_countries"],
-            "auto_proxy_country": bool(getattr(args, "auto_proxy_country", False)),
-            "target_country": route["target_country"],
-            "checkout_country": route["checkout_country"],
-            "require_zero": not getattr(args, "no_require_zero", False),
-        }
-        _apply_team_trial_options(args, method, payment_kwargs)
-        try:
-            report = run_payment_batch(
-                emails,
-                payment_method=method,
-                workers=getattr(args, "workers", 1),
-                batch_id=getattr(args, "payment_batch_id", "") or "",
-                proxy=route["proxy"],
-                payment_kwargs=payment_kwargs,
-                jit_refresh=not getattr(args, "no_jit_at_refresh", False),
-                probe_only=bool(getattr(args, "payment_probe_only", False)),
-                matrix=getattr(args, "payment_matrix", None),
-                canary=getattr(args, "payment_canary", 0),
-                retries=getattr(args, "payment_retries", 3),
-                timeout=getattr(args, "refresh_timeout", 30),
-                progress=payment_progress,
-                access_tokens=token_map,
-                resume_checkpoint=bool(getattr(args, "payment_resume_checkpoint", False)),
-            )
-        except RuntimeError as exc:
-            output({"ok": False, "error": str(exc)})
-            raise SystemExit(3)
-        output(report)
-        counts = report.get("counts", {})
-        if (getattr(args, "payment_probe_only", False) and not report.get("ok")) or (
-            not getattr(args, "payment_probe_only", False) and not counts.get("completed")
-        ):
-            raise SystemExit(3)
+    if str(getattr(args, "email_file", None) or "").strip():
+        _extract_payment_link_batch(args, context, method, output, payment_progress, selected_route)
         return
 
     route: dict[str, Any] | None = None
@@ -880,23 +920,8 @@ def extract_payment_link(args: Any, context: PaymentCommandContext) -> None:
     if route is None:
         route = selected_route()
 
-    kwargs = {
-        "payment_route_plan": route.get("payment_route_plan"),
-        "checkout_proxy": route["checkout_proxy"],
-        "checkout_proxy_pool": route.get("checkout_proxy_pool") or [],
-        "provider_proxy": route["provider_proxy"],
-        "stripe_init_proxy": getattr(args, "stripe_init_proxy", None),
-        "payment_method_proxy": getattr(args, "payment_method_proxy", None),
-        "confirm_proxy": getattr(args, "confirm_proxy", None),
-        "approve_proxy": route["approve_proxy"],
-        "approve_proxy_pool": route.get("approve_proxy_pool") or [],
-        "redirect_proxy": getattr(args, "redirect_proxy", None),
-        "promotion_proxy": route["promotion_proxy"],
-        "stage_proxy_countries": route["stage_countries"],
-        "auto_proxy_country": bool(getattr(args, "auto_proxy_country", False)),
-        "require_zero": not getattr(args, "no_require_zero", False),
-        "probe_only": bool(getattr(args, "payment_probe_only", False)),
-    }
+    kwargs = _payment_route_kwargs(args, route, include_plan=True)
+    kwargs["probe_only"] = bool(getattr(args, "payment_probe_only", False))
     if route["target_country"]:
         kwargs["target_country"] = route["target_country"]
     if route["checkout_country"]:
@@ -920,22 +945,7 @@ def extract_payment_link(args: Any, context: PaymentCommandContext) -> None:
         **kwargs,
     )
     if method == "paypal" and result.get("ok") and result.get("url"):
-        try:
-            from ..paypal.authorization_queue import enqueue_paypal_ba_authorization
-
-            queued = enqueue_paypal_ba_authorization(
-                email=str(getattr(args, "email", None) or ""),
-                approval_url=str(result.get("url") or ""),
-                batch_id=str(getattr(args, "payment_batch_id", None) or ""),
-            )
-            result["authorization_queued"] = True
-            result["authorization_queue_id"] = queued.get("id", "")
-            result["authorization_status"] = queued.get("status", "pending")
-        except ValueError as exc:
-            # The link itself is valid; report *why* no authorization was queued
-            # instead of silently omitting the fields the batch view reads.
-            result["authorization_queued"] = False
-            result["authorization_error"] = str(exc)
+        _queue_paypal_authorization(args, result)
     _emit(json.dumps(result, ensure_ascii=False, indent=2))
     if not result.get("ok"):
         raise SystemExit(3)

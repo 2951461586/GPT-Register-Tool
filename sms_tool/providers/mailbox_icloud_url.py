@@ -29,9 +29,9 @@ _NATIVE_YANGYANG_API_PATHS = getattr(_NATIVE_ICLOUD_HTML, "_yangyang_api_paths",
 _NATIVE_PARSE_CARD_MESSAGES = getattr(_NATIVE_ICLOUD_HTML, "_parse_card_messages", None)
 _NATIVE_PARSE_GENERIC_HTML_MESSAGES = getattr(_NATIVE_ICLOUD_HTML, "_parse_generic_html_messages", None)
 
-from ..mailbox.mail_otp import extract_otp_from_text, message_received_ts
-from ..mailbox.errors import MailboxEndpointUnavailableError
-from ..mailbox.quarantine import (
+from ..mailbox_vocab.mail_otp import extract_otp_from_text, message_received_ts
+from ..mailbox_vocab.errors import MailboxEndpointUnavailableError
+from ..mailbox_vocab.quarantine import (
     TRANSIENT_AUTH_INVALID_COOLDOWN_SECONDS,
     raise_if_mailbox_quarantined,
     record_mailbox_auth_invalid,

@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from sms_tool.mailbox import quarantine as quarantine
+from sms_tool.mailbox_vocab import quarantine as quarantine
 from sms_tool.mailbox.errors import MailboxEndpointUnavailableError
 from sms_tool.mailbox.poll import _poll_otp_with_settle
 from sms_tool.mailbox.types import MailboxAccount

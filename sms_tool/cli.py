@@ -211,10 +211,6 @@ def _load_heavy_deps() -> None:
             run_email = _re2
 
 
-def _registration_proxy_lane(registration_driver: object = None) -> str:
-    return cli_dispatch.registration_proxy_lane(registration_driver, CFG)
-
-
 def _configured_registration_proxy(registration_driver: object = None, tracker=None) -> str:
     return cli_dispatch.configured_registration_proxy(CFG, registration_driver, tracker=tracker)
 

@@ -13,10 +13,11 @@ use tokio::time::timeout;
 
 use crate::config::{host_matches_blocked, PoolConfig, UpstreamSpec};
 use crate::protocol::{
-    build_socks5_reply, connect_through_chain, format_utc_iso8601, read_socks5_target,
-    read_userpass_credentials, TargetAddr, AUTH_NO_AUTH, AUTH_SUCCESS, AUTH_USERPASS, CMD_CONNECT,
-    REP_ADDR_NOT_SUPPORTED, REP_CMD_NOT_SUPPORTED, REP_CONN_REFUSED, REP_GENERAL_FAILURE,
-    REP_NOT_ALLOWED, REP_SUCCEEDED, SOCKS5_VER, USERPASS_VER,
+    build_socks5_reply, connect_through_chain, format_utc_iso8601, probe_edge_through_upstream,
+    read_socks5_target, read_userpass_credentials, TargetAddr, UpstreamStream, AUTH_NO_AUTH,
+    AUTH_SUCCESS, AUTH_USERPASS, CMD_CONNECT, REP_ADDR_NOT_SUPPORTED, REP_CMD_NOT_SUPPORTED,
+    REP_CONN_REFUSED, REP_GENERAL_FAILURE, REP_NOT_ALLOWED, REP_SUCCEEDED, SOCKS5_VER,
+    USERPASS_VER,
 };
 
 const MAX_DEST_STATS: usize = 512;
@@ -463,7 +464,7 @@ impl ProxyPoolState {
             total_errors: self.total_errors.load(Ordering::Relaxed),
             blocked_connections: self.blocked_connections.load(Ordering::Relaxed),
             sticky_sessions: guard.sticky_sessions.len(),
-            health_probe: "tunnel",
+            health_probe: if self.config.health_edge_probe { "edge" } else { "tunnel" },
             upstreams: guard
                 .upstreams
                 .iter()
@@ -690,7 +691,7 @@ async fn handle_socks_client(mut client: TcpStream, state: Arc<ProxyPoolState>) 
     let hop = state.config.hop_proxy.as_ref();
     let upstream_total = state.upstream_count();
     let is_pinned = session_key.starts_with("pin-");
-    let mut connected: Option<(usize, TcpStream)> = None;
+    let mut connected: Option<(usize, UpstreamStream)> = None;
 
     if upstream_total == 1 || is_pinned {
         let max_attempts = 1 + state.config.connect_retries;
@@ -767,7 +768,7 @@ async fn handle_socks_client(mut client: TcpStream, state: Arc<ProxyPoolState>) 
         client.write_all(&build_socks5_reply(REP_SUCCEEDED)).await?;
         client.flush().await?;
         let (mut cr, mut cw) = client.into_split();
-        let (mut ur, mut uw) = upstream_stream.into_split();
+        let (mut ur, mut uw) = tokio::io::split(upstream_stream);
         let st_up = Arc::clone(&state);
         let st_dn = Arc::clone(&state);
         let lbl_up = dest_label.clone();
@@ -828,15 +829,28 @@ async fn health_check_loop(state: Arc<ProxyPoolState>, mut shutdown: watch::Rece
                 let Ok(_permit) = permit_sem.acquire_owned().await else {
                     return;
                 };
-                let ok = connect_through_chain(
-                    st.config.hop_proxy.as_ref(),
-                    &upstream,
-                    &tgt,
-                    port,
-                    probe_timeout,
-                )
-                .await
-                .is_ok();
+                let ok = if st.config.health_edge_probe {
+                    probe_edge_through_upstream(
+                        st.config.hop_proxy.as_ref(),
+                        &upstream,
+                        &st.config.health_edge_target_host,
+                        443,
+                        &st.config.health_edge_target_path,
+                        probe_timeout,
+                    )
+                    .await
+                    .ok
+                } else {
+                    connect_through_chain(
+                        st.config.hop_proxy.as_ref(),
+                        &upstream,
+                        &tgt,
+                        port,
+                        probe_timeout,
+                    )
+                    .await
+                    .is_ok()
+                };
                 let (was_healthy, now_healthy, fail_count) = st.apply_health(idx, ok, false);
                 if was_healthy != now_healthy {
                     eprintln!(

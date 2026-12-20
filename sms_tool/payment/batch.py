@@ -103,6 +103,108 @@ def load_payment_matrix(value: Any = None) -> list[dict[str, Any]]:
     return cells
 
 
+def _batch_emit_factory(
+    *,
+    batch_id: str,
+    method: str,
+    probe_only: bool,
+    event_path: Path,
+    run_signature: str,
+    event_lock: threading.Lock,
+    progress: Callable[[dict[str, Any]], None] | None,
+    stage_state: dict[str, dict[str, Any]],
+):
+    """Build the per-account stage emitter (timings + event log + progress)."""
+
+    def emit(account_ref: str, stage: str, status: str = "running", **extra: Any) -> None:
+        now_mono = time.monotonic()
+        state = stage_state.setdefault(
+            account_ref,
+            {"started": now_mono, "stage": "", "stage_started": now_mono, "timings": {}, "last_failed_stage": ""},
+        )
+        if state["stage"] and state["stage"] != stage:
+            state["timings"][state["stage"]] = state["timings"].get(state["stage"], 0) + int(
+                (now_mono - state["stage_started"]) * 1000
+            )
+        if state["stage"] != stage:
+            state["stage"] = stage
+            state["stage_started"] = now_mono
+        if status in {"failed", "error"}:
+            state["last_failed_stage"] = stage
+        if extra.get("account_terminal"):
+            state["timings"][stage] = state["timings"].get(stage, 0) + int((now_mono - state["stage_started"]) * 1000)
+            extra.setdefault("duration_ms", int((now_mono - state["started"]) * 1000))
+            extra.setdefault("last_failed_stage", state["last_failed_stage"])
+            extra.setdefault("stage_timings_ms", dict(state["timings"]))
+        event = {
+            "domain": "payment",
+            "run_id": f"{batch_id}:{account_ref}",
+            "operation": "probe" if probe_only else "extract",
+            "batch_id": batch_id,
+            "method": method,
+            "account_ref": account_ref,
+            "stage": stage,
+            "status": status,
+            **extra,
+        }
+        _append_event(event_path, event, run_signature, event_lock)
+        if progress is not None:
+            progress(event)
+
+    return emit
+
+
+def _batch_checkpoint_factory(
+    *,
+    batch_id: str,
+    method: str,
+    started: float,
+    max_workers: int,
+    probe_only: bool,
+    selected: list[str],
+    ordered: list[dict[str, Any] | None],
+    pending: list[tuple[int, str]],
+    cells: list[dict[str, Any]],
+    report_path: Path,
+    run_signature: str,
+    resume_checkpoint: bool,
+    checkpoint_lock: threading.Lock,
+):
+    """Build the throttled checkpoint writer (terminal states always persist)."""
+    last_checkpoint_write = [0.0]
+
+    def checkpoint(status: str, *, force: bool = False) -> dict[str, Any]:
+        # Rebuilding + rewriting the full report on every future completion made
+        # batch IO O(n²); running checkpoints are throttled to one write per
+        # interval while terminal states always persist. A crash can lose at
+        # most one interval of progress, which resume re-runs by signature.
+        now = time.monotonic()
+        if status == "running" and not force and now - last_checkpoint_write[0] < _CHECKPOINT_MIN_INTERVAL_SECONDS:
+            return {}
+        last_checkpoint_write[0] = now
+        results = [_sanitize_report_value(row) for row in ordered if row is not None]
+        report = _build_report(
+            batch_id=batch_id,
+            method=method,
+            started=started,
+            workers=max_workers,
+            probe_only=probe_only,
+            selected_count=len(selected),
+            results=results,
+            cells=cells,
+            report_path=report_path,
+            status=status,
+            resumed=len(selected) - len(pending),
+            run_signature=run_signature,
+            resume_checkpoint=resume_checkpoint,
+        )
+        with checkpoint_lock:
+            _write_checkpoint(report_path, report)
+        return report
+
+    return checkpoint
+
+
 def run_payment_batch(
     emails: list[str],
     *,
@@ -205,73 +307,31 @@ def run_payment_batch(
         process_gate.release()
         raise
     stage_state: dict[str, dict[str, Any]] = {}
-
-    def emit(account_ref: str, stage: str, status: str = "running", **extra: Any) -> None:
-        now_mono = time.monotonic()
-        state = stage_state.setdefault(
-            account_ref,
-            {"started": now_mono, "stage": "", "stage_started": now_mono, "timings": {}, "last_failed_stage": ""},
-        )
-        if state["stage"] and state["stage"] != stage:
-            state["timings"][state["stage"]] = state["timings"].get(state["stage"], 0) + int(
-                (now_mono - state["stage_started"]) * 1000
-            )
-        if state["stage"] != stage:
-            state["stage"] = stage
-            state["stage_started"] = now_mono
-        if status in {"failed", "error"}:
-            state["last_failed_stage"] = stage
-        if extra.get("account_terminal"):
-            state["timings"][stage] = state["timings"].get(stage, 0) + int((now_mono - state["stage_started"]) * 1000)
-            extra.setdefault("duration_ms", int((now_mono - state["started"]) * 1000))
-            extra.setdefault("last_failed_stage", state["last_failed_stage"])
-            extra.setdefault("stage_timings_ms", dict(state["timings"]))
-        event = {
-            "domain": "payment",
-            "run_id": f"{batch_id}:{account_ref}",
-            "operation": "probe" if probe_only else "extract",
-            "batch_id": batch_id,
-            "method": method,
-            "account_ref": account_ref,
-            "stage": stage,
-            "status": status,
-            **extra,
-        }
-        _append_event(event_path, event, run_signature, event_lock)
-        if progress is not None:
-            progress(event)
-
-    last_checkpoint_write = [0.0]
-
-    def checkpoint(status: str, *, force: bool = False) -> dict[str, Any]:
-        # Rebuilding + rewriting the full report on every future completion made
-        # batch IO O(n²); running checkpoints are throttled to one write per
-        # interval while terminal states always persist. A crash can lose at
-        # most one interval of progress, which resume re-runs by signature.
-        now = time.monotonic()
-        if status == "running" and not force and now - last_checkpoint_write[0] < _CHECKPOINT_MIN_INTERVAL_SECONDS:
-            return {}
-        last_checkpoint_write[0] = now
-        results = [_sanitize_report_value(row) for row in ordered if row is not None]
-        report = _build_report(
-            batch_id=batch_id,
-            method=method,
-            started=started,
-            workers=max_workers,
-            probe_only=probe_only,
-            selected_count=len(selected),
-            results=results,
-            cells=cells,
-            report_path=report_path,
-            status=status,
-            resumed=len(selected) - len(pending),
-            run_signature=run_signature,
-            resume_checkpoint=resume_checkpoint,
-        )
-        with checkpoint_lock:
-            _write_checkpoint(report_path, report)
-        return report
-
+    emit = _batch_emit_factory(
+        batch_id=batch_id,
+        method=method,
+        probe_only=probe_only,
+        event_path=event_path,
+        run_signature=run_signature,
+        event_lock=event_lock,
+        progress=progress,
+        stage_state=stage_state,
+    )
+    checkpoint = _batch_checkpoint_factory(
+        batch_id=batch_id,
+        method=method,
+        started=started,
+        max_workers=max_workers,
+        probe_only=probe_only,
+        selected=selected,
+        ordered=ordered,
+        pending=pending,
+        cells=cells,
+        report_path=report_path,
+        run_signature=run_signature,
+        resume_checkpoint=resume_checkpoint,
+        checkpoint_lock=checkpoint_lock,
+    )
     try:
         if pending:
             checkpoint("running", force=True)

@@ -9,7 +9,7 @@
       "name": "cfworker-html-rs",
       "module": "sms_messaging_rs.cfworker_html",
       "unit": "sms_tool/providers/cfworker_client.py",
-      "cases": 127,
+      "cases": 413,
       "speedup": "4.0×",
       "exports": [
         {
@@ -143,7 +143,7 @@
       "name": "gmail-html-rs",
       "module": "sms_messaging_rs.gmail_html",
       "unit": "sms_tool/providers/mailbox_gmail.py",
-      "cases": 60,
+      "cases": 233,
       "speedup": "2.2×",
       "exports": [
         {
@@ -405,7 +405,7 @@
       "name": "imap-rfc822-parse-rs",
       "module": "sms_messaging_rs.imap_rfc822_parse",
       "unit": "sms_tool/providers/outlook_imap_client.py",
-      "cases": 12,
+      "cases": 161,
       "speedup": "5.4×",
       "exports": [
         {
@@ -473,13 +473,13 @@
     {
       "name": "mail-otp-rs",
       "module": "sms_messaging_rs.mail_otp",
-      "unit": "sms_tool/mailbox/mail_otp.py",
+      "unit": "sms_tool/mailbox_vocab/mail_otp.py",
       "cases": 356,
       "speedup": "6.9×",
       "exports": [
         {
           "name": "_extract_otp_from_text",
-          "file": "sms_tool/mailbox/mail_otp.py",
+          "file": "sms_tool/mailbox_vocab/mail_otp.py",
           "line": 46,
           "params": [
             {
@@ -497,7 +497,7 @@
         },
         {
           "name": "_looks_fake_otp_context",
-          "file": "sms_tool/mailbox/mail_otp.py",
+          "file": "sms_tool/mailbox_vocab/mail_otp.py",
           "line": 195,
           "params": [
             {
@@ -515,7 +515,7 @@
         },
         {
           "name": "_message_looks_fake_otp_noise",
-          "file": "sms_tool/mailbox/mail_otp.py",
+          "file": "sms_tool/mailbox_vocab/mail_otp.py",
           "line": 202,
           "params": [
             {
@@ -533,7 +533,7 @@
         },
         {
           "name": "pick_latest_otp_candidate",
-          "file": "sms_tool/mailbox/mail_otp.py",
+          "file": "sms_tool/mailbox_vocab/mail_otp.py",
           "line": 170,
           "params": [
             {
@@ -611,9 +611,41 @@
       "name": "mailbox-parsers-rs",
       "module": "sms_messaging_rs.mailbox_parsers",
       "unit": "sms_tool/mailbox/parsers.py",
-      "cases": 4,
+      "cases": 323,
       "speedup": "9.5×",
       "exports": [
+        {
+          "name": "parse_mailbox_pool_line",
+          "file": "sms_tool/mailbox/parsers.py",
+          "line": 345,
+          "params": [
+            {
+              "name": "line",
+              "ts_type": "string",
+              "optional": false,
+              "rest": false
+            },
+            {
+              "name": "source_path",
+              "ts_type": "string",
+              "optional": true,
+              "rest": false,
+              "default": "''"
+            },
+            {
+              "name": "line_no",
+              "ts_type": "int",
+              "optional": true,
+              "rest": false,
+              "default": "0"
+            }
+          ],
+          "returns": "unknown",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
         {
           "name": "_parse_mailbox_pool_text",
           "file": "sms_tool/mailbox/parsers.py",
@@ -730,7 +762,7 @@
       "name": "sms-code-rs",
       "module": "sms_messaging_rs.sms_code",
       "unit": "sms_tool/phone/sms_utils.py",
-      "cases": 58,
+      "cases": 216,
       "speedup": "2.4×",
       "exports": [
         {

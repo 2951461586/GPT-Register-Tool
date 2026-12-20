@@ -221,26 +221,14 @@ class PaymentRoutePlanner:
 
         return rotate_proxy_session(proxy, expected)
 
-    def plan(
+    def _stage_configs(
         self,
-        payment_method: Any,
+        values: Mapping[str, Any],
+        routing_method_cfg: Mapping[str, Any],
         *,
-        options: Mapping[str, Any] | None = None,
-        default_proxy: Any = None,
-        pool_offset: int = 0,
-        select_proxies: bool = True,
-    ) -> PaymentRoutePlan:
-        method = normalize_payment_method(payment_method, default_for_blank=False)
-        if not method:
-            raise ValueError(f"unsupported payment method: {payment_method}")
-        values = dict(options or {})
-        automatic_country = bool(values.get("auto_proxy_country"))
-        method_cfg = method_payment_config(self.config, method)
-        profile = payment_flow_profile(method, method_cfg)
-        shared_override = self._proxy_value(values.get("proxy"))
-        default = self._proxy_value(default_proxy or values.get("proxy"))
-        countries = self._countries(method, method_cfg, values)
-        self._validate_countries(method, countries, values)
+        automatic_country: bool,
+    ) -> dict[str, Any]:
+        """Merge configured + explicit stage routing maps into one view."""
         _raw_countries_value: object = values.get("stage_proxy_countries")
         raw_explicit_countries: Mapping[str, Any] = (
             _raw_countries_value if not automatic_country and isinstance(_raw_countries_value, Mapping) else {}
@@ -250,21 +238,6 @@ class PaymentRoutePlanner:
             for key, value in raw_explicit_countries.items()
             if normalize_payment_stage(key) and str(value or "").strip()
         }
-        coercions: list[dict[str, Any]] = []
-        if method == "gopay":
-            original = countries.get("approve") or "JP"
-            countries["approve"], changed = coerce_approve_country(method, original)
-            if changed:
-                coercions.append({"field": "approve_country", "original": original, "coerced": countries["approve"]})
-        injected_transport = values.get("transport") is not None
-        ignore_configured_routes = injected_transport or bool(shared_override)
-        routing_method_cfg = {} if ignore_configured_routes else method_cfg
-        named_pools = {} if ignore_configured_routes else self._named_pools()
-        groups = self._legacy_groups(
-            routing_method_cfg,
-            values,
-            default,
-        )
         _raw_stage_routes: object = routing_method_cfg.get("stage_routes")
         stage_routes: Mapping = _raw_stage_routes if isinstance(_raw_stage_routes, Mapping) else {}
         _raw_explicit_stage_routes: object = values.get("stage_routes")
@@ -302,7 +275,187 @@ class PaymentRoutePlanner:
             )
             or checkout_scalar
         )
-        scalar_groups = {"checkout": checkout_scalar, "approve": approve_scalar}
+        return {
+            "explicit_countries": explicit_countries,
+            "stage_routes": stage_routes,
+            "stage_pools": stage_pools,
+            "configured_stage_proxies": configured_stage_proxies,
+            "explicit_stage_proxies": explicit_stage_proxies,
+            "scalar_groups": {"checkout": checkout_scalar, "approve": approve_scalar},
+        }
+
+    def _stage_pool(
+        self,
+        stage: str,
+        *,
+        route_cfg: Mapping[str, Any],
+        explicit: str,
+        explicit_pool: list[str],
+        stage_pools: Mapping[str, Any],
+        named_pools: Mapping[str, tuple[str, ...]],
+        groups: Mapping[str, tuple[str, ...]],
+        configured_stage_proxies: Mapping[str, Any],
+        routing_method_cfg: Mapping[str, Any],
+        default: str,
+    ) -> tuple[list[str], str]:
+        """Pick the candidate pool + group name for one stage."""
+        group_name = str(route_cfg.get("pool") or _DEFAULT_GROUP_BY_STAGE.get(stage) or "checkout").strip()
+        if explicit_pool:
+            pool = explicit_pool
+            group_name = _DEFAULT_GROUP_BY_STAGE.get(stage, group_name)
+        elif explicit:
+            pool = [explicit]
+            group_name = f"explicit:{stage}"
+        else:
+            pool = parse_proxy_pool(route_cfg.get("proxies"))
+            if not pool:
+                pool = parse_proxy_pool(stage_pools.get(stage))
+            if not pool and group_name in named_pools:
+                pool = list(named_pools[group_name])
+        if not pool:
+            pool = list(groups.get(group_name) or ())
+        if not pool:
+            configured = self._explicit_stage_proxy(
+                stage,
+                configured_stage_proxies,
+                {},
+                routing_method_cfg,
+            )
+            if configured:
+                pool = [configured]
+                group_name = f"configured:{stage}"
+        if not pool and default:
+            pool = [default]
+            group_name = "default"
+        return pool, group_name
+
+    def _select_stage_proxy(
+        self,
+        stage: str,
+        *,
+        pool: list[str],
+        group_name: str,
+        expected: str,
+        session_policy: str,
+        explicit: str,
+        countries: Mapping[str, str],
+        scalar_groups: Mapping[str, str],
+        values: Mapping[str, Any],
+        default: str,
+        pool_offset: int,
+        select_proxies: bool,
+        selected_by_group: dict[tuple[str, str], str],
+        rotated_sessions: dict[tuple[str, str], str],
+        route_cfg: Mapping[str, Any],
+        routing_method_cfg: Mapping[str, Any],
+        shared_override: str,
+    ) -> tuple[str, list[dict[str, Any]]]:
+        """Choose (and country-rotate) the proxy for one stage."""
+        selection_stage = group_name if group_name in {"checkout", "approve"} else stage
+        selection_expected = (
+            countries.get(selection_stage, expected) if selection_stage in {"checkout", "approve"} else expected
+        )
+        reuse_key = (
+            group_name,
+            selection_expected if session_policy == "sticky_country" else "",
+        )
+        chosen_base = selected_by_group.get(reuse_key, "")
+        stage_attempts: list[dict[str, Any]] = []
+        scalar_group = False
+        if not chosen_base:
+            ordered = list(pool)
+            if ordered and pool_offset:
+                offset = pool_offset % len(ordered)
+                ordered = ordered[offset:] + ordered[:offset]
+            explicit_seed = bool(values.get("proxy") or values.get("checkout_proxy"))
+            scalar_group = (
+                len(ordered) == 1
+                and bool(scalar_groups.get(group_name))
+                and self._proxy_value(ordered[0]) == scalar_groups[group_name]
+            )
+            should_probe = bool(ordered) and (
+                select_proxies
+                and not group_name.startswith("explicit:")
+                and not group_name.startswith("configured:")
+                and not scalar_group
+                and not (explicit_seed and len(ordered) == 1 and self._proxy_value(ordered[0]) == default)
+            )
+            if should_probe:
+                chosen_base, stage_attempts = self._select_proxy(
+                    ordered,
+                    selection_expected,
+                    selection_stage,
+                )
+                if not chosen_base:
+                    raise RuntimeError(f"payment_{selection_stage}_proxy_pool_unavailable")
+            elif ordered:
+                chosen_base = ordered[0]
+            if chosen_base:
+                selected_by_group[reuse_key] = chosen_base
+        chosen = chosen_base
+        _raw_configured_countries: object = routing_method_cfg.get("stage_proxy_countries")
+        configured_countries: Mapping = (
+            _raw_configured_countries if isinstance(_raw_configured_countries, Mapping) else {}
+        )
+        _loop_countries_raw: object = values.get("stage_proxy_countries")
+        loop_explicit_countries: Mapping = _loop_countries_raw if isinstance(_loop_countries_raw, Mapping) else {}
+        country_requested = bool(
+            route_cfg.get("country")
+            or configured_countries.get(stage)
+            or loop_explicit_countries.get(stage)
+            or (
+                stage in {PaymentStage.AUTH_GATE.value, PaymentStage.CHECKOUT.value}
+                and (values.get("checkout_country") or values.get("target_country"))
+            )
+            or (stage == PaymentStage.APPROVE.value and values.get("approve_country"))
+        )
+        scalar_route = bool(explicit) or scalar_group or group_name.startswith("configured:") or bool(shared_override)
+        if chosen and expected and (country_requested or not scalar_route):
+            rotation_key = (chosen, expected)
+            chosen = rotated_sessions.get(rotation_key)
+            if not chosen:
+                chosen = self._rotate_proxy(chosen_base, expected)
+                rotated_sessions[rotation_key] = chosen
+        return chosen, stage_attempts
+
+    def plan(
+        self,
+        payment_method: Any,
+        *,
+        options: Mapping[str, Any] | None = None,
+        default_proxy: Any = None,
+        pool_offset: int = 0,
+        select_proxies: bool = True,
+    ) -> PaymentRoutePlan:
+        method = normalize_payment_method(payment_method, default_for_blank=False)
+        if not method:
+            raise ValueError(f"unsupported payment method: {payment_method}")
+        values = dict(options or {})
+        automatic_country = bool(values.get("auto_proxy_country"))
+        method_cfg = method_payment_config(self.config, method)
+        profile = payment_flow_profile(method, method_cfg)
+        shared_override = self._proxy_value(values.get("proxy"))
+        default = self._proxy_value(default_proxy or values.get("proxy"))
+        countries = self._countries(method, method_cfg, values)
+        self._validate_countries(method, countries, values)
+        coercions: list[dict[str, Any]] = []
+        if method == "gopay":
+            original = countries.get("approve") or "JP"
+            countries["approve"], changed = coerce_approve_country(method, original)
+            if changed:
+                coercions.append({"field": "approve_country", "original": original, "coerced": countries["approve"]})
+        injected_transport = values.get("transport") is not None
+        ignore_configured_routes = injected_transport or bool(shared_override)
+        routing_method_cfg = {} if ignore_configured_routes else method_cfg
+        named_pools = {} if ignore_configured_routes else self._named_pools()
+        groups = self._legacy_groups(routing_method_cfg, values, default)
+        cfg = self._stage_configs(values, routing_method_cfg, automatic_country=automatic_country)
+        explicit_countries = cfg["explicit_countries"]
+        stage_routes = cfg["stage_routes"]
+        stage_pools = cfg["stage_pools"]
+        configured_stage_proxies = cfg["configured_stage_proxies"]
+        explicit_stage_proxies = cfg["explicit_stage_proxies"]
+        scalar_groups = cfg["scalar_groups"]
 
         routes: dict[str, StageRoute] = {}
         selected: dict[str, str] = {}
@@ -317,36 +470,20 @@ class PaymentRoutePlanner:
             route_cfg: Mapping[str, Any] = (
                 _route_raw if isinstance(_route_raw, Mapping) else ({"pool": _route_raw} if _route_raw else {})
             )
-            group_name = str(route_cfg.get("pool") or _DEFAULT_GROUP_BY_STAGE.get(stage) or "checkout").strip()
             explicit = self._explicit_stage_proxy(stage, explicit_stage_proxies, values, {})
             explicit_pool = self._first_pool(values, keys=LEGACY_POOL_KEYS.get(stage, ()))
-            if explicit_pool:
-                pool = explicit_pool
-                group_name = _DEFAULT_GROUP_BY_STAGE.get(stage, group_name)
-            elif explicit:
-                pool = [explicit]
-                group_name = f"explicit:{stage}"
-            else:
-                pool = parse_proxy_pool(route_cfg.get("proxies"))
-                if not pool:
-                    pool = parse_proxy_pool(stage_pools.get(stage))
-                if not pool and group_name in named_pools:
-                    pool = list(named_pools[group_name])
-            if not pool:
-                pool = list(groups.get(group_name) or ())
-            if not pool:
-                configured = self._explicit_stage_proxy(
-                    stage,
-                    configured_stage_proxies,
-                    {},
-                    routing_method_cfg,
-                )
-                if configured:
-                    pool = [configured]
-                    group_name = f"configured:{stage}"
-            if not pool and default:
-                pool = [default]
-                group_name = "default"
+            pool, group_name = self._stage_pool(
+                stage,
+                route_cfg=route_cfg,
+                explicit=explicit,
+                explicit_pool=explicit_pool,
+                stage_pools=stage_pools,
+                named_pools=named_pools,
+                groups=groups,
+                configured_stage_proxies=configured_stage_proxies,
+                routing_method_cfg=routing_method_cfg,
+                default=default,
+            )
             expected = (
                 str(
                     explicit_countries.get(stage)
@@ -359,81 +496,29 @@ class PaymentRoutePlanner:
             )
             session_policy = str(route_cfg.get("session_policy") or "sticky_flow").strip()
             failure_policy = str(route_cfg.get("failure_policy") or "rotate_before_side_effect").strip()
-            route = StageRoute(stage, group_name, tuple(pool), expected, session_policy, failure_policy)
-            routes[stage] = route
+            routes[stage] = StageRoute(stage, group_name, tuple(pool), expected, session_policy, failure_policy)
             if not pool:
                 selected[stage] = ""
                 continue
-            selection_stage = group_name if group_name in {"checkout", "approve"} else stage
-            selection_expected = (
-                countries.get(selection_stage, expected) if selection_stage in {"checkout", "approve"} else expected
+            chosen, stage_attempts = self._select_stage_proxy(
+                stage,
+                pool=pool,
+                group_name=group_name,
+                expected=expected,
+                session_policy=session_policy,
+                explicit=explicit,
+                countries=countries,
+                scalar_groups=scalar_groups,
+                values=values,
+                default=default,
+                pool_offset=pool_offset,
+                select_proxies=select_proxies,
+                selected_by_group=selected_by_group,
+                rotated_sessions=rotated_sessions,
+                route_cfg=route_cfg,
+                routing_method_cfg=routing_method_cfg,
+                shared_override=shared_override,
             )
-            reuse_key = (
-                group_name,
-                selection_expected if session_policy == "sticky_country" else "",
-            )
-            chosen_base = selected_by_group.get(reuse_key, "")
-            stage_attempts: list[dict[str, Any]] = []
-            scalar_group = False
-            if not chosen_base:
-                ordered = list(pool)
-                if ordered and pool_offset:
-                    # ``pool_offset`` is declared ``int`` on ``plan()``; the old
-                    # ``int(pool_offset)`` was redundant and looked like an
-                    # unguarded numeric parse to the scanner.
-                    offset = pool_offset % len(ordered)
-                    ordered = ordered[offset:] + ordered[:offset]
-                explicit_seed = bool(values.get("proxy") or values.get("checkout_proxy"))
-                scalar_group = (
-                    len(ordered) == 1
-                    and bool(scalar_groups.get(group_name))
-                    and self._proxy_value(ordered[0]) == scalar_groups[group_name]
-                )
-                should_probe = bool(ordered) and (
-                    select_proxies
-                    and not group_name.startswith("explicit:")
-                    and not group_name.startswith("configured:")
-                    and not scalar_group
-                    and not (explicit_seed and len(ordered) == 1 and self._proxy_value(ordered[0]) == default)
-                )
-                if should_probe:
-                    chosen_base, stage_attempts = self._select_proxy(
-                        ordered,
-                        selection_expected,
-                        selection_stage,
-                    )
-                    if not chosen_base:
-                        raise RuntimeError(f"payment_{selection_stage}_proxy_pool_unavailable")
-                elif ordered:
-                    chosen_base = ordered[0]
-                if chosen_base:
-                    selected_by_group[reuse_key] = chosen_base
-            chosen = chosen_base
-            _raw_configured_countries: object = routing_method_cfg.get("stage_proxy_countries")
-            configured_countries: Mapping = (
-                _raw_configured_countries if isinstance(_raw_configured_countries, Mapping) else {}
-            )
-            _loop_countries_raw: object = values.get("stage_proxy_countries")
-            loop_explicit_countries: Mapping = _loop_countries_raw if isinstance(_loop_countries_raw, Mapping) else {}
-            country_requested = bool(
-                route_cfg.get("country")
-                or configured_countries.get(stage)
-                or loop_explicit_countries.get(stage)
-                or (
-                    stage in {PaymentStage.AUTH_GATE.value, PaymentStage.CHECKOUT.value}
-                    and (values.get("checkout_country") or values.get("target_country"))
-                )
-                or (stage == PaymentStage.APPROVE.value and values.get("approve_country"))
-            )
-            scalar_route = (
-                bool(explicit) or scalar_group or group_name.startswith("configured:") or bool(shared_override)
-            )
-            if chosen and expected and (country_requested or not scalar_route):
-                rotation_key = (chosen, expected)
-                chosen = rotated_sessions.get(rotation_key)
-                if not chosen:
-                    chosen = self._rotate_proxy(chosen_base, expected)
-                    rotated_sessions[rotation_key] = chosen
             selected[stage] = chosen
             attempts[stage] = tuple(stage_attempts)
 

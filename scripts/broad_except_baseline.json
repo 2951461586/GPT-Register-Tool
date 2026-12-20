@@ -130,8 +130,16 @@
       "silent": 0
     },
     "sms_tool/commands/registration.py": {
-      "broad": 7,
+      "broad": 1,
+      "silent": 0
+    },
+    "sms_tool/commands/registration_persist.py": {
+      "broad": 4,
       "silent": 1
+    },
+    "sms_tool/commands/registration_promotion.py": {
+      "broad": 2,
+      "silent": 0
     },
     "sms_tool/config/loader.py": {
       "broad": 3,
@@ -177,24 +185,20 @@
       "broad": 1,
       "silent": 1
     },
-    "sms_tool/mailbox/mail_otp.py": {
-      "broad": 1,
+    "sms_tool/mailbox/config.py": {
+      "broad": 3,
       "silent": 0
     },
     "sms_tool/mailbox/poll.py": {
       "broad": 1,
       "silent": 0
     },
-    "sms_tool/mailbox/quarantine.py": {
-      "broad": 1,
-      "silent": 1
+    "sms_tool/mailbox/polling.py": {
+      "broad": 6,
+      "silent": 0
     },
     "sms_tool/mailbox/reclaim.py": {
       "broad": 1,
-      "silent": 0
-    },
-    "sms_tool/mailbox/router.py": {
-      "broad": 9,
       "silent": 0
     },
     "sms_tool/mailbox/service.py": {
@@ -204,6 +208,14 @@
     "sms_tool/mailbox/strategies.py": {
       "broad": 1,
       "silent": 0
+    },
+    "sms_tool/mailbox_vocab/mail_otp.py": {
+      "broad": 1,
+      "silent": 0
+    },
+    "sms_tool/mailbox_vocab/quarantine.py": {
+      "broad": 1,
+      "silent": 1
     },
     "sms_tool/observability/diagnostics.py": {
       "broad": 2,
@@ -230,11 +242,15 @@
       "silent": 0
     },
     "sms_tool/payment/capability.py": {
-      "broad": 13,
+      "broad": 10,
       "silent": 0
     },
     "sms_tool/payment/capability_browser.py": {
       "broad": 5,
+      "silent": 0
+    },
+    "sms_tool/payment/capability_paypal.py": {
+      "broad": 3,
       "silent": 0
     },
     "sms_tool/payment/executor.py": {
@@ -270,7 +286,19 @@
       "silent": 0
     },
     "sms_tool/paypal/extract.py": {
-      "broad": 11,
+      "broad": 2,
+      "silent": 0
+    },
+    "sms_tool/paypal/extract_approve.py": {
+      "broad": 3,
+      "silent": 0
+    },
+    "sms_tool/paypal/extract_checkout.py": {
+      "broad": 5,
+      "silent": 0
+    },
+    "sms_tool/paypal/extract_proxy.py": {
+      "broad": 1,
       "silent": 0
     },
     "sms_tool/paypal/flow_steps.py": {

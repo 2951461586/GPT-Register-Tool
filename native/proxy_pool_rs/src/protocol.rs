@@ -1,8 +1,10 @@
 use base64::Engine;
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
@@ -61,6 +63,72 @@ impl TargetAddr {
             other => format!("{}:{port}", other.host_string()),
         }
     }
+}
+
+/// A dialled upstream connection: plain TCP or TLS (for `https://` proxies).
+///
+/// TLS is recursive because the engine can wrap twice: a `https://` hop proxy
+/// is TLS to the hop, then the tunnel to a `https://` upstream is TLS again.
+pub enum UpstreamStream {
+    Plain(TcpStream),
+    Tls(Box<tokio_native_tls::TlsStream<UpstreamStream>>),
+}
+
+impl AsyncRead for UpstreamStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        match &mut *self {
+            UpstreamStream::Plain(stream) => Pin::new(stream).poll_read(cx, buf),
+            UpstreamStream::Tls(stream) => Pin::new(stream.as_mut()).poll_read(cx, buf),
+        }
+    }
+}
+
+impl AsyncWrite for UpstreamStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        match &mut *self {
+            UpstreamStream::Plain(stream) => Pin::new(stream).poll_write(cx, buf),
+            UpstreamStream::Tls(stream) => Pin::new(stream.as_mut()).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match &mut *self {
+            UpstreamStream::Plain(stream) => Pin::new(stream).poll_flush(cx),
+            UpstreamStream::Tls(stream) => Pin::new(stream.as_mut()).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match &mut *self {
+            UpstreamStream::Plain(stream) => Pin::new(stream).poll_shutdown(cx),
+            UpstreamStream::Tls(stream) => Pin::new(stream.as_mut()).poll_shutdown(cx),
+        }
+    }
+}
+
+async fn wrap_tls(stream: UpstreamStream, domain: &str) -> io::Result<UpstreamStream> {
+    let connector = native_tls::TlsConnector::builder()
+        .build()
+        .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("tls connector: {e}")))?;
+    let connector = tokio_native_tls::TlsConnector::from(connector);
+    let tls = connector
+        .connect(domain, stream)
+        .await
+        .map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::Other,
+                format!("upstream TLS handshake failed: {e}"),
+            )
+        })?;
+    Ok(UpstreamStream::Tls(Box::new(tls)))
 }
 
 pub fn build_socks5_reply(reply: u8) -> [u8; 10] {
@@ -355,7 +423,7 @@ pub async fn tunnel_on_stream<S: AsyncRead + AsyncWrite + Unpin>(
     connect_timeout: Duration,
 ) -> io::Result<()> {
     match upstream.scheme.as_str() {
-        "http" => {
+        "http" | "https" => {
             http_connect_upstream_handshake(stream, upstream, target, dest_port, connect_timeout)
                 .await
         }
@@ -374,26 +442,34 @@ pub async fn connect_through_upstream(
     target: &TargetAddr,
     dest_port: u16,
     connect_timeout: Duration,
-) -> io::Result<TcpStream> {
+) -> io::Result<UpstreamStream> {
     connect_through_chain(None, upstream, target, dest_port, connect_timeout).await
 }
 
 /// Dial `target:dest_port` directly through `upstream`, or chained through `hop -> upstream`.
+///
+/// A `https://` upstream (or hop) wraps the connection to that proxy in TLS
+/// before its CONNECT handshake, matching the Python engine's
+/// ``asyncio.open_connection(..., ssl=upstream.scheme == "https")``.
 pub async fn connect_through_chain(
     hop: Option<&UpstreamSpec>,
     upstream: &UpstreamSpec,
     target: &TargetAddr,
     dest_port: u16,
     connect_timeout: Duration,
-) -> io::Result<TcpStream> {
+) -> io::Result<UpstreamStream> {
     let first = hop.unwrap_or(upstream);
-    let mut stream = timeout(
+    let tcp = timeout(
         connect_timeout,
         TcpStream::connect((first.host.as_str(), first.port)),
     )
     .await
     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "upstream TCP connect timeout"))??;
-    let _ = stream.set_nodelay(true);
+    let _ = tcp.set_nodelay(true);
+    let mut stream = UpstreamStream::Plain(tcp);
+    if first.scheme.eq_ignore_ascii_case("https") {
+        stream = wrap_tls(stream, &first.host).await?;
+    }
 
     if let Some(hop_spec) = hop {
         let up_target = TargetAddr::from_host(&upstream.host);
@@ -405,6 +481,9 @@ pub async fn connect_through_chain(
             connect_timeout,
         )
         .await?;
+        if upstream.scheme.eq_ignore_ascii_case("https") {
+            stream = wrap_tls(stream, &upstream.host).await?;
+        }
     }
     tunnel_on_stream(&mut stream, upstream, target, dest_port, connect_timeout).await?;
     Ok(stream)
@@ -435,4 +514,167 @@ pub fn format_utc_iso8601(ts: SystemTime) -> String {
         y += 1;
     }
     format!("{y:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}.{micros:06}+00:00")
+}
+
+
+// ── edge health probe (--health-edge-probe) ─────────────────────────────────
+//
+// Mirrors ``sms_tool/proxy/edge_probe.py::probe_openai_edge`` + the kernel's
+// ``classify_edge_response``: tunnel to the ChatGPT edge, TLS, one anonymous
+// ``GET /login`` and classify the reply. Only ``clean`` counts as healthy.
+
+pub const EDGE_BODY_LIMIT: usize = 65536;
+pub const EDGE_CLEAN: &str = "clean";
+pub const EDGE_BLOCKED: &str = "blocked";
+pub const EDGE_DEGRADED: &str = "degraded";
+pub const EDGE_DEAD: &str = "dead";
+
+/// Pinned to ``sms_tool/kernel/error_classification.py::_CHALLENGE_MARKERS``.
+pub const EDGE_CHALLENGE_MARKERS: [&str; 7] = [
+    "cf-chl",
+    "cf_chl",
+    "cf-mitigated",
+    "challenge-platform",
+    "just a moment",
+    "attention required",
+    "enable javascript and cookies to continue",
+];
+
+pub fn classify_edge_response(status_code: u16, body: &str, headers: &str) -> &'static str {
+    if status_code == 0 {
+        return EDGE_DEAD;
+    }
+    let text: String = body.chars().take(EDGE_BODY_LIMIT).collect::<String>().to_lowercase();
+    let headers_lower = headers.to_lowercase();
+    let challenge = EDGE_CHALLENGE_MARKERS
+        .iter()
+        .any(|marker| text.contains(marker) || headers_lower.contains(marker));
+    if status_code == 403 {
+        return EDGE_BLOCKED;
+    }
+    if challenge && status_code >= 400 {
+        return EDGE_BLOCKED;
+    }
+    if (200..400).contains(&status_code) {
+        return EDGE_CLEAN;
+    }
+    if status_code == 401 || status_code == 429 {
+        return EDGE_CLEAN;
+    }
+    EDGE_DEGRADED
+}
+
+pub struct EdgeProbeOutcome {
+    pub ok: bool,
+    pub detail: String,
+}
+
+async fn read_http_response(stream: &mut UpstreamStream) -> io::Result<(u16, String, String)> {
+    let mut raw: Vec<u8> = Vec::with_capacity(4096);
+    let mut buf = [0u8; 2048];
+    // Read until the header terminator (or a bounded 64 KB).
+    while raw.len() < EDGE_BODY_LIMIT {
+        let n = stream.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        raw.extend_from_slice(&buf[..n]);
+        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&raw[..pos]).into_owned();
+            let mut lines = head.lines();
+            let status_line = lines.next().unwrap_or("");
+            let status_code = status_line
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.parse::<u16>().ok())
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "unparsable edge status"))?;
+            let headers = head.to_lowercase();
+            let mut body = String::from_utf8_lossy(&raw[pos + 4..]).into_owned();
+            let mut remaining = EDGE_BODY_LIMIT.saturating_sub(raw.len());
+            while remaining > 0 && body.len() < EDGE_BODY_LIMIT {
+                let want = remaining.min(buf.len());
+                let n = stream.read(&mut buf[..want]).await.unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                body.push_str(&String::from_utf8_lossy(&buf[..n]));
+                remaining = remaining.saturating_sub(n);
+            }
+            if body.len() > EDGE_BODY_LIMIT {
+                body.truncate(EDGE_BODY_LIMIT);
+            }
+            return Ok((status_code, body, headers));
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::UnexpectedEof,
+        "edge response ended before headers",
+    ))
+}
+
+/// Probe the ChatGPT edge through one upstream; returns ``(healthy, detail)``.
+pub async fn probe_edge_through_upstream(
+    hop: Option<&UpstreamSpec>,
+    upstream: &UpstreamSpec,
+    host: &str,
+    port: u16,
+    path: &str,
+    timeout_budget: Duration,
+) -> EdgeProbeOutcome {
+    let fut = async {
+        let target = TargetAddr::from_host(host);
+        let mut stream = connect_through_chain(hop, upstream, &target, port, timeout_budget).await?;
+        stream = wrap_tls(stream, host).await?;
+        let request = format!(
+            "GET {path} HTTP/1.1\r\nHost: {host}\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language: en-US,en;q=0.9\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await?;
+        stream.flush().await?;
+        read_http_response(&mut stream).await
+    };
+    match timeout(timeout_budget, fut).await {
+        Ok(Ok((status_code, body, headers))) => {
+            let status = classify_edge_response(status_code, &body, &headers);
+            if status == EDGE_CLEAN {
+                EdgeProbeOutcome {
+                    ok: true,
+                    detail: String::new(),
+                }
+            } else {
+                let mut detail = format!("edge:{status}:http_{status_code}");
+                if status == EDGE_BLOCKED {
+                    detail.push_str(":cloudflare");
+                }
+                EdgeProbeOutcome {
+                    ok: false,
+                    detail,
+                }
+            }
+        }
+        Ok(Err(exc)) => EdgeProbeOutcome {
+            ok: false,
+            detail: format!("edge:dead:{exc}"),
+        },
+        Err(_) => EdgeProbeOutcome {
+            ok: false,
+            detail: "edge:dead:timeout".to_string(),
+        },
+    }
+}
+
+#[cfg(test)]
+mod edge_probe_tests {
+    use super::*;
+
+    #[test]
+    fn classify_edge_response_matches_kernel_vocabulary() {
+        assert_eq!(classify_edge_response(200, "ok", ""), EDGE_CLEAN);
+        assert_eq!(classify_edge_response(302, "", ""), EDGE_CLEAN);
+        assert_eq!(classify_edge_response(403, "", ""), EDGE_BLOCKED);
+        assert_eq!(classify_edge_response(503, "just a moment", ""), EDGE_BLOCKED);
+        assert_eq!(classify_edge_response(429, "rate limited", ""), EDGE_CLEAN);
+        assert_eq!(classify_edge_response(502, "bad gateway", ""), EDGE_DEGRADED);
+        assert_eq!(classify_edge_response(200, "cf-chl", ""), EDGE_CLEAN);
+        assert_eq!(classify_edge_response(0, "", ""), EDGE_DEAD);
+    }
 }

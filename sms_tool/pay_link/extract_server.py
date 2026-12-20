@@ -30,9 +30,9 @@ from typing import Any, Callable, Mapping
 from urllib.parse import urlencode, urlparse
 
 import requests
-from requests.adapters import HTTPAdapter
 
 from ..kernel.native_loader import load_native_module
+from ._provider_http import pooled_session
 from .base import _LOGGER, _as_bool, _config_data, _protocol_cfg, _redact_sensitive_text, safe_int
 
 _REAL_REQUESTS_POST = requests.post
@@ -41,15 +41,7 @@ _HTTP_SESSION_LOCAL = threading.local()
 
 
 def _pooled_http_session() -> requests.Session:
-    session = getattr(_HTTP_SESSION_LOCAL, "session", None)
-    if isinstance(session, requests.Session):
-        return session
-    created = requests.Session()
-    adapter = HTTPAdapter(pool_connections=8, pool_maxsize=16)
-    created.mount("https://", adapter)
-    created.mount("http://", adapter)
-    _HTTP_SESSION_LOCAL.session = created
-    return created
+    return pooled_session(_HTTP_SESSION_LOCAL, pool_connections=8, pool_maxsize=16)
 
 
 _NATIVE_EXTRACT_SERVER_PARSE = load_native_module(

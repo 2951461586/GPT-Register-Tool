@@ -13,6 +13,7 @@ import pytest
 from sms_tool.accounts import account_promotion
 from sms_tool.auth_flow import password_step
 from sms_tool.proxy import bridge
+from sms_tool.proxy import bridge_native
 from sms_tool.registration_drivers.browser_flow import recovery
 from sms_tool.session import refresh as session_refresh
 from sms_tool.transport import endpoints
@@ -109,7 +110,7 @@ def test_auth_password_step_rust_matches_python_fallback(monkeypatch: pytest.Mon
 
 
 def test_proxy_bridge_parse_rust_matches_python_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    if bridge._NATIVE_PROXY_BRIDGE_PARSE is None:
+    if bridge_native._NATIVE_PROXY_BRIDGE_PARSE is None:
         pytest.skip("proxy-bridge-parse-rs native extension not built in this environment")
 
     host_samples = [
@@ -152,8 +153,8 @@ def test_proxy_bridge_parse_rust_matches_python_fallback(monkeypatch: pytest.Mon
     with pytest.raises(ValueError):
         bridge._addr_type("bad\x00host")
 
-    monkeypatch.setattr(bridge, "_NATIVE_ADDR_TYPE", None)
-    monkeypatch.setattr(bridge, "_NATIVE_HOST_MATCHES_BLOCKED", None)
+    monkeypatch.setattr(bridge_native, "_NATIVE_ADDR_TYPE", None)
+    monkeypatch.setattr(bridge_native, "_NATIVE_HOST_MATCHES_BLOCKED", None)
 
     assert rust_atyp == [bridge._addr_type(h) for h in host_samples]
     assert rust_blocked == [bridge._host_matches_blocked(h, r) for h, r in block_samples]

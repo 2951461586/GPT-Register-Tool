@@ -53,11 +53,29 @@ job: the account table's 优惠状态 column is built from `raw_json`, not from 
 column.
 
 So the read is not wasteful -- it is doing work the table needs. Making it lean
-requires **materializing those six derived fields as columns** (computed on
-write, backfilled for existing rows, and refreshed on every probe that mutates
-the session), which is a schema change with a backfill and a drift risk, not a
+requires **materializing those derived fields as columns** (computed on write,
+backfilled for existing rows, and refreshed on every probe that mutates the
+session), which is a schema change with a backfill and a drift risk, not a
 query tweak. Deferred as its own task; the measurement above is what justifies
 it.
+
+**Landed 2026-12-20 (deep scan D10).** The derived fields are now
+materialized columns on ``accounts`` (schema version 3): ``promotion_status``,
+``promotion_state``, ``promotion_updated_at``, ``at_probe_status_code``,
+``at_probe_updated_at``, ``payment_qualification_display``,
+``payment_qualification_state``, ``imported_status``, ``paypal_amount``,
+``team_trial_eligible``, ``team_trial_state`` and ``identity_json``. The
+single derivation owner is ``sms_tool/kernel/session_derived.py``;
+``store.accounts.upsert_account`` and every ``store.markers`` probe write
+recompute them from the same ``raw_json`` payload they store, and
+``_ensure_extra_columns`` backfills existing rows once when the columns are
+first added. ``desktop/read.py`` projects the columns without ``raw_json``
+when ``include_session=False`` (the desktop list / delta path) and only
+parses ``raw_json`` for detail reads (``include_session=True``) or the
+sanitized session snapshot. Drift is pinned by
+``tests/accounts/test_account_derived_columns.py``: list read payload equals
+detail read payload for every derived key, and a list read never parses
+``raw_json``.
 
 ## Reading a failure
 
@@ -74,3 +92,25 @@ it.
 Only add a ceiling when the number is stable on an idle machine and its
 regression mode is known. Prefer a structural assertion (a module absence, a
 payload shape) over a stopwatch when both would catch the same defect.
+
+
+### Materialized-column re-measurement (2026-12-20, local machine)
+
+Measured on a copy of the local `runtime/accounts.sqlite3` (`1,840` rows,
+`26.9 MB` of `raw_json`; timings are medians of 5 runs, warm row caches):
+
+| Path | Time |
+| --- | ---: |
+| `SELECT * FROM accounts ORDER BY updated_at DESC` | 210.8 ms |
+| projection of every column except `raw_json` (the list read now projects columns) | 103.4 ms |
+| `desktop.read.read_accounts(include_session=False)` (materialized-column path) | 243.0 ms |
+| `desktop.read.read_accounts(include_session=True)` (parses raw_json for sessions) | 314.8 ms |
+
+The list path is ~24% faster end-to-end than the session-parsing path on the same
+database and never touches `raw_json`; drift between columns and `raw_json` is pinned by
+`tests/accounts/test_account_derived_columns.py`. The two scripts that still write
+`raw_json` directly were audited: `scripts/repair_stale_probe_markers.py` only strips
+duplicate probe copies while preserving the probe verdict (the derived columns do not
+change), and `scripts/batch_enable_2fa.py` only writes `totp_secret` /
+`twofa_enrolled_at` / `twofa_enroll_error` (none feed the derived columns). A test
+covers the probe-strip case explicitly.

@@ -244,3 +244,15 @@ API 基址默认 `https://seashore.lol`，路径前缀 `/api`：
 > （返回 `kind: "team"`）；发布者（submit/tasks）仍未用真实 `PBK-`/`YTL-` CDK 实跑过。
 > 服务端改版后以实际为准，需同步更新 `sms_tool/pay_link/seashore.py` 与
 > `tests/payment/test_seashore.py`。
+
+
+## Third-party provider HTTP sessions
+
+Both third-party provider clients (`pay_link/extract_server.py` for the CDK
+extract server and `pay_link/seashore.py` for Seashore) use plain `requests`
+with the system TLS store through the shared per-thread pool owner
+`pay_link/_provider_http.py::pooled_session`. This is intentional: those hosts
+are not Cloudflare-fronted OpenAI targets, so they do not use `payment.wire` /
+`curl_cffi` or the browser-fingerprint stack. Each provider keeps its own
+`threading.local` slot (extract server pool 8/16, Seashore pool 4/8), so a test
+patch on one provider's session never leaks into the other.

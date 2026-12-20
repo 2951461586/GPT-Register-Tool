@@ -20,4 +20,3 @@ pub mod session_converter;
 pub mod session_refresh_parse;
 pub mod store_normalize;
 pub mod sub2api_parse;
-pub mod wham_usage;

@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any, Mapping, Protocol
 
-from ..kernel.native_loader import load_native_module
 from ..transport import endpoints
 
-_NATIVE_PAYMENT_CAPABILITY_PARSE = load_native_module(
-    "sms-payment-rs",
-    "sms_payment_rs.payment_capability_parse",
-    "RUST_ANYTHING_UNIT_PAYMENT_CAPABILITY_PARSE",
+from .capability_paypal import paypal_capability_probe as _paypal_capability_probe
+from .capability_results import (
+    CapabilityProbeError,
+    _safe_error,
 )
-_NATIVE_REDACT_CAPABILITY_ERROR = getattr(_NATIVE_PAYMENT_CAPABILITY_PARSE, "_redact_capability_error", None)
+from .capability_results import (
+    _redact_capability_error as _redact_capability_error,
+)
+from .capability_results import (  # noqa: F401
+    capability_probe_failure,
+)
 from . import wire as _payment_wire
-from .errors import error_code_of, error_stage_of, retryable_flag
 from .checkout_contract import (
     CHECKOUT_PATH,
     CHECKOUT_URL,
@@ -51,25 +53,6 @@ class PaymentCapabilityTransport(Protocol):
         proxy: str,
         timeout: int,
     ) -> dict[str, Any]: ...
-
-
-class CapabilityProbeError(RuntimeError):
-    def __init__(
-        self,
-        message: str,
-        *,
-        error_code: str,
-        error_stage: str,
-        retryable: bool,
-        status: str = "failed",
-        http_status: int = 0,
-    ) -> None:
-        super().__init__(message)
-        self.error_code = error_code
-        self.error_stage = error_stage
-        self.retryable = retryable
-        self.status = status
-        self.http_status = http_status
 
 
 class ChatGPTStripeCapabilityTransport:
@@ -365,44 +348,114 @@ def build_capability_probe_result(
     return result
 
 
-def capability_probe_failure(
-    payment_method: Any,
-    exc: BaseException,
+def _resolve_probe_device_context(context: dict[str, Any]) -> dict[str, Any]:
+    """Validate the three device-id sources and fill in the missing one."""
+    device_id = str(context.get("device_id") or "").strip()
+    oai_did = str(context.get("oai_did") or "").strip()
+    cookie_did = next(
+        (
+            part.partition("=")[2].strip().strip('"')
+            for part in str(context.get("cookie_header") or "").split(";")
+            if part.partition("=")[0].strip().lower() == "oai-did"
+        ),
+        "",
+    )
+    if len({value for value in (device_id, oai_did, cookie_did) if value}) > 1:
+        raise CapabilityProbeError(
+            "Checkout device identity conflicts with account cookie",
+            error_code="checkout_identity_mismatch",
+            error_stage="checkout_create",
+            retryable=False,
+        )
+    if not device_id and (oai_did or cookie_did):
+        context["device_id"] = oai_did or cookie_did
+    return context
+
+
+def _probe_read_evidence(
+    wire: PaymentCapabilityTransport,
+    contract: CheckoutRequestContract,
+    checkout: Any,
     *,
-    error_stage: str = "capability_probe",
-    default_error_code: str = "payment_method_capability_probe_failed",
+    access_token: str,
+    context: dict[str, Any],
+    checkout_proxy_text: str,
+    stripe_proxy_text: str,
+    timeout: int,
+) -> tuple[dict[str, Any], str, list[str]]:
+    """Read the capability evidence for an opened Checkout (custom or Stripe)."""
+    evidence_sources: list[str] = []
+    if checkout.checkout_session_id.startswith("oaics_"):
+        custom_reader = getattr(wire, "custom_checkout_session", None)
+        if custom_reader is None:
+            raise CapabilityProbeError(
+                "custom checkout reader unavailable",
+                error_code="custom_checkout_unavailable",
+                error_stage="custom_checkout",
+                retryable=False,
+                status="unknown",
+            )
+        init_payload = custom_reader(
+            contract,
+            checkout,
+            access_token=access_token,
+            auth_context=context,
+            proxy=checkout_proxy_text,
+            timeout=max(5, int(timeout or 45)),
+        )
+        if StripeCapabilityEvidence.from_payload(init_payload).payment_method_types:
+            evidence_sources.append("custom_checkout")
+        return init_payload, "oaics", evidence_sources
+    init_payload = wire.stripe_init(
+        contract,
+        checkout,
+        proxy=stripe_proxy_text,
+        timeout=max(5, int(timeout or 45)),
+    )
+    if StripeCapabilityEvidence.from_payload(init_payload).payment_method_types:
+        evidence_sources.append("stripe_init")
+    elements: Any = {}
+    elements_reader = getattr(wire, "stripe_elements", None)
+    if elements_reader is not None:
+        try:
+            elements = elements_reader(
+                contract,
+                checkout,
+                init_payload,
+                proxy=stripe_proxy_text,
+                timeout=min(12, max(5, int(timeout or 45))),
+            )
+        except Exception:
+            # Elements is supplemental. An explicit init method remains
+            # evidence even if the optional session read fails.
+            elements = {}
+    if isinstance(elements, dict) and StripeCapabilityEvidence.from_payload(elements).payment_method_types:
+        evidence_sources.append("stripe_elements")
+        init_payload = {"init": init_payload, "elements": elements}
+    return init_payload, "stripe", evidence_sources
+
+
+def _probe_error_result(
+    base: dict[str, Any],
+    exc: CapabilityProbeError,
+    *,
+    signal: Mapping[str, Any],
+    fallback_used: bool,
 ) -> dict[str, Any]:
-    """Return the probe contract for a failure that never created a Checkout.
-
-    The probe result shape is owned here, so the route-planning arm of
-    :func:`sms_tool.pay_link.core.probe_payment_method` and the PayPal fallback
-    cannot drift into two shapes. ``status`` follows the retry flag: a
-    retryable failure is ``unknown`` (nothing was learned about the method), a
-    non-retryable one is ``failed``.
-
-    ``retryable`` defaults to **False** because the callers are validation and
-    proxy-setup failures: an unsupported method or an unavailable pool is not
-    fixed by retrying the same request.
-    """
-    method = str(payment_method or "").strip().lower()
-    error_code = error_code_of(exc, default_error_code)
-    stage = error_stage_of(exc, error_stage)
-    retryable = retryable_flag(exc, False)
-    return {
-        "ok": False,
-        "operation": "payment_method_capability_probe",
-        "payment_method": method,
-        "status": "unknown" if retryable else "failed",
-        "classification": "unknown",
-        "decision": error_code,
-        "eligible": None,
-        "method_available": None,
-        "conclusive": False,
-        "error": _safe_error(exc),
-        "error_code": error_code,
-        "error_stage": stage,
-        "retryable": retryable,
+    result = {
+        **base,
+        "status": exc.status,
+        "error": str(exc),
+        "error_code": exc.error_code,
+        "error_stage": exc.error_stage,
+        "retryable": exc.retryable,
     }
+    if exc.http_status:
+        result["http_status"] = exc.http_status
+    result["fallback_used"] = fallback_used
+    if signal:
+        result["payment_methods_signal"] = dict(signal)
+    return result
 
 
 def payment_method_capability_probe(
@@ -478,32 +531,14 @@ def payment_method_capability_probe(
     signal: dict[str, Any] = {}
     fallback_used = False
     checkout_proxy_text = _proxy_text(checkout_proxy or proxy)
+    stripe_proxy_text = _proxy_text(stripe_init_proxy or provider_proxy or proxy)
     try:
         checkout_timeout = max(5, int(timeout or 45))
     except (TypeError, ValueError):
         checkout_timeout = 45
     try:
-        context = dict(auth_context) if isinstance(auth_context, dict) else {}
+        context = _resolve_probe_device_context(dict(auth_context) if isinstance(auth_context, dict) else {})
         signal_reader = getattr(transport or ChatGPTStripeCapabilityTransport(), "payment_methods_signal", None)
-        device_id = str(context.get("device_id") or "").strip()
-        oai_did = str(context.get("oai_did") or "").strip()
-        cookie_did = next(
-            (
-                part.partition("=")[2].strip().strip('"')
-                for part in str(context.get("cookie_header") or "").split(";")
-                if part.partition("=")[0].strip().lower() == "oai-did"
-            ),
-            "",
-        )
-        if len({value for value in (device_id, oai_did, cookie_did) if value}) > 1:
-            raise CapabilityProbeError(
-                "Checkout device identity conflicts with account cookie",
-                error_code="checkout_identity_mismatch",
-                error_stage="checkout_create",
-                retryable=False,
-            )
-        if not device_id and (oai_did or cookie_did):
-            context["device_id"] = oai_did or cookie_did
         contract = CheckoutRequestContract.for_payment_method(
             method,
             billing_country=billing_country or checkout_country,
@@ -520,7 +555,7 @@ def payment_method_capability_probe(
                 raw_signal = signal_reader(
                     access_token=str(access_token).strip(),
                     auth_context=context,
-                    proxy=_proxy_text(checkout_proxy or proxy),
+                    proxy=checkout_proxy_text,
                     timeout=max(5, int(timeout or 45)),
                 )
             except Exception:
@@ -552,56 +587,16 @@ def payment_method_capability_probe(
             )
             wire = fallback_transport
             fallback_used = True
-        evidence_sources: list[str] = []
-        if checkout.checkout_session_id.startswith("oaics_"):
-            custom_reader = getattr(wire, "custom_checkout_session", None)
-            if custom_reader is None:
-                raise CapabilityProbeError(
-                    "custom checkout reader unavailable",
-                    error_code="custom_checkout_unavailable",
-                    error_stage="custom_checkout",
-                    retryable=False,
-                    status="unknown",
-                )
-            init_payload = custom_reader(
-                contract,
-                checkout,
-                access_token=str(access_token).strip(),
-                auth_context=context,
-                proxy=_proxy_text(checkout_proxy or proxy),
-                timeout=max(5, int(timeout or 45)),
-            )
-            if StripeCapabilityEvidence.from_payload(init_payload).payment_method_types:
-                evidence_sources.append("custom_checkout")
-            checkout_kind = "oaics"
-        else:
-            init_payload = wire.stripe_init(
-                contract,
-                checkout,
-                proxy=_proxy_text(stripe_init_proxy or provider_proxy or proxy),
-                timeout=max(5, int(timeout or 45)),
-            )
-            if StripeCapabilityEvidence.from_payload(init_payload).payment_method_types:
-                evidence_sources.append("stripe_init")
-            elements = {}
-            elements_reader = getattr(wire, "stripe_elements", None)
-            if elements_reader is not None:
-                try:
-                    elements = elements_reader(
-                        contract,
-                        checkout,
-                        init_payload,
-                        proxy=_proxy_text(stripe_init_proxy or provider_proxy or proxy),
-                        timeout=min(12, max(5, int(timeout or 45))),
-                    )
-                except Exception:
-                    # Elements is supplemental. An explicit init method remains
-                    # evidence even if the optional session read fails.
-                    elements = {}
-            if isinstance(elements, dict) and StripeCapabilityEvidence.from_payload(elements).payment_method_types:
-                evidence_sources.append("stripe_elements")
-                init_payload = {"init": init_payload, "elements": elements}
-            checkout_kind = "stripe"
+        init_payload, checkout_kind, evidence_sources = _probe_read_evidence(
+            wire,
+            contract,
+            checkout,
+            access_token=str(access_token).strip(),
+            context=context,
+            checkout_proxy_text=checkout_proxy_text,
+            stripe_proxy_text=stripe_proxy_text,
+            timeout=int(timeout or 45),
+        )
         evidence = StripeCapabilityEvidence.from_payload(init_payload, fallback_currency=contract.currency)
         result = build_capability_probe_result(
             contract,
@@ -618,20 +613,7 @@ def payment_method_capability_probe(
                 result["one_click_trial_eligible"] = signal["one_click_trial_eligible"]
         return result
     except CapabilityProbeError as exc:
-        result = {
-            **base,
-            "status": exc.status,
-            "error": str(exc),
-            "error_code": exc.error_code,
-            "error_stage": exc.error_stage,
-            "retryable": exc.retryable,
-        }
-        if exc.http_status:
-            result["http_status"] = exc.http_status
-        result["fallback_used"] = fallback_used
-        if signal:
-            result["payment_methods_signal"] = signal
-        return result
+        return _probe_error_result(base, exc, signal=signal, fallback_used=fallback_used)
     except CheckoutContractError as exc:
         return {
             **base,
@@ -783,178 +765,3 @@ def _read_payment_methods_signal(
 def _should_try_fallback(exc: CapabilityProbeError) -> bool:
     """True for the risk-block/transport failures a browser session can bypass."""
     return exc.error_code == "checkout_risk_blocked" or bool(exc.retryable)
-
-
-def _paypal_probe_failure(exc: BaseException) -> dict[str, Any]:
-    """Normalise a failed PayPal capability probe into the shared result shape.
-
-    Extracted from the ``except`` handler so the handler itself stays free of
-    boolean operators (``no-boolean-in-except`` scans the whole clause body).
-    """
-    return capability_probe_failure(
-        "paypal",
-        exc,
-        default_error_code="paypal_capability_probe_failed",
-    )
-
-
-def _paypal_capability_probe(
-    *,
-    access_token: str,
-    auth_context: dict[str, Any],
-    checkout_proxy: str,
-    provider_proxy: str,
-    stripe_init_proxy: str,
-    payment_method_proxy: str,
-    confirm_proxy: str,
-    approve_proxy: str,
-    promotion_proxy: str,
-    target_country: str,
-    checkout_country: str,
-    promo_campaign_id: str,
-    require_zero: bool,
-    stage_proxy_countries: Mapping[str, str] | None,
-    timeout: int,
-) -> dict[str, Any]:
-    """Probe PayPal capability on a disposable Checkout before side effects.
-
-    The probe deliberately applies the promo to its own Checkout before
-    Stripe init. The production flow remains standard Checkout -> confirm ->
-    approve -> promo; this probe only answers whether the account can reach a
-    zero-due PayPal offer without creating a payment method or approval.
-    """
-    try:
-        from ..paypal.extract import PPLinkExtractor
-
-        extractor = PPLinkExtractor(
-            access_token=access_token,
-            checkout_proxy=checkout_proxy,
-            provider_proxy=provider_proxy,
-            stripe_init_proxy=stripe_init_proxy,
-            payment_method_proxy=payment_method_proxy,
-            confirm_proxy=confirm_proxy,
-            approve_proxy=approve_proxy,
-            promotion_proxy=promotion_proxy,
-            target_country=str(target_country or "US").upper(),
-            checkout_country=str(checkout_country or target_country or "US").upper(),
-            require_zero=bool(require_zero),
-            promo_campaign_id=promo_campaign_id,
-            stage_proxy_countries=dict(stage_proxy_countries or {}),
-            max_stage_retries=1,
-            max_checkout_retries=1,
-            proxy_state=None,
-            cookie_header=str(auth_context.get("cookie_header") or ""),
-            device_id=str(auth_context.get("oai_did") or auth_context.get("device_id") or ""),
-        )
-        try:
-            checkout = extractor._create_checkout()
-        except Exception as exc:
-            raise CapabilityProbeError(
-                _safe_error(exc),
-                error_code="checkout_transport_failed",
-                error_stage="checkout_create",
-                retryable=True,
-                status="unknown",
-            ) from exc
-        cs_id = str(checkout.get("cs_id") or "")
-        entity = str(checkout.get("processor_entity") or "")
-        if cs_id.startswith("oaics_"):
-            return {
-                "ok": True,
-                "operation": "payment_method_capability_probe",
-                "payment_method": "paypal",
-                "status": "completed",
-                "classification": "eligible",
-                "decision": "paypal_capability_available",
-                "eligible": True,
-                "method_available": True,
-                "conclusive": True,
-                "checkout_country": extractor.checkout_country,
-                "checkout_session_present": True,
-                "probe_checkout_kind": "oaics",
-                "retryable": False,
-            }
-        if not extractor.enable_promotion or not extractor.checkout_update_promotion(cs_id, entity):
-            return {
-                "ok": True,
-                "operation": "payment_method_capability_probe",
-                "payment_method": "paypal",
-                "status": "completed",
-                "classification": "ineligible",
-                "decision": "promotion_unavailable",
-                "eligible": False,
-                "method_available": True,
-                "conclusive": True,
-                "checkout_country": extractor.checkout_country,
-                "checkout_session_present": True,
-                "probe_checkout_kind": "stripe",
-                "retryable": False,
-            }
-        try:
-            init = extractor._stripe_init(cs_id, enforce_zero=True)
-        except Exception as exc:
-            raise CapabilityProbeError(
-                _safe_error(exc),
-                error_code="stripe_init_transport_failed",
-                error_stage="stripe_init",
-                retryable=True,
-                status="unknown",
-            ) from exc
-        methods = [str(item).lower() for item in (init.get("payment_method_types") or [])]
-        if methods and "paypal" not in methods:
-            return {
-                "ok": True,
-                "operation": "payment_method_capability_probe",
-                "payment_method": "paypal",
-                "status": "completed",
-                "classification": "ineligible",
-                "decision": "payment_method_unavailable",
-                "eligible": False,
-                "method_available": False,
-                "conclusive": True,
-                "payment_method_types": methods,
-                "checkout_country": extractor.checkout_country,
-                "checkout_session_present": True,
-                "probe_checkout_kind": "stripe",
-                "retryable": False,
-            }
-        amount_info = _amount_from_init(init)
-        return {
-            "ok": True,
-            "operation": "payment_method_capability_probe",
-            "payment_method": "paypal",
-            "status": "completed",
-            "classification": "eligible",
-            "decision": "paypal_zero_due_available",
-            "eligible": True,
-            "method_available": True,
-            "conclusive": True,
-            "amount": amount_info.get("amount"),
-            "currency": amount_info.get("currency") or extractor.checkout_currency,
-            "payment_method_types": methods,
-            "checkout_country": extractor.checkout_country,
-            "checkout_session_present": True,
-            "probe_checkout_kind": "stripe",
-            "retryable": False,
-        }
-    except Exception as exc:
-        return _paypal_probe_failure(exc)
-
-
-def _amount_from_init(init: Mapping[str, Any]) -> dict[str, Any]:
-    from .pp_link_helpers import stripe_amount_details
-
-    return stripe_amount_details(dict(init or {}))
-
-
-def _redact_capability_error(text: Any) -> str:
-    if _NATIVE_REDACT_CAPABILITY_ERROR is not None and isinstance(text, (str, type(None))):
-        return str(_NATIVE_REDACT_CAPABILITY_ERROR(text))
-    cleaned = str(text or "")
-    cleaned = re.sub(r"(?i)((?:https?|socks5h?|socks4a?)://)[^/@\s]+:[^/@\s]+@", r"\1***:***@", cleaned)
-    cleaned = re.sub(r"(?i)bearer\s+[A-Za-z0-9._~+/-]+", "Bearer [REDACTED]", cleaned)
-    return cleaned[:500]
-
-
-def _safe_error(exc: BaseException) -> str:
-    return _redact_capability_error(str(exc or type(exc).__name__))

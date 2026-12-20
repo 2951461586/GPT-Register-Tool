@@ -12,7 +12,7 @@ import requests as http_requests
 from ..config import current_config_data
 from ..kernel.paths import project_path, runtime_file
 from ..kernel.sanitizer import mask_otp
-from ..mailbox.types import MailboxAccount
+from ..mailbox_vocab.types import MailboxAccount
 from ..proxy.health import ProxyHealthTracker
 from . import ports
 from .mailbox_remail_state import (
@@ -772,6 +772,127 @@ def _remail_otp_poll_interval():
         return 1.0
 
 
+def _remail_poll_interval(base_interval: float, elapsed: float) -> float:
+    """Graduated adaptive poll interval: base (<5s) -> 1.5x cap 2s (5-15s) -> 3s cap."""
+    if elapsed < 5:
+        return base_interval
+    if elapsed < 15:
+        return min(base_interval * 1.5, 2.0)
+    return min(base_interval * 3, 3.0)
+
+
+def _remail_structured_otp_code(
+    mailbox,
+    items,
+    *,
+    keyword: str,
+    issued_after_unix: int,
+    excluded_otps,
+    seen_message_id: str,
+) -> str:
+    """Fast path: newest trusted structured ``verificationCode`` in raw pickup items."""
+    best_code = ""
+    best_ts = 0
+    keywords = [part.strip().lower() for part in str(keyword or "").split("|") if part.strip()]
+    excluded = {str(value or "").strip() for value in (excluded_otps or ())}
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        msg_id = str(item.get("id") or "").strip()
+        if seen_message_id and msg_id == seen_message_id:
+            continue
+        code = _trusted_structured_remail_code(mailbox, item)
+        if not code or code in excluded:
+            continue
+        if keyword:
+            subject_lc = str(item.get("subject") or "").lower()
+            # ReMail returns localized subjects with broken encoding for some
+            # Outlook orders; a verified structured code from an exact OpenAI
+            # sender remains authoritative.
+            if keywords and not any(p in subject_lc for p in keywords) and "chatgpt" not in subject_lc:
+                continue
+        recv_ts = _remail_item_received_ts(item)
+        if issued_after_unix > 0 and recv_ts and recv_ts < issued_after_unix:
+            continue
+        if recv_ts >= best_ts:
+            best_code = code
+            best_ts = recv_ts
+    return best_code
+
+
+def _remail_poll_code(
+    mailbox,
+    raw_response,
+    *,
+    keyword: str,
+    issued_after_unix: int,
+    excluded_otps,
+    seen_message_id: str,
+    subject_keyword,
+) -> str | None:
+    """Return the newest OTP from one pickup response (structured fast path, then fallback)."""
+    items = (raw_response or {}).get("items") if isinstance(raw_response, dict) else []
+    code = _remail_structured_otp_code(
+        mailbox,
+        items,
+        keyword=keyword,
+        issued_after_unix=issued_after_unix,
+        excluded_otps=excluded_otps,
+        seen_message_id=seen_message_id,
+    )
+    if code:
+        return code
+    normalized = [_normalize_remail_message(item) for item in (items or [])]
+    candidate = _latest_remail_otp_candidate(
+        mailbox,
+        normalized,
+        keyword=keyword,
+        issued_after_unix=issued_after_unix,
+        excluded_otps=excluded_otps,
+    )
+    return candidate["otp"] if candidate else None
+
+
+def _remail_next_poll_interval(
+    interval: float,
+    fetch_state: dict,
+    prev_safe_error: str,
+    prev_last_received_at: str,
+    base_interval: float,
+) -> tuple[float, str, str]:
+    """Apply server rate-limit hint, fetch status and unchanged-mail backoff."""
+    server_delay = fetch_state.get("next_allowed_delay", 0.0)
+    if server_delay > 0:
+        interval = max(interval, min(server_delay, 5.0))
+    interval, prev_safe_error = _fetch_state_interval(interval, fetch_state, prev_safe_error)
+    current_last_received = fetch_state.get("last_received_at", "")
+    if prev_last_received_at and current_last_received == prev_last_received_at:
+        interval = max(interval, min(base_interval * 1.5, 2.0))
+    return interval, prev_safe_error, current_last_received
+
+
+def _remail_poll_proxy_candidates(proxy, proxy_candidates):
+    """Deduplicated, health-ranked server proxy candidates (``(candidates, tracker)``)."""
+    candidates = [str(item or "").strip() for item in (proxy_candidates or ()) if str(item or "").strip()]
+    if proxy and proxy not in candidates:
+        candidates.insert(0, str(proxy).strip())
+    if not candidates:
+        candidates = [str(proxy or "").strip()]
+    try:
+        tracker = _remail_proxy_tracker()
+        candidates = tracker.rank(candidates)
+    except Exception:
+        tracker = None
+    return candidates, tracker
+
+
+def _remail_rotate_proxy(candidates: list[str], proxy_index: int) -> tuple[int, Any]:
+    if len(candidates) <= 1:
+        return proxy_index, candidates[proxy_index] if candidates else ""
+    proxy_index = (proxy_index + 1) % len(candidates)
+    return proxy_index, candidates[proxy_index]
+
+
 def _poll_remail_otp(
     mailbox,
     subject_keyword="",
@@ -802,16 +923,7 @@ def _poll_remail_otp(
     excluded = {str(value or "").strip() for value in (excluded_otps or ())}
     seen_message_id = str(getattr(mailbox, "seen_message_id", "") or "").strip()
     start_time = deadline - timeout
-    candidates = [str(item or "").strip() for item in (proxy_candidates or ()) if str(item or "").strip()]
-    if proxy and proxy not in candidates:
-        candidates.insert(0, str(proxy).strip())
-    if not candidates:
-        candidates = [str(proxy or "").strip()]
-    try:
-        tracker = _remail_proxy_tracker()
-        candidates = tracker.rank(candidates)
-    except Exception:
-        tracker = None
+    candidates, tracker = _remail_poll_proxy_candidates(proxy, proxy_candidates)
     proxy_index = 0
     active_proxy: Any = candidates[proxy_index] if candidates else proxy
     transport_failures = 0
@@ -828,9 +940,7 @@ def _poll_remail_otp(
             transport_failures = 1
             if tracker is not None and active_proxy:
                 tracker.record(active_proxy, ok=False, error=exc.detail or str(exc))
-            if len(candidates) > 1:
-                proxy_index = (proxy_index + 1) % len(candidates)
-                active_proxy = candidates[proxy_index]
+            proxy_index, active_proxy = _remail_rotate_proxy(candidates, proxy_index)
             wait = _remail_transport_backoff(0)
             print(
                 f"[remail preflight failed; retry proxy={redact_proxy_url(active_proxy, empty_placeholder='DIRECT')} "
@@ -839,91 +949,34 @@ def _poll_remail_otp(
             time.sleep(min(wait, max(0.0, deadline - time.time())))
 
     # Initial settle delay: let the OTP email arrive before first poll.
-    # Based on batch data, OTPs typically arrive in 3-10s; a 1s delay
-    # avoids one wasted API call without meaningfully slowing detection.
     time.sleep(min(base_interval, 1.0))
 
     prev_last_received_at = ""
     prev_safe_error = ""
 
     while time.time() < deadline:
-        # Graduated adaptive interval
-        elapsed = time.time() - start_time
-        if elapsed < 5:
-            interval = base_interval
-        elif elapsed < 15:
-            interval = min(base_interval * 1.5, 2.0)
-        else:
-            interval = min(base_interval * 3, 3.0)
+        interval = _remail_poll_interval(base_interval, time.time() - start_time)
         try:
             raw_response = _pickup_remail_messages_with_recovery(mailbox, proxy=active_proxy)
             transport_failures = 0
             if tracker is not None and active_proxy:
                 tracker.record(active_proxy, ok=True)
-            items = (raw_response or {}).get("items") if isinstance(raw_response, dict) else []
             fetch_state = _remail_fetch_state(raw_response)
-
-            # Fast path: check verificationCode directly from raw items
-            best_code = None
-            best_ts = 0
-            for item in items or []:
-                if not isinstance(item, dict):
-                    continue
-                msg_id = str(item.get("id") or "").strip()
-                if seen_message_id and msg_id == seen_message_id:
-                    continue
-                vc = _trusted_structured_remail_code(mailbox, item)
-                if not vc or vc in excluded:
-                    continue
-                # Validate keyword if specified
-                if keyword:
-                    subject_lc = str(item.get("subject") or "").lower()
-                    keywords = [p.strip().lower() for p in str(keyword).split("|") if p.strip()]
-                    # ReMail currently returns localized subjects with broken
-                    # encoding for some Outlook orders. A verified structured
-                    # code from an exact OpenAI sender remains authoritative.
-                    if keywords and not any(p in subject_lc for p in keywords) and "chatgpt" not in subject_lc:
-                        continue
-                # Validate timestamp
-                recv_ts = _remail_item_received_ts(item)
-                if issued_after_unix > 0 and recv_ts and recv_ts < issued_after_unix:
-                    continue
-                # Track the most recent matching code
-                if recv_ts >= best_ts:
-                    best_code = vc
-                    best_ts = recv_ts
-
-            if best_code:
-                print(f" code:{mask_otp(best_code)}!")
-                return best_code
-
-            # Fallback: full normalisation + OTP extraction (without detail
-            # fetches) for messages where verificationCode is absent.
-            normalized = [_normalize_remail_message(item) for item in (items or [])]
-            candidate = _latest_remail_otp_candidate(
+            code = _remail_poll_code(
                 mailbox,
-                normalized,
+                raw_response,
                 keyword=keyword,
                 issued_after_unix=issued_after_unix,
-                excluded_otps=excluded_otps,
+                excluded_otps=excluded,
+                seen_message_id=seen_message_id,
+                subject_keyword=subject_keyword,
             )
-            if candidate:
-                print(f" code:{mask_otp(candidate['otp'])}!")
-                return candidate["otp"]
-
-            # Respect server-side rate limit hint
-            server_delay = fetch_state.get("next_allowed_delay", 0.0)
-            if server_delay > 0:
-                interval = max(interval, min(server_delay, 5.0))
-
-            interval, prev_safe_error = _fetch_state_interval(interval, fetch_state, prev_safe_error)
-
-            # If lastReceivedAt is unchanged, no new email has arrived —
-            # gradually back off to reduce unnecessary API calls.
-            current_last_received = fetch_state.get("last_received_at", "")
-            if prev_last_received_at and current_last_received == prev_last_received_at:
-                interval = max(interval, min(base_interval * 1.5, 2.0))
-            prev_last_received_at = current_last_received
+            if code:
+                print(f" code:{mask_otp(code)}!")
+                return code
+            interval, prev_safe_error, prev_last_received_at = _remail_next_poll_interval(
+                interval, fetch_state, prev_safe_error, prev_last_received_at, base_interval
+            )
         except ReMailCredentialError as exc:
             if exc.code == "mailbox_auth_invalid":
                 record_remail_credential_failure(mailbox, reason=exc.code)
@@ -940,9 +993,7 @@ def _poll_remail_otp(
                     attempts=transport_failures,
                     detail=exc.detail or str(exc),
                 ) from None
-            if len(candidates) > 1:
-                proxy_index = (proxy_index + 1) % len(candidates)
-                active_proxy = candidates[proxy_index]
+            proxy_index, active_proxy = _remail_rotate_proxy(candidates, proxy_index)
             wait = _remail_transport_backoff(transport_failures - 1)
             print(
                 f"[remail poll transport retry {transport_failures}/{_remail_transport_attempts()} "

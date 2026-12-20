@@ -77,7 +77,9 @@ fn _normalize_cfworker_messages(
     filter_mailbox: bool,
     limit: usize,
 ) -> PyResult<Py<PyAny>> {
-    if messages.is_none() {
+    // Python iterates ``messages or ()``: any falsy value (None, 0, False, "",
+    // []) is an empty batch, while a truthy non-iterable still raises TypeError.
+    if !messages.is_truthy()? {
         return Ok(PyList::empty(py).into_any().unbind());
     }
     let mut parsed_msgs = Vec::new();

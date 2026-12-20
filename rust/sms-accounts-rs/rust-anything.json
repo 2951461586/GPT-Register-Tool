@@ -81,7 +81,7 @@
       "name": "account-inspection-rs",
       "module": "sms_accounts_rs.account_inspection",
       "unit": "sms_tool/accounts/account_inspection.py",
-      "cases": 39,
+      "cases": 240,
       "speedup": "2.1×",
       "exports": [
         {
@@ -194,7 +194,7 @@
       "name": "account-recovery-rs",
       "module": "sms_accounts_rs.account_recovery",
       "unit": "sms_tool/accounts/account_recovery.py",
-      "cases": 53,
+      "cases": 225,
       "speedup": "2.3×",
       "exports": [
         {
@@ -293,7 +293,7 @@
       "name": "agent-identity-jwt-rs",
       "module": "sms_accounts_rs.agent_identity_jwt",
       "unit": "sms_tool/importers/agent_identity.py",
-      "cases": 458,
+      "cases": 691,
       "speedup": "2.6×",
       "exports": [
         {
@@ -338,7 +338,7 @@
       "name": "codex-jwt-rs",
       "module": "sms_accounts_rs.codex_jwt",
       "unit": "sms_tool/codex/export.py",
-      "cases": 233,
+      "cases": 462,
       "speedup": "2.4×",
       "exports": [
         {
@@ -437,7 +437,7 @@
       "name": "cpa-classify-rs",
       "module": "sms_accounts_rs.cpa_classify",
       "unit": "sms_tool/importers/cpa.py",
-      "cases": 23,
+      "cases": 192,
       "speedup": "1.7×",
       "exports": [
         {
@@ -464,7 +464,7 @@
       "name": "desktop-read-batch-rs",
       "module": "sms_accounts_rs.desktop_read_batch",
       "unit": "sms_tool/desktop/read.py",
-      "cases": 42,
+      "cases": 344,
       "speedup": "4.9×",
       "exports": [
         {
@@ -637,7 +637,7 @@
       "name": "session-converter-rs",
       "module": "sms_accounts_rs.session_converter",
       "unit": "sms_tool/session/converter.py",
-      "cases": 137,
+      "cases": 423,
       "speedup": "1.9×",
       "exports": [
         {
@@ -860,37 +860,10 @@
       ]
     },
     {
-      "name": "wham-usage-rs",
-      "module": "sms_accounts_rs.wham_usage",
-      "unit": "sms_tool/accounts/wham_usage.py",
-      "cases": 183,
-      "speedup": "1.5×",
-      "exports": [
-        {
-          "name": "parse_wham_usage",
-          "file": "sms_tool/accounts/wham_usage.py",
-          "line": 32,
-          "params": [
-            {
-              "name": "body",
-              "ts_type": "Record<string, unknown> | string | null",
-              "optional": false,
-              "rest": false
-            }
-          ],
-          "returns": "Record<string, unknown> | undefined",
-          "is_async": false,
-          "is_generator": false,
-          "type_params": [],
-          "uses_instanceof": false
-        }
-      ]
-    },
-    {
       "name": "recovery-state-classify-rs",
       "module": "sms_accounts_rs.recovery_state_classify",
       "unit": "sms_tool/accounts/recovery_state.py",
-      "cases": 22,
+      "cases": 254,
       "speedup": "12.4×",
       "exports": [
         {
@@ -971,7 +944,7 @@
       "name": "account-promotion-parse-rs",
       "module": "sms_accounts_rs.account_promotion_parse",
       "unit": "sms_tool/accounts/account_promotion.py",
-      "cases": 18,
+      "cases": 185,
       "speedup": "6.1×",
       "exports": [
         {

@@ -117,10 +117,7 @@ def _wait_for_challenge_clear(page, max_wait_seconds: int = 30, *, poll_interval
     return not _manual_challenge(page)
 
 
-def _quick_auth_state(page) -> str:
-    """Probe the current auth state in one renderer round trip."""
-    try:
-        state = page.evaluate(r"""() => {
+_QUICK_AUTH_STATE_JS = r"""() => {
           const visible = el => !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
             && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
           const inputs = [...document.querySelectorAll('input')].filter(visible);
@@ -144,9 +141,17 @@ def _quick_auth_state(page) -> str:
             passwordAutocomplete: password?.autocomplete || '',
             email: inputs.some(el => String(el.type || '').toLowerCase() === 'email' || attrs(el).includes('autocomplete email'))
           };
-        }""")
-    except Exception:
-        return "unknown"
+        }"""
+
+
+def _classify_auth_snapshot(state: Any) -> str:
+    """Pure reducer: one-shot ``_quick_auth_state`` snapshot -> state token.
+
+    The browser probe is one ``page.evaluate`` round trip returning a plain
+    mapping; the decision itself is a pure function of that mapping (no DOM,
+    no browser) so it can be table-tested without a driver (2026-12-20 deep
+    scan D1).
+    """
     if not isinstance(state, Mapping):
         return "unknown"
     url = str(state.get("url") or "")
@@ -172,6 +177,15 @@ def _quick_auth_state(page) -> str:
     if state.get("email"):
         return "email"
     return "unknown"
+
+
+def _quick_auth_state(page) -> str:
+    """Probe the current auth state in one renderer round trip."""
+    try:
+        state = page.evaluate(_QUICK_AUTH_STATE_JS)
+    except Exception:
+        return "unknown"
+    return _classify_auth_snapshot(state)
 
 
 def _email_verification_route(page: Any) -> bool:

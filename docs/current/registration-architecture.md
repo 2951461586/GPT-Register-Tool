@@ -22,7 +22,23 @@ workflow or a change to persisted state.
 auth, OTP, account and outcome groups. Flat field access is a transitional
 compatibility view of the same storage, not a second copy. Checkpoint schemas
 remain unchanged. New stage code should consume the smallest group it
-needs. Full immutable stage input/output migration remains future work.
+needs.
+
+`registration/stage_contracts.py` declares explicit per-stage `Inputs` /
+`Outputs` frozen dataclasses (generated from `STAGE_FIELD_SPECS`) for the
+twelve production stages; `runtime.stage_inputs(state)` /
+`runtime.stage_outputs(state)` return the snapshots and
+`RegistrationStageRunner.run_stage` records the pair on `last_stage_io`.
+`tests/registration/test_stage_contracts.py` pins that every declared field
+exists and that each stage module's runtime attribute accesses stay inside its
+contracts. `RegistrationEmailWorkflow` remains the composition root; the
+runtime object keeps the group storage the stages share.
+
+Stage-local scratch fields that only one stage module writes and reads
+(`signup_dump`, `signup_lane`, `reg_response`, `otp_issued_after`,
+`otp_send_dump`, `oauth_result`) live in the separate `RegistrationStageLocal`
+group (`runtime.stage_local`) rather than in the six cross-stage groups; the
+flat compatibility properties still address the same storage.
 
 `RegistrationStageRunner.run_stage` is the only stage execution Seam. Each stage
 mutates the same `RegistrationRuntimeState`; there is no test-only dict-delta
@@ -107,6 +123,15 @@ browser's emitted fingerprint. A preflight observation is a sample of the
 pool slot, not proof of this attempt's rotated exit. A missing fingerprint
 on a resumed post-create checkpoint also remains `unknown`. A country match
 does not establish that timezone or language matches.
+
+A **reused preflight verdict only skips the geo probe when it carries a
+measured `country_code`** (`registration_network_preflight` reads it from the
+edge's `cf-ipcountry` header).  When the header is absent the verdict still
+proves reachability, but reusing it as the exit observation left
+`actual_country` empty on every attempt — the 2026-12-20 scan measured 699/699
+`egress_country_consistency: unknown` from 12-12 to 12-19 and the exit-IP
+interleave inert — so `_select_static_registration_pool` falls through to
+`probe_proxy_with_scheme_detection` for those candidates.
 
 Camoucat removes only a profile created by its own `mkdtemp`. User-supplied
 profile directories are never removed. A successful `keep_browser_open` run

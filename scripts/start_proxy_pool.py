@@ -27,12 +27,13 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from sms_tool.proxy.edge_probe import edge_health  # noqa: E402
+from sms_tool.proxy.edge_probe import CHATGPT_LOGIN_PATH, DEFAULT_CHAT_BASE, edge_health  # noqa: E402
 from sms_tool.proxy.entry import redact_proxy_url  # noqa: E402
 from sms_tool.proxy.health import ProxyHealthTracker  # noqa: E402
 from sms_tool.proxy.pool import UPSTREAM_SCHEMES, Socks5Server, UpstreamProxy  # noqa: E402
@@ -179,17 +180,25 @@ def _find_rust_proxy_pool_binary(repo_root: Path = ROOT) -> Path | None:
     return None
 
 
+def _edge_probe_target() -> tuple[str, str]:
+    """``(host, path)`` the Rust edge probe requests, from the Python owner constants."""
+    return urlparse(DEFAULT_CHAT_BASE).hostname or "chatgpt.com", CHATGPT_LOGIN_PATH
+
+
 def _can_use_rust_engine(
     args: argparse.Namespace,
     upstreams: list[UpstreamProxy],
     *,
     binary: Path | None = None,
 ) -> tuple[bool, str]:
-    """Return ``(usable, reason)`` for running the native Tokio proxy pool."""
-    if getattr(args, "health_edge_probe", False):
-        return False, "edge_probe requires Python curl_cffi callback"
-    if any((u.scheme or "").lower() == "https" for u in upstreams):
-        return False, "https:// TLS-to-proxy upstream uses Python engine"
+    """Return ``(usable, reason)`` for running the native Tokio proxy pool.
+
+    Both former gaps are closed (2026-12-20 D6): the Rust engine performs the
+    edge probe natively over TLS and dials ``https://`` upstreams/hops with TLS
+    before their CONNECT handshake. Only a missing binary forces the Python
+    fallback.
+    """
+    _ = args, upstreams
     resolved = binary if binary is not None else _find_rust_proxy_pool_binary()
     if resolved is None or not resolved.is_file():
         return False, "native/proxy_pool_rs binary not built"
@@ -209,7 +218,9 @@ def _build_rust_config_payload(
     upstreams: list[UpstreamProxy],
     hop_proxy: UpstreamProxy | None = None,
     blocked_hosts: list[str] | tuple[str, ...] = (),
+    health_edge_probe: bool = False,
 ) -> dict:
+    edge_host, edge_path = _edge_probe_target()
     payload: dict = {
         "listen_host": host,
         "listen_port": int(port),
@@ -219,6 +230,9 @@ def _build_rust_config_payload(
         "health_check_timeout": float(health_timeout),
         "connect_timeout": float(connect_timeout),
         "sticky_session_ttl": float(sticky_ttl),
+        "health_edge_probe": bool(health_edge_probe),
+        "health_edge_target_host": edge_host,
+        "health_edge_target_path": edge_path,
         "blocked_hosts": [str(h).strip() for h in blocked_hosts if str(h).strip()],
         "upstreams": [
             {
@@ -316,8 +330,6 @@ def main(argv: list[str] | None = None) -> None:
     engine = getattr(args, "engine", "auto") or "auto"
     rust_bin = _find_rust_proxy_pool_binary()
     rust_ok, rust_reason = _can_use_rust_engine(args, upstreams, binary=rust_bin)
-    if hop_proxy is not None and (hop_proxy.scheme or "").lower() == "https":
-        rust_ok, rust_reason = False, "https:// TLS-to-proxy hop_proxy is not supported by Rust engine"
     if engine == "rust" and not rust_ok:
         logger.error("Cannot start Rust proxy pool engine: %s", rust_reason)
         sys.exit(1)
@@ -344,6 +356,7 @@ def main(argv: list[str] | None = None) -> None:
             upstreams=upstreams,
             hop_proxy=hop_proxy,
             blocked_hosts=blocked_hosts,
+            health_edge_probe=bool(getattr(args, "health_edge_probe", False)),
         )
         rc = _run_rust_proxy_pool(rust_bin, payload)
         if rc != 0:

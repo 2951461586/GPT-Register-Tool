@@ -33,13 +33,20 @@ logger = logging.getLogger(__name__)
 _WARNED = False
 
 
-def _zoneinfo():
-    try:
-        from zoneinfo import ZoneInfo
+_MISSING = object()
+_ZONEINFO: Any = _MISSING
 
-        return ZoneInfo
-    except Exception:  # pragma: no cover - Python < 3.9
-        return None
+
+def _zoneinfo():
+    global _ZONEINFO
+    if _ZONEINFO is _MISSING:
+        try:
+            from zoneinfo import ZoneInfo
+
+            _ZONEINFO = ZoneInfo
+        except Exception:  # pragma: no cover - Python < 3.9
+            _ZONEINFO = None
+    return _ZONEINFO
 
 
 def tzdata_available() -> bool:

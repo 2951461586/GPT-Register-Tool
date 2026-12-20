@@ -24,6 +24,7 @@ from ..mailbox.parsers import parse_mailbox_pool_line
 from ..kernel.account_terminal import mailbox_registration_status, read_retry_guard_dead_end_emails
 from ..kernel.native_loader import load_native_module
 from ..kernel.paths import PROJECT_ROOT, config_dir, resolve_config_file
+from ..kernel import session_derived as _session_derived
 from ..kernel.promotion_states import promotion_marker_is_stale
 from ..kernel.sanitizer import sanitize
 from ..storage import (
@@ -80,61 +81,18 @@ _PUBLIC_COLUMNS = (
 )
 
 
-def _nested_value(data: Any, *keys: str) -> Any:
-    current = data
-    for key in keys:
-        if not isinstance(current, dict):
-            return None
-        current = current.get(key)
-    return current
-
-
-#: Probe records that can answer "is this account's AT alive?", newest wins.
-#: ``account_scan`` / legacy ``token_probe`` / legacy ``scan`` / ``quota``.
-_PROBE_SOURCES = (
-    (("account_scan", "token_probe"), ("account_scan_updated_at",), ("account_scan", "updated_at"), 4),
-    (("token_probe",), ("token_probe", "updated_at"), (), 3),
-    (("scan", "token_probe"), ("scan_updated_at",), ("scan", "updated_at"), 2),
-    (("quota", "last_result"), ("quota_updated_at",), ("quota", "updated_at"), 1),
-)
-
-
-def _access_token_probe_latest(data: dict[str, Any]) -> tuple[str, float]:
-    """Newest stored AT probe as ``(status_code, updated_at)``, else ``("", 0.0)``."""
-    candidates: list[tuple[float, int, str]] = []
-    for probe_path, primary_time_path, fallback_time_path, priority in _PROBE_SOURCES:
-        probe = _nested_value(data, *probe_path)
-        if not isinstance(probe, dict):
-            continue
-        code = str(probe.get("status_code") or "").strip()
-        if not code and str(probe.get("status") or "").strip().lower() == "token_invalid":
-            code = "401"
-        if not code:
-            continue
-        timestamp = _numeric_timestamp(_nested_value(data, *primary_time_path))
-        if not timestamp and fallback_time_path:
-            timestamp = _numeric_timestamp(_nested_value(data, *fallback_time_path))
-        candidates.append((timestamp, priority, code))
-    if not candidates:
-        return "", 0.0
-    timestamp, _priority, code = max(candidates, key=lambda item: (item[0], item[1]))
-    return code, timestamp
-
-
-def _access_token_probe_updated_at(data: dict[str, Any]) -> float:
-    """Timestamp of the probe ``_access_token_probe_status_code`` picked."""
-    if not isinstance(data, dict):
-        return 0.0
-    return _access_token_probe_latest(data)[1]
-
-
-def _promotion_updated_at(session: dict[str, Any]) -> float:
-    """Timestamp of the stored promotion probe record (0 when it never stored one)."""
-    if not isinstance(session, dict):
-        return 0.0
-    raw: object = session.get("promotion")
-    promotion = raw if isinstance(raw, dict) else {}
-    return _numeric_timestamp(session.get("promotion_updated_at")) or _numeric_timestamp(promotion.get("updated_at"))
+# Delegates: the pure derivations live in ``kernel/session_derived.py``
+# (single owner shared with the store write path that materializes them).
+_nested_value = _session_derived._nested_value
+_access_token_probe_latest = _session_derived.access_token_probe_latest
+_access_token_probe_updated_at = _session_derived.access_token_probe_updated_at
+_promotion_updated_at = _session_derived.promotion_updated_at
+_numeric_timestamp = _session_derived.numeric_timestamp
+_truthy = _session_derived._truthy
+_imported_status = _session_derived.imported_status
+_paypal_amount = _session_derived.paypal_amount
+_promotion_presentation = _session_derived.promotion_presentation
+_payment_qualification_presentation = _session_derived.payment_qualification_presentation
 
 
 def _access_token_probe_status_code(data: dict[str, Any]) -> str:
@@ -156,55 +114,6 @@ def _access_token_probe_status_code(data: dict[str, Any]) -> str:
     return _access_token_probe_latest(data)[0]
 
 
-def _numeric_timestamp(value: Any) -> float:
-    try:
-        return float(value or 0)
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def _truthy(value: Any) -> bool:
-    if isinstance(value, bool):
-        return value
-    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
-
-
-def _imported_status(session: Any) -> str:
-    if not isinstance(session, dict):
-        return ""
-    imported = []
-    for key, label in (("cpa_import", "CPA"), ("sub2api_import", "SUB2")):
-        value = session.get(key)
-        if isinstance(value, dict) and _truthy(value.get("ok")):
-            imported.append(label)
-    return "已导入" + "/".join(imported) if imported else ""
-
-
-def _paypal_amount(session: Any) -> str:
-    if not isinstance(session, dict) or not isinstance(session.get("paypal"), dict):
-        return ""
-    paypal = session["paypal"]
-    currency = str(paypal.get("currency") or "").strip().upper()
-    raw_amount = next(
-        (
-            str(paypal.get(key) or "").strip()
-            for key in ("amount_due", "due", "expected_amount")
-            if str(paypal.get(key) or "").strip()
-        ),
-        "",
-    )
-    if not raw_amount:
-        return ""
-    try:
-        from decimal import Decimal, InvalidOperation
-
-        display = Decimal(raw_amount) / Decimal("100")
-        text = f"{display:.2f}"
-    except (InvalidOperation, ValueError):
-        text = raw_amount
-    return f"{text} {currency}".strip()
-
-
 def _apply_session_bundle(
     result: dict[str, Any],
     record: dict[str, Any],
@@ -220,17 +129,29 @@ def _apply_session_bundle(
     stale = promotion_marker_is_stale(promotion_status, promotion_state, result.get("at_probe_status_code"))
     if stale:
         # The bundle carries only the probe code; whether that 200 actually
-        # postdates the promotion 401 lives in the stored timestamps, so parse
-        # raw_json for this rare shape (auth_invalid + 200) only.
-        session = _parsed_session(raw_json, _key=digest)
-        if isinstance(session, dict) and session:
+        # postdates the promotion 401 lives in the stored timestamps. The
+        # materialized-column bundle carries them directly (D10); the raw_json
+        # bundle falls back to parsing the blob for this rare shape only.
+        promo_ts = bundle.get("promotion_updated_at")
+        probe_ts = bundle.get("at_probe_updated_at")
+        if promo_ts is not None or probe_ts is not None:
             stale = promotion_marker_is_stale(
                 promotion_status,
                 promotion_state,
                 result.get("at_probe_status_code"),
-                promotion_updated_at=_promotion_updated_at(session),
-                at_probe_updated_at=_access_token_probe_updated_at(session),
+                promotion_updated_at=float(promo_ts or 0),
+                at_probe_updated_at=float(probe_ts or 0),
             )
+        else:
+            session = _parsed_session(raw_json, _key=digest)
+            if isinstance(session, dict) and session:
+                stale = promotion_marker_is_stale(
+                    promotion_status,
+                    promotion_state,
+                    result.get("at_probe_status_code"),
+                    promotion_updated_at=_promotion_updated_at(session),
+                    at_probe_updated_at=_access_token_probe_updated_at(session),
+                )
     if stale:
         promotion_status = ""
         promotion_state = ""
@@ -265,6 +186,44 @@ def _apply_session_bundle(
             public_session.pop("quota_updated_at", None)
             public_session.pop("wham_usage", None)
         result["session"] = public_session
+
+
+def _bundle_from_columns(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Bundle the materialized columns back into the read-path bundle shape.
+
+    Mirrors ``_extract_desktop_row_bundle_batch`` minus ``sanitized_session``
+    so the list read (``include_session=False``) never needs ``raw_json``.
+    """
+    raw_identity = record.get("identity_json")
+    identity: dict[str, Any] = {}
+    if isinstance(raw_identity, str) and raw_identity.strip():
+        try:
+            parsed_identity = json.loads(raw_identity)
+        except (TypeError, ValueError):
+            parsed_identity = {}
+        if isinstance(parsed_identity, dict):
+            identity = parsed_identity
+    try:
+        trial_eligible = int(record.get("team_trial_eligible", -1))
+    except (TypeError, ValueError):
+        trial_eligible = -1
+    has_trial = trial_eligible != -1
+    return {
+        "at_probe_status_code": str(record.get("at_probe_status_code") or ""),
+        "promotion_status": str(record.get("promotion_status") or ""),
+        "promotion_state": str(record.get("promotion_state") or ""),
+        "promotion_updated_at": _numeric_timestamp(record.get("promotion_updated_at")),
+        "at_probe_updated_at": _numeric_timestamp(record.get("at_probe_updated_at")),
+        "has_team_trial": has_trial,
+        "team_trial_eligible": trial_eligible == 1,
+        "team_trial_state": str(record.get("team_trial_state") or ""),
+        "payment_qualification_display": str(record.get("payment_qualification_display") or ""),
+        "payment_qualification_state": str(record.get("payment_qualification_state") or ""),
+        "imported_status": str(record.get("imported_status") or ""),
+        "paypal_amount": str(record.get("paypal_amount") or ""),
+        "identity_subset": identity,
+        "sanitized_session": None,
+    }
 
 
 def _record_payload(
@@ -311,7 +270,20 @@ def _record_payload(
     if file_state["account_type"]:
         result["account_type"] = file_state["account_type"]
     raw_json = record.get("raw_json")
-    if isinstance(raw_json, str) and raw_json.strip():
+    if _bundle is None and not (isinstance(raw_json, str) and raw_json.strip()) and "identity_json" in record:
+        try:
+            _apply_session_bundle(
+                result,
+                record,
+                "",
+                b"",
+                _bundle_from_columns(record),
+                include_session=include_session,
+            )
+        except (TypeError, ValueError):
+            if include_session:
+                result["session"] = {}
+    elif isinstance(raw_json, str) and raw_json.strip():
         try:
             digest = _raw_digest if _raw_digest is not None else _session_cache_key(raw_json)
             if _bundle is not None:
@@ -429,39 +401,6 @@ def _identity_payload(record: Mapping[str, Any], session: Any) -> dict[str, Any]
         # having to interpret four empty strings.
         "bound": bool(affinity),
     }
-
-
-def _promotion_presentation(session: dict[str, Any]) -> tuple[str, str]:
-    """Return promotion-only desktop fields, stripping legacy method suffixes."""
-    _raw_promotion: object = session.get("promotion")
-    promotion = _raw_promotion if isinstance(_raw_promotion, dict) else {}
-    status = str(session.get("promotion_status") or promotion.get("status") or "").strip()
-    state = str(session.get("promotion_state") or promotion.get("state") or "").strip()
-    status = status.split("｜可支付:", 1)[0].strip()
-    return status, state
-
-
-def _payment_qualification_presentation(session: dict[str, Any]) -> tuple[str, str]:
-    """Return the 支付资格 badge and its machine state.
-
-    The persisted shape is ``payment_qualification: {status, state, ...}`` (see
-    ``store/markers.mark_payment_qualification_status``); the payload exposes
-    the label as ``payment_qualification_display`` so it cannot be confused with
-    that session block. A pre-2026-10-26 record has no block at all and yields
-    two empty strings, which the grid renders as a blank cell.
-    """
-    _raw: object = session.get("payment_qualification")
-    qualification = _raw if isinstance(_raw, dict) else {}
-    status = str(qualification.get("status") or "").strip()
-    state = str(qualification.get("state") or "").strip()
-    _last: object = qualification.get("last_conclusive")
-    last = _last if isinstance(_last, dict) else {}
-    last_status = str(last.get("status") or "").strip()
-    if status and state not in {"eligible", "ineligible"} and last_status:
-        # A transport failure is not an eligibility verdict; keep the operator
-        # oriented with the last conclusive answer.
-        return f"{status}（上次：{last_status}）", state
-    return status, state
 
 
 # raw_json strings repeat verbatim between refreshes; sanitize is deterministic
@@ -684,12 +623,7 @@ def _batch_read_session_file_states(paths: list[str]) -> list[tuple[bool, bool, 
     return out
 
 
-def _warm_desktop_read_caches(
-    records: list[dict[str, Any]],
-    *,
-    include_session: bool,
-) -> tuple[dict[str, dict[str, Any]], list[bytes | None], dict[bytes, dict[str, Any]]]:
-    preloaded_states: dict[str, dict[str, Any]] = {}
+def _collect_unique_session_paths(records: list[dict[str, Any]]) -> list[str]:
     unique_paths: list[str] = []
     seen_paths: set[str] = set()
     for record in records:
@@ -700,114 +634,148 @@ def _warm_desktop_read_caches(
         if key not in seen_paths:
             seen_paths.add(key)
             unique_paths.append(key)
+    return unique_paths
 
-    if unique_paths:
+
+def _preload_session_file_states(unique_paths: list[str]) -> dict[str, dict[str, Any]]:
+    preloaded_states: dict[str, dict[str, Any]] = {}
+    if not unique_paths:
+        return preloaded_states
+    with _SESSION_STATE_LOCK:
+        cached_map = {key: _SESSION_STATE_CACHE.get(key) for key in unique_paths}
+    miss_entries: list[tuple[str, int, int]] = []
+    for key in unique_paths:
+        try:
+            st = os.stat(key)
+        except OSError:
+            preloaded_states[key] = _empty_session_state()
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            preloaded_states[key] = _empty_session_state()
+            continue
+        cached = cached_map[key]
+        if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            preloaded_states[key] = dict(cached[2])
+        else:
+            miss_entries.append((key, st.st_mtime_ns, st.st_size))
+    if not miss_entries:
+        return preloaded_states
+    outcomes = _batch_read_session_file_states([key for key, _, _ in miss_entries])
+    fresh_updates: list[tuple[str, int, int, dict[str, Any]]] = []
+    for (key, mtime_ns, size), outcome in zip(miss_entries, outcomes, strict=True):
+        if isinstance(outcome, tuple) and len(outcome) == 4:
+            has_at, has_rt, acc_type, probe_code = outcome
+            state = {
+                "has_access_token": bool(has_at),
+                "has_refresh_token": bool(has_rt),
+                "account_type": str(acc_type),
+                "at_probe_status_code": str(probe_code),
+            }
+            preloaded_states[key] = state
+            fresh_updates.append((key, mtime_ns, size, state))
+        else:
+            preloaded_states[key] = _empty_session_state()
+    if fresh_updates:
         with _SESSION_STATE_LOCK:
-            cached_map = {key: _SESSION_STATE_CACHE.get(key) for key in unique_paths}
-        miss_entries: list[tuple[str, int, int]] = []
-        for key in unique_paths:
-            try:
-                st = os.stat(key)
-            except OSError:
-                preloaded_states[key] = _empty_session_state()
-                continue
-            if not stat.S_ISREG(st.st_mode):
-                preloaded_states[key] = _empty_session_state()
-                continue
-            cached = cached_map[key]
-            if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
-                preloaded_states[key] = dict(cached[2])
-            else:
-                miss_entries.append((key, st.st_mtime_ns, st.st_size))
-        if miss_entries:
-            outcomes = _batch_read_session_file_states([key for key, _, _ in miss_entries])
-            fresh_updates: list[tuple[str, int, int, dict[str, Any]]] = []
-            for (key, mtime_ns, size), outcome in zip(miss_entries, outcomes, strict=True):
-                if isinstance(outcome, tuple) and len(outcome) == 4:
-                    has_at, has_rt, acc_type, probe_code = outcome
-                    state = {
-                        "has_access_token": bool(has_at),
-                        "has_refresh_token": bool(has_rt),
-                        "account_type": str(acc_type),
-                        "at_probe_status_code": str(probe_code),
-                    }
-                    preloaded_states[key] = state
-                    fresh_updates.append((key, mtime_ns, size, state))
-                else:
-                    preloaded_states[key] = _empty_session_state()
-            if fresh_updates:
-                with _SESSION_STATE_LOCK:
-                    for key, mtime_ns, size, state in fresh_updates:
-                        while len(_SESSION_STATE_CACHE) >= _SESSION_STATE_CACHE_LIMIT:
-                            _SESSION_STATE_CACHE.popitem(last=False)
-                        _SESSION_STATE_CACHE[key] = (mtime_ns, size, state)
+            for key, mtime_ns, size, state in fresh_updates:
+                while len(_SESSION_STATE_CACHE) >= _SESSION_STATE_CACHE_LIMIT:
+                    _SESSION_STATE_CACHE.popitem(last=False)
+                _SESSION_STATE_CACHE[key] = (mtime_ns, size, state)
+    return preloaded_states
 
+
+def _preload_session_bundles(
+    records: list[dict[str, Any]],
+    raw_digests: list[bytes | None],
+    *,
+    include_session: bool,
+    native_bundle_fn: Any,
+) -> dict[bytes, dict[str, Any]]:
+    preloaded_bundles: dict[bytes, dict[str, Any]] = {}
+    missing: list[tuple[bytes, str]] = []
+    seen_digests: set[bytes] = set()
+    with _SESSION_BUNDLE_LOCK, _SESSION_SANITIZE_LOCK:
+        for record, digest in zip(records, raw_digests, strict=True):
+            if digest is None or digest in seen_digests:
+                continue
+            seen_digests.add(digest)
+            cached_bundle = _SESSION_BUNDLE_CACHE.get(digest)
+            cached_sanitized = _SESSION_SANITIZE_CACHE.get(digest) if include_session else None
+            if cached_bundle is not None and (not include_session or cached_sanitized is not None):
+                _SESSION_BUNDLE_CACHE.move_to_end(digest)
+                if include_session and cached_sanitized is not None:
+                    _SESSION_SANITIZE_CACHE.move_to_end(digest)
+                    preloaded_bundles[digest] = {**cached_bundle, "sanitized_session": cached_sanitized}
+                else:
+                    preloaded_bundles[digest] = cached_bundle
+            else:
+                missing.append((digest, record["raw_json"]))
+    if not missing:
+        return preloaded_bundles
+    bundles = _extract_desktop_row_bundle_batch([raw for _, raw in missing], include_session=include_session)
+    with _SESSION_BUNDLE_LOCK, _SESSION_SANITIZE_LOCK:
+        for (digest, _), bundle in zip(missing, bundles, strict=True):
+            sanitized = bundle.get("sanitized_session")
+            stored_bundle = {**bundle, "sanitized_session": None}
+            _SESSION_BUNDLE_CACHE[digest] = stored_bundle
+            _SESSION_BUNDLE_CACHE.move_to_end(digest)
+            while len(_SESSION_BUNDLE_CACHE) > _SESSION_CACHE_LIMIT:
+                _SESSION_BUNDLE_CACHE.popitem(last=False)
+            if include_session and sanitized is not None:
+                _SESSION_SANITIZE_CACHE[digest] = sanitized
+                _SESSION_SANITIZE_CACHE.move_to_end(digest)
+                while len(_SESSION_SANITIZE_CACHE) > _SESSION_CACHE_LIMIT:
+                    _SESSION_SANITIZE_CACHE.popitem(last=False)
+            preloaded_bundles[digest] = bundle
+    return preloaded_bundles
+
+
+def _preload_sanitized_sessions(records: list[dict[str, Any]], raw_digests: list[bytes | None]) -> None:
+    missing: list[tuple[bytes, str]] = []
+    seen_digests: set[bytes] = set()
+    with _SESSION_SANITIZE_LOCK:
+        for record, digest in zip(records, raw_digests, strict=True):
+            if digest is None or digest in seen_digests:
+                continue
+            seen_digests.add(digest)
+            if digest in _SESSION_SANITIZE_CACHE:
+                _SESSION_SANITIZE_CACHE.move_to_end(digest)
+            else:
+                missing.append((digest, record["raw_json"]))
+    if not missing:
+        return
+    sanitized_values = _sanitize_raw_json_batch([raw for _, raw in missing])
+    with _SESSION_SANITIZE_LOCK:
+        for (digest, _), sanitized in zip(missing, sanitized_values, strict=True):
+            _SESSION_SANITIZE_CACHE[digest] = sanitized
+            _SESSION_SANITIZE_CACHE.move_to_end(digest)
+            while len(_SESSION_SANITIZE_CACHE) > _SESSION_CACHE_LIMIT:
+                _SESSION_SANITIZE_CACHE.popitem(last=False)
+
+
+def _warm_desktop_read_caches(
+    records: list[dict[str, Any]],
+    *,
+    include_session: bool,
+) -> tuple[dict[str, dict[str, Any]], list[bytes | None], dict[bytes, dict[str, Any]]]:
+    preloaded_states = _preload_session_file_states(_collect_unique_session_paths(records))
     raw_digests: list[bytes | None] = [
         _session_cache_key(raw_json) if isinstance(raw_json, str) and raw_json.strip() else None
         for raw_json in (record.get("raw_json") for record in records)
     ]
-    preloaded_bundles: dict[bytes, dict[str, Any]] = {}
     native_bundle_fn = (
         getattr(_NATIVE_DESKTOP_READ_BATCH, "_extract_desktop_row_bundle_batch", None)
         if _NATIVE_DESKTOP_READ_BATCH is not None
         else None
     )
     if native_bundle_fn is not None and sanitize is _DEFAULT_SANITIZE:
-        missing: list[tuple[bytes, str]] = []
-        seen_digests: set[bytes] = set()
-        with _SESSION_BUNDLE_LOCK, _SESSION_SANITIZE_LOCK:
-            for record, digest in zip(records, raw_digests, strict=True):
-                if digest is None or digest in seen_digests:
-                    continue
-                seen_digests.add(digest)
-                cached_bundle = _SESSION_BUNDLE_CACHE.get(digest)
-                cached_sanitized = _SESSION_SANITIZE_CACHE.get(digest) if include_session else None
-                if cached_bundle is not None and (not include_session or cached_sanitized is not None):
-                    _SESSION_BUNDLE_CACHE.move_to_end(digest)
-                    if include_session and cached_sanitized is not None:
-                        _SESSION_SANITIZE_CACHE.move_to_end(digest)
-                        preloaded_bundles[digest] = {**cached_bundle, "sanitized_session": cached_sanitized}
-                    else:
-                        preloaded_bundles[digest] = cached_bundle
-                else:
-                    missing.append((digest, record["raw_json"]))
-        if missing:
-            bundles = _extract_desktop_row_bundle_batch([raw for _, raw in missing], include_session=include_session)
-            with _SESSION_BUNDLE_LOCK, _SESSION_SANITIZE_LOCK:
-                for (digest, _), bundle in zip(missing, bundles, strict=True):
-                    sanitized = bundle.get("sanitized_session")
-                    stored_bundle = {**bundle, "sanitized_session": None}
-                    _SESSION_BUNDLE_CACHE[digest] = stored_bundle
-                    _SESSION_BUNDLE_CACHE.move_to_end(digest)
-                    while len(_SESSION_BUNDLE_CACHE) > _SESSION_CACHE_LIMIT:
-                        _SESSION_BUNDLE_CACHE.popitem(last=False)
-                    if include_session and sanitized is not None:
-                        _SESSION_SANITIZE_CACHE[digest] = sanitized
-                        _SESSION_SANITIZE_CACHE.move_to_end(digest)
-                        while len(_SESSION_SANITIZE_CACHE) > _SESSION_CACHE_LIMIT:
-                            _SESSION_SANITIZE_CACHE.popitem(last=False)
-                    preloaded_bundles[digest] = bundle
-    elif include_session and _NATIVE_DESKTOP_READ_BATCH is not None and sanitize is _DEFAULT_SANITIZE:
-        missing = []
-        seen_digests = set()
-        with _SESSION_SANITIZE_LOCK:
-            for record, digest in zip(records, raw_digests, strict=True):
-                if digest is None or digest in seen_digests:
-                    continue
-                seen_digests.add(digest)
-                if digest in _SESSION_SANITIZE_CACHE:
-                    _SESSION_SANITIZE_CACHE.move_to_end(digest)
-                else:
-                    missing.append((digest, record["raw_json"]))
-        if missing:
-            sanitized_values = _sanitize_raw_json_batch([raw for _, raw in missing])
-            with _SESSION_SANITIZE_LOCK:
-                for (digest, _), sanitized in zip(missing, sanitized_values, strict=True):
-                    _SESSION_SANITIZE_CACHE[digest] = sanitized
-                    _SESSION_SANITIZE_CACHE.move_to_end(digest)
-                    while len(_SESSION_SANITIZE_CACHE) > _SESSION_CACHE_LIMIT:
-                        _SESSION_SANITIZE_CACHE.popitem(last=False)
-
+        preloaded_bundles = _preload_session_bundles(
+            records, raw_digests, include_session=include_session, native_bundle_fn=native_bundle_fn
+        )
+    else:
+        preloaded_bundles = {}
+        if include_session and _NATIVE_DESKTOP_READ_BATCH is not None and sanitize is _DEFAULT_SANITIZE:
+            _preload_sanitized_sessions(records, raw_digests)
     return preloaded_states, raw_digests, preloaded_bundles
 
 
@@ -838,7 +806,9 @@ def _session_file_state(record: dict[str, Any]) -> dict[str, Any]:
 
 def read_accounts(runtime_config: ConfigInput = None, *, include_session: bool = True) -> list[dict[str, Any]]:
     config = resolve_runtime_config(runtime_config, workflow="storage")
-    records = list_account_records(runtime_config=config)
+    # D10: the list read serves the materialized columns and skips the 23 MB
+    # raw_json blob; only include_session=True needs it for the sanitized tree.
+    records = list_account_records(runtime_config=config, include_raw_json=include_session)
     file_states, raw_digests, bundles = _warm_desktop_read_caches(records, include_session=include_session)
     return [
         _record_payload(
@@ -887,7 +857,7 @@ def read_accounts_delta(
     existing ``accounts`` list shape, so one-shot readers keep working.
     """
     config = resolve_runtime_config(runtime_config, workflow="storage")
-    records = list_account_records(runtime_config=config)
+    records = list_account_records(runtime_config=config, include_raw_json=include_session)
     ids = [str(record.get("id") or "") for record in records]
     cursor = max((_as_epoch(record.get("updated_at")) for record in records), default=0)
     changed = (

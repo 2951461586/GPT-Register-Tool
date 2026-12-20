@@ -15,7 +15,12 @@ import re
 #   unique indexes. Purely additive -- `CREATE TABLE IF NOT EXISTS` and
 #   `CREATE INDEX IF NOT EXISTS` create it on an existing database, so a v1 file
 #   upgrades by being opened. Nothing to backfill.
-SCHEMA_VERSION = 2
+# 3 (2026-12-20, deep scan D10): materialized the desktop-read derived fields
+#   from `raw_json` as columns (promotion / payment qualification / imported
+#   status / paypal amount / AT probe code / team trial / identity subset) so
+#   the list read can skip the 23 MB blob. Existing rows are backfilled once by
+#   `_ensure_extra_columns` when the columns are first added.
+SCHEMA_VERSION = 3
 
 
 EXTRA_COLUMNS = {
@@ -46,6 +51,20 @@ EXTRA_COLUMNS = {
     "account_type": "TEXT DEFAULT ''",
     "quota_status": "TEXT DEFAULT ''",
     "terminal_state": "TEXT DEFAULT ''",
+    # Materialized desktop-read fields (D10) — derived from raw_json by
+    # ``kernel.session_derived.derived_columns`` on every write.
+    "promotion_status": "TEXT DEFAULT ''",
+    "promotion_state": "TEXT DEFAULT ''",
+    "promotion_updated_at": "REAL DEFAULT 0",
+    "at_probe_status_code": "TEXT DEFAULT ''",
+    "at_probe_updated_at": "REAL DEFAULT 0",
+    "payment_qualification_display": "TEXT DEFAULT ''",
+    "payment_qualification_state": "TEXT DEFAULT ''",
+    "imported_status": "TEXT DEFAULT ''",
+    "paypal_amount": "TEXT DEFAULT ''",
+    "team_trial_eligible": "INTEGER DEFAULT -1",
+    "team_trial_state": "TEXT DEFAULT ''",
+    "identity_json": "TEXT DEFAULT ''",
 }
 
 

@@ -12,6 +12,7 @@ _NATIVE_MAILBOX_PARSERS = load_native_module(
 )
 _NATIVE_PARSE_MAILBOX_POOL_TEXT = getattr(_NATIVE_MAILBOX_PARSERS, "_parse_mailbox_pool_text", None)
 _NATIVE_PARSE_MAILBOX_PASSWORD_TEXT = getattr(_NATIVE_MAILBOX_PARSERS, "_parse_mailbox_password_text", None)
+_NATIVE_PARSE_MAILBOX_POOL_LINE = getattr(_NATIVE_MAILBOX_PARSERS, "parse_mailbox_pool_line", None)
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -342,6 +343,32 @@ def _parse_gmail_line(line, source_path, line_no):
     )
 
 
+def _native_parse_mailbox_pool_line(line: str, source_path: str | Path, source: str, line_no: int):
+    native = _NATIVE_PARSE_MAILBOX_POOL_LINE
+    if native is None:  # caller guards; keeps the type checker honest
+        return None
+    row, events = native(line, source, line_no)
+    if events:
+        _emit_native_parse_events(events, source_path)
+    if row is None:
+        return None
+    return MailboxAccount(
+        email=row[0],
+        password=row[1],
+        login_password=row[2],
+        refresh_token=row[3],
+        access_token=row[4],
+        source=source,
+        provider=row[5],
+        order_no=row[6],
+        token=row[7],
+        client_secret=row[8],
+        auth_mode=row[9],
+        sender_name=row[10],
+        purchase_id=row[11],
+    )
+
+
 def parse_mailbox_pool_line(line, source_path: str | Path = "", line_no=0):
     """Parse one mailbox-pool line with the canonical provider dispatch order.
 
@@ -349,6 +376,15 @@ def parse_mailbox_pool_line(line, source_path: str | Path = "", line_no=0):
     file loaders below and the desktop mailbox-pool read). Returns a
     MailboxAccount, or None for blank/comment/malformed lines.
     """
+    if (
+        _NATIVE_PARSE_MAILBOX_POOL_LINE is not None
+        and (line is None or isinstance(line, str))
+        and isinstance(source_path, (str, Path))
+        and isinstance(line_no, int)
+        and -9223372036854775808 <= line_no < 9223372036854775808
+        and _normalize_mailbox_email is _ORIG_NORMALIZE_MAILBOX_EMAIL
+    ):
+        return _native_parse_mailbox_pool_line(str(line or ""), source_path, str(source_path), line_no)
     line = str(line or "").strip().lstrip("\ufeff")
     if not line or line.startswith("#"):
         return None

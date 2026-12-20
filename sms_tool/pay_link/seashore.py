@@ -41,8 +41,8 @@ from typing import Any, Callable, Mapping
 from urllib.parse import urlparse
 
 import requests
-from requests.adapters import HTTPAdapter
 
+from ._provider_http import pooled_session
 from .base import _LOGGER, _as_bool, _config_data, _protocol_cfg, _redact_sensitive_text, safe_int
 
 DEFAULT_SEASHORE_API_BASE = "https://seashore.lol"
@@ -125,15 +125,7 @@ class SeashoreConfig:
 
 
 def _http_session() -> requests.Session:
-    session = getattr(_SESSION_LOCAL, "session", None)
-    if isinstance(session, requests.Session):
-        return session
-    created = requests.Session()
-    adapter = HTTPAdapter(pool_connections=4, pool_maxsize=8)
-    created.mount("https://", adapter)
-    created.mount("http://", adapter)
-    _SESSION_LOCAL.session = created
-    return created
+    return pooled_session(_SESSION_LOCAL, pool_connections=4, pool_maxsize=8)
 
 
 def _validate_api_base(api_base: str) -> bool:

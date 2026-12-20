@@ -117,6 +117,8 @@ def _browser_version(impersonate: str) -> str:
 
 
 _AUTH_FINGERPRINT_LOCAL = threading.local()
+_OFFSET_MINUTES_FOR_TIMEZONE = None
+_SUPPORTED_IMPERSONATIONS_FN = None
 
 # 协议路径地理档案 = geo/profiles.MARKET_PROFILES 的渲染视图（单一事实源，
 # 与 browser_fingerprint_pool.BROWSER_LOCALE_PROFILES 同源派生）。
@@ -297,12 +299,21 @@ def supported_profile_names() -> set[str]:
     selectable and either fail closed late or silently send a different
     ClientHello under the same UA.  See :mod:`sms_tool.transport.http_backend`.
     """
-    try:
-        from .http_backend import supported_impersonations
+    global _SUPPORTED_IMPERSONATIONS_FN
+    fn = _SUPPORTED_IMPERSONATIONS_FN
+    if fn is None:
+        try:
+            from .http_backend import supported_impersonations as fn
 
-        supported = supported_impersonations()
-    except Exception:  # broad-except: capability probing must never break selection
-        supported = set()
+            _SUPPORTED_IMPERSONATIONS_FN = fn
+        except ImportError:
+            fn = None
+    supported: set[str] = set()
+    if fn is not None:
+        try:
+            supported = fn()
+        except Exception:  # broad-except: capability probing must never break selection
+            supported = set()
     if supported:
         return supported
     try:
@@ -520,10 +531,16 @@ def _timezone_offset_minutes(tz_name: str) -> int:
     degrades to ``0`` and the clock module logs a one-time warning, which is
     still better than disagreeing with the requirements token silently.
     """
+    global _OFFSET_MINUTES_FOR_TIMEZONE
+    fn = _OFFSET_MINUTES_FOR_TIMEZONE
+    if fn is None:
+        try:
+            from ..geo.clock import offset_minutes_for_timezone as fn
+        except ImportError:
+            return 0
+        _OFFSET_MINUTES_FOR_TIMEZONE = fn
     try:
-        from ..geo.clock import offset_minutes_for_timezone
-
-        return offset_minutes_for_timezone(tz_name, 0)
+        return fn(tz_name, 0)
     except Exception:
         return 0
 
@@ -575,9 +592,14 @@ def _timezone_display_name(tz_name: str) -> str:
     return str(WINDOWS_TIMEZONE_BY_IANA.get(value) or value)
 
 
-def sentinel_fingerprint() -> dict[str, object]:
-    """Return the browser environment shared by auth headers and Sentinel SDK."""
-    fingerprint = current_auth_fingerprint()
+def sentinel_fingerprint(fingerprint: Mapping[str, object] | None = None) -> dict[str, object]:
+    """Return the browser environment shared by auth headers and Sentinel SDK.
+
+    ``fingerprint`` may be passed by callers that already resolved
+    :func:`current_auth_fingerprint` (e.g. :func:`openai_auth_headers`), avoiding
+    a second profile/config lookup on every request.
+    """
+    fingerprint = dict(fingerprint) if fingerprint is not None else current_auth_fingerprint()
     impersonate = str(fingerprint.get("impersonate") or "")
     family = _browser_family(impersonate)
     geo = getattr(_AUTH_FINGERPRINT_LOCAL, "geo_profile", None) or set_fingerprint_geo("")
@@ -747,7 +769,7 @@ def openai_auth_headers(
     referer = str(referer or "").strip() or _extra_header_value(extra, "referer")
     origin = str(origin or "").strip() or _extra_header_value(extra, "origin")
     fingerprint = current_auth_fingerprint()
-    environment = sentinel_fingerprint()
+    environment = sentinel_fingerprint(fingerprint)
     browser_family = _browser_family(str(fingerprint.get("impersonate") or ""))
     headers = {
         "Accept": accept,
@@ -884,11 +906,3 @@ def chatgpt_headers(did: str = "", **kwargs) -> dict[str, str]:
 def openai_auth_headers_lower(did: str = "", extra: dict | None = None, **kwargs) -> dict[str, str]:
     headers = openai_auth_headers(did, extra=extra, **kwargs)
     return {str(k).lower(): v for k, v in headers.items()}
-
-
-from . import tls_fingerprint as _tls_fingerprint  # noqa: E402
-
-
-def apply_auth_tls_fingerprint(session, config=None):
-    """Apply the current thread's per-account TLS extension order to ``session``."""
-    return _tls_fingerprint.apply_to_session(session, config)

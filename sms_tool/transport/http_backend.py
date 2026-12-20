@@ -60,14 +60,23 @@ class ProtocolBackendError(RuntimeError):
     """A backend was selected that cannot serve this run."""
 
 
+_CFG_VIEW: Any = None
+
+
 def _section() -> Mapping:
     """The live ``email_registration`` section (frozen mapping included)."""
+    global _CFG_VIEW
+    cfg = _CFG_VIEW
+    if cfg is None:
+        try:
+            from ..config import CFG as cfg
+        except (ImportError, OSError, KeyError, TypeError, ValueError):
+            return {}
+        _CFG_VIEW = cfg
     try:
-        from ..config import CFG
-
-        raw_get = getattr(CFG, "raw_get", None)
-        raw: object = raw_get("email_registration") if callable(raw_get) else CFG.get("email_registration")
-    except (ImportError, OSError, KeyError, TypeError, ValueError):
+        raw_get = getattr(cfg, "raw_get", None)
+        raw: object = raw_get("email_registration") if callable(raw_get) else cfg.get("email_registration")
+    except (AttributeError, OSError, KeyError, TypeError, ValueError):
         return {}
     return raw if isinstance(raw, Mapping) else {}
 

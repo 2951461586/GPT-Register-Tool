@@ -1,5 +1,6 @@
 import logging
 import unittest
+from typing import Any, cast
 from unittest.mock import patch
 
 from sms_tool.registration import otp_strategy
@@ -55,6 +56,103 @@ class RegistrationOtpStrategyTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIn("/email-otp/resend", calls[0])
         self.assertTrue(response.json()["assumed_pre_sent"])
+
+    def test_password_lane_resend_rearms_the_existing_challenge_first(self):
+        """P1-2 (2026-12-20 scan): the password lane must not POST /email-otp/send.
+
+        Reference ``resend_registration_otp`` (turb core/protocol_registration.py)
+        re-arms the live challenge with ``/email-otp/resend``; posting the send
+        endpoint again dispatches a second code on the same transaction and the
+        next validate answers 409 ``invalid_state`` (batch 20261219_222818 burned
+        an address exactly that way).
+        """
+        calls = []
+
+        def fake_request(*args, **kwargs):
+            calls.append(args[2])
+            return FakeResponse(200, {"success": True})
+
+        with (
+            patch.object(otp_strategy, "CFG", {"email_registration": {}}),
+            patch.object(otp_strategy, "request_with_retry", side_effect=fake_request),
+        ):
+            response = otp_strategy.send_registration_email_otp(
+                session=object(),
+                auth_base="https://auth.openai.com",
+                base_headers={"User-Agent": "test"},
+                current_url="https://auth.openai.com/email-verification",
+                mode="send",
+            )
+
+        assert response is not None
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("/email-otp/resend", calls[0])
+        self.assertNotIn("/email-otp/send", calls[0])
+
+    def test_password_lane_resend_rejection_walks_to_the_fresh_send_page(self):
+        """Rejected resend → passwordless/send-otp → GET send page (never a second POST to /send)."""
+        calls = []
+        page_calls = []
+
+        def fake_request(*args, **kwargs):
+            calls.append(args[2])
+            if "/resend" in args[2]:
+                return FakeResponse(409, {"error": {"code": "invalid_state"}})
+            return FakeResponse(400, {"error": {"code": "bad_request"}})
+
+        def fake_follow(session, url, base_headers, referer="", label=""):
+            page_calls.append(url)
+            return FakeResponse(200)
+
+        with (
+            patch.object(otp_strategy, "CFG", {"email_registration": {}}),
+            patch.object(otp_strategy, "request_with_retry", side_effect=fake_request),
+            patch.object(otp_strategy, "follow_continue_url", side_effect=fake_follow),
+        ):
+            response = otp_strategy.send_registration_email_otp(
+                session=object(),
+                auth_base="https://auth.openai.com",
+                base_headers={"User-Agent": "test"},
+                current_url="https://auth.openai.com/email-verification",
+                mode="send",
+            )
+
+        assert response is not None
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("/email-otp/resend", calls[0])
+        self.assertIn("/passwordless/send-otp", calls[1])
+        self.assertTrue(all("/email-otp/send" not in url for url in calls))
+        self.assertEqual(len(page_calls), 1)
+        self.assertIn("/api/accounts/email-otp/send", page_calls[0])
+
+    def test_resend_200_reporting_a_business_failure_is_not_accepted(self):
+        """HTTP 200 with ``success: false`` / ``error`` is not a dispatch (turb's check)."""
+        calls = []
+
+        def fake_request(*args, **kwargs):
+            calls.append(args[2])
+            if "/resend" in args[2]:
+                return FakeResponse(200, {"success": False})
+            return FakeResponse(200, {"success": True})
+
+        with (
+            patch.object(otp_strategy, "CFG", {"email_registration": {}}),
+            patch.object(otp_strategy, "request_with_retry", side_effect=fake_request),
+        ):
+            response = otp_strategy.send_registration_email_otp(
+                session=object(),
+                auth_base="https://auth.openai.com",
+                base_headers={"User-Agent": "test"},
+                current_url="https://auth.openai.com/email-verification",
+                mode="send",
+            )
+
+        assert response is not None
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("/passwordless/send-otp", calls[1])
 
     def test_otp_request_uses_shared_browser_impersonation(self):
         seen = {}
@@ -361,6 +459,54 @@ class OtpResendAllowlistTests(unittest.TestCase):
         self.assertEqual(code, "654321")
         self.assertEqual(calls, [30, 270])
         self.assertEqual(resent, [1])
+
+
+class ResendDumpRefreshTests(unittest.TestCase):
+    """The resend callback must leave ``otp_send_dump`` describing the new transaction."""
+
+    def _workflow(self, dump_body):
+        from types import SimpleNamespace
+
+        seen = {}
+
+        def resend(session, auth_base, base_headers, **kwargs):
+            seen["mode"] = kwargs.get("mode")
+            return FakeResponse(200)
+
+        runtime = SimpleNamespace(
+            session=object(),
+            auth_base="https://auth.openai.com",
+            base_headers={"User-Agent": "test"},
+            signup_state={},
+            registration_mode="password",
+            otp_send_dump={"stale": True},
+        )
+        ops = SimpleNamespace(
+            otp_poll=SimpleNamespace(resend=resend),
+            _fetch_client_auth_session_dump=lambda *a, **k: dump_body,
+        )
+        workflow = SimpleNamespace(r=ops, runtime=runtime)
+        return workflow, runtime, seen
+
+    def test_a_fresh_dump_replaces_the_pre_resend_shape(self):
+        from sms_tool.registration import otp_stages
+
+        workflow, runtime, seen = self._workflow({"fresh": True})
+
+        response = otp_stages._resend_email_otp(cast(Any, workflow))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(seen["mode"], "send")
+        self.assertEqual(runtime.otp_send_dump, {"fresh": True})
+
+    def test_an_empty_dump_does_not_wipe_the_previous_one(self):
+        from sms_tool.registration import otp_stages
+
+        workflow, runtime, _seen = self._workflow({})
+
+        otp_stages._resend_email_otp(cast(Any, workflow))
+
+        self.assertEqual(runtime.otp_send_dump, {"stale": True})
 
 
 if __name__ == "__main__":

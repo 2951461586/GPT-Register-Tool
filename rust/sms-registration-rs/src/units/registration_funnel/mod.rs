@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use pyo3::exceptions::PyAttributeError;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString};
@@ -591,6 +592,20 @@ fn combine_registration_funnels(py: Python<'_>, funnels: &Bound<'_, PyAny>) -> P
 
     for row_res in funnels.try_iter()? {
         let row = row_res?;
+        // Python's ``row.get(...)`` raises AttributeError when an element of
+        // ``funnels`` is not a mapping (e.g. ``combine_registration_funnels("x")``).
+        // ``map_get`` swallows that error, so the strictness has to be explicit
+        // (uncovered by the 2026-12-20 recorded-case expansion).
+        if !is_mapping(&row, &mapping_abc) {
+            let type_name = row
+                .get_type()
+                .name()
+                .map(|n| n.to_string())
+                .unwrap_or_else(|_| "object".to_string());
+            return Err(PyAttributeError::new_err(format!(
+                "'{type_name}' object has no attribute 'get'"
+            )));
+        }
         attempted += py_int_or_zero(map_get(&row, k_attempted, k_get))?;
         registered += py_int_or_zero(map_get(&row, k_registered, k_get))?;
         unreported += py_int_or_zero(map_get(&row, k_unreported, k_get))?;

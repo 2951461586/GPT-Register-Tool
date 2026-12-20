@@ -58,7 +58,12 @@ def _promotion_http_session(browser_fetch: Any, session: Any = None) -> Iterator
         yield session
         return
     owned = curl_requests.Session()
-    apply_auth_tls_fingerprint(owned, CFG)
+    # Function-local: ``accounts -> transport`` is a frozen module-level pair
+    # count (scripts/import_layer_ratchet.py) and the per-account TLS order is
+    # only needed when this module creates a session.
+    from ..transport.tls_fingerprint import apply_to_session
+
+    apply_to_session(owned, CFG)
     try:
         yield owned
     finally:
@@ -80,7 +85,7 @@ from .account_identity import (
     chatgpt_account_id_from_token,
 )
 from ..kernel.native_loader import load_native_module
-from ..transport.auth_headers import apply_auth_tls_fingerprint, auth_impersonate, chatgpt_headers
+from ..transport.auth_headers import auth_impersonate, chatgpt_headers
 from ..transport import endpoints
 from ..config import CFG
 from ..proxy.entry import normalize_proxy_url, redact_proxy_url as _redact_proxy_url
@@ -695,15 +700,6 @@ def _fresh_prefetched_accounts_check_entry(
     if age < -5 or age > max_age_seconds:
         return None
     return prefetched
-
-
-def _fresh_prefetched_accounts_check(
-    account: Any,
-    *,
-    max_age_seconds: int = PREFETCHED_ACCOUNTS_CHECK_TTL_SECONDS,
-) -> dict[str, Any] | None:
-    entry = _fresh_prefetched_accounts_check_entry(account, max_age_seconds=max_age_seconds)
-    return entry["body"] if isinstance(entry, dict) else None
 
 
 def _try_reuse_prefetched_plus_coupon(entry: dict[str, Any], parsed: dict[str, Any]) -> bool:

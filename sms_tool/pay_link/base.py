@@ -68,24 +68,6 @@ def safe_int(value: Any, default: int = 0) -> int:
         return default
 
 
-def safe_float(value: Any, default: float = 0.0) -> float:
-    """``float(value)`` that never raises (missing/garbage -> ``default``)."""
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-
-def is_true(value: Any) -> bool:
-    """True only when ``value`` is the bool ``True`` (not 1/"yes")."""
-    return isinstance(value, bool) and value
-
-
-def is_false(value: Any) -> bool:
-    """True only when ``value`` is the bool ``False`` (not 0/None/"")."""
-    return isinstance(value, bool) and not value
-
-
 def _select_kwargs(values: dict[str, Any], allowed: set[str]) -> dict[str, Any]:
     return {key: value for key, value in values.items() if key in allowed and value is not None}
 

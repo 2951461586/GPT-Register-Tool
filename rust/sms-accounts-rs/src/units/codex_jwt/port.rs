@@ -1,24 +1,9 @@
 //! Rust port of JWT payload decoding in `sms_tool/codex/export.py`.
 
-use serde_json::{Map, Value};
-use sms_py_common::jwt::py_urlsafe_b64decode_ascii;
+use sms_py_common::jwt::jwt_claims_value;
 
 pub fn _jwt_claims(token: String) -> Result<serde_json::Value, String> {
-    let mut parts = token.split('.');
-    let _header = parts.next();
-    let Some(segment) = parts.next() else {
-        return Ok(Value::Object(Map::new()));
-    };
-    let Some(decoded) = py_urlsafe_b64decode_ascii(segment) else {
-        return Ok(Value::Object(Map::new()));
-    };
-    let Ok(text) = std::str::from_utf8(&decoded) else {
-        return Ok(Value::Object(Map::new()));
-    };
-    match serde_json::from_str::<Value>(text) {
-        Ok(val) => Ok(val),
-        Err(_) => Ok(Value::Object(Map::new())),
-    }
+    Ok(jwt_claims_value(&token))
 }
 
 #[cfg(test)]

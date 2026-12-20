@@ -14,7 +14,6 @@ fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     units::auth_flow_steps::register(m)?;
     units::auth_password_step::register(m)?;
     units::batch_proxy::register(m)?;
-    units::browser_fingerprint_validate::register(m)?;
     units::browser_flow_decisions::register(m)?;
     units::browser_flow_dom::register(m)?;
     units::browser_flow_recovery::register(m)?;

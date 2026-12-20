@@ -8,6 +8,7 @@ thread-local fingerprint state.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import lru_cache
 
 # Firefox (first) is the primary impersonation. At ChatGPT's edge, Cloudflare
 # challenges Chrome TLS/HTTP2 with HTTP 403 while Firefox passes, so the protocol
@@ -391,6 +392,7 @@ _VENDOR_BY_FAMILY = {
 _MACOS_IMPERSONATE = frozenset({"chrome150", "chrome150_macos", "chrome151_macos", "chrome152_macos", "chrome154"})
 
 
+@lru_cache(maxsize=128)
 def _platform_class(impersonate: str) -> str:
     """Map an impersonate token to its platform class (windows/macos/ios)."""
     token = str(impersonate or "").lower()
@@ -405,6 +407,14 @@ def _platform_class(impersonate: str) -> str:
     return "windows"
 
 
+@lru_cache(maxsize=128)
+def _hardware_profile_base(impersonate: str) -> dict[str, object]:
+    cls = _platform_class(impersonate)
+    hw = dict(_HARDWARE_PROFILES.get(cls, _HARDWARE_PROFILES["windows"]))
+    hw["navigator_vendor"] = _VENDOR_BY_FAMILY.get(_browser_family(impersonate), "")
+    return hw
+
+
 def hardware_profile_for_family(impersonate: str) -> dict[str, object]:
     """Return platform-class hardware constants for an impersonate token.
 
@@ -413,10 +423,7 @@ def hardware_profile_for_family(impersonate: str) -> dict[str, object]:
     Windows desktop profile rather than to a half-empty dict, and the returned
     dict always carries every key callers expect.
     """
-    cls = _platform_class(impersonate)
-    hw = dict(_HARDWARE_PROFILES.get(cls, _HARDWARE_PROFILES["windows"]))
-    hw["navigator_vendor"] = _VENDOR_BY_FAMILY.get(_browser_family(impersonate), "")
-    return hw
+    return dict(_hardware_profile_base(str(impersonate or "")))
 
 
 # ──────────────────── Per-platform device choice tables ───────────────────────

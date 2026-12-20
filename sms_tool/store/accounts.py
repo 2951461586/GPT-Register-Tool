@@ -10,6 +10,7 @@ import time
 
 from ..accounts.account_models import AccountSessionModel
 from ..config import ConfigInput
+from ..kernel.session_derived import derived_columns
 
 from .connection import _connect, init_database
 from .normalize import (
@@ -148,6 +149,7 @@ def upsert_account(
     if has_refresh_token and status not in {"at_invalid", "account_deactivated"}:
         safe_snapshot["error"] = ""
     raw_json = json.dumps(safe_snapshot, ensure_ascii=False, separators=(",", ":"))
+    derived = derived_columns(safe_snapshot)
     error_value = "" if has_refresh_token and status != "account_deactivated" else model.error
     terminal_state = _terminal_state_from(status, error_value, raw_json)
 
@@ -223,6 +225,7 @@ def upsert_account(
         "created_at": created_at,
         "updated_at": now,
         "raw_json": raw_json,
+        **derived,
     }
 
     columns = list(row)
@@ -471,11 +474,26 @@ def get_account_records(emails, *, runtime_config: ConfigInput = None):
     return result
 
 
-def list_account_records(*, runtime_config: ConfigInput = None):
+def list_account_records(*, runtime_config: ConfigInput = None, include_raw_json: bool = True):
+    """List account rows, newest first.
+
+    ``include_raw_json=False`` projects every column except ``raw_json`` (23 MB
+    on a 435-row database) so the desktop list read can serve the table's
+    derived columns without dragging the blob; the D10 materialized columns
+    carry the fields the grid renders. ``read_account`` (detail) still selects
+    ``raw_json`` for the token-free session snapshot.
+    """
     init_database(runtime_config=runtime_config)
     conn = _connect(runtime_config=runtime_config)
     try:
-        rows = conn.execute("SELECT * FROM accounts ORDER BY updated_at DESC").fetchall()
+        if include_raw_json:
+            rows = conn.execute("SELECT * FROM accounts ORDER BY updated_at DESC").fetchall()
+        else:
+            columns = [row["name"] for row in conn.execute("PRAGMA table_info(accounts)") if row["name"] != "raw_json"]
+            # Column names come from PRAGMA table_info, values stay bound.
+            # pi-lens-ignore: python-sql-injection
+            query = "SELECT " + ", ".join(columns) + " FROM accounts ORDER BY updated_at DESC"
+            rows = conn.execute(query).fetchall()
     finally:
         conn.close()
     return [dict(row) for row in rows]
@@ -647,6 +665,8 @@ def migrate_account_email(old_email, new_email, verified_data, *, runtime_config
             "updated_at": now,
             "raw_json": raw_json,
         }
+        derived_source = raw_existing if isinstance(raw_existing, dict) else safe
+        updates.update(derived_columns(derived_source))
         if session_path:
             session_target = Path(session_path)
             session_target.parent.mkdir(parents=True, exist_ok=True)

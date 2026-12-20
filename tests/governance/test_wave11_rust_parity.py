@@ -1,17 +1,14 @@
 """Dual-mode Python vs Rust parity tests for wave-11 `rust-anything` crates.
 
-Covers `extract-server-parse-rs`, `paypal-reverse-html-rs`, and `wham-usage-rs`,
+Covers `extract-server-parse-rs` and `paypal-reverse-html-rs`,
 asserting identical outputs between the compiled PyO3 fast path and the
 pure-Python fallback.
 """
 
 from __future__ import annotations
 
-import json
-
 import pytest
 
-from sms_tool.accounts import wham_usage
 from sms_tool.pay_link import extract_server
 from sms_tool.paypal import reverse_protocol
 
@@ -88,29 +85,3 @@ def test_paypal_reverse_html_parsers_rust_matches_python_fallback(monkeypatch: p
     assert rust_signup == [reverse_protocol.find_signup_form(h, url) for h in html_samples]
     assert rust_submit == [reverse_protocol.find_submit_form(h, url) for h in html_samples]
     assert rust_challenge == [reverse_protocol.extract_challenge_form(h, url) for h in html_samples]
-
-
-def test_wham_usage_parse_rust_matches_python_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    if wham_usage._NATIVE_WHAM_USAGE is None:
-        pytest.skip("wham-usage-rs native extension not built in this environment")
-
-    samples = [
-        {
-            "usage": {
-                "5h": {"used": 1200, "limit": 10000, "resets_at": "2026-11-27T00:00:00Z"},
-                "7d": {"remaining": 250, "limit": 1000},
-            }
-        },
-        json.dumps(
-            {"rate_limits": {"5h": {"num_tokens_used": "333", "num_tokens_limit": "1000", "reset_at": 1700000000}}}
-        ),
-        {"rate_limits_info": {"five_hours": {"tokens_used": 5, "max": 50}, "weekly": {"consumed": 1, "cap": 2}}},
-        {"5h": {"used": 3, "limit": 0}},
-        "not json",
-        None,
-        {},
-    ]
-    rust_out = [wham_usage.parse_wham_usage(s) for s in samples]
-    monkeypatch.setattr(wham_usage, "_NATIVE_PARSE_WHAM_USAGE", None)
-    py_out = [wham_usage.parse_wham_usage(s) for s in samples]
-    assert rust_out == py_out

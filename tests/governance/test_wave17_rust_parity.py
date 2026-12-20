@@ -11,7 +11,7 @@ import pytest
 
 from sms_tool import operation_journal
 from sms_tool.observability import token_telemetry
-from sms_tool.payment import capability as payment_capability
+from sms_tool.payment import capability_results as payment_capability
 from sms_tool.paypal import config_picker
 
 

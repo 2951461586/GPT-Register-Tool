@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from sms_tool.mailbox import router as mailbox_module
+from sms_tool.mailbox import config as mailbox_config
 from sms_tool.mailbox.router import MailboxAccount
 
 
@@ -31,8 +32,8 @@ class ChataiMailboxGraphTests(unittest.TestCase):
         )
 
         with (
-            patch.object(mailbox_module, "CFG", {}),
-            patch.object(mailbox_module, "mailbox_email_config", return_value={"outlook_imap_enabled": False}),
+            patch.object(mailbox_config, "CFG", {}),
+            patch.object(mailbox_config, "mailbox_email_config", return_value={"outlook_imap_enabled": False}),
             patch.object(mailbox_module.curl_requests, "post", return_value=FakeTokenResponse()) as post,
             patch.object(mailbox_module.curl_requests, "get", return_value=FakeMessagesResponse()) as get,
         ):
@@ -71,8 +72,8 @@ class ChataiMailboxGraphTests(unittest.TestCase):
         )
 
         with (
-            patch.object(mailbox_module, "CFG", {"mailbox_proxy": "127.0.0.1:7897"}),
-            patch.object(mailbox_module, "mailbox_email_config", return_value={"outlook_imap_enabled": False}),
+            patch.object(mailbox_config, "CFG", {"mailbox_proxy": "127.0.0.1:7897"}),
+            patch.object(mailbox_config, "mailbox_email_config", return_value={"outlook_imap_enabled": False}),
             patch.object(mailbox_module.curl_requests, "post", return_value=FakeTokenResponse()) as post,
             patch.object(mailbox_module.curl_requests, "get", return_value=FakeMessagesResponse()) as get,
         ):

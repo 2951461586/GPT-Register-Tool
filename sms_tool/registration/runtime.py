@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Any, Mapping
 
+from .stage_contracts import contract_for
 from .state import RegistrationContext
 
 
@@ -51,7 +52,6 @@ class RegistrationAuth:
     auth_flow_started: int = 0
     csrf_token: str = ""
     signup_state: dict[str, Any] = field(default_factory=dict)
-    reg_response: Any = None
     reg_data: dict[str, Any] = field(default_factory=dict)
     # 🔴 ``resume_email_verification`` was **deleted** on 2026-09-16.  Its only
     # writer was the ``invalid_auth_step`` + ``email-verification`` recovery
@@ -64,26 +64,13 @@ class RegistrationAuth:
     # session (measured 2026-09-14, 5/5).  ``RegistrationRuntimeState`` rejects
     # unknown keyword arguments, so reintroducing it needs a deliberate change
     # here, and ``tests/registration/test_user_register_response_contract.py`` pins that.
-    # ``client_auth_session_dump[after_signup_state]`` 的 summary 与它给出的泳道
-    # 判定（``auth_state.signup_lane_verdict``：``login`` / ``signup`` / ``unknown``）。
-    # P0-1 判据 A 的取证埋点 —— 目前只记录，不据此写死路账本（实测精确率 3/3
-    # 但召回率仅 3/11，样本不足以承担误判代价）。
-    signup_dump: dict[str, Any] = field(default_factory=dict)
-    signup_lane: str = ""
 
 
 @dataclass(repr=False)
 class RegistrationOtp:
-    otp_issued_after: int = 0
     email_cfg: dict[str, Any] = field(default_factory=dict)
     email_code: str = ""
     otp_data: dict[str, Any] = field(default_factory=dict)
-    # ``client_auth_session_dump[after_otp_send]`` 的 summary —— ``send_email_otp``
-    # 保留 ``auth_state.fetch_client_auth_session_dump`` 的返回值（此前只打印、
-    # 丢弃）。``wait_email_otp`` 用它分辨超时根因：服务端**没完成**派发（出口
-    # 侧证据）还是**已派发、邮箱没收到**（邮箱侧）。判据在
-    # ``auth_state.otp_dispatch_verdict``，消费在 ``registration_pulse``。
-    otp_send_dump: dict[str, Any] = field(default_factory=dict)
     # ``registration.otp_external_url_branch`` (default off): the validated
     # transaction's own answer was ``page.type=external_url`` or a callback
     # continue_url, so the OAuth callback was already followed and POSTing
@@ -113,7 +100,6 @@ class RegistrationAccount:
     auth_session: dict[str, Any] = field(default_factory=dict)
     auth_body: dict[str, Any] = field(default_factory=dict)
     access_token: str = ""
-    oauth_result: dict[str, Any] = field(default_factory=dict)
     oauth_refresh_token: str = ""
     id_token: str = ""
     at_probe: dict[str, Any] = field(default_factory=dict)
@@ -131,6 +117,27 @@ class RegistrationOutcome:
     twofa_result: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(repr=False)
+class RegistrationStageLocal:
+    """Stage-local scratch fields: written and consumed inside one stage module.
+
+    Moved out of the six cross-stage groups (2026-12-20 D9 follow-up).  They
+    keep flat compatibility properties so existing callers/tests read the same
+    ``runtime.<field>`` names; ``tests/registration/test_stage_contracts.py``
+    pins that they stay out of the cross-stage groups.
+    """
+
+    # ``client_auth_session_dump[after_signup_state]`` summary and its lane verdict
+    # (``auth_state.signup_lane_verdict``: login / signup / unknown).
+    signup_dump: dict[str, Any] = field(default_factory=dict)
+    signup_lane: str = ""
+    reg_response: Any = None
+    otp_issued_after: int = 0
+    # ``client_auth_session_dump[after_otp_send]`` summary (dispatch evidence).
+    otp_send_dump: dict[str, Any] = field(default_factory=dict)
+    oauth_result: dict[str, Any] = field(default_factory=dict)
+
+
 _GROUPS = {
     "resources": RegistrationResources,
     "identity": RegistrationIdentity,
@@ -138,6 +145,7 @@ _GROUPS = {
     "otp": RegistrationOtp,
     "account": RegistrationAccount,
     "outcome": RegistrationOutcome,
+    "stage_local": RegistrationStageLocal,
 }
 _FIELD_GROUPS = {item.name: group for group, cls in _GROUPS.items() for item in fields(cls)}
 
@@ -209,6 +217,14 @@ class RegistrationRuntimeState:
         totp_secret: str
         twofa_result: dict[str, Any]
 
+    def stage_inputs(self, state: Any) -> Any:
+        """Explicit ``Inputs`` snapshot for one stage (declared reads only)."""
+        return contract_for(state).capture_inputs(self)
+
+    def stage_outputs(self, state: Any) -> Any:
+        """Explicit ``Outputs`` snapshot for one stage (declared writes only)."""
+        return contract_for(state).capture_outputs(self)
+
     def __init__(self, **values: Any) -> None:
         unknown = values.keys() - _FIELD_GROUPS.keys()
         if unknown:
@@ -219,6 +235,7 @@ class RegistrationRuntimeState:
         self.otp = RegistrationOtp()
         self.account = RegistrationAccount()
         self.outcome = RegistrationOutcome()
+        self.stage_local = RegistrationStageLocal()
         for name, value in values.items():
             setattr(self, name, value)
 

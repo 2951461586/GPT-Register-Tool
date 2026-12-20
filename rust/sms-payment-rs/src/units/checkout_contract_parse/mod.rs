@@ -13,14 +13,17 @@ pub mod port;
 #[pyfunction]
 #[pyo3(
     name = "extract_stripe_capability_evidence",
-    signature = (payload, fallback_currency = "")
+    signature = (payload, fallback_currency = None)
 )]
 fn extract_stripe_capability_evidence(
     py: Python<'_>,
     payload: &Bound<'_, PyAny>,
-    fallback_currency: &str,
+    fallback_currency: Option<&str>,
 ) -> PyResult<Py<PyAny>> {
     let val = crate::pyconv::from_py(payload).map_err(error)?;
+    // Python's original does ``str(fallback_currency or "")``, so None is the
+    // empty string (the 2026-12-20 recorded-case expansion passed None).
+    let fallback_currency = fallback_currency.unwrap_or("");
     let out = py
         .detach(|| port::extract_stripe_capability_evidence(&val, fallback_currency))
         .map_err(error)?;

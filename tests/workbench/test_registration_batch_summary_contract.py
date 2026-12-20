@@ -30,7 +30,7 @@ from pathlib import Path
 from sms_tool.commands.registration import build_registration_batch_summary
 
 ROOT = Path(__file__).resolve().parents[2]
-REGISTRATION_COMMAND = ROOT / "sms_tool" / "commands" / "registration.py"
+REGISTRATION_COMMAND = ROOT / "sms_tool" / "commands" / "registration_persist.py"
 MANIFEST_PATH = ROOT / "result_schema.json"
 
 #: Read by ``SmsWorkbench.Interop.BackendResultInterpreter.BatchSummaryLabel``

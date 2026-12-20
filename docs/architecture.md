@@ -209,12 +209,12 @@ above.
 <!-- ratchet-numbers:begin architecture -->
 | Measure | Value |
 | --- | --- |
-| Module-level cross-directory edges | 581 |
-| Directory pairs | 126 |
-| Mutual pairs / minority-direction edges | 7 / 19 |
-| Delayed cross-directory edges | 315 |
+| Module-level cross-directory edges | 627 |
+| Directory pairs | 129 |
+| Mutual pairs / minority-direction edges | 6 / 11 |
+| Delayed cross-directory edges | 317 |
 | Delayed imports in the package | 455 (baseline 455) |
-| Functions at or above 150 lines | 23 (frozen, `scripts/function_length_ratchet.py`) |
+| Functions at or above 150 lines | 16 (frozen, `scripts/function_length_ratchet.py`) |
 | Claimed tracked `sms_tool` modules | 321 of 321 (0 unclaimed, 38 directory-map groups) |
 <!-- ratchet-numbers:end architecture -->
 
@@ -275,7 +275,7 @@ modules at the `sms_tool/` root were relocated into domain subpackages
 `sms_tool/phone/` for SMS provider clients and registry, `sms_tool/registration/`
 for batch runner/OTP strategy/account creation/Sentinel tokens,
 `sms_tool/payment/` for checkout contract/regional adapters/promotion states,
-`sms_tool/importers/agent_identity.py` and `sms_tool/mailbox/mail_otp.py`). Only
+`sms_tool/importers/agent_identity.py` and `sms_tool/mailbox_vocab/mail_otp.py`). Only
 11 top-level entrypoints and cross-lane shared primitives remain at the root:
 `__init__.py`, `__main__.py`, `cli.py`, `config_usage.py`, `doctor.py`,
 `account_seed.py`, `batch_circuit_breaker.py`, `storage.py`,

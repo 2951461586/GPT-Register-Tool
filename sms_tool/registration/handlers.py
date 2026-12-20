@@ -179,7 +179,7 @@ class RegistrationEmailWorkflow:
         self.persistence = persistence or StorageRegistrationPersistence()
         self.post_process_result = post_process_result
         self.runtime = RegistrationRuntimeState()
-        self.stage_runner = RegistrationStageRunner(self.runtime, machine)
+        self.stage_runner = RegistrationStageRunner(self.runtime, machine, runtime=self.runtime)
         self._timing_open = False
 
     @property

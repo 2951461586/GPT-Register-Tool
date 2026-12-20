@@ -57,25 +57,6 @@ fn proxy_pool_for(py: Python<'_>, config: Bound<'_, PyAny>, lane: String) -> PyR
         .map_err(error)
 }
 
-/// `proxy_affinity`.
-#[pyfunction]
-#[pyo3(name = "proxy_affinity", signature = (proxy, pool_index))]
-fn proxy_affinity(py: Python<'_>, proxy: Option<String>, pool_index: i64) -> PyResult<Py<PyAny>> {
-    let out = py
-        .detach(move || port::proxy_affinity(proxy, pool_index))
-        .map_err(error)?;
-    crate::pyconv::to_py(py, &out)
-}
-
-/// `_endpoint_matches`.
-#[pyfunction]
-#[pyo3(name = "_endpoint_matches", signature = (proxy, affinity))]
-fn _endpoint_matches(py: Python<'_>, proxy: String, affinity: Bound<'_, PyAny>) -> PyResult<bool> {
-    let affinity = value_arg(&affinity).map_err(error)?;
-    py.detach(move || port::endpoint_matches(&proxy, &affinity))
-        .map_err(error)
-}
-
 /// `legacy_mailbox_proxy_candidates`.
 #[pyfunction]
 #[pyo3(name = "legacy_mailbox_proxy_candidates", signature = (config, operation_proxy = None))]
@@ -95,8 +76,6 @@ pub fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     sub.add_function(wrap_pyfunction!(canonical_lane_pool, &sub)?)?;
     sub.add_function(wrap_pyfunction!(canonical_payment_pools, &sub)?)?;
     sub.add_function(wrap_pyfunction!(proxy_pool_for, &sub)?)?;
-    sub.add_function(wrap_pyfunction!(proxy_affinity, &sub)?)?;
-    sub.add_function(wrap_pyfunction!(_endpoint_matches, &sub)?)?;
     sub.add_function(wrap_pyfunction!(legacy_mailbox_proxy_candidates, &sub)?)?;
     parent.add_submodule(&sub)?;
     Ok(())

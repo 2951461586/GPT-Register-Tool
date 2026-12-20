@@ -616,9 +616,7 @@ def _validate_positive_numbers(
             errors.append(f"{prefix}.{key} must be a non-negative number")
 
 
-def _validate_payment_config(section: Mapping[str, Any], errors: list[str]) -> None:
-    catalog = load_payment_catalog()
-    supported = set(catalog.methods)
+def _validate_payment_enabled_methods(section: Mapping[str, Any], supported: set[str], errors: list[str]) -> None:
     enabled = section.get("enabled_methods", [])
     if enabled is not None and not isinstance(enabled, (list, tuple)):
         errors.append("protocol_payments.enabled_methods must be an array")
@@ -626,89 +624,134 @@ def _validate_payment_config(section: Mapping[str, Any], errors: list[str]) -> N
         unknown = sorted({str(item) for item in enabled} - supported)
         if unknown:
             errors.append(f"unsupported protocol payment methods: {', '.join(unknown)}")
-    methods = section.get("methods", {})
+
+
+def _validate_payment_proxy_pools(section: Mapping[str, Any], errors: list[str]) -> Mapping:
     proxy_pools = section.get("proxy_pools", {})
     if proxy_pools is not None and not isinstance(proxy_pools, Mapping):
         errors.append("protocol_payments.proxy_pools must be an object")
-        proxy_pools = {}
-    elif isinstance(proxy_pools, Mapping):
-        for name, value in proxy_pools.items():
-            if not str(name or "").strip():
-                errors.append("protocol_payments.proxy_pools names must not be blank")
-            if not isinstance(value, (str, list, tuple, Mapping)):
-                errors.append(f"protocol_payments.proxy_pools.{name} must be a proxy list")
+        return {}
+    if not isinstance(proxy_pools, Mapping):
+        return {}
+    for name, value in proxy_pools.items():
+        if not str(name or "").strip():
+            errors.append("protocol_payments.proxy_pools names must not be blank")
+        if not isinstance(value, (str, list, tuple, Mapping)):
+            errors.append(f"protocol_payments.proxy_pools.{name} must be a proxy list")
+    return proxy_pools
+
+
+def _validate_payment_stages(method: str, stages: Any, errors: list[str]) -> None:
+    if stages is not None and not isinstance(stages, (list, tuple)):
+        errors.append(f"protocol_payments.methods.{method}.stages must be an array")
+        return
+    if isinstance(stages, (list, tuple)):
+        invalid = [str(stage) for stage in stages if not normalize_payment_stage(stage)]
+        if invalid:
+            errors.append(
+                f"protocol_payments.methods.{method}.stages contains unsupported stages: {', '.join(invalid)}"
+            )
+
+
+def _validate_payment_stage_routes(method: str, routes: Any, known_pools: set[str], errors: list[str]) -> None:
+    if routes is not None and not isinstance(routes, Mapping):
+        errors.append(f"protocol_payments.methods.{method}.stage_routes must be an object")
+        return
+    if not isinstance(routes, Mapping):
+        return
+    for stage, route in routes.items():
+        prefix = f"protocol_payments.methods.{method}.stage_routes.{stage}"
+        if not normalize_payment_stage(stage):
+            errors.append(f"{prefix} uses an unsupported stage")
+            continue
+        route_value = route if isinstance(route, Mapping) else {"pool": route}
+        pool = str(route_value.get("pool") or "").strip()
+        if pool and pool not in known_pools and pool not in {"checkout", "approve", "default"}:
+            errors.append(f"{prefix}.pool references unknown proxy pool: {pool}")
+        country = str(route_value.get("country") or "").strip()
+        if country and (len(country) != 2 or not country.isalpha()):
+            errors.append(f"{prefix}.country must be ISO alpha-2")
+
+
+def _validate_payment_methods(
+    section: Mapping[str, Any], supported: set[str], proxy_pools: Mapping, errors: list[str]
+) -> None:
+    methods = section.get("methods", {})
     if methods is not None and not isinstance(methods, Mapping):
         errors.append("protocol_payments.methods must be an object")
-    elif isinstance(methods, Mapping):
-        unknown = sorted(set(methods) - supported)
-        if unknown:
-            errors.append(f"unsupported protocol payment method config: {', '.join(unknown)}")
-        known_pools = set(proxy_pools) if isinstance(proxy_pools, Mapping) else set()
-        for method, raw in methods.items():
-            if not isinstance(raw, Mapping):
-                errors.append(f"protocol_payments.methods.{method} must be an object")
-                continue
-            flow_profile = raw.get("flow_profile")
-            if flow_profile is not None and not str(flow_profile or "").strip():
-                errors.append(f"protocol_payments.methods.{method}.flow_profile must not be blank")
-            stages = raw.get("stages")
-            if stages is not None and not isinstance(stages, (list, tuple)):
-                errors.append(f"protocol_payments.methods.{method}.stages must be an array")
-            elif isinstance(stages, (list, tuple)):
-                invalid = [str(stage) for stage in stages if not normalize_payment_stage(stage)]
-                if invalid:
-                    errors.append(
-                        f"protocol_payments.methods.{method}.stages contains unsupported stages: {', '.join(invalid)}"
-                    )
-            routes = raw.get("stage_routes")
-            if routes is not None and not isinstance(routes, Mapping):
-                errors.append(f"protocol_payments.methods.{method}.stage_routes must be an object")
-            elif isinstance(routes, Mapping):
-                for stage, route in routes.items():
-                    prefix = f"protocol_payments.methods.{method}.stage_routes.{stage}"
-                    if not normalize_payment_stage(stage):
-                        errors.append(f"{prefix} uses an unsupported stage")
-                        continue
-                    route_value = route if isinstance(route, Mapping) else {"pool": route}
-                    pool = str(route_value.get("pool") or "").strip()
-                    if pool and pool not in known_pools and pool not in {"checkout", "approve", "default"}:
-                        errors.append(f"{prefix}.pool references unknown proxy pool: {pool}")
-                    country = str(route_value.get("country") or "").strip()
-                    if country and (len(country) != 2 or not country.isalpha()):
-                        errors.append(f"{prefix}.country must be ISO alpha-2")
-    _validate_positive_numbers(section, ("timeout_seconds",), "protocol_payments", errors)
+        return
+    if not isinstance(methods, Mapping):
+        return
+    unknown = sorted(set(methods) - supported)
+    if unknown:
+        errors.append(f"unsupported protocol payment method config: {', '.join(unknown)}")
+    known_pools = set(proxy_pools) if isinstance(proxy_pools, Mapping) else set()
+    for method, raw in methods.items():
+        if not isinstance(raw, Mapping):
+            errors.append(f"protocol_payments.methods.{method} must be an object")
+            continue
+        flow_profile = raw.get("flow_profile")
+        if flow_profile is not None and not str(flow_profile or "").strip():
+            errors.append(f"protocol_payments.methods.{method}.flow_profile must not be blank")
+        _validate_payment_stages(method, raw.get("stages"), errors)
+        _validate_payment_stage_routes(method, raw.get("stage_routes"), known_pools, errors)
+
+
+def _validate_payment_matrix_cell(
+    index: int,
+    cell: Mapping,
+    names: set[str],
+    catalog: Any,
+    errors: list[str],
+) -> None:
+    name = str(cell.get("name") or "").strip()
+    if not name:
+        errors.append(f"protocol_payments.matrix.cells[{index}].name is required")
+    elif name in names:
+        errors.append(f"duplicate protocol payment matrix cell name: {name}")
+    names.add(name)
+    method = normalize_payment_method(cell.get("payment_method"), default_for_blank=False)
+    if not method:
+        errors.append(f"protocol_payments.matrix.cells[{index}].payment_method is unsupported")
+    sample_size = cell.get("sample_size", 1)
+    if isinstance(sample_size, bool) or not isinstance(sample_size, int) or sample_size < 1:
+        errors.append(f"protocol_payments.matrix.cells[{index}].sample_size must be a positive integer")
+    for key in sorted(key for key in cell if str(key).endswith("_country")):
+        value = str(cell.get(key) or "").strip()
+        if value and (len(value) != 2 or not value.isalpha()):
+            errors.append(f"protocol_payments.matrix.cells[{index}].{key} must be ISO alpha-2")
+    if method:
+        checkout_country = str(cell.get("checkout_country") or "").strip().upper()
+        expected_country = catalog.methods[method].country
+        if checkout_country and checkout_country != expected_country:
+            errors.append(
+                f"protocol_payments.matrix.cells[{index}].checkout_country must be {expected_country} for {method}"
+            )
+
+
+def _validate_payment_matrix(section: Mapping[str, Any], catalog: Any, errors: list[str]) -> None:
     matrix = section.get("matrix", {})
     if matrix is not None and not isinstance(matrix, Mapping):
         errors.append("protocol_payments.matrix must be an object")
-    elif isinstance(matrix, Mapping):
-        cells = matrix.get("cells", [])
-        if cells is not None and not isinstance(cells, (list, tuple)):
-            errors.append("protocol_payments.matrix.cells must be an array")
-        names: set[str] = set()
-        for index, cell in enumerate(cells or []):
-            if not isinstance(cell, Mapping):
-                errors.append(f"protocol_payments.matrix.cells[{index}] must be an object")
-                continue
-            name = str(cell.get("name") or "").strip()
-            if not name:
-                errors.append(f"protocol_payments.matrix.cells[{index}].name is required")
-            elif name in names:
-                errors.append(f"duplicate protocol payment matrix cell name: {name}")
-            names.add(name)
-            method = normalize_payment_method(cell.get("payment_method"), default_for_blank=False)
-            if not method:
-                errors.append(f"protocol_payments.matrix.cells[{index}].payment_method is unsupported")
-            sample_size = cell.get("sample_size", 1)
-            if isinstance(sample_size, bool) or not isinstance(sample_size, int) or sample_size < 1:
-                errors.append(f"protocol_payments.matrix.cells[{index}].sample_size must be a positive integer")
-            for key in sorted(key for key in cell if str(key).endswith("_country")):
-                value = str(cell.get(key) or "").strip()
-                if value and (len(value) != 2 or not value.isalpha()):
-                    errors.append(f"protocol_payments.matrix.cells[{index}].{key} must be ISO alpha-2")
-            if method:
-                checkout_country = str(cell.get("checkout_country") or "").strip().upper()
-                expected_country = catalog.methods[method].country
-                if checkout_country and checkout_country != expected_country:
-                    errors.append(
-                        f"protocol_payments.matrix.cells[{index}].checkout_country must be {expected_country} for {method}"
-                    )
+        return
+    if not isinstance(matrix, Mapping):
+        return
+    cells = matrix.get("cells", [])
+    if cells is not None and not isinstance(cells, (list, tuple)):
+        errors.append("protocol_payments.matrix.cells must be an array")
+    names: set[str] = set()
+    for index, cell in enumerate(cells or []):
+        if not isinstance(cell, Mapping):
+            errors.append(f"protocol_payments.matrix.cells[{index}] must be an object")
+            continue
+        _validate_payment_matrix_cell(index, cell, names, catalog, errors)
+
+
+def _validate_payment_config(section: Mapping[str, Any], errors: list[str]) -> None:
+    catalog = load_payment_catalog()
+    supported = set(catalog.methods)
+    _validate_payment_enabled_methods(section, supported, errors)
+    proxy_pools = _validate_payment_proxy_pools(section, errors)
+    _validate_payment_methods(section, supported, proxy_pools, errors)
+    _validate_positive_numbers(section, ("timeout_seconds",), "protocol_payments", errors)
+    _validate_payment_matrix(section, catalog, errors)

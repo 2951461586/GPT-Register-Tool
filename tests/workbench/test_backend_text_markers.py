@@ -21,7 +21,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CS_MARKERS = PROJECT_ROOT / "SmsWorkbench.Contracts" / "BackendTextMarkers.cs"
-PY_MARKERS = PROJECT_ROOT / "sms_tool" / "commands" / "registration.py"
+PY_MARKERS = PROJECT_ROOT / "sms_tool" / "commands" / "registration_contract.py"
 PY_STATE = PROJECT_ROOT / "sms_tool" / "store" / "normalize.py"
 
 # Python constant name -> C# constant name
@@ -159,16 +159,22 @@ def test_csharp_uses_the_shared_lists_not_inline_literals() -> None:
 
 def test_python_prints_through_the_constant() -> None:
     source = PY_MARKERS.read_text(encoding="utf-8-sig")
-    tree = ast.parse(source, filename=str(PY_MARKERS))
-    used = {
-        node.id
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Name) and isinstance(getattr(node, "ctx", None), ast.Load)
-    }
+    # The constant is defined in the shared contract module and consumed by the
+    # persistence stage module (2026-12-20 deep scan D3 split).
+    users = [PY_MARKERS, PY_MARKERS.with_name("registration_persist.py")]
+    used: set[str] = set()
+    for path in users:
+        tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+        used |= {
+            node.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Name) and isinstance(getattr(node, "ctx", None), ast.Load)
+        }
     for py_name in PAIRED_MARKERS:
         assert py_name in used, f"{py_name} is defined but never referenced"
     # and no literal left behind in a print()
-    assert 'print(f"[*] Saved session:' not in source
+    for path in users:
+        assert 'print(f"[*] Saved session:' not in path.read_text(encoding="utf-8-sig")
 
 
 def test_csharp_matches_through_the_constant() -> None:

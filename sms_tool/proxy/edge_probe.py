@@ -55,7 +55,6 @@ from ..kernel.error_classification import (
     STATUSES as STATUSES,
     _BODY_LIMIT as _BODY_LIMIT,
     _CHALLENGE_MARKERS as _CHALLENGE_MARKERS,
-    _NATIVE_CLASSIFY_EDGE_CHALLENGE as _NATIVE_CLASSIFY_EDGE_CHALLENGE,
     _NATIVE_CLASSIFY_EDGE_RESPONSE as _NATIVE_CLASSIFY_EDGE_RESPONSE,
     _NATIVE_PROXY_EDGE_PROBE as _NATIVE_PROXY_EDGE_PROBE,
     _as_int,
@@ -127,12 +126,7 @@ def classify_edge_challenge(
     headers: Mapping[str, Any] | Sequence[tuple[str, str]] | None = None,
 ) -> str:
     """Fused pure classification of an in-flow ``403``/``429`` edge challenge."""
-    return _kernel_classify_edge_challenge(
-        status_code,
-        body,
-        headers,
-        _native_fn=_NATIVE_CLASSIFY_EDGE_CHALLENGE,
-    )
+    return _kernel_classify_edge_challenge(status_code, body, headers)
 
 
 def probe_openai_edge(

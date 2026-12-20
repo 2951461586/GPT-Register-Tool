@@ -79,6 +79,22 @@ pub fn decode_jwt_segment_value(segment: &str) -> Option<Value> {
     serde_json::from_str::<Value>(text).ok()
 }
 
+/// Decode `_jwt_claims` contract: returns a JSON Value (empty object on failure).
+pub fn jwt_claims_value(token: &str) -> Value {
+    let mut parts = token.split('.');
+    let _header = parts.next();
+    let Some(segment) = parts.next() else {
+        return Value::Object(Map::new());
+    };
+    let Some(decoded) = py_urlsafe_b64decode_ascii(segment) else {
+        return Value::Object(Map::new());
+    };
+    let Ok(text) = std::str::from_utf8(&decoded) else {
+        return Value::Object(Map::new());
+    };
+    serde_json::from_str::<Value>(text).unwrap_or_else(|_| Value::Object(Map::new()))
+}
+
 /// Decode the second `.`-delimited segment of a JWT into a JSON object map.
 pub fn decode_jwt_payload_map(token: &str) -> Option<Map<String, Value>> {
     let mut parts = token.split('.');

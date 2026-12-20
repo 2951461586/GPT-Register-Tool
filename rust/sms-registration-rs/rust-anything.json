@@ -513,7 +513,7 @@
       "name": "data-saver-rs",
       "module": "sms_registration_rs.data_saver",
       "unit": "sms_tool/registration_drivers/data_saver.py",
-      "cases": 47,
+      "cases": 321,
       "speedup": "2.3×",
       "exports": [
         {
@@ -631,7 +631,7 @@
       "name": "playwright-proxy-rs",
       "module": "sms_registration_rs.playwright_proxy",
       "unit": "sms_tool/registration_drivers/browser_session.py",
-      "cases": 22,
+      "cases": 225,
       "speedup": "2.0×",
       "exports": [
         {
@@ -850,7 +850,7 @@
       "name": "sentinel-tokens-rs",
       "module": "sms_registration_rs.sentinel_tokens",
       "unit": "sms_tool/registration/sentinel_tokens.py",
-      "cases": 98,
+      "cases": 306,
       "speedup": "6.9×",
       "exports": [
         {
@@ -883,7 +883,7 @@
       "name": "registration-funnel-rs",
       "module": "sms_registration_rs.registration_funnel",
       "unit": "sms_tool/registration/funnel.py",
-      "cases": 6,
+      "cases": 319,
       "speedup": "3.2×",
       "exports": [
         {
@@ -932,33 +932,6 @@
             }
           ],
           "returns": "Record<string, unknown>",
-          "is_async": false,
-          "is_generator": false,
-          "type_params": [],
-          "uses_instanceof": false
-        }
-      ]
-    },
-    {
-      "name": "browser-fingerprint-validate-rs",
-      "module": "sms_registration_rs.browser_fingerprint_validate",
-      "unit": "sms_tool/browser/fingerprint_pool.py",
-      "cases": 36,
-      "speedup": "0.5×",
-      "exports": [
-        {
-          "name": "validate_browser_profile",
-          "file": "sms_tool/browser/fingerprint_pool.py",
-          "line": 573,
-          "params": [
-            {
-              "name": "profile",
-              "ts_type": "unknown",
-              "optional": false,
-              "rest": false
-            }
-          ],
-          "returns": "string[]",
           "is_async": false,
           "is_generator": false,
           "type_params": [],

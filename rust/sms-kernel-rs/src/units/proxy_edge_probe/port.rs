@@ -1,4 +1,4 @@
-//! Rust port of `classify_edge_response` and `classify_edge_challenge`
+//! Rust port of `classify_edge_response`
 //! in `sms_tool/proxy/edge_probe.py` / `sms_tool/kernel/error_classification.py`.
 
 #![forbid(unsafe_code)]
@@ -21,33 +21,12 @@ pub const CHALLENGE_MARKERS: [&str; 7] = [
     "enable javascript and cookies to continue",
 ];
 
-/// Pinned to `sms_tool/kernel/account_terminal.py::ACCOUNT_DEACTIVATED_MARKERS`.
-pub const ACCOUNT_DEACTIVATED_MARKERS: [&str; 5] = [
-    "account_deactivated",
-    "account_deatived",
-    "deleted or deactivated",
-    "account has been deleted",
-    "account has been deactivated",
-];
-
 fn matcher() -> Result<&'static AhoCorasick, String> {
     static AC: OnceLock<Result<AhoCorasick, String>> = OnceLock::new();
     AC.get_or_init(|| {
         AhoCorasickBuilder::new()
             .ascii_case_insensitive(true)
             .build(CHALLENGE_MARKERS)
-            .map_err(|e| format!("ValueError: {e}"))
-    })
-    .as_ref()
-    .map_err(Clone::clone)
-}
-
-fn deactivated_matcher() -> Result<&'static AhoCorasick, String> {
-    static AC: OnceLock<Result<AhoCorasick, String>> = OnceLock::new();
-    AC.get_or_init(|| {
-        AhoCorasickBuilder::new()
-            .ascii_case_insensitive(true)
-            .build(ACCOUNT_DEACTIVATED_MARKERS)
             .map_err(|e| format!("ValueError: {e}"))
     })
     .as_ref()
@@ -315,28 +294,6 @@ pub fn classify_edge_response(
     Ok(classify_code_and_payload(code, body.as_deref(), headers.as_ref())?.to_string())
 }
 
-/// Port of `classify_edge_challenge` (`sms_tool/proxy/edge_probe.py`).
-pub fn classify_edge_challenge(
-    status_code: serde_json::Value,
-    body: Option<String>,
-    headers: Option<serde_json::Value>,
-) -> Result<String, String> {
-    let code = status_code_to_int(&status_code)?;
-    if code != 403 && code != 429 {
-        return Ok("unknown".to_string());
-    }
-    let body_text = body.as_deref().unwrap_or("");
-    if !body_text.is_empty() && deactivated_matcher()?.is_match(body_text) {
-        return Ok("not_challenge".to_string());
-    }
-    let status = classify_code_and_payload(code, Some(body_text), headers.as_ref())?;
-    Ok(if status == "blocked" {
-        "challenge"
-    } else {
-        "not_challenge"
-    }
-    .to_string())
-}
 
 #[cfg(test)]
 mod tests {
@@ -344,7 +301,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn classifies_edge_response_and_challenge() {
+    fn classifies_edge_response() {
         assert_eq!(
             classify_edge_response(json!(0), None, None).unwrap(),
             "dead"
@@ -352,22 +309,6 @@ mod tests {
         assert_eq!(
             classify_edge_response(json!(403), Some(String::new()), None).unwrap(),
             "blocked"
-        );
-        assert_eq!(
-            classify_edge_challenge(json!(200), Some("Just a moment".into()), None).unwrap(),
-            "unknown"
-        );
-        assert_eq!(
-            classify_edge_challenge(json!(403), Some("account_deactivated".into()), None).unwrap(),
-            "not_challenge"
-        );
-        assert_eq!(
-            classify_edge_challenge(json!(429), Some("Just a moment...".into()), None).unwrap(),
-            "challenge"
-        );
-        assert_eq!(
-            classify_edge_challenge(json!(429), Some("rate limit".into()), None).unwrap(),
-            "not_challenge"
         );
     }
 }

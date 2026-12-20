@@ -116,7 +116,7 @@ def test_the_real_tree_satisfies_the_contract():
 def test_the_manifest_names_the_builder_the_contract_test_pins():
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     assert manifest["families"][FAMILY]["python"] == {
-        "module": "sms_tool.commands.registration",
+        "module": "sms_tool.commands.registration_persist",
         "builder": "build_registration_batch_summary",
     }
 

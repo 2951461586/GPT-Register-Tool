@@ -892,30 +892,6 @@ def _select_workspace(session, did, referer, workspace_id, proxy=None, timeout=3
     )
 
 
-def select_workspace_by_cookie(
-    cookie_header, workspace_id, device_id="", proxy=None, timeout=30, referer=endpoints.AUTH_BASE + "/workspace"
-):
-    """Select an auth workspace using saved cookies."""
-    cookie_header = str(cookie_header or "").strip()
-    if not cookie_header:
-        return {"ok": False, "workspace_id": str(workspace_id or "").strip(), "error": "missing_cookie_header"}
-    session = _new_codex_session(proxy=proxy, device_id=device_id or "scan")
-    try:
-        return _select_workspace(
-            session,
-            device_id or "scan",
-            referer,
-            workspace_id,
-            proxy=proxy,
-            timeout=timeout,
-            extra_headers={"cookie": cookie_header},
-        )
-    finally:
-        close_fn = getattr(session, "close", None)
-        if callable(close_fn):
-            close_fn()
-
-
 def _exchange_callback(callback_url, oauth, proxy=None):
     return _exchange_callback_impl(
         callback_url,

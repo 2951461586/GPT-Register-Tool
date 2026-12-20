@@ -1,7 +1,7 @@
 import argparse
 
-from ..mailbox.mail_otp import email_otp_candidate, message_id
-from ..mailbox.types import MailboxAccount
+from ..mailbox_vocab.mail_otp import email_otp_candidate, message_id
+from ..mailbox_vocab.types import MailboxAccount
 from .cfworker_client import CFWorkerMailboxClient
 
 #: Lets the admin token be supplied by the environment. It matters because this

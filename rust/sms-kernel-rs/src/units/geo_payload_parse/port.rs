@@ -91,7 +91,16 @@ pub fn extract_asn_map(data: &Map<String, Value>) -> String {
 
 pub fn extract_asn(data: Value) -> Result<String, String> {
     let Value::Object(map) = data else {
-        return Err("TypeError: data must be a mapping".to_string());
+        let ty = match &data {
+            Value::Null => "NoneType",
+            Value::Bool(_) => "bool",
+            Value::String(_) => "str",
+            Value::Array(_) => "list",
+            Value::Number(n) if n.is_f64() && n.as_i64().is_none() && n.as_u64().is_none() => "float",
+            Value::Number(_) => "int",
+            Value::Object(_) => unreachable!(),
+        };
+        return Err(format!("AttributeError: '{ty}' object has no attribute 'get'"));
     };
     Ok(extract_asn_map(&map))
 }
