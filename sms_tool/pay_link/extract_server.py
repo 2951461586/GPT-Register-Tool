@@ -32,7 +32,7 @@ from urllib.parse import urlencode, urlparse
 import requests
 
 from ..kernel.native_loader import load_native_module
-from ._provider_http import pooled_session
+from .provider_http import pooled_session
 from .base import _LOGGER, _as_bool, _config_data, _protocol_cfg, _redact_sensitive_text, safe_int
 
 _REAL_REQUESTS_POST = requests.post

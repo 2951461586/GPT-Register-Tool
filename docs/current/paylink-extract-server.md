@@ -251,7 +251,7 @@ API 基址默认 `https://seashore.lol`，路径前缀 `/api`：
 Both third-party provider clients (`pay_link/extract_server.py` for the CDK
 extract server and `pay_link/seashore.py` for Seashore) use plain `requests`
 with the system TLS store through the shared per-thread pool owner
-`pay_link/_provider_http.py::pooled_session`. This is intentional: those hosts
+`pay_link/provider_http.py::pooled_session`. This is intentional: those hosts
 are not Cloudflare-fronted OpenAI targets, so they do not use `payment.wire` /
 `curl_cffi` or the browser-fingerprint stack. Each provider keeps its own
 `threading.local` slot (extract server pool 8/16, Seashore pool 4/8), so a test

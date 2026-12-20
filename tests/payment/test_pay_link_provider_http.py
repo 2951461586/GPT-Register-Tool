@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 
-from sms_tool.pay_link import _provider_http, extract_server, seashore
+from sms_tool.pay_link import provider_http, extract_server, seashore
 
 
 def test_extract_server_and_seashore_reuse_one_session_per_thread():
@@ -35,9 +35,9 @@ def test_extract_server_and_seashore_reuse_one_session_per_thread():
 
 def test_pooled_session_mounts_http_and_https_adapters():
     store = threading.local()
-    session = _provider_http.pooled_session(store, pool_connections=2, pool_maxsize=4)
+    session = provider_http.pooled_session(store, pool_connections=2, pool_maxsize=4)
 
-    assert _provider_http.pooled_session(store, pool_connections=2, pool_maxsize=4) is session
+    assert provider_http.pooled_session(store, pool_connections=2, pool_maxsize=4) is session
     assert "https://" in session.adapters
     assert "http://" in session.adapters
     adapter = session.adapters["https://"]
@@ -45,7 +45,7 @@ def test_pooled_session_mounts_http_and_https_adapters():
     assert getattr(adapter, "_pool_maxsize", None) == 4
 
 
-def test_provider_http_is_the_only_owner_of_http_adapter():
+def testprovider_http_is_the_only_owner_of_http_adapter():
     for module in (extract_server, seashore):
         source = __import__(module.__name__, fromlist=["x"]).__dict__
         assert "HTTPAdapter" not in source

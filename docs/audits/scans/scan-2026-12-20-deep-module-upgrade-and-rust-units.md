@@ -71,7 +71,7 @@
 | **D9** | `registration/runtime.py` 的「扁平兼容视图」 | 文档自述（`registration-architecture.md:22-25`）「Flat field access is a transitional compatibility view… Full immutable stage input/output migration remains future work」；`runtime.py` 236 行 / 5 个 dataclass 组 | 按 stage 声明**显式输入/输出**（每 stage 一个 `@dataclass Inputs/Outputs`），状态对象只保留真正跨 stage 的字段；收益是整个注册链的测试可以脱开 `RegistrationEmailWorkflow`（现在多数测试都要先造工作流）。这是本仓最大的「未做架构债」，风险高，建议独立批次 + 顺序回滚点。 |
 | **D10** | `store/accounts.py` 的 `raw_json` 读放大（**文档明确 deferred**） | `docs/current/performance-budgets.md:38-59`：`list_account_records` 435 行 60.3 ms，`raw_json` 占 23.2 MB；去掉它降到 45.0 ms 但**被回滚**，因为优惠状态/导入状态/支付金额/AT 探针码等 6 个字段是从 `raw_json` 派生的 | 把 6 个派生字段**物化成列**（写入时计算、存量回填、每次 probe 刷新），`desktop/read` 的暖读只读列 + 只在需要 `include_session` 时解析 `raw_json`。带 schema 迁移 + 漂移测试；做完后 `desktop/read` 的 bundle 解析从「每行一次」降到「仅详情」。（估：60→45 ms 是下限，暖读 + RSS 也会降。） |
 | **D11** | `transport/http_backend.py` 的 wreq 第二传输栈 | 670 行 / 82.9% 覆盖，`select_backend` 只在 `PROTOCOL_HTTP_CLIENT_CANARY_PCT>0` 或显式配置时走 `wreq`（默认 `curl_cffi`、canary 0）⇒ 这套 670 行适配器**从未在生产流量上验证**；且 wreq 路径拿不到 `tls_fingerprint` 的扩展重排（模块自述） | 要么跑一次受控 canary（需要现成的实验台账条目 + 机制行），要么把它降级为「已记录但不承诺」并明确验收条件；停在「写了 670 行、默认不用、也不跑 A/B」是最贵的位置。 |
-| **D12** | `pay_link` 的两个 provider 客户端 | 全仓**仅剩 2 组结构克隆**之一：`pay_link/extract_server.py::_pooled_http_session` 与 `pay_link/seashore.py::_http_session`；两边各建一套 `requests.Session + HTTPAdapter`（既不走共享 `payment/wire` 也不走 `transport`） | 抽一个 `pay_link/_provider_http.py`（超时、重试、脱敏、连接池），两家 provider 共用；同时把「`requests` 明文 TLS 直连第三方」在文档里写明是**有意**（提供方不是 Cloudflare 目标），避免下一个审计再把它报成缺陷。 |
+| **D12** | `pay_link` 的两个 provider 客户端 | 全仓**仅剩 2 组结构克隆**之一：`pay_link/extract_server.py::_pooled_http_session` 与 `pay_link/seashore.py::_http_session`；两边各建一套 `requests.Session + HTTPAdapter`（既不走共享 `payment/wire` 也不走 `transport`） | 抽一个 `pay_link/provider_http.py`（超时、重试、脱敏、连接池），两家 provider 共用；同时把「`requests` 明文 TLS 直连第三方」在文档里写明是**有意**（提供方不是 Cloudflare 目标），避免下一个审计再把它报成缺陷。 |
 
 ---
 
@@ -624,10 +624,10 @@
 
 ### D12：pay_link 两家第三方 provider 共用 HTTP 会话 owner
 
-- 新增 `sms_tool/pay_link/_provider_http.py::pooled_session(store, pool_connections=..., pool_maxsize=...)`：
+- 新增 `sms_tool/pay_link/provider_http.py::pooled_session(store, pool_connections=..., pool_maxsize=...)`：
   每线程 `requests.Session` + `HTTPAdapter` 的单一 owner；`extract_server._pooled_http_session`
   （8/16）与 `seashore._http_session`（4/8）都改为委托，各自保留 `threading.local` 槽位。
-- 新增 `tests/payment/test_pay_link_provider_http.py`（3 例）：每线程复用、跨 provider 隔离、
+- 新增 `tests/payment/test_pay_linkprovider_http.py`（3 例）：每线程复用、跨 provider 隔离、
   adapter 挂载与池参数、两家模块不再直接 import `HTTPAdapter`。
 - 文档：`docs/current/paylink-extract-server.md` 明确记录「第三方非 Cloudflare 目标，
   有意使用 plain `requests`/系统 TLS」。

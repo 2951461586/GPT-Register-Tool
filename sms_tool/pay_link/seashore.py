@@ -42,7 +42,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from ._provider_http import pooled_session
+from .provider_http import pooled_session
 from .base import _LOGGER, _as_bool, _config_data, _protocol_cfg, _redact_sensitive_text, safe_int
 
 DEFAULT_SEASHORE_API_BASE = "https://seashore.lol"
