@@ -25,12 +25,12 @@
 # have extras" before it installs anything. Extras are declared once, in
 # requirements.txt; this file only narrows the version. See pip issue #8210.
 curl_cffi==0.17.1
-wreq==0.13.0
+wreq==0.13.1
 cryptography==50.0.2
 PyNaCl==1.6.2
 httpx==0.29.0
 requests==2.34.2
-PyOTP==2.12.4
+PyOTP==2.12.5
 psutil==7.2.2
 tzdata==2026.6
 camoucat==0.5.12
@@ -47,4 +47,4 @@ pyright==1.1.414
 # Parallel test runner. Declared in requirements-dev.txt and used by CI's
 # `-n 4 --dist loadfile` shards; pinned so the worker protocol cannot drift
 # under the ordering-sensitive serial shard.
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
