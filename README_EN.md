@@ -29,7 +29,7 @@
 - **Account & Payment Workflows**: Liveness probing, layered 401 recovery, offline JWT inspection, Plus & GPT Team 5-seat trial detection, native Team hosted checkout extraction, protocol card payment, unified external paylink-server integration, and Codex / CPA / SUB2API import-export.
 - **Native Performance & Local-First Data**: In-process Rust Sentinel VM (zero Node.js dependency) paired with [5 domain PyO3 extensions (88 hot-path units)](docs/current/rust-acceleration.md); sharded configs, sessions, and runtime state stay local and Git-ignored.
 
-Current release notes: [v2026.12.19](./docs/releases/release-v2026.12.19.md)
+Current release notes: [v2026.12.20](./docs/releases/release-v2026.12.20.md)
 
 ## Sponsor
 
