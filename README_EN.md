@@ -39,6 +39,12 @@ Current release notes: [v2026.12.19](./docs/releases/release-v2026.12.19.md)
 
 [PepeIP](https://app.pepeip.com/login?ref=YR6T) offers dedicated static IPs and focuses on residential proxy services for account management, web automation, and data collection, with customizable IPs and enterprise direct-purchase discounts.
 
+### 2chat.cc
+
+<a href="https://2chat.cc/register?aff=4GAFVGKUWLAK"><img width="1024" height="120" alt="2chat.cc" src="./docs/sponsors/2chat.png" /></a>
+
+[2chat.cc](https://2chat.cc/register?aff=4GAFVGKUWLAK) — one endpoint for mainstream AI models. Unified API access, flexible token relay, simple and efficient, no downgrade, GPT from 0.07x. [Learn more about 2chat.cc](https://2chat.cc/register?aff=4GAFVGKUWLAK)
+
 ### IPOasis
 
 <img width="1024" height="120" alt="IPOasis global proxy" src="./docs/sponsors/ipoasis.png" />
@@ -48,21 +54,10 @@ With flexible geo-targeting, customizable plans, and stable connections for acco
 
 ### Oxylabs
 
-<a href="https://oxylabs.go2cloud.org/aff_c?offer_id=7&aff_id=2970"><img width="728" height="90" alt="Oxylabs" src="./docs/sponsors/oxylabs.png" /></a>
+<a href="https://oxylabs.go2cloud.org/aff_c?offer_id=7&aff_id=2970"><img width="1024" height="120" alt="Oxylabs" src="./docs/sponsors/oxylabs.png" /></a>
 
 - [Oxylabs Global](https://oxylabs.go2cloud.org/aff_c?offer_id=7&aff_id=2970): 100M+ residential IPs, 2M+ datacenter IPs and 4G mobile proxies across 195+ countries/regions, with country and city-level targeting for account registration, cross-border operations and data collection.
 - [Oxylabs China](https://oxylabs.go2cloud.org/aff_c?offer_id=17&aff_id=2970): residential, datacenter and mobile proxies for the China market with a Chinese dashboard for localized onboarding.
-
-### Tencent Cloud International
-
-<a href="https://www.tencentcloud.com/act/pro/cps?intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd"><img width="1024" height="120" alt="Tencent Cloud International" src="./docs/sponsors/tencentcloud.png" /></a>
-
-- [Featured cloud deals](https://www.tencentcloud.com/act/pro/cps?intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd): Lighthouse, CVM cloud servers, databases and more at limited-time prices from $1.68/month.
-- [Site-wide promo hub](https://www.tencentcloud.com/act/pro/promo?intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd): lightweight servers, object storage, agent development platform and more in one place.
-- [Lighthouse](https://www.tencentcloud.com/act/pro/lighthouse?from=30720&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd): new-customer pricing up to 80% off, one-click OpenClaw deployment, 200Mbps unmetered plans.
-- [CVM cloud servers](https://www.tencentcloud.com/act/pro/cvm?from=30721&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd): exclusive first-order pricing, 22 regions and 64 availability zones, high-network-performance instances, year-round savings for new and existing users.
-- [EdgeOne edge security & acceleration](https://www.tencentcloud.com/act/pro/edgeone_anniversary?from=30722&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd): global acceleration covering mainland China, platform-level DDoS protection and baseline WAF, unmetered traffic.
-- [COS object storage](https://www.tencentcloud.com/act/pro/cos?from=30723&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd): free 50GB standard storage for 6 months, free image/media/document processing quotas, resource packs up to 75% off.
 
 [![Buy me AI tokens](https://buymeatokens.com/api/badge/2951461586)](https://buymeatokens.com/2951461586?ref=badge)
 

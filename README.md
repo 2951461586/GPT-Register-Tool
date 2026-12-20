@@ -40,6 +40,12 @@
 
 [PepeIP 佩佩代理](https://app.pepeip.com/login?ref=YR6T) 独享静态 IP 资源，专注住宅 IP 代理服务，满足账号管理、网页自动化、数据采集等多种需求，可定制 IP，企业直采优惠多多！
 
+### 2chat.cc
+
+<a href="https://2chat.cc/register?aff=4GAFVGKUWLAK"><img width="1024" height="120" alt="2chat.cc" src="./docs/sponsors/2chat.png" /></a>
+
+[2chat.cc](https://2chat.cc/register?aff=4GAFVGKUWLAK) 一个接口，连接主流 AI 模型。统一 API 接入，灵活 Token 中转，简单高效，不降智，GPT 0.07x。[立即了解 2chat.cc](https://2chat.cc/register?aff=4GAFVGKUWLAK)
+
 ### IPOasis
 
 <img width="1024" height="120" alt="IPOasis 全球代理" src="./docs/sponsors/ipoasis.png" />
@@ -49,21 +55,10 @@
 
 ### Oxylabs
 
-<a href="https://oxylabs.go2cloud.org/aff_c?offer_id=7&aff_id=2970"><img width="728" height="90" alt="Oxylabs" src="./docs/sponsors/oxylabs.png" /></a>
+<a href="https://oxylabs.go2cloud.org/aff_c?offer_id=7&aff_id=2970"><img width="1024" height="120" alt="Oxylabs" src="./docs/sponsors/oxylabs.png" /></a>
 
 - [Oxylabs 全球版](https://oxylabs.go2cloud.org/aff_c?offer_id=7&aff_id=2970)：100M+ 住宅 IP、2M+ 数据中心 IP 与 4G 移动代理，覆盖 195+ 国家/地区，支持国家与城市级定向，适合账号注册、跨境业务与数据采集。
 - [Oxylabs China 版](https://oxylabs.go2cloud.org/aff_c?offer_id=17&aff_id=2970)：面向中国市场的住宅 / 数据中心 / 移动代理，搭配中文控制台，本地化接入更省心。
-
-### 腾讯云国际站
-
-<a href="https://www.tencentcloud.com/act/pro/cps?intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd"><img width="1024" height="120" alt="腾讯云国际站" src="./docs/sponsors/tencentcloud.png" /></a>
-
-- [热门云产品精选](https://www.tencentcloud.com/act/pro/cps?intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd)：Lighthouse、CVM 云服务器、数据库等爆款限时特惠，低至 $1.68/月起。
-- [全站云产品大促专区](https://www.tencentcloud.com/act/pro/promo?intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd)：轻量服务器、对象存储、智能体开发平台等多款福利一站购齐。
-- [轻量应用服务器](https://www.tencentcloud.com/act/pro/lighthouse?from=30720&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd)：新客低至 2 折，一键秒级部署 OpenClaw，200Mbps 不限流量套餐轻松上手。
-- [CVM 云服务器](https://www.tencentcloud.com/act/pro/cvm?from=30721&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd)：新客首单专属价，覆盖全球 22 地域 64 可用区，高网络性能实例，新老用户享全年特惠。
-- [EdgeOne 边缘安全加速](https://www.tencentcloud.com/act/pro/edgeone_anniversary?from=30722&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd)：全球加速覆盖中国大陆，平台级 DDoS 防护与基础 WAF，不限流量安心用。
-- [COS 对象存储](https://www.tencentcloud.com/act/pro/cos?from=30723&intl_cps_key=1ef7cc91a00afa2cf91a74f54572c7dd)：免费试用 50GB 标准存储 6 个月，图片、媒体、文档处理享免费额度，资源包最高省 75%。
 
 [![Buy me AI tokens](https://buymeatokens.com/api/badge/2951461586)](https://buymeatokens.com/2951461586?ref=badge)
 
