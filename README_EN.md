@@ -33,6 +33,12 @@ Current release notes: [v2026.12.19](./docs/releases/release-v2026.12.19.md)
 
 ## Sponsor
 
+### PepeIP
+
+<a href="https://app.pepeip.com/login?ref=YR6T"><img width="1024" height="120" alt="PepeIP proxy" src="./docs/sponsors/pepeip.jpg" /></a>
+
+[PepeIP](https://app.pepeip.com/login?ref=YR6T) offers dedicated static IPs and focuses on residential proxy services for account management, web automation, and data collection, with customizable IPs and enterprise direct-purchase discounts.
+
 ### IPOasis
 
 <img width="1024" height="120" alt="IPOasis global proxy" src="./docs/sponsors/ipoasis.png" />

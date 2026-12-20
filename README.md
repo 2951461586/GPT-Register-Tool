@@ -34,6 +34,12 @@
 
 ## 赞助商
 
+### PepeIP 佩佩代理
+
+<a href="https://app.pepeip.com/login?ref=YR6T"><img width="1024" height="120" alt="PepeIP 佩佩代理" src="./docs/sponsors/pepeip.jpg" /></a>
+
+[PepeIP 佩佩代理](https://app.pepeip.com/login?ref=YR6T) 独享静态 IP 资源，专注住宅 IP 代理服务，满足账号管理、网页自动化、数据采集等多种需求，可定制 IP，企业直采优惠多多！
+
 ### IPOasis
 
 <img width="1024" height="120" alt="IPOasis 全球代理" src="./docs/sponsors/ipoasis.png" />
