@@ -34,6 +34,12 @@
 
 ## 赞助商
 
+### VMcard
+
+<a href="https://vmcardio.com/zh/register?code=341051"><img width="1024" height="120" alt="VMcard · AI 代开专用虚拟卡" src="./docs/sponsors/vmcard.png" /></a>
+
+[VMcard · AI 代开专用虚拟卡](https://vmcardio.com/zh/register?code=341051) 支持 GPT / Claude / Cursor 批量代开，USDT 充值、API 自动开卡，凭业务流水申请专属费率。
+
 ### PepeIP 佩佩代理
 
 <a href="https://app.pepeip.com/login?ref=YR6T"><img width="1024" height="120" alt="PepeIP 佩佩代理" src="./docs/sponsors/pepeip.jpg" /></a>
