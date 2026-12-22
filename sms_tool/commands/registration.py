@@ -104,6 +104,14 @@ def _preflight_limits(config: Mapping[str, Any] | None) -> tuple[int, float]:
     )
 
 
+def _raise_if_registration_cancelled() -> None:
+    """Abort the preflight loop when the host (or Ctrl+C) requested a cancel."""
+    from ..registration.cancel import RegistrationCancelled, registration_cancel_requested
+
+    if registration_cancel_requested():
+        raise RegistrationCancelled()
+
+
 def preflight_registration_before_mailbox(args: Any, ctx: RegistrationCommandContext) -> dict:
     """Select a healthy auth route before a paid/disposable mailbox is claimed."""
     candidates = ctx.proxy_pool_values(args) or [None]
@@ -154,8 +162,10 @@ def preflight_registration_before_mailbox(args: Any, ctx: RegistrationCommandCon
     workers = max(1, min(8, total))
     probed_hosts: set[str] = set()
     pending = list(enumerate(candidates, start=1))
+
     with ThreadPoolExecutor(max_workers=workers) as executor:
         while pending:
+            _raise_if_registration_cancelled()
             batch: list[tuple[int, Any]] = []
             deferred: list[tuple[int, Any]] = []
             in_batch_per_host: dict[str, int] = {}
@@ -200,6 +210,7 @@ def preflight_registration_before_mailbox(args: Any, ctx: RegistrationCommandCon
             batch_ok_hosts: set[str] = set()
             probes: dict[int, tuple[str, dict]] = {}
             for future in as_completed(futures):
+                _raise_if_registration_cancelled()
                 index, candidate, label = futures[future]
                 elapsed = time.time() - batch_started
                 try:

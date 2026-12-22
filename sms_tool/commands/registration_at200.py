@@ -99,8 +99,23 @@ def _run_at200_round_batch(
         )
 
 
+def _record_cancelled_mailboxes(mailboxes: list[Any], ctx: Any) -> None:
+    """Keep mailboxes a round bought before the cancel was observed."""
+    from ..registration.result import record_mailbox_purchase_for_reclaim
+
+    for mailbox in mailboxes:
+        record_mailbox_purchase_for_reclaim(
+            mailbox,
+            failure_class="cancelled",
+            error="registration_cancelled",
+            config=getattr(ctx, "runtime_config", None),
+        )
+
+
 def run_target_at200(args, base_dir, ctx: RegistrationCommandContext):
     """Bounded ReMail replenishment mode for a stable AT-200 target."""
+    from ..registration.cancel import registration_cancel_requested
+
     if not (getattr(args, "buy_remail_mailbox", False) or getattr(args, "remail_service_mode", None)):
         safe_print("[Error] --target-at200 requires --buy-remail-mailbox or --remail-service-mode")
         raise SystemExit(2)
@@ -123,6 +138,8 @@ def run_target_at200(args, base_dir, ctx: RegistrationCommandContext):
     phone_pool = ctx.registration_phone_pool(args)
     try:
         while active < target and purchased < max_purchases and not halted:
+            if registration_cancel_requested():
+                break
             quantity = min(target - active, max_purchases - purchased)
             args.count = quantity
             args.remail_order_round = len(rounds)
@@ -149,6 +166,9 @@ def run_target_at200(args, base_dir, ctx: RegistrationCommandContext):
                     pass
             if max_cost and spent > max_cost:
                 halted = True
+                break
+            if registration_cancel_requested():
+                _record_cancelled_mailboxes(mailboxes, ctx)
                 break
             round_started = time.time()
             results = _run_at200_round_batch(args, base_dir, ctx, mailboxes, phone_pool, round_started)

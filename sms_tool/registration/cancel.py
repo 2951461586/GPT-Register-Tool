@@ -1,11 +1,15 @@
 """Cooperative cancellation for CLI/desktop registration batches.
 
-Two channels feed one in-process event:
+Three channels feed one in-process event:
 
-* :func:`request_registration_cancel` -- programmatic producers (IPC command,
-  tests, future desktop wiring).
+* :func:`request_registration_cancel` -- programmatic producers (tests, future
+  IPC commands).
 * ``SIGINT``/``SIGBREAK`` handlers installed by :func:`cancel_scope` -- the
   first Ctrl+C requests a graceful stop, a second one hard-interrupts.
+* :func:`start_stdin_cancel_listener` -- the desktop host writes ``cancel`` on
+  the child's stdin when the operator confirms; inside a registration batch
+  scope that raises the same cooperative flag, outside one (preflight, between
+  rounds) it interrupts the main thread instead of hard-killing the process.
 
 Workers observe the event at bounded checkpoints (between batch accounts,
 between retry attempts, at registration stage boundaries, inside OTP polling,
@@ -16,8 +20,10 @@ stay consistent.
 
 from __future__ import annotations
 
+import _thread
 import contextlib
 import signal
+import sys
 import threading
 from collections.abc import Callable
 from types import FrameType
@@ -34,6 +40,10 @@ SignalHandler = Callable[[int, FrameType | None], Any] | int | signal.Handlers |
 
 
 _cancel_event = threading.Event()
+_scope_lock = threading.Lock()
+_active_scopes = 0
+_listener_lock = threading.Lock()
+_listener_started = False
 
 
 class RegistrationCancelled(Exception):
@@ -61,6 +71,48 @@ def ensure_not_cancelled() -> None:
     """Raise :class:`RegistrationCancelled` at a cooperative checkpoint."""
     if _cancel_event.is_set():
         raise RegistrationCancelled()
+
+
+def cooperative_cancel_active() -> bool:
+    """True while a :func:`cancel_scope` (batch execution) is installed."""
+    with _scope_lock:
+        return _active_scopes > 0
+
+
+def _handle_host_cancel() -> None:
+    """Stop cooperatively inside a batch scope; interrupt the main thread otherwise."""
+    if cooperative_cancel_active():
+        request_registration_cancel()
+        return
+    _thread.interrupt_main()
+
+
+def start_stdin_cancel_listener(stream: Any = None) -> threading.Thread | None:
+    """Read ``cancel`` lines from the host's stdin pipe (idempotent).
+
+    Returns the listener thread, or ``None`` when stdin is unavailable or the
+    listener was already started. Never raises: a closed pipe just ends it.
+    """
+    global _listener_started
+    with _listener_lock:
+        if _listener_started:
+            return None
+        _listener_started = True
+    source = stream if stream is not None else getattr(sys, "stdin", None)
+    if source is None:
+        return None
+
+    def _pump() -> None:
+        try:
+            for raw in source:
+                if str(raw or "").strip().lower() == "cancel":
+                    _handle_host_cancel()
+        except (OSError, ValueError):
+            return
+
+    thread = threading.Thread(target=_pump, name="registration-cancel-listener", daemon=True)
+    thread.start()
+    return thread
 
 
 def _install_cancel_signal_handlers() -> list[tuple[int, SignalHandler]]:
@@ -97,16 +149,25 @@ def cancel_scope(*, install_signals: bool = True):
     On exit the signal handlers are restored and the flag is cleared, so a
     cancellation can never leak into a later batch in the same process.
     """
+    global _active_scopes
     installed = _install_cancel_signal_handlers() if install_signals else []
+    with _scope_lock:
+        _active_scopes += 1
     try:
         yield
     finally:
+        with _scope_lock:
+            _active_scopes -= 1
+            outermost = _active_scopes == 0
         for sig, previous in reversed(installed):
             try:
                 signal.signal(sig, previous)
             except (ValueError, OSError):
                 pass
-        clear_registration_cancel()
+        # A nested scope (command-level around a batch-level) must not clear the
+        # flag its parent still owns; only the outermost exit does.
+        if outermost:
+            clear_registration_cancel()
 
 
 def cancellable_sleep(seconds: float, *, poll_interval: float = 2.0, requested=None) -> bool:
@@ -146,7 +207,9 @@ __all__ = [
     "cancellable_sleep",
     "cancel_scope",
     "clear_registration_cancel",
+    "cooperative_cancel_active",
     "ensure_not_cancelled",
     "registration_cancel_requested",
     "request_registration_cancel",
+    "start_stdin_cancel_listener",
 ]

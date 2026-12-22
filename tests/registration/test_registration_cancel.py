@@ -8,12 +8,16 @@ Covers the four seams the cancel flag touches:
   cancelled result contract the browser path reports.
 """
 
+import io
 import signal
 import threading
 import unittest
 from collections.abc import Callable
 from contextlib import nullcontext
-from typing import cast
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import Mock, patch
 
 from sms_tool.registration import cancel as registration_cancel
@@ -321,6 +325,112 @@ class ProtocolCancelTests(unittest.TestCase):
         self.assertEqual(result["error"], "registration_cancelled")
         self.assertEqual(result["failure_class"], "cancelled")
         self.assertEqual(result["registration_state"], "cancelled")
+
+
+class HostCancelListenerTests(unittest.TestCase):
+    """Stdin ``cancel`` lines written by the desktop host."""
+
+    def setUp(self):
+        registration_cancel._listener_started = False
+        clear_registration_cancel()
+
+    def tearDown(self):
+        clear_registration_cancel()
+        registration_cancel._listener_started = False
+
+    def test_cancel_line_requests_cooperative_cancel_inside_a_batch_scope(self):
+        stream = io.StringIO("noise\ncancel\n")
+        with cancel_scope(install_signals=False):
+            thread = registration_cancel.start_stdin_cancel_listener(stream)
+            self.assertIsNotNone(thread)
+            assert thread is not None
+            thread.join(2.0)
+            self.assertFalse(thread.is_alive())
+            self.assertTrue(registration_cancel_requested())
+
+    def test_listener_is_started_only_once(self):
+        first = registration_cancel.start_stdin_cancel_listener(io.StringIO(""))
+        second = registration_cancel.start_stdin_cancel_listener(io.StringIO("cancel\n"))
+        self.assertIsNotNone(first)
+        self.assertIsNone(second)
+        assert first is not None
+        first.join(2.0)
+        self.assertFalse(registration_cancel_requested())
+
+    def test_cancel_outside_a_batch_scope_interrupts_the_main_thread(self):
+        interrupted: list[int] = []
+        with patch.object(registration_cancel._thread, "interrupt_main", lambda: interrupted.append(1)):
+            thread = registration_cancel.start_stdin_cancel_listener(io.StringIO("cancel\n"))
+            assert thread is not None
+            thread.join(2.0)
+        self.assertEqual(interrupted, [1])
+        self.assertFalse(registration_cancel_requested())
+
+    def test_scope_flag_is_active_only_inside_cancel_scope(self):
+        self.assertFalse(registration_cancel.cooperative_cancel_active())
+        with cancel_scope(install_signals=False):
+            self.assertTrue(registration_cancel.cooperative_cancel_active())
+        self.assertFalse(registration_cancel.cooperative_cancel_active())
+
+    def test_a_nested_scope_keeps_the_flag_its_parent_still_owns(self):
+        with cancel_scope(install_signals=False):
+            with cancel_scope(install_signals=False):
+                request_registration_cancel()
+            self.assertTrue(registration_cancel_requested())
+        self.assertFalse(registration_cancel_requested())
+
+    def test_a_cancelled_at200_run_stops_before_buying_mailboxes(self):
+        from sms_tool.commands import registration_at200
+
+        args = SimpleNamespace(
+            target_at200=2,
+            max_mailbox_purchases=4,
+            max_remail_cost=0.0,
+            registration_batch_id="cancel-before-round",
+            count=2,
+            buy_remail_mailbox=True,
+            remail_service_mode="purchase",
+            no_phone_reuse=True,
+            desktop_ipc=False,
+        )
+        load = Mock(return_value=[])
+        with TemporaryDirectory() as tmp:
+            workdir = Path(tmp)
+            ctx: Any = SimpleNamespace(
+                registration_phone_pool=lambda _args: None,
+                load_mailbox_pool=load,
+                runtime_file=lambda name: workdir / name,
+                save_results=Mock(),
+            )
+            request_registration_cancel()
+            with self.assertRaises(SystemExit) as caught:
+                registration_at200.run_target_at200(args, workdir, ctx)
+            self.assertEqual(caught.exception.code, 3)
+            load.assert_not_called()
+            self.assertTrue((workdir / "registration_target_cancel-before-round.json").exists())
+
+
+class CancelledMailboxReclaimTests(unittest.TestCase):
+    def test_cancelled_results_keep_purchased_mailboxes_in_the_reclaim_ledger(self):
+        from sms_tool.mailbox import reclaim
+        from sms_tool.registration.batch_runner import _reclaim_cancelled_mailboxes
+
+        mailboxes = [
+            SimpleNamespace(
+                email=f"buyer{i}@example.com", token=f"svc-token-{i}", provider="remail", order_no="", purchase_id=""
+            )
+            for i in range(2)
+        ]
+        results = [
+            {"success": True, "email": "buyer0@example.com"},
+            {"success": False, "error": "registration_cancelled", "failure_class": "cancelled"},
+        ]
+        with TemporaryDirectory() as tmp:
+            ledger = Path(tmp) / "mailbox_reclaim.txt"
+            with patch.object(reclaim, "reclaim_pool_path", lambda config=None: ledger):
+                _reclaim_cancelled_mailboxes(mailboxes, results)
+            emails = reclaim.reclaimed_emails(ledger)
+        self.assertEqual(emails, {"buyer1@example.com"})
 
 
 if __name__ == "__main__":

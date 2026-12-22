@@ -28,6 +28,27 @@ public sealed class BackendTaskCoordinatorTests
     }
 
     [Fact]
+    public async Task CancelSignalsIsCancellingAndWaitForIdleCompletesAfterTheRunUnwinds()
+    {
+        var client = new ManualCompleteBackendClient();
+        using var coordinator = new BackendTaskCoordinator(client);
+        Task<BackendCommandResult> running = coordinator.RunAsync(BackendCommand.Create("first", Array.Empty<string>()));
+        await client.Started.Task;
+
+        Assert.False(coordinator.IsCancelling);
+        Assert.True(coordinator.Cancel());
+        Assert.True(coordinator.IsCancelling);
+        Task idle = coordinator.WaitForIdleAsync();
+        Assert.False(idle.IsCompleted);
+
+        client.Complete.SetResult();
+        await running;
+        await idle;
+        Assert.False(coordinator.IsRunning);
+        Assert.False(coordinator.IsCancelling);
+    }
+
+    [Fact]
     public async Task ResultErrorsAreRedactedBySharedPolicy()
     {
         var client = new ImmediateBackendClient(new BackendCommandResult(
@@ -66,6 +87,22 @@ public sealed class BackendTaskCoordinatorTests
         {
             Started.SetResult();
             await Complete.Task.WaitAsync(cancellationToken);
+            return new BackendCommandResult(0, "ok", "", null, false);
+        }
+    }
+
+    private sealed class ManualCompleteBackendClient : IBackendClient
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Complete { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<BackendCommandResult> RunAsync(
+            BackendCommand command,
+            IProgress<BackendOutputLine>? progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            Started.SetResult();
+            await Complete.Task;
             return new BackendCommandResult(0, "ok", "", null, false);
         }
     }

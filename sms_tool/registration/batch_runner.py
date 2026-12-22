@@ -910,10 +910,36 @@ def _cfg_dict(key: str) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
+def _reclaim_cancelled_mailboxes(mailboxes: Any, results: list[dict[str, Any]]) -> None:
+    """Keep paid mailboxes whose accounts were cancelled before completion.
+
+    Cooperative cancellation returns ``registration_cancelled`` rows for every
+    remaining index (``batch_helpers._cancelled_batch_result`` / pulse).
+    Without this record the supplier tokens of untouched mailboxes live only in
+    the dying process, and the next run pays for the same slots again.
+    """
+    if not mailboxes or not results:
+        return
+    for index, result in enumerate(results):
+        if index >= len(mailboxes):
+            break
+        if not isinstance(result, dict):
+            continue
+        if str(result.get("error") or "") != "registration_cancelled":
+            continue
+        record_mailbox_purchase_for_reclaim(
+            mailboxes[index],
+            failure_class="cancelled",
+            error="registration_cancelled",
+            config=CFG,
+        )
+
+
 def _reclaim_unsubmitted_parked_mailboxes(
     breaker: BatchCircuitBreaker, mailboxes: Any, results: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Keep paid mailboxes that were never submitted after a circuit-breaker trip."""
+    """Keep paid mailboxes that were never submitted after a breaker trip or cancel."""
+    _reclaim_cancelled_mailboxes(mailboxes, results)
     if not (breaker.tripped and mailboxes):
         return results
     seen_emails = {

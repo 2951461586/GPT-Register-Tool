@@ -91,6 +91,8 @@ namespace SmsWorkbench.Localization
             ["切换语言"] = "Switch language",
             ["切换EN/CN"] = "Switch EN/CN",
             ["取消批次"] = "Cancel batch",
+            ["取消当前批次？"] = "Cancel the running batch?",
+            ["将停止正在运行的批次：未开始的账号标记为已取消，已购买的邮箱保留在重试台账。"] = "This stops the running batch: untouched accounts are marked cancelled and purchased mailboxes stay in the retry ledger.",
             ["总记录"] = "Total",
             ["有试用"] = "Trial",
             ["已注册"] = "Registered",

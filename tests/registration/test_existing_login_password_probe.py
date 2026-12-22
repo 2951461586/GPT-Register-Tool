@@ -690,6 +690,25 @@ class PasswordLoginTests(unittest.TestCase):
         self.assertTrue(result["error"].startswith("existing_login_landed_on_profile_step"))
         self.assertEqual(result["login_method"], "password")
 
+    def test_a_followed_html_profile_page_is_reported_as_a_profile_step_landing(self):
+        """Live shape (2026-12-22): the followed response IS the about-you HTML page.
+
+        ``_json_or_raw`` on that page yields no ``continue_url``, so the TOTP payload
+        check never saw it and the lane returned ``ok=True``; the caller then reported
+        the generic ``missing_auth_session_access_token`` and retried in-batch.
+        """
+        profile_url = "https://auth.openai.com/about-you?auth_page=abc"
+        result, seams = self._login(
+            verify=Mock(status_code=200),
+            follow=Mock(url=profile_url, text="<html>about you</html>"),
+            _response_next_url=Mock(return_value=profile_url),
+        )
+
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["error"].startswith("existing_login_landed_on_profile_step"))
+        self.assertEqual(result["login_method"], "password")
+        seams["_complete_existing_login_totp"].assert_not_called()
+
 
 class ProbePositionGuardTests(unittest.TestCase):
     """The probe already sits between ``authorize/continue`` and the code spend.

@@ -87,7 +87,7 @@ namespace SmsWorkbench.Views
             BackendAccountResultKind resultKind,
             CancellationToken ct)
         {
-            if (backendTasks.IsRunning)
+            if (backendTasks.IsRunning && !await WaitForCancellingBatchAsync(ct))
             {
                 ShowThemedInfoDialog(Loc.T("运行中"), Loc.T("已有批次正在运行，请先取消或等待完成。"));
                 return;
@@ -201,6 +201,24 @@ namespace SmsWorkbench.Views
             }
         }
 
+        private async Task<bool> WaitForCancellingBatchAsync(CancellationToken ct)
+        {
+            if (!backendTasks.IsCancelling)
+                return false;
+            // A confirmed cancel takes up to the host's grace period to unwind;
+            // wait for it instead of refusing the follow-up action.
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(35));
+            try
+            {
+                await backendTasks.WaitForIdleAsync(timeout.Token).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            return !backendTasks.IsRunning;
+        }
+
         private void DeleteTemporaryFiles(IReadOnlyList<string>? paths)
         {
             if (paths == null)
@@ -302,22 +320,5 @@ namespace SmsWorkbench.Views
             }
         }
 
-        private void CancelBatch()
-        {
-            if (!backendTasks.IsRunning)
-            {
-                Log("当前没有运行中的批次。");
-                return;
-            }
-            try
-            {
-                if (backendTasks.Cancel())
-                    Log("已取消当前批次。");
-            }
-            catch (Exception ex)
-            {
-                Log("取消失败：" + ex.Message);
-            }
-        }
     }
 }

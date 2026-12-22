@@ -580,6 +580,54 @@ def test_recover_created_account_session_retries_once_when_cookie_present_but_at
     assert fetch_calls["n"] == 1
 
 
+def test_recover_created_account_session_propagates_the_relogin_failure_cause():
+    """The recovery lane's own error must reach ``existing_login_error``.
+
+    Without it the failure collapses to ``missing_auth_session_access_token``
+    (``auth_state``, retryable), so the batch retried the same account and the
+    audit blamed a code symptom instead of the ``/about-you`` landing.
+    """
+    from sms_tool.registration import account_stages
+
+    recover = Mock(
+        return_value={
+            "ok": False,
+            "error": "existing_login_landed_on_profile_step:https://auth.openai.com/about-you",
+        }
+    )
+    runtime = RegistrationRuntimeState(
+        create_ok=True,
+        existing_account=False,
+        access_token="",
+        session=SimpleNamespace(),
+        chat_base="https://chatgpt.com",
+        base_headers={},
+        username="user@example.com",
+        mailbox=object(),
+        proxy="",
+        device_id="did",
+        auth_base="https://auth.openai.com",
+    )
+    ops = SimpleNamespace(
+        _fetch_auth_session=Mock(),
+        _auth_session_access_token=lambda body: "",
+        _create_account_continue_url=lambda data: "",
+        _login_existing_account_with_email_otp=recover,
+        _set_oai_did_cookie=Mock(),
+        _stored_registration_totp=Mock(return_value=""),
+        _sanitize_text=lambda text: str(text),
+    )
+    wf: Any = SimpleNamespace(r=ops, runtime=runtime, _install_edge_challenge_hook=Mock())
+    with (
+        patch.object(account_stages.registration_checkpoint, "has_nextauth_session_cookie", return_value=False),
+        patch.object(account_stages, "_new_registration_session", Mock(return_value=object())),
+    ):
+        account_stages._recover_created_account_session(wf)
+
+    recover.assert_called_once()
+    assert runtime.existing_login_error.startswith("existing_login_landed_on_profile_step")
+
+
 def test_account_pipeline_timing_and_router_remail_default_timeout():
     from sms_tool.mailbox import router as mailbox_router
 

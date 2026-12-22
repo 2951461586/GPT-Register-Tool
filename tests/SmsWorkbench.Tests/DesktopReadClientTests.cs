@@ -289,6 +289,10 @@ public sealed class DesktopReadClientTests
 
         public bool IsRunning => true;
 
+        public bool IsCancelling => false;
+
+        public Task WaitForIdleAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
         public Task<BackendCommandResult> RunAsync(
             BackendCommand command,
             IProgress<BackendOutputLine>? progress = null,

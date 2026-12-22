@@ -573,6 +573,12 @@ def _recover_created_account_session(workflow: RegistrationWorkflow) -> None:
                 s.login_session = s.session
                 s.session = login_session
                 _emit(_LOGGER, "  Recovered created-account session via email OTP login")
+        elif isinstance(recovered, dict) and recovered.get("error"):
+            # Carry the recovery lane's own cause: without it ``_registration_outcome``
+            # reports the generic ``missing_auth_session_access_token``, which the
+            # retry policy reads as retryable and re-runs in the same batch.
+            s.existing_login_error = r._sanitize_text(str(recovered.get("error") or ""))
+            _emit(_LOGGER, "  Created-account session recovery failed: %s", s.existing_login_error)
 
 
 def fetch_auth_session(

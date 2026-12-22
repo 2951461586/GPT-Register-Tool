@@ -97,6 +97,20 @@ def test_an_already_registered_address_is_not_reclaimed(ledger):
     assert not ledger.exists()
 
 
+def test_a_password_claimed_dead_end_does_not_reclaim_its_mailbox(ledger):
+    """The retry guard calls this address dead_end, so a reclaim line would lie."""
+    status = record_failed_mailbox_purchase(
+        _workflow(),
+        {
+            "failure_class": "network",
+            "error": "create_account_transport:curl: (28) Operation timed out|password_claimed_unfinished",
+        },
+    )
+
+    assert status == reclaim.STATUS_SKIPPED_EXHAUSTED
+    assert not ledger.exists()
+
+
 @pytest.mark.parametrize("workflow", [None, SimpleNamespace(runtime=None), SimpleNamespace()])
 def test_a_workflow_without_a_mailbox_is_a_no_op(ledger, workflow):
     assert record_failed_mailbox_purchase(workflow, {"failure_class": "auth_state"}) == (

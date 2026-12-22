@@ -82,6 +82,28 @@ the exact failure code, a misclassified failure is invisible here — see
 Registration batches also expose cooperative cancellation through
 `request_registration_cancel()`. Remaining accounts receive a `cancelled`
 terminal result, and browser polling loops stop at their next bounded check.
+The desktop cancel button reaches that flag: after the WPF confirmation dialog,
+`PythonBackendClient` writes `cancel` on the child's stdin and waits up to 30
+seconds for a cooperative exit before falling back to `KillProcessTree`. A
+`--desktop-ipc` registration run owns one outer `cancel_scope()` from preflight
+through mailbox purchase and every replenishment round (`cli._run_registration_entry`;
+nested scopes only clear the flag at the outermost exit). The preflight loop
+aborts with `RegistrationCancelled` on that flag, and the `--target-at200` loop
+stops before buying another round while recording mailboxes a cancelled round
+never started in `runtime/mailbox_reclaim.txt`. Cancelled results also keep
+their purchased mailboxes in that ledger. A `dead_end` verdict (such as
+`password_claimed_unfinished`) is never written to the ledger by
+`registration.result.record_mailbox_purchase_for_reclaim`. Outside a batch
+scope (non-registration desktop commands) the stdin listener interrupts the main
+thread instead. `BackendTaskCoordinator` exposes `IsCancelling` /
+`WaitForIdleAsync()` so the window waits for a cancelling batch to unwind
+instead of reporting "already running" to the next action.
+
+Created-account session recovery propagates the recovery lane's own failure
+(`existing_login_landed_on_profile_step:...`, including a followed HTML
+`/about-you` page) into `existing_login_error`, so the outcome no longer
+collapses to the generic, retryable `missing_auth_session_access_token` and the
+batch does not retry the same account immediately.
 
 ## Observability
 

@@ -228,8 +228,15 @@ def record_mailbox_purchase_for_reclaim(
 ) -> str:
     """Keep a paid mailbox reusable in ``runtime/mailbox_reclaim.txt`` (never raises)."""
     try:
-        from ..mailbox.reclaim import STATUS_RECORDED, record_reclaimable_mailbox
+        from ..mailbox.reclaim import STATUS_RECORDED, STATUS_SKIPPED_EXHAUSTED, record_reclaimable_mailbox
 
+        # A dead-end verdict means the address is spent (``password_claimed_unfinished``,
+        # ``user_already_exists``, ...); a reclaim line would tell the operator it can
+        # be retried for free while the retry guard refuses it.
+        if error or failure_class:
+            decision = registration_retry_decision(str(error or ""), failure_class=str(failure_class or ""))
+            if decision.guard_action == "dead_end":
+                return STATUS_SKIPPED_EXHAUSTED
         status = record_reclaimable_mailbox(
             mailbox,
             failure_class=str(failure_class or ""),

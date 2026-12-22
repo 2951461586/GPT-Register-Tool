@@ -62,6 +62,19 @@ def test_local_sentinel_readiness_stops_cli_before_proxy_requests(monkeypatch):
     probe.assert_not_called()
 
 
+def test_a_cancel_requested_before_preflight_stops_without_probing(monkeypatch):
+    from sms_tool.registration import cancel as registration_cancel
+
+    probe = Mock()
+    registration_cancel.request_registration_cancel()
+    try:
+        with pytest.raises(registration_cancel.RegistrationCancelled):
+            _run(["http://proxy.example:8080"], probe, monkeypatch=monkeypatch)
+    finally:
+        registration_cancel.clear_registration_cancel()
+    probe.assert_not_called()
+
+
 def test_a_dead_host_is_skipped_after_the_cap(monkeypatch):
     """Three failures on one host must stop the loop probing that host.
 

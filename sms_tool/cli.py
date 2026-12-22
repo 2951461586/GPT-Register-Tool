@@ -221,6 +221,21 @@ def _apply_proxy_argument_transport(args) -> None:
 
 def _normalize_proxy_args(args) -> None:
     cli_dispatch.normalize_proxy_args(args, CFG)
+    _start_desktop_cancel_listener(args)
+
+
+def _start_desktop_cancel_listener(args) -> None:
+    """Wire the host's stdin cancel channel for desktop-spawned children.
+
+    The desktop host writes ``cancel`` on this child's stdin when the operator
+    confirms; the listener maps it to the cooperative registration cancel flag
+    (inside a batch scope) or a main-thread interrupt.
+    """
+    if not bool(getattr(args, "desktop_ipc", False)):
+        return
+    from .registration.cancel import start_stdin_cancel_listener
+
+    start_stdin_cancel_listener()
 
 
 def _apply_registration_proxy_defaults(args) -> None:
@@ -351,6 +366,31 @@ def build_parser():
     proxy.register(parser)
 
     return parser
+
+
+def _run_registration_entry(args, base_dir) -> None:
+    """Own one cooperative cancel scope for a registration CLI run.
+
+    The scope spans preflight, mailbox purchase and every batch round, so the
+    desktop host's stdin ``cancel`` line raises the cooperative flag instead of
+    interrupting the main thread in phases that have no batch scope yet (which
+    used to lose mailboxes bought for that run).
+    """
+    from .registration.cancel import RegistrationCancelled, cancel_scope, registration_cancel_requested
+
+    with cancel_scope():
+        try:
+            _preflight_registration_before_mailbox(args)
+        except RegistrationCancelled:
+            safe_print("[*] 已取消当前批次。")
+            return
+        except Exception as exc:
+            _emit_registration_error(args, str(exc), exit_code=2)
+            raise SystemExit(2) from None
+        if registration_cancel_requested():
+            safe_print("[*] 已取消当前批次。")
+            return
+        _main_registration_pipeline(args, base_dir)
 
 
 def main():
@@ -504,13 +544,7 @@ def main():
         _convert_session_json(args)
         return
 
-    try:
-        _preflight_registration_before_mailbox(args)
-    except Exception as exc:
-        _emit_registration_error(args, str(exc), exit_code=2)
-        raise SystemExit(2) from None
-
-    _main_registration_pipeline(args, base_dir)
+    _run_registration_entry(args, base_dir)
 
 
 def _dispatch_protocol_account_commands(args) -> bool:

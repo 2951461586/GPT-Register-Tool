@@ -144,5 +144,39 @@ namespace SmsWorkbench.Views
 
         private void OnPoolSelectionCleared(object? sender, EventArgs e)
             => accountGridControl?.ClearSelection();
+
+        private void CancelBatch()
+            => RunUiTask(CancelBatchAsync);
+
+        private async Task CancelBatchAsync()
+        {
+            if (!backendTasks.IsRunning)
+            {
+                Log("当前没有运行中的批次。");
+                return;
+            }
+            bool confirmed = await DialogFactory.ShowConfirmAsync(
+                this,
+                Loc.T("取消当前批次？"),
+                Loc.T("将停止正在运行的批次：未开始的账号标记为已取消，已购买的邮箱保留在重试台账。"),
+                Loc.T("取消批次"),
+                isDanger: true);
+            if (!confirmed) return;
+            try
+            {
+                if (!backendTasks.Cancel())
+                {
+                    Log("当前没有运行中的批次。");
+                    return;
+                }
+                Log("正在取消当前批次…");
+                await backendTasks.WaitForIdleAsync();
+                Log("已取消当前批次。");
+            }
+            catch (Exception ex)
+            {
+                Log("取消失败：" + ex.Message);
+            }
+        }
     }
 }

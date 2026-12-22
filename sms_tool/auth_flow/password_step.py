@@ -240,6 +240,18 @@ def _password_login_existing_account(
         except TRANSPORT_ERRORS as exc:
             print(f"  Existing account password continue transport warning: {exc}")
         else:
+            followed_url = str(getattr(followed, "url", "") or "")
+            if steps._is_about_you_step(followed_url):
+                # The followed page is the HTML signup profile step, so its body
+                # carries no ``continue_url`` to inspect -- the landing URL itself
+                # is the signal (measured 2026-12-22: 4/4 created-account
+                # recoveries printed ``continue: 200 .../about-you`` and were
+                # reported as the generic missing_auth_session_access_token).
+                return {
+                    "ok": False,
+                    "error": f"existing_login_landed_on_profile_step:{followed_url[:120]}",
+                    "login_method": "password",
+                }
             followed_body = deps._json_or_raw(followed, limit=1000)
             if isinstance(followed_body, dict) and followed_body:
                 payload = followed_body

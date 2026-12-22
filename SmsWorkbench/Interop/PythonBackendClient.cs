@@ -76,7 +76,7 @@ namespace SmsWorkbench.Interop
             }
             catch (OperationCanceledException)
             {
-                KillProcessTree(process);
+                await RequestCooperativeCancelAsync(process).ConfigureAwait(false);
                 throw;
             }
 
@@ -157,6 +157,7 @@ namespace SmsWorkbench.Interop
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                RedirectStandardInput = true,
                 CreateNoWindow = true,
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
@@ -191,6 +192,47 @@ namespace SmsWorkbench.Interop
                     ? line
                     : SensitiveDataSanitizer.Redact(line);
                 progress?.Report(new BackendOutputLine(channel, displayLine));
+            }
+        }
+
+        private const int CooperativeCancelGraceMilliseconds = 30_000;
+
+        /// <summary>
+        /// Ask the Python child to stop cooperatively before falling back to a
+        /// tree kill. The backend maps stdin <c>cancel</c> to its cooperative
+        /// registration cancel flag; non-registration commands interrupt their
+        /// main thread. Either way the grace is bounded, and a child that
+        /// ignores it is still killed.
+        /// </summary>
+        private async Task RequestCooperativeCancelAsync(Process process)
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.StandardInput.WriteLine("cancel");
+                    process.StandardInput.Close();
+                }
+            }
+            catch (Exception exception) when (exception is IOException or InvalidOperationException or ObjectDisposedException or NotSupportedException)
+            {
+                // No usable stdin pipe: fall through to the bounded wait and kill.
+            }
+            try
+            {
+                if (process.HasExited)
+                    return;
+                using var grace = new CancellationTokenSource(CooperativeCancelGraceMilliseconds);
+                await process.WaitForExitAsync(grace.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Grace elapsed: the hard kill below is the fallback.
+            }
+            finally
+            {
+                if (!process.HasExited)
+                    KillProcessTree(process);
             }
         }
 

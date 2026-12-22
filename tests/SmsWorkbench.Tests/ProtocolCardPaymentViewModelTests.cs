@@ -321,6 +321,10 @@ namespace SmsWorkbench.Tests
 
             public bool IsRunning => false;
 
+            public bool IsCancelling => false;
+
+            public Task WaitForIdleAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
             public Task<BackendCommandResult> RunAsync(
                 BackendCommand command,
                 IProgress<BackendOutputLine>? progress = null,

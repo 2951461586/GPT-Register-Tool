@@ -798,7 +798,15 @@ def test_summary_facts_are_pinned():
         # mail_otp.py` imports `kernel.native_loader` at module scope; the one
         # deferred edge is the `mailbox/mail_otp.py` shim lazily resolving
         # `_`-prefixed names so it is not a private consumer of the watched hub.
-        "delayed_cross_dir_edges": 317,
+        # 2026-12-22 (desktop cooperative cancel): 317 -> 322 (+5, reviewed
+        # increase). `cli.py` starts the stdin cancel listener for `--desktop-ipc`
+        # children and wraps one registration CLI run (preflight + purchase +
+        # every batch round) in `cancel_scope`; `commands/registration.py`
+        # aborts its probe loop on cancel, and `commands/registration_at200.py`
+        # stops the replenishment loop before buying more mailboxes. All edges
+        # are function-local (`startup` class) and baseline/reason entries are
+        # updated.
+        "delayed_cross_dir_edges": 322,
         # Imports under `if TYPE_CHECKING:` never run, so they are not runtime
         # edges. 1 here since 2026-10-23: `payment/link_manager.py` declares its
         # `pay_link` re-exports type-only (the module is not a package, so the
