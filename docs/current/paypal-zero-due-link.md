@@ -52,7 +52,7 @@
 
 ## 命令行用法
 
-> **架构更新**：旧版内置源提链模块已退役，所有支付链接提取均通过主 CLI（`sms_tool/cli.py`）路由至 `sms_tool/pay_link/extract_server.py` 对接外部提链服务器。
+> **架构更新**：旧版内置源提链模块已退役，支付链接提取通过主 CLI（`sms_tool/cli.py`）路由（PayPal 等 14 种方式走 `sms_tool/pay_link/extract_server.py` 外部提链服务器，`upi` 走进程内 `native_upi`，`team_trial` 走原生托管）。本仓库只包含客户端，不附带可用 `api_base` 或 `cdk`，也没有官方推荐的服务商；服务来源、占位域名说明、`/api/v1/extract` 契约、CDK 配额查询与独立适配器说明统一见 [paylink-extract-server.md](paylink-extract-server.md)，`extract_server_not_configured` / `extract_server_disabled` 排查见 [faq.md](faq.md) 第 9 条。
 
 主 CLI（`sms_tool/cli.py`）生成 PayPal BA 链：
 

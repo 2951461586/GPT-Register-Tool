@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-import asyncio
+import http.server
+import select
+import socket
+import threading
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
-from unittest.mock import patch
 
 import pytest
 
 from sms_tool.proxy.bridge import (
     LocalProxyBridge,
-    _REP_NOT_ALLOWED,
+    _find_rust_bridge_binary,
     _host_matches_blocked,
     open_browser_proxy_bridge,
 )
@@ -27,55 +28,27 @@ from sms_tool.registration_drivers.data_saver import (
 )
 
 
-def _socks5_connect_domain(host: str, port: int) -> bytes:
-    host_b = host.encode("ascii")
-    return (
-        b"\x05\x01\x00"  # greeting: v5, 1 method, no-auth
-        + b"\x05\x01\x00\x03"
-        + bytes([len(host_b)])
-        + host_b
-        + port.to_bytes(2, "big")
-    )
-
-
-class _AsyncBytesReader:
-    def __init__(self, data: bytes):
-        self._buf = bytearray(data)
-
-    async def readexactly(self, n: int) -> bytes:
-        if len(self._buf) < n:
-            raise asyncio.IncompleteReadError(bytes(self._buf), n)
-        chunk = bytes(self._buf[:n])
-        del self._buf[:n]
-        return chunk
-
-    async def read(self, n: int = -1) -> bytes:
-        if not self._buf:
-            return b""
-        chunk = bytes(self._buf[:n] if n > 0 else self._buf)
-        del self._buf[: len(chunk)]
-        return chunk
-
-
-class _AsyncBytesWriter:
-    def __init__(self):
-        self.written = bytearray()
-        self.closed = False
-
-    def write(self, data: bytes) -> None:
-        self.written.extend(data)
-
-    async def drain(self) -> None:
-        return None
-
-    def can_write_eof(self) -> bool:
-        return False
-
-    def close(self) -> None:
-        self.closed = True
-
-    async def wait_closed(self) -> None:
-        return None
+def _socks5_exchange(port: int, host: str, target_port: int, payload: bytes = b"") -> tuple[int, bytes]:
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        sock.sendall(b"\x05\x01\x00")
+        assert sock.recv(2) == b"\x05\x00"
+        hb = host.encode("ascii")
+        sock.sendall(b"\x05\x01\x00\x03" + bytes([len(hb)]) + hb + target_port.to_bytes(2, "big"))
+        hdr = sock.recv(4)
+        assert len(hdr) == 4 and hdr[3] == 1
+        rep = hdr[1]
+        assert len(sock.recv(6)) == 6
+        if rep != 0:
+            return rep, b""
+        if payload:
+            sock.sendall(payload)
+        chunks = []
+        while True:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return rep, b"".join(chunks)
 
 
 def test_host_matches_blocked_uses_domain_boundaries():
@@ -88,54 +61,106 @@ def test_host_matches_blocked_uses_domain_boundaries():
     assert _host_matches_blocked("chatgpt.com", rules) is False
 
 
+@pytest.mark.skipif(_find_rust_bridge_binary() is None, reason="proxy-pool-rs binary not built")
 def test_proxy_bridge_blocks_host_before_upstream_and_counts_it():
-    upstream = parse_proxy("http://user:pass@upstream.example:8080")
+    upstream = parse_proxy("http://user:pass@127.0.0.1:9")
     assert upstream is not None
     bridge = LocalProxyBridge(upstream=upstream, blocked_hosts=("dl.google.com", "gvt1.com"))
-    reader: Any = _AsyncBytesReader(_socks5_connect_domain("rr1.gvt1.com", 443))
-    writer: Any = _AsyncBytesWriter()
-
-    with patch.object(bridge, "_connect_upstream") as connect_mock:
-        asyncio.run(bridge._handle_client(reader, writer))
-
-    connect_mock.assert_not_called()
-    # Greeting reply (05 00) + SOCKS5 reply (05 02 = not allowed)
-    assert bytes(writer.written[:4]) == bytes([0x05, 0x00, 0x05, _REP_NOT_ALLOWED])
-    snap = bridge.traffic_snapshot()
+    bridge.start()
+    try:
+        code, _ = _socks5_exchange(int(bridge.local_url.rsplit(":", 1)[1]), "rr1.gvt1.com", 443)
+        snap = bridge.traffic_snapshot()
+    finally:
+        bridge.stop()
+    assert code == 0x02
     assert snap["blocked_connections"] == 1
     assert snap["connections"] == 0
-    assert snap["total_bytes"] == 0
-    assert snap["destinations"][0]["target"] == "rr1.gvt1.com:443"
 
 
-def test_proxy_bridge_retries_transient_connect_and_tracks_bidirectional_bytes():
-    upstream = parse_proxy("http://user:pass@upstream.example:8080")
-    assert upstream is not None
-    bridge = LocalProxyBridge(upstream=upstream, connect_retries=2)
-    reader: Any = _AsyncBytesReader(_socks5_connect_domain("cdn.example.test", 443) + b"hello-up")
-    writer: Any = _AsyncBytesWriter()
-    up_r = _AsyncBytesReader(b"hello-down-payload")
-    up_w = _AsyncBytesWriter()
-    attempts = {"n": 0}
+@pytest.mark.skipif(_find_rust_bridge_binary() is None, reason="proxy-pool-rs binary not built")
+def test_proxy_bridge_tracks_traffic_through_local_upstream():
+    class _PongHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Length", "4")
+            self.end_headers()
+            self.wfile.write(b"pong")
 
-    async def flaky_connect(host, port, atyp):
-        attempts["n"] += 1
-        if attempts["n"] == 1:
-            raise ConnectionError("transient reset")
-        return up_r, up_w
+        def log_message(self, *_args):
+            return
 
-    with patch.object(bridge, "_connect_upstream", side_effect=flaky_connect):
-        asyncio.run(bridge._handle_client(reader, writer))
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _PongHandler)
+    http_port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
-    assert attempts["n"] == 2
-    assert bytes(up_w.written) == b"hello-up"
-    snap = bridge.traffic_snapshot()
+    def _relay_one_client(client_sock: socket.socket) -> None:
+        up_sock = None
+        try:
+            buf = b""
+            while b"\r\n\r\n" not in buf:
+                chunk = client_sock.recv(1024)
+                if not chunk:
+                    return
+                buf += chunk
+            target_host, target_port = buf.split(b"\r\n", 1)[0].decode().split()[1].rsplit(":", 1)
+            up_sock = socket.create_connection((target_host, int(target_port)), timeout=5)
+            client_sock.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            sockets = [client_sock, up_sock]
+            while True:
+                ready, _, _ = select.select(sockets, [], [], 2.0)
+                if not ready:
+                    return
+                for src in ready:
+                    dst = up_sock if src is client_sock else client_sock
+                    data = src.recv(4096)
+                    if not data:
+                        return
+                    dst.sendall(data)
+        except OSError:
+            pass
+        finally:
+            client_sock.close()
+            if up_sock is not None:
+                up_sock.close()
+
+    lsock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    lsock.bind(("127.0.0.1", 0))
+    lsock.listen(5)
+    lsock.settimeout(0.5)
+    proxy_port = lsock.getsockname()[1]
+    stop_flag = threading.Event()
+
+    def _accept_loop():
+        while not stop_flag.is_set():
+            try:
+                conn, _ = lsock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            threading.Thread(target=_relay_one_client, args=(conn,), daemon=True).start()
+
+    threading.Thread(target=_accept_loop, daemon=True).start()
+    upstream_proxy = parse_proxy(f"http://127.0.0.1:{proxy_port}")
+    assert upstream_proxy is not None
+    bridge = LocalProxyBridge(upstream=upstream_proxy, connect_timeout=3.0)
+    bridge.start()
+    try:
+        code, body = _socks5_exchange(
+            int(bridge.local_url.rsplit(":", 1)[1]), "127.0.0.1", http_port, b"GET / HTTP/1.0\r\n\r\n"
+        )
+        snap = bridge.traffic_snapshot()
+    finally:
+        bridge.stop()
+        stop_flag.set()
+        lsock.close()
+        httpd.shutdown()
+        httpd.server_close()
+    assert code == 0
+    assert b"pong" in body
     assert snap["connections"] == 1
-    assert snap["connect_retry_count"] == 1
-    assert snap["recovered_connection_count"] == 1
-    assert snap["upload_bytes"] == len(b"hello-up")
-    assert snap["download_bytes"] == len(b"hello-down-payload")
-    assert snap["total_bytes"] == len(b"hello-up") + len(b"hello-down-payload")
+    assert snap["upload_bytes"] > 0
+    assert snap["download_bytes"] > 0
 
 
 def test_open_browser_proxy_bridge_force_bridge_wraps_plain_socks():

@@ -5,10 +5,8 @@ and bridge IPv6/failover/HTTPS handling.
 
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -128,38 +126,6 @@ def test_reference_lane_excludes_rejected_signin_flags():
     assert effective["registration"].get("signin_prompt_login") is not True
 
 
-def test_bridge_formats_ipv6_and_fails_over_dead_a_records():
+def test_bridge_formats_ipv6():
     assert proxy_bridge._format_host_port("::1", 1080) == "[::1]:1080"
     assert proxy_bridge._format_host_port("127.0.0.1", 1080) == "127.0.0.1:1080"
-
-    bridge = proxy_bridge.LocalProxyBridge(
-        upstream=proxy_entry.parse_proxy("http://gw.example:8080"),
-        connect_timeout=2.0,
-    )
-    attempted: list[str] = []
-
-    async def fake_open(host, port, **kwargs):
-        attempted.append(host)
-        if host == "10.0.0.1":
-            raise OSError("dead gateway ip")
-        return Mock(), Mock()
-
-    async def fake_getaddrinfo(host, port, type=0):
-        return [
-            (2, 1, 6, "", ("10.0.0.1", port)),
-            (2, 1, 6, "", ("10.0.0.2", port)),
-        ]
-
-    async def run():
-        loop = asyncio.get_running_loop()
-        with (
-            patch.object(loop, "getaddrinfo", side_effect=fake_getaddrinfo),
-            patch("sms_tool.proxy.bridge.asyncio.open_connection", side_effect=fake_open),
-        ):
-            await bridge._open_tcp_with_failover("gw.example", 8080, use_tls=False)
-            # Second dial should try healthy 10.0.0.2 first.
-            attempted.clear()
-            await bridge._open_tcp_with_failover("gw.example", 8080, use_tls=False)
-
-    asyncio.run(run())
-    assert attempted == ["10.0.0.2"]

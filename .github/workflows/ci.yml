@@ -90,6 +90,13 @@ jobs:
       # cannot see layout, so a syntactically valid but mangled expression
       # (auth_flow/otp.py, 2026-10-08) passed every gate.
       - run: python scripts/format_guard.py
+      # LocalProxyBridge and scripts/start_proxy_pool.py run exclusively on the
+      # native proxy-pool-rs binary (the Python asyncio relay/pool engine was
+      # removed). Build it before pytest so tests exercise the native engine.
+      # The later `cargo test` for this crate reuses these compiled artifacts.
+      - run: >-
+          cargo build --release
+          --manifest-path native/proxy_pool_rs/Cargo.toml
       - run: python -m pytest --collect-only -q
       # Parallel shards (`-n 4 --dist loadfile`). `loadfile` keeps one test file
       # on one worker so module-level monkeypatching stays ordered; 2026-10-20
@@ -155,7 +162,9 @@ jobs:
       - run: >-
           cargo test --manifest-path native/proxy_pool_rs/Cargo.toml --release
       - run: python scripts/rust_crates_guard.py --cargo-check
-      - run: cargo test --manifest-path rust/Cargo.toml --workspace --lib --no-default-features
+      - run: >-
+          cargo test --manifest-path rust/Cargo.toml
+          --workspace --lib --no-default-features
       # The dependency view is *generated*: this step fails when the committed
       # `docs/current/dependency-graph.md` and the source disagree, so the
       # cycle/mutual-pair numbers cannot go stale the way a hand-built review

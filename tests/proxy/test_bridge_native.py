@@ -138,7 +138,7 @@ def test_protocol_pool_bridge_start_payload_accepts_https_upstreams_and_hop():
 
 
 def test_local_bridge_traffic_snapshot_uses_native_helper():
-    lb = bridge.LocalProxyBridge(upstream=_entry("http://127.0.0.1:8080"), engine="python")
+    lb = bridge.LocalProxyBridge(upstream=_entry("http://127.0.0.1:8080"), engine="auto")
     lb._dest_entry("x.example:443").upload_bytes = 5
     snap = lb.traffic_snapshot()
     assert snap["upload_bytes"] == 5

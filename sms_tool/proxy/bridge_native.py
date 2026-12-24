@@ -1,14 +1,15 @@
 """Native ``proxy-pool-rs`` bridge plumbing: launcher, payload and traffic parsing.
 
-2026-12-20 deep scan D6 follow-up. ``sms_tool/proxy/bridge.py`` keeps the Python
-SOCKS5 relay (the fallback engine); the code that speaks to the native Tokio
+2026-12-20 deep scan D6 follow-up. ``sms_tool/proxy/bridge.py`` delegates to it;
+the code that speaks to the native Tokio
 binary — binary discovery, config payload assembly, process spawn/READY parsing,
 and the ``/traffic`` snapshot shape — lives here so both the per-session
 ``LocalProxyBridge`` and the batch ``ProtocolProxyPoolBridge`` share one owner.
 
-``engine=auto`` selects the native binary whenever it is built (both
-``http(s)://`` and ``socks5://`` upstreams/hops are supported natively now);
-the Python relay is only used for ``engine=python`` or when the binary is absent.
+The bridge runs exclusively on the native binary (the Python ``asyncio`` relay
+and ``pool.py`` were removed). ``engine=auto`` (and the legacy ``engine=python``
+alias) selects the native binary for both ``http(s)://`` and ``socks5://``
+upstreams/hops and raises when the binary has not been built.
 """
 
 from __future__ import annotations
@@ -26,7 +27,10 @@ from typing import Any
 
 from ..kernel.native_loader import load_native_module
 from .entry import ProxyEntry, _SOCKS_DEFAULT_PORT, _normalize_scheme, parse_proxy
-from .pool import _ATYP_DOMAIN, _ATYP_IPV4, _ATYP_IPV6, UpstreamProxy
+
+_ATYP_IPV4 = 1
+_ATYP_IPV6 = 4
+_ATYP_DOMAIN = 3
 
 _HTTP_SCHEMES = {"http", "https"}
 _HTTP_DEFAULT_PORT = 8080
@@ -158,18 +162,6 @@ def _spawn_native_bridge(
         raise RuntimeError(f"proxy_bridge: {label} did not report READY ({line!r})")
     stats_port = _parse_addr_port(parts[2]) if len(parts) >= 3 else 0
     return proc, port, stats_port
-
-
-def _as_upstream_proxy(entry: ProxyEntry) -> UpstreamProxy:
-    scheme = _normalize_scheme(entry.scheme) or "http"
-    return UpstreamProxy(
-        host=entry.host,
-        port=entry.port or _default_port_for_scheme(scheme),
-        username=entry.username,
-        password=entry.password,
-        label=entry.masked,
-        scheme=scheme,
-    )
 
 
 def _resolve_hop_proxy(hop_proxy: Any, *, allow_env: bool = False) -> ProxyEntry | None:

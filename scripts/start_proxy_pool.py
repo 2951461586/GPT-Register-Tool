@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start the proxy pool server (SOCKS5 listener, SOCKS5 *or* HTTP upstreams).
+"""Start the native Rust proxy pool server (SOCKS5 listener, SOCKS5 *or* HTTP upstreams).
 
 Usage:
     python scripts/start_proxy_pool.py
@@ -13,17 +13,19 @@ hard-coded default.
 
 Upstream scheme is per-entry: ``socks5``/``socks5h`` use the SOCKS5 handshake,
 ``http``/``https`` use an HTTP CONNECT tunnel. Clients always speak SOCKS5 to
-the listener either way.
+the listener either way. Only the native ``proxy-pool-rs`` engine is provided
+(Python ``asyncio`` pool engine removed); build it with::
+
+    cargo build --release --manifest-path native/proxy_pool_rs/Cargo.toml
 """
 
 from __future__ import annotations
 
 import argparse
-import asyncio
+from dataclasses import dataclass
 import json
 import logging
 import os
-import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -33,16 +35,50 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from sms_tool.proxy.edge_probe import CHATGPT_LOGIN_PATH, DEFAULT_CHAT_BASE, edge_health  # noqa: E402
-from sms_tool.proxy.entry import redact_proxy_url  # noqa: E402
-from sms_tool.proxy.health import ProxyHealthTracker  # noqa: E402
-from sms_tool.proxy.pool import UPSTREAM_SCHEMES, Socks5Server, UpstreamProxy  # noqa: E402
+from sms_tool.proxy.edge_probe import CHATGPT_LOGIN_PATH, DEFAULT_CHAT_BASE  # noqa: E402
+from sms_tool.proxy.entry import _mask_credentials, parse_proxy, redact_proxy_url  # noqa: E402
 from sms_tool.proxy.registry import resolve_registration  # noqa: E402
 
 logger = logging.getLogger("proxy_pool")
 
+UPSTREAM_SCHEMES = ("socks5", "socks5h", "http", "https")
 
-def _upstreams_from_proxy_cfg(cfg: dict) -> list[UpstreamProxy]:
+
+@dataclass
+class _Upstream:
+    """CLI-side upstream description fed to the native proxy-pool-rs payload."""
+
+    host: str
+    port: int
+    username: str = ""
+    password: str = ""
+    label: str = ""
+    priority: int = 0
+    scheme: str = "socks5"
+
+    @property
+    def addr(self) -> str:
+        return f"{self.host}:{self.port}"
+
+    @classmethod
+    def from_url(cls, url: str, label: str = "", priority: int = 0) -> _Upstream:
+        entry = parse_proxy(url, default_scheme="socks5")
+        if entry is None:
+            raise ValueError(f"unparseable proxy url: {_mask_credentials(url)!r}")
+        if not label:
+            label = url if "://" in url else f"{entry.username}@{entry.host}:{entry.port}"
+        return cls(
+            host=entry.host,
+            port=entry.port,
+            username=entry.username,
+            password=entry.password,
+            label=_mask_credentials(label),
+            priority=priority,
+            scheme=entry.scheme or "socks5",
+        )
+
+
+def _upstreams_from_proxy_cfg(cfg: dict) -> list[_Upstream]:
     """Build upstreams from canonical ``proxy.lanes`` or legacy ``proxy.pool``."""
     canonical = resolve_registration(cfg)
     proxy_cfg = cfg.get("proxy")
@@ -51,7 +87,7 @@ def _upstreams_from_proxy_cfg(cfg: dict) -> list[UpstreamProxy]:
     lanes = proxy_cfg.get("lanes")
     has_canonical_lane = isinstance(lanes, dict) and bool(lanes.get("protocol_registration"))
     raw_list: list = list(canonical) if (has_canonical_lane and canonical) else list(proxy_cfg.get("pool") or [])
-    upstreams: list[UpstreamProxy] = []
+    upstreams: list[_Upstream] = []
     for entry in raw_list:
         if isinstance(entry, str):
             url, label, priority, username, password = entry.strip(), "", 0, "", ""
@@ -79,7 +115,7 @@ def _upstreams_from_proxy_cfg(cfg: dict) -> list[UpstreamProxy]:
             )
             continue
         try:
-            upstream = UpstreamProxy.from_url(url, label=label, priority=priority)
+            upstream = _Upstream.from_url(url, label=label, priority=priority)
         except ValueError as exc:
             logger.error("Refusing proxy.pool entry: %s", exc)
             continue
@@ -91,13 +127,13 @@ def _upstreams_from_proxy_cfg(cfg: dict) -> list[UpstreamProxy]:
     return upstreams
 
 
-def _load_upstreams_from_str(upstream_str: str) -> list[UpstreamProxy]:
+def _load_upstreams_from_str(upstream_str: str) -> list[_Upstream]:
     upstreams = []
     for raw in upstream_str.split(","):
         url = raw.strip()
         if not url:
             continue
-        upstreams.append(UpstreamProxy.from_url(url))
+        upstreams.append(_Upstream.from_url(url))
     return upstreams
 
 
@@ -135,9 +171,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--health-edge-probe",
         action="store_true",
         help=(
-            "Verify the ChatGPT edge with a real HTTPS request instead of only "
-            "completing a tunnel, so an exit Cloudflare answers with 403 is marked "
-            "unhealthy. Off by default (the tunnel-only probe is unchanged)."
+            "Have the native engine verify the ChatGPT edge with a real HTTPS request "
+            "instead of only completing a tunnel, so an exit Cloudflare answers with 403 "
+            "is marked unhealthy. Off by default (the tunnel-only probe is unchanged)."
         ),
     )
     p.add_argument(
@@ -159,10 +195,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--engine",
         default="auto",
-        choices=["auto", "rust", "python"],
+        choices=["auto", "rust"],
         help=(
-            "Proxy pool engine: 'rust' uses native Tokio binary (native/proxy_pool_rs), "
-            "'python' uses asyncio Socks5Server, 'auto' prefers rust when built and compatible."
+            "Proxy pool engine (native only): 'rust' or 'auto' both launch the native "
+            "Tokio binary (native/proxy_pool_rs); the Python asyncio engine was removed."
         ),
     )
     p.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
@@ -187,7 +223,7 @@ def _edge_probe_target() -> tuple[str, str]:
 
 def _can_use_rust_engine(
     args: argparse.Namespace,
-    upstreams: list[UpstreamProxy],
+    upstreams: list[_Upstream],
     *,
     binary: Path | None = None,
 ) -> tuple[bool, str]:
@@ -215,8 +251,8 @@ def _build_rust_config_payload(
     health_timeout: float,
     connect_timeout: float,
     sticky_ttl: float,
-    upstreams: list[UpstreamProxy],
-    hop_proxy: UpstreamProxy | None = None,
+    upstreams: list[_Upstream],
+    hop_proxy: _Upstream | None = None,
     blocked_hosts: list[str] | tuple[str, ...] = (),
     health_edge_probe: bool = False,
 ) -> dict:
@@ -318,74 +354,21 @@ def main(argv: list[str] | None = None) -> None:
     stats_host = args.stats_host or "127.0.0.1"
     health_interval = args.health_interval or 30.0
     health_timeout = args.health_timeout or (15.0 if args.health_edge_probe else 5.0)
-    edge_probe = edge_health if args.health_edge_probe else None
     connect_timeout = args.connect_timeout or 10.0
     sticky_ttl = args.sticky_session_ttl or 0.0
 
     hop_proxy_raw = str(getattr(args, "hop_proxy", None) or "").strip()
-    hop_proxy = UpstreamProxy.from_url(hop_proxy_raw) if hop_proxy_raw else None
+    hop_proxy = _Upstream.from_url(hop_proxy_raw) if hop_proxy_raw else None
     blocked_hosts_raw = str(getattr(args, "blocked_hosts", None) or "").strip()
     blocked_hosts = [part.strip() for part in blocked_hosts_raw.split(",") if part.strip()]
 
-    engine = getattr(args, "engine", "auto") or "auto"
     rust_bin = _find_rust_proxy_pool_binary()
     rust_ok, rust_reason = _can_use_rust_engine(args, upstreams, binary=rust_bin)
-    if engine == "rust" and not rust_ok:
-        logger.error("Cannot start Rust proxy pool engine: %s", rust_reason)
+    if not rust_ok or rust_bin is None:
+        logger.error("Cannot start native Rust proxy pool engine: %s", rust_reason)
         sys.exit(1)
-    if engine in {"rust", "auto"} and rust_ok and rust_bin is not None:
-        logger.info(
-            "Proxy pool config (engine=rust-tokio): host=%s port=%d stats=%s:%d upstreams=%d",
-            host,
-            port,
-            stats_host,
-            stats_port,
-            len(upstreams),
-        )
-        for u in upstreams:
-            logger.info("  upstream: %s [%s] user=%s", u.label, u.addr, "***" if u.username else "-")
-        payload = _build_rust_config_payload(
-            host=host,
-            port=port,
-            stats_host=stats_host,
-            stats_port=stats_port,
-            health_interval=health_interval,
-            health_timeout=health_timeout,
-            connect_timeout=connect_timeout,
-            sticky_ttl=sticky_ttl,
-            upstreams=upstreams,
-            hop_proxy=hop_proxy,
-            blocked_hosts=blocked_hosts,
-            health_edge_probe=bool(getattr(args, "health_edge_probe", False)),
-        )
-        rc = _run_rust_proxy_pool(rust_bin, payload)
-        if rc != 0:
-            sys.exit(rc)
-        return
-    if hop_proxy is not None or blocked_hosts:
-        logger.error("--hop-proxy and --blocked-hosts require the native Rust proxy pool engine (%s)", rust_reason)
-        sys.exit(1)
-    if engine == "auto" and rust_reason:
-        logger.info("Using Python proxy pool engine (%s)", rust_reason)
-
-    health_tracker = ProxyHealthTracker(health_cfg)
-
-    server = Socks5Server(
-        listen_host=host,
-        listen_port=port,
-        upstreams=upstreams,
-        stats_port=stats_port,
-        stats_host=stats_host,
-        health_check_interval=health_interval,
-        health_check_timeout=health_timeout,
-        connect_timeout=connect_timeout,
-        health_tracker=health_tracker,
-        sticky_session_ttl=sticky_ttl,
-        edge_probe=edge_probe,
-    )
-
     logger.info(
-        "Proxy pool config: host=%s port=%d stats=%s:%d upstreams=%d",
+        "Proxy pool config (engine=rust-tokio): host=%s port=%d stats=%s:%d upstreams=%d",
         host,
         port,
         stats_host,
@@ -394,20 +377,23 @@ def main(argv: list[str] | None = None) -> None:
     )
     for u in upstreams:
         logger.info("  upstream: %s [%s] user=%s", u.label, u.addr, "***" if u.username else "-")
-
-    async def _run() -> None:
-        loop = asyncio.get_running_loop()
-        try:
-            loop.add_signal_handler(signal.SIGINT, server.request_shutdown)
-            loop.add_signal_handler(signal.SIGTERM, server.request_shutdown)
-        except NotImplementedError:
-            logger.debug("asyncio signal handlers unavailable on this platform; relying on KeyboardInterrupt")
-        await server.run()
-
-    try:
-        asyncio.run(_run())
-    except KeyboardInterrupt:
-        logger.info("Interrupted")
+    payload = _build_rust_config_payload(
+        host=host,
+        port=port,
+        stats_host=stats_host,
+        stats_port=stats_port,
+        health_interval=health_interval,
+        health_timeout=health_timeout,
+        connect_timeout=connect_timeout,
+        sticky_ttl=sticky_ttl,
+        upstreams=upstreams,
+        hop_proxy=hop_proxy,
+        blocked_hosts=blocked_hosts,
+        health_edge_probe=bool(getattr(args, "health_edge_probe", False)),
+    )
+    rc = _run_rust_proxy_pool(rust_bin, payload)
+    if rc != 0:
+        sys.exit(rc)
 
 
 if __name__ == "__main__":

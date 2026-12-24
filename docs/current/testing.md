@@ -122,7 +122,7 @@ python -m pytest -q -n 4 --dist loadfile --cov=sms_tool --cov-report=term-missin
 
 | 类别 | 例 | 数量 |
 | --- | --- | ---: |
-| 拆除/清理（`close` / `write_eof` / 幂等 `close` 后再删 profile） | `proxy/pool.py` 的 pipe teardown、`external_sessions/managed.py` 的关窗 | 主导 |
+| 拆除/清理（`close` / `write_eof` / 幂等 `close` 后再删 profile） | `external_sessions/managed.py` 的关窗、原生代理桥子进程退出 | 主导 |
 | JS/DOM 探测回退（元素不存在即跳过） | `paypal/dom_fields.py`、`browser_flow/page_state.py` | 次之 |
 | **吞掉逻辑错误** | — | **0** |
 

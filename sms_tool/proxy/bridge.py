@@ -1,16 +1,19 @@
-"""In-process local proxy bridge: one-hop or two-hop upstream proxy -> local SOCKS5 endpoint.
+"""In-process local proxy bridge backed by the native ``proxy-pool-rs`` binary.
 
 Given an upstream proxy (http/https/socks5, optionally authenticated) — and
 optionally a first-hop relay ``hop_proxy`` (for example a local Clash/Xray
 SOCKS5/HTTP listener when the host cannot dial an overseas residential proxy
-directly) — :class:`LocalProxyBridge` starts a local
-``socks5h://127.0.0.1:<port>`` endpoint that browser sessions
-(nodriver / Playwright / Camoucat / manual config) can point to without caring
-about the upstream format, hop chaining, or credentials.
+directly) — :class:`LocalProxyBridge` spawns the native Tokio ``proxy-pool-rs``
+process, which exposes a local ``socks5h://127.0.0.1:<port>`` endpoint that
+browser sessions (nodriver / Playwright / Camoucat / manual config) can point
+to without caring about the upstream format, hop chaining, or credentials.
 
-It reuses the SOCKS5 and HTTP CONNECT handshake machinery in ``proxy_pool`` so
-a single unified pure-asyncio bridge covers one-hop and two-hop chaining across
-all HTTP/SOCKS5 combinations.
+The Python ``asyncio`` relay engine and ``sms_tool/proxy/pool.py`` were removed:
+all bridging runs in the native Rust binary. The legacy ``engine="python"`` value
+(and ``GPT_PROXY_BRIDGE_ENGINE=python``) is accepted for compatibility and
+selects the native engine. Build the binary with::
+
+    cargo build --release --manifest-path native/proxy_pool_rs/Cargo.toml
 
 Usage::
 
@@ -33,41 +36,18 @@ import base64
 import contextlib
 import logging
 import os
-import socket
-import ssl
 import subprocess
 import threading
-import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .entry import ProxyEntry, _SOCKS_DEFAULT_PORT, _normalize_scheme, parse_proxy, strip_session_id
-from .pool import (
-    _ATYP_DOMAIN,
-    _CMD_CONNECT,
-    _NO_AUTH,
-    _REP_ADDR_NOT_SUPPORTED,
-    _REP_CMD_NOT_SUPPORTED,
-    _REP_CONN_REFUSED,
-    _REP_SUCCEEDED,
-    _SOCKS5_VER,
-    _build_socks5_reply,
-    _http_connect_handshake,
-    _read_exact,
-    _read_socks5_addr,
-    _socks5_handshake,
-)
+from .entry import ProxyEntry, _normalize_scheme, parse_proxy, strip_session_id
 
 logger = logging.getLogger("proxy_bridge")
 
-_HTTP_SCHEMES = {"http", "https"}
-_HTTP_DEFAULT_PORT = 8080
-#: RFC 1928 reply code: connection not allowed by ruleset.
-_REP_NOT_ALLOWED = 0x02
 _HOP_ENV_KEYS = ("GPT_PROXY_CHAIN_HOP", "PROXY_CHAIN_HOP")
 _BRIDGE_ENGINE_ENV_KEYS = ("GPT_PROXY_BRIDGE_ENGINE", "PROXY_BRIDGE_ENGINE")
-_DEAD_IP_TTL_SECONDS = 60.0
 
 # Native bridge plumbing (launcher / payload / traffic parsing) lives in
 # ``bridge_native``; each name is re-exported here so historical imports and
@@ -76,7 +56,6 @@ from .bridge_native import (  # noqa: E402
     _MAX_DEST_STATS as _MAX_DEST_STATS,
     _DestinationStats as _DestinationStats,
     _addr_type as _addr_type,
-    _as_upstream_proxy as _as_upstream_proxy,
     _default_port_for_scheme as _default_port_for_scheme,
     _find_rust_bridge_binary as _find_rust_bridge_binary,
     _format_host_port as _format_host_port,
@@ -92,31 +71,19 @@ from .bridge_native import (  # noqa: E402
 )
 
 
-async def _close_writer(w: asyncio.StreamWriter) -> None:
-    """Best-effort close; Windows raises if the peer already reset the socket."""
-    try:
-        w.close()
-    except (OSError, RuntimeError, AttributeError):
-        return
-    try:
-        await w.wait_closed()
-    except (OSError, RuntimeError, AttributeError):
-        pass
-
-
 @dataclass
 class LocalProxyBridge:
-    """Expose a single upstream proxy as a local SOCKS5 endpoint.
+    """Expose a single upstream proxy as a local native SOCKS5 endpoint.
 
-    Two lifecycle modes are supported:
+    Two lifecycle modes are supported, both backed by the native ``proxy-pool-rs``
+    child process (neither starts a Python asyncio server):
 
     - **async** (inside an existing event loop, e.g. a nodriver ``uc.loop()``):
       ``await bridge.async_start()`` … ``await bridge.async_stop()``, or the
-      ``async with`` context manager.  The local server runs on the caller's
-      loop.
+      ``async with`` context manager. Process spawn/teardown runs via
+      ``asyncio.to_thread`` so the caller's loop is never blocked.
     - **sync** (standalone / CLI / tests): ``bridge.start()`` … ``bridge.stop()``
-      run the local server on a dedicated background thread+loop so it actually
-      serves connections without blocking the caller.
+      or the ``with`` context manager.
     """
 
     upstream: ProxyEntry | None = None
@@ -124,22 +91,16 @@ class LocalProxyBridge:
     listen_host: str = "127.0.0.1"
     listen_port: int = 0  # 0 => pick a free port
     connect_timeout: float = 10.0
-    pipe_buf_size: int = 65536
     blocked_hosts: tuple[str, ...] = ()
     connect_retries: int = 0
     engine: str = ""
 
-    _server: asyncio.Server | None = field(default=None, init=False, repr=False)
     _port: int = field(default=0, init=False, repr=False)
-    _loop: asyncio.AbstractEventLoop | None = field(default=None, init=False, repr=False)
-    _thread: threading.Thread | None = field(default=None, init=False, repr=False)
     _native_proc: subprocess.Popen[bytes] | None = field(default=None, init=False, repr=False)
     _native_stats_port: int = field(default=0, init=False, repr=False)
     _final_traffic: dict[str, Any] | None = field(default=None, init=False, repr=False)
     _stats_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     _dest_stats: dict[str, _DestinationStats] = field(default_factory=dict, init=False, repr=False)
-    _active_tasks: dict[int, asyncio.Task[Any]] = field(default_factory=dict, init=False, repr=False)
-    _dead_ips: dict[tuple[str, int, str], float] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.blocked_hosts = _normalize_blocked_hosts(self.blocked_hosts)
@@ -153,7 +114,8 @@ class LocalProxyBridge:
                     break
         if raw_engine not in {"auto", "rust", "python"}:
             raw_engine = "auto"
-        self.engine = raw_engine
+        # Legacy "python" selects the native engine now that the Python relay is gone.
+        self.engine = "auto" if raw_engine == "python" else raw_engine
         if isinstance(self.upstream, str):
             parsed_upstream = parse_proxy(self.upstream)
             if parsed_upstream is None:
@@ -162,19 +124,13 @@ class LocalProxyBridge:
         self.hop_proxy = _resolve_hop_proxy(self.hop_proxy, allow_env=False)
 
     def _select_native_binary(self) -> Any:
-        """Native binary when built; ``None`` forces the Python fallback engine.
-
-        ``https://`` upstreams and hops are supported natively since 2026-12-20
-        (native-tls TLS-to-proxy), so the only fallback reasons are
-        ``engine=python`` or a missing binary.
-        """
-        if self.engine == "python":
-            return None
+        """Native ``proxy-pool-rs`` binary; raises when it has not been built."""
         binary = _find_rust_bridge_binary()
         if binary is None:
-            if self.engine == "rust":
-                raise RuntimeError("proxy_bridge: native/proxy_pool_rs binary not built")
-            return None
+            raise RuntimeError(
+                "proxy_bridge: native/proxy_pool_rs binary not built "
+                "(run: cargo build --release --manifest-path native/proxy_pool_rs/Cargo.toml)"
+            )
         return binary
 
     def _build_native_payload(self) -> dict[str, Any]:
@@ -257,50 +213,19 @@ class LocalProxyBridge:
             stats = dict(self._dest_stats)
         return traffic_snapshot_from_stats(stats)
 
-    # ── async lifecycle (run on the caller's loop) ─────────────────────────
-
     async def async_start(self) -> int:
-        """Start the local server on the *current running* loop.  Returns port."""
-        if self._native_proc is not None or self._server is not None:
+        """Start the native bridge process off-loop and return its SOCKS5 port."""
+        if self._native_proc is not None:
             return self._port
         if self.upstream is None:
             raise RuntimeError("proxy_bridge: no upstream proxy configured")
         native_bin = self._select_native_binary()
-        if native_bin is not None:
-            return await asyncio.to_thread(self._start_native, native_bin, "async")
-        self._loop = asyncio.get_running_loop()
-        self._server = await asyncio.start_server(self._on_client, self.listen_host, self.listen_port)
-        socket_name = self._server.sockets[0].getsockname()
-        self._port = int(socket_name[1])
-        logger.info(
-            "proxy_bridge listening on %s:%s -> %s (async)",
-            self.listen_host,
-            self._port,
-            self._route_label(),
-        )
-        return self._port
+        return await asyncio.to_thread(self._start_native, native_bin, "async")
 
     async def async_stop(self) -> None:
-        """Stop the local server and cancel active relays (keeps the caller's loop intact)."""
+        """Stop the native bridge process without touching the caller's loop."""
         if self._native_proc is not None:
             await asyncio.to_thread(self._stop_native)
-            return
-        if self._server is not None:
-            try:
-                self._server.close()
-                await self._server.wait_closed()
-            except Exception as exc:  # pragma: no cover - defensive
-                logger.debug("proxy_bridge async_stop error: %s", exc)
-        pending = [task for task in list(self._active_tasks.values()) if not task.done()]
-        for task in pending:
-            task.cancel()
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
-        self._active_tasks.clear()
-        self._server = None
-        self._loop = None
-        self._port = 0
-        logger.info("proxy_bridge stopped (async)")
 
     async def __aenter__(self) -> "LocalProxyBridge":
         await self.async_start()
@@ -309,70 +234,19 @@ class LocalProxyBridge:
     async def __aexit__(self, *exc) -> None:
         await self.async_stop()
 
-    # ── sync lifecycle (standalone background thread + loop) ───────────────
-
     def start(self) -> int:
-        """Start the local SOCKS5 server on a background thread.  Returns port.
+        """Start the native bridge process and return its local SOCKS5 port.
 
-        The event loop is created **and torn down inside the server thread**.
-        Doing the setup in the calling thread instead
-        (``loop.run_until_complete(start_server(...))``) raises
-        ``RuntimeError: Cannot run the event loop while another loop is running``
-        whenever the caller already owns one — which is exactly what happens
-        when Playwright's sync API holds the thread, or when a pooled Camoucat
-        session keeps its loop alive across a batch retry.  That failure also
-        leaves the ``start_server`` coroutine un-awaited, so the resulting
-        RuntimeWarning points at an unrelated frame and hides the real cause.
+        The native process is independent of Python event loops, so this is safe
+        to call from threads that already run a loop (Playwright sync API, pooled
+        browser drivers).
         """
-        if self._native_proc is not None or self._server is not None:
+        if self._native_proc is not None:
             return self._port
         if self.upstream is None:
             raise RuntimeError("proxy_bridge: no upstream proxy configured")
         native_bin = self._select_native_binary()
-        if native_bin is not None:
-            return self._start_native(native_bin, "sync")
-        route_label = self._route_label()
-
-        ready = threading.Event()
-        failure: list[BaseException] = []
-
-        def _serve() -> None:
-            # Always build a dedicated loop *inside the server thread*.  Reusing a
-            # loop handed in by the caller would run it on two threads at once
-            # (caller's run_forever + ours) and is exactly what produced the
-            # "Cannot run the event loop while another loop is running" crash.
-            inner = asyncio.new_event_loop()
-            try:
-                asyncio.set_event_loop(inner)
-                self._loop = inner
-                server = inner.run_until_complete(
-                    asyncio.start_server(self._on_client, self.listen_host, self.listen_port)
-                )
-                self._server = server
-                self._port = int(server.sockets[0].getsockname()[1])
-                logger.info(
-                    "proxy_bridge listening on %s:%s -> %s (sync)",
-                    self.listen_host,
-                    self._port,
-                    route_label,
-                )
-                ready.set()
-                inner.run_forever()
-            except BaseException as exc:  # noqa: BLE001 - surface to the caller
-                failure.append(exc)
-                ready.set()
-            finally:
-                self._shutdown_loop(inner)
-
-        self._thread = threading.Thread(target=_serve, daemon=True)
-        self._thread.start()
-        if not ready.wait(timeout=15):
-            raise RuntimeError("proxy_bridge: server did not become ready in time")
-        if failure:
-            raise failure[0]
-        if not self._port:
-            raise RuntimeError("proxy_bridge: failed to bind a local port")
-        return self._port
+        return self._start_native(native_bin, "sync")
 
     @property
     def local_url(self) -> str:
@@ -382,420 +256,15 @@ class LocalProxyBridge:
         return f"socks5h://{_format_host_port(self.listen_host, self._port)}"
 
     def stop(self) -> None:
-        """Stop the local server and its background thread/loop."""
-        if self._native_proc is not None:
-            self._stop_native()
-            return
-        loop = self._loop
-        server = self._server
-        if server is not None and loop is not None and loop.is_running():
-            # Let the background loop close the server so wait_closed is awaited.
-            try:
-                future = asyncio.run_coroutine_threadsafe(self._close_server(server), loop)
-                future.result(timeout=3)
-            except Exception as exc:  # pragma: no cover - defensive
-                logger.debug("proxy_bridge stop close error: %s", exc)
-        if loop is not None:
-            try:
-                loop.call_soon_threadsafe(loop.stop)
-            except (OSError, RuntimeError):  # pragma: no cover - defensive
-                pass
-        if self._thread is not None:
-            self._thread.join(timeout=3)
-            self._thread = None
-        # The loop is fully shut down inside the server thread (see _serve's
-        # finally -> _shutdown_loop); calling run_until_complete here would hit
-        # a closed loop, so teardown must NOT happen on the caller thread.
-        self._loop = None
-        self._server = None
-        self._port = 0
-        logger.info("proxy_bridge stopped")
-
-    @staticmethod
-    def _shutdown_loop(loop: asyncio.AbstractEventLoop) -> None:
-        """Drain and close a loop.  Only ever called from the owning thread.
-
-        ``run_until_complete`` must not be called from an arbitrary thread while
-        another loop is running there, so loop teardown lives here (inside the
-        server thread) instead of in :meth:`stop`.
-        """
-        try:
-            pending = [task for task in asyncio.all_tasks(loop) if not task.done()]
-            for task in pending:
-                task.cancel()
-            if pending:
-                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
-            loop.run_until_complete(loop.shutdown_asyncgens())
-        except Exception as exc:  # pragma: no cover - defensive
-            logger.debug("proxy_bridge loop shutdown: %s", exc)
-        finally:
-            try:
-                loop.close()
-            except (OSError, RuntimeError):  # pragma: no cover - defensive
-                pass
-
-    @staticmethod
-    async def _close_server(server: asyncio.Server) -> None:
-        server.close()
-        await server.wait_closed()
+        """Stop the native bridge process (no-op if not running)."""
+        self._stop_native()
 
     def __enter__(self) -> "LocalProxyBridge":
         self.start()
         return self
 
-    def __exit__(self, *exc) -> None:
+    def __exit__(self, *_exc) -> None:
         self.stop()
-
-    # ── client handler ─────────────────────────────────────────────────────
-
-    async def _on_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        current = asyncio.current_task()
-        if current is not None:
-            self._active_tasks[id(current)] = current
-        try:
-            await self._handle_client(reader, writer)
-        except asyncio.CancelledError:
-            pass
-        except Exception as exc:
-            logger.debug("proxy_bridge client error: %s", exc)
-        finally:
-            if current is not None:
-                self._active_tasks.pop(id(current), None)
-            try:
-                writer.close()
-                await writer.wait_closed()
-            except (OSError, RuntimeError, AttributeError):
-                pass
-
-    async def _handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        # greeting
-        try:
-            hdr = await asyncio.wait_for(_read_exact(reader, 2), timeout=10)
-        except (asyncio.TimeoutError, ConnectionError, asyncio.IncompleteReadError):
-            return
-        ver, nmethods = hdr[0], hdr[1]
-        if ver != _SOCKS5_VER:
-            return
-        try:
-            await asyncio.wait_for(_read_exact(reader, nmethods), timeout=10)
-        except (asyncio.TimeoutError, ConnectionError, asyncio.IncompleteReadError):
-            return
-        writer.write(bytes([_SOCKS5_VER, _NO_AUTH]))  # local: no auth needed
-        await writer.drain()
-
-        # CONNECT request
-        try:
-            req_hdr = await asyncio.wait_for(_read_exact(reader, 4), timeout=10)
-        except (asyncio.TimeoutError, ConnectionError, asyncio.IncompleteReadError):
-            return
-        ver, cmd, _, atyp = req_hdr
-        if ver != _SOCKS5_VER:
-            return
-        if cmd != _CMD_CONNECT:
-            writer.write(_build_socks5_reply(_REP_CMD_NOT_SUPPORTED))
-            await writer.drain()
-            return
-        try:
-            dest_host, dest_port = await asyncio.wait_for(_read_socks5_addr(reader, atyp), timeout=10)
-        except (asyncio.TimeoutError, ValueError, ConnectionError, asyncio.IncompleteReadError):
-            writer.write(_build_socks5_reply(_REP_ADDR_NOT_SUPPORTED))
-            await writer.drain()
-            return
-
-        target = f"{dest_host}:{dest_port}"
-        if self.blocked_hosts and _host_matches_blocked(dest_host, self.blocked_hosts):
-            with self._stats_lock:
-                self._dest_entry(target).blocked_connections += 1
-            logger.debug("proxy_bridge blocked host %s before upstream connect", target)
-            writer.write(_build_socks5_reply(_REP_NOT_ALLOWED))
-            await writer.drain()
-            return
-
-        with self._stats_lock:
-            self._dest_entry(target).connections += 1
-
-        # connect upstream (bounded retry before forwarding any client data)
-        up_r: asyncio.StreamReader | None = None
-        up_w: asyncio.StreamWriter | None = None
-        last_exc: Exception | None = None
-        max_attempts = 1 + self.connect_retries
-        for attempt in range(max_attempts):
-            try:
-                up_r, up_w = await asyncio.wait_for(
-                    self._connect_upstream(dest_host, dest_port, atyp),
-                    timeout=self.connect_timeout,
-                )
-                if attempt > 0:
-                    with self._stats_lock:
-                        self._dest_entry(target).recovered_connections += 1
-                break
-            except (asyncio.TimeoutError, ConnectionError, OSError) as exc:
-                last_exc = exc
-                if attempt + 1 < max_attempts:
-                    with self._stats_lock:
-                        self._dest_entry(target).retries += 1
-                    await asyncio.sleep(0.25 * (attempt + 1))
-                    continue
-                break
-            except Exception as exc:
-                last_exc = exc
-                break
-
-        if up_r is None or up_w is None:
-            with self._stats_lock:
-                self._dest_entry(target).failed_connections += 1
-            logger.debug(
-                "proxy_bridge upstream connect failed for %s: %s",
-                target,
-                last_exc,
-            )
-            writer.write(_build_socks5_reply(_REP_CONN_REFUSED))
-            await writer.drain()
-            return
-
-        writer.write(_build_socks5_reply(_REP_SUCCEEDED))
-        await writer.drain()
-
-        try:
-            await self._relay(reader, writer, up_r, up_w, target=target)
-        finally:
-            try:
-                up_w.close()
-                await up_w.wait_closed()
-            except (OSError, RuntimeError, AttributeError):
-                pass
-
-    # ── upstream connection ────────────────────────────────────────────────
-
-    async def _open_tcp_with_failover(
-        self,
-        host: str,
-        port: int,
-        *,
-        use_tls: bool = False,
-    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-        """Dial ``host:port`` with multi-A-record dead-IP failover and optional TLS."""
-        timeout = self.connect_timeout
-        ssl_ctx = ssl.create_default_context() if use_tls else None
-        loop = asyncio.get_running_loop()
-        addrs: list[str] = []
-        if _addr_type(host) == _ATYP_DOMAIN:
-            try:
-                infos = await asyncio.wait_for(
-                    loop.getaddrinfo(host, port, type=socket.SOCK_STREAM),
-                    timeout=min(timeout, 5.0),
-                )
-                for info in infos:
-                    ip = str(info[4][0])
-                    if ip not in addrs:
-                        addrs.append(ip)
-            except (OSError, asyncio.TimeoutError):
-                addrs = []
-        if len(addrs) <= 1:
-            return await asyncio.wait_for(
-                asyncio.open_connection(
-                    host,
-                    port,
-                    ssl=ssl_ctx,
-                    server_hostname=host if use_tls else None,
-                ),
-                timeout=timeout,
-            )
-        now = time.monotonic()
-        healthy = [ip for ip in addrs if self._dead_ips.get((host, port, ip), 0.0) <= now]
-        ordered = healthy + [ip for ip in addrs if ip not in healthy]
-        per_ip_timeout = max(2.0, min(timeout, timeout / min(len(ordered), 2)))
-        last_exc: Exception | None = None
-        for ip in ordered[:4]:
-            try:
-                conn = await asyncio.wait_for(
-                    asyncio.open_connection(
-                        ip,
-                        port,
-                        ssl=ssl_ctx,
-                        server_hostname=host if use_tls else None,
-                    ),
-                    timeout=per_ip_timeout,
-                )
-                self._dead_ips.pop((host, port, ip), None)
-                return conn
-            except (asyncio.TimeoutError, OSError) as exc:
-                self._dead_ips[(host, port, ip)] = time.monotonic() + _DEAD_IP_TTL_SECONDS
-                last_exc = exc
-        raise ConnectionError(f"all resolved gateway IPs failed for {host}:{port}: {last_exc}") from last_exc
-
-    async def _open_proxy_hop(
-        self,
-        entry: ProxyEntry,
-        dest_host: str,
-        dest_port: int,
-        dest_atyp: int,
-    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-        scheme = _normalize_scheme(entry.scheme) or "http"
-        if scheme in _HTTP_SCHEMES:
-            return await self._connect_http_upstream(entry, dest_host, dest_port)
-        port = entry.port or _SOCKS_DEFAULT_PORT
-        try:
-            r, w = await self._open_tcp_with_failover(entry.host, port, use_tls=False)
-        except (asyncio.TimeoutError, OSError) as exc:
-            raise ConnectionError(
-                f"SOCKS5 upstream connect failed within {self.connect_timeout}s: {entry.masked}"
-            ) from exc
-        try:
-            await _socks5_handshake(
-                r, w, _as_upstream_proxy(entry), dest_host, dest_port, dest_atyp, self.connect_timeout
-            )
-        except (
-            asyncio.CancelledError,
-            asyncio.TimeoutError,
-            asyncio.IncompleteReadError,
-            ConnectionError,
-            OSError,
-            ValueError,
-        ):
-            await _close_writer(w)
-            raise
-        return r, w
-
-    async def _tunnel_on_stream(
-        self,
-        reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter,
-        entry: ProxyEntry,
-        dest_host: str,
-        dest_port: int,
-        dest_atyp: int,
-    ) -> None:
-        scheme = _normalize_scheme(entry.scheme) or "http"
-        upstream = _as_upstream_proxy(entry)
-        if scheme == "https":
-            loop = asyncio.get_running_loop()
-            ssl_ctx = ssl.create_default_context()
-            protocol = getattr(writer, "_protocol")
-            transport = await asyncio.wait_for(
-                loop.start_tls(writer.transport, protocol, ssl_ctx, server_hostname=entry.host),
-                timeout=self.connect_timeout,
-            )
-            setattr(writer, "_transport", transport)
-        if scheme in _HTTP_SCHEMES:
-            await _http_connect_handshake(reader, writer, upstream, dest_host, dest_port, self.connect_timeout)
-            return
-        await _socks5_handshake(reader, writer, upstream, dest_host, dest_port, dest_atyp, self.connect_timeout)
-
-    async def _connect_upstream(
-        self, dest_host: str, dest_port: int, dest_atyp: int
-    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-        upstream = self.upstream
-        if upstream is None:
-            raise RuntimeError("no upstream")
-        if self.hop_proxy is None:
-            return await self._open_proxy_hop(upstream, dest_host, dest_port, dest_atyp)
-
-        hop = self.hop_proxy
-        assert isinstance(hop, ProxyEntry)
-        upstream_scheme = _normalize_scheme(upstream.scheme) or "http"
-        upstream_port = upstream.port or _default_port_for_scheme(upstream_scheme)
-        upstream_atyp = _addr_type(upstream.host)
-        reader, writer = await self._open_proxy_hop(hop, upstream.host, upstream_port, upstream_atyp)
-        try:
-            await self._tunnel_on_stream(reader, writer, upstream, dest_host, dest_port, dest_atyp)
-        except (asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError, OSError, ValueError) as exc:
-            await _close_writer(writer)
-            raise ConnectionError(
-                f"chained upstream handshake failed via {hop.masked} -> {upstream.masked} ({exc})"
-            ) from exc
-        except asyncio.CancelledError:
-            await _close_writer(writer)
-            raise
-        return reader, writer
-
-    async def _connect_http_upstream(
-        self, upstream: ProxyEntry, dest_host: str, dest_port: int
-    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-        """HTTP CONNECT tunnel to the destination through an http(s) upstream."""
-        scheme = _normalize_scheme(upstream.scheme) or "http"
-        port = upstream.port or (443 if scheme == "https" else _HTTP_DEFAULT_PORT)
-        timeout = self.connect_timeout
-        try:
-            r, w = await self._open_tcp_with_failover(upstream.host, port, use_tls=(scheme == "https"))
-        except (asyncio.TimeoutError, OSError) as exc:
-            raise ConnectionError(f"HTTP upstream connect failed within {timeout}s: {upstream.masked}") from exc
-        try:
-            authority = _format_host_port(dest_host, dest_port)
-            lines = [f"CONNECT {authority} HTTP/1.1", f"Host: {authority}"]
-            if upstream.username:
-                token = _basic_auth_header(upstream.username, upstream.password)
-                lines.append(f"Proxy-Authorization: Basic {token}")
-            lines.append("Proxy-Connection: keep-alive")
-            lines.append("")
-            lines.append("")
-            w.write("\r\n".join(lines).encode("ascii", errors="replace"))
-            await asyncio.wait_for(w.drain(), timeout=timeout)
-            status_line = await asyncio.wait_for(r.readline(), timeout=timeout)
-            status_text = status_line.decode("ascii", errors="replace")
-            code = int(status_text.split(" ", 2)[1]) if len(status_text.split(" ", 2)) > 1 else 0
-            while True:
-                line = await asyncio.wait_for(r.readline(), timeout=timeout)
-                if line in (b"\r\n", b"\n", b""):
-                    break
-        except (asyncio.TimeoutError, ValueError, ConnectionError, OSError) as exc:
-            await _close_writer(w)
-            raise ConnectionError(f"HTTP CONNECT failed within {timeout}s: {upstream.masked} ({exc})") from exc
-        except asyncio.CancelledError:
-            await _close_writer(w)
-            raise
-        if not (200 <= code < 300):
-            await _close_writer(w)
-            raise ConnectionError(f"HTTP CONNECT failed: {status_text.strip()}")
-        return r, w
-
-    # ── relay ──────────────────────────────────────────────────────────────
-
-    async def _relay(
-        self,
-        client_r: asyncio.StreamReader,
-        client_w: asyncio.StreamWriter,
-        up_r: asyncio.StreamReader,
-        up_w: asyncio.StreamWriter,
-        *,
-        target: str = "",
-    ) -> None:
-        async def _pipe(src, dst, direction: str) -> None:
-            try:
-                while True:
-                    data = await src.read(self.pipe_buf_size)
-                    if not data:
-                        break
-                    dst.write(data)
-                    await dst.drain()
-                    if target:
-                        nbytes = len(data)
-                        with self._stats_lock:
-                            stat = self._dest_entry(target)
-                            if direction == "up":
-                                stat.upload_bytes += nbytes
-                            else:
-                                stat.download_bytes += nbytes
-            except (asyncio.CancelledError, ConnectionError, OSError):
-                pass
-            finally:
-                try:
-                    if dst.can_write_eof():
-                        dst.write_eof()
-                except Exception:
-                    pass
-
-        t1 = asyncio.create_task(_pipe(client_r, up_w, "up"))
-        t2 = asyncio.create_task(_pipe(up_r, client_w, "down"))
-        await asyncio.gather(t1, t2, return_exceptions=True)
-        for t in (t1, t2):
-            if not t.done():
-                t.cancel()
-
-
-def _basic_auth_header(username: str, password: str) -> str:
-    token = base64.b64encode(f"{username}:{password}".encode("utf-8", errors="replace")).decode("ascii")
-    return token
 
 
 # ──────────────────── browser-facing helpers ──────────────────────────────────
@@ -967,6 +436,8 @@ class ProtocolProxyPoolBridge:
 
     def __post_init__(self) -> None:
         self.connect_retries = max(0, min(int(self.connect_retries or 0), 3))
+        if str(self.engine or "").strip().lower() == "python":
+            self.engine = "auto"
         self.hop_proxy = _resolve_hop_proxy(self.hop_proxy, allow_env=True)
         seen_urls: dict[str, int] = {}
         for raw in self.proxies or ():
@@ -999,13 +470,11 @@ class ProtocolProxyPoolBridge:
     def start(self) -> int:
         if self.is_running:
             return self._port
-        if not self._entries or str(self.engine or "auto").strip().lower() == "python":
+        if not self._entries:
             return 0
         binary = _find_rust_bridge_binary()
         if binary is None:
-            if str(self.engine or "").strip().lower() == "rust":
-                raise RuntimeError("proxy_bridge: native/proxy_pool_rs binary not built")
-            return 0
+            raise RuntimeError("proxy_bridge: native/proxy_pool_rs binary not built")
         payload = build_native_payload(
             listen_host=self.listen_host,
             listen_port=self.listen_port,

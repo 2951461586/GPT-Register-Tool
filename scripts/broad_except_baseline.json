@@ -425,10 +425,6 @@
       "broad": 5,
       "silent": 1
     },
-    "sms_tool/proxy/bridge.py": {
-      "broad": 7,
-      "silent": 1
-    },
     "sms_tool/proxy/edge_probe.py": {
       "broad": 5,
       "silent": 1
@@ -436,10 +432,6 @@
     "sms_tool/proxy/entry.py": {
       "broad": 2,
       "silent": 0
-    },
-    "sms_tool/proxy/pool.py": {
-      "broad": 9,
-      "silent": 4
     },
     "sms_tool/proxy/registry.py": {
       "broad": 1,
@@ -716,12 +708,12 @@
         "reason": "The protocol lane is where a swallowed exception is indistinguishable from a protocol failure: it lands in the funnel as 'unknown' while the batch keeps spending mailboxes. Silent handlers are 0 here and the broad count may only shrink."
       }
     },
-    "max_broad": 707,
-    "max_silent": 69
+    "max_broad": 691,
+    "max_silent": 64
   },
   "totals": {
-    "broad": 707,
-    "silent": 69
+    "broad": 691,
+    "silent": 64
   },
   "whitelist": {
     "sms_tool/browser/pool.py": {
@@ -743,11 +735,6 @@
       "broad": 5,
       "reason": "Vendor boundary: the caller is an interactive dialog, so every failure (transport, envelope shape, missing field) must degrade to a reported error instead of an exception in the UI. The narrowings would only move the report. The 3 silent handlers are not swallowed failures: two are `session.close()` in a `finally` (a cleanup error must not replace the real result, which the `except` above already reported) and one is the `session.trust_env = False` capability probe that older curl_cffi builds do not implement.",
       "silent": 3
-    },
-    "sms_tool/proxy/pool.py": {
-      "broad": 9,
-      "reason": "SOCKS5 bridge teardown: a broken client socket, a half-open upstream or a stats-write failure must never take the listener down for every other session.",
-      "silent": 4
     },
     "sms_tool/registration/batch_runner.py": {
       "broad": 9,
