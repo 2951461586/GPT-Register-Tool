@@ -51,6 +51,9 @@ _*.py
 # ``tests/governance/test_tracked_module_completeness.py``, which diffs every
 # tracked module's imports against ``git ls-files``.
 !/scripts/_baseline.py
+# upi_link 共享实现模块（被 upi_link/__init__.py 延迟导入），不是本地临时脚本；
+# scan_release_payload.py 读这里的 ! 例外放行正式模块。
+!/sms_tool/upi_link/_extract.py
 build_log.txt
 *~
 *.bak
