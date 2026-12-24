@@ -66,6 +66,7 @@ Directory layout (since 2026-09-06):
 
 ## Release notes（docs/releases/，一个发布标签一份，不回写）
 
+- [v2026.12.24 发布说明](releases/release-v2026.12.24.md) - 新增 Browser302 云端反检测浏览器注册驱动，代理桥统一原生 `proxy-pool-rs` 并退役 Python asyncio 中继，进程内原生 UPI 回归，桌面与后端端到端协作式取消，修复安装器自定义目录卸载保护。
 - [v2026.12.20 发布说明](releases/release-v2026.12.20.md) - 新增 Seashore/CDK 提链适配与 Rust 代理引擎 `https://`/边缘探测，桌面列表读物化列提速，修复密码泳道 OTP 重发、出口国家审计 unknown 与 Rust/Python 解析差异，并回退低倍率 Rust 单元。
 - [v2026.12.19 发布说明](releases/release-v2026.12.19.md) - WPF 注册密码设置与批量补设/重置密码（路径 A/B、邮箱 OTP、2FA、并发写回），密码泳道 pending 不再提前中止，以及住宅代理池测活/优惠检测和批量 2FA 修复。
 - [v2026.12.08 发布说明](releases/release-v2026.12.08.md) - 扩展 5 大领域 PyO3 至 89 单元 · 196 函数并由 `sentinel_vm` 单源接管 `RequirementsToken`，落地协议注册三端并发预检、零网络选池与优惠复用、轻量 Prime、`proxy-pool-rs` 动态粘性 SID 透传、`partial_registered` 自动重登转正及全历史 `gitleaks` 门禁。
