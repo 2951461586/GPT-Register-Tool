@@ -33,31 +33,12 @@ Current release notes: [v2026.12.20](./docs/releases/release-v2026.12.20.md)
 
 ## Sponsor
 
-### PepeIP
-
-<a href="https://app.pepeip.com/login?ref=YR6T"><img width="1024" height="120" alt="PepeIP proxy" src="./docs/sponsors/pepeip.jpg" /></a>
-
-[PepeIP](https://app.pepeip.com/login?ref=YR6T) offers dedicated static IPs and focuses on residential proxy services for account management, web automation, and data collection, with customizable IPs and enterprise direct-purchase discounts.
-
-### 2chat.cc
-
-<a href="https://2chat.cc/register?aff=4GAFVGKUWLAK"><img width="1024" height="120" alt="2chat.cc" src="./docs/sponsors/2chat.png" /></a>
-
-[2chat.cc](https://2chat.cc/register?aff=4GAFVGKUWLAK) — one endpoint for mainstream AI models. Unified API access, flexible token relay, simple and efficient, no downgrade, GPT from 0.07x. [Learn more about 2chat.cc](https://2chat.cc/register?aff=4GAFVGKUWLAK)
-
-### IPOasis
-
-<img width="1024" height="120" alt="IPOasis global proxy" src="./docs/sponsors/ipoasis.png" />
-
-[IPOasis](https://www.ipoasis.com/?utm_source=github&utm_medium=sponsor&utm_campaign=github_sponsor&utm_content=GPT-Register-Tool) covers 195+ countries and regions with 80M+ IPs across rotating residential, static residential, mobile, and datacenter proxies.<br>
-With flexible geo-targeting, customizable plans, and stable connections for account management, web automation, and data collection, [start your free IPOasis trial](https://www.ipoasis.com/?utm_source=github&utm_medium=sponsor&utm_campaign=github_sponsor&utm_content=GPT-Register-Tool) to unlock reliable global proxy resources.
-
-### Oxylabs
-
-<a href="https://oxylabs.go2cloud.org/aff_c?offer_id=7&aff_id=2970"><img width="1024" height="120" alt="Oxylabs" src="./docs/sponsors/oxylabs.png" /></a>
-
-- [Oxylabs Global](https://oxylabs.go2cloud.org/aff_c?offer_id=7&aff_id=2970): 100M+ residential IPs, 2M+ datacenter IPs and 4G mobile proxies across 195+ countries/regions, with country and city-level targeting for account registration, cross-border operations and data collection.
-- [Oxylabs China](https://oxylabs.go2cloud.org/aff_c?offer_id=17&aff_id=2970): residential, datacenter and mobile proxies for the China market with a Chinese dashboard for localized onboarding.
+| Sponsor Banner | Introduction & Affiliate Links |
+| :--- | :--- |
+| <a href="https://app.pepeip.com/login?ref=YR6T"><img src="./docs/sponsors/pepeip.jpg" width="460" alt="PepeIP proxy" /></a> | **[PepeIP](https://app.pepeip.com/login?ref=YR6T)**<br>Offers dedicated static IPs and focuses on residential proxy services for account management, web automation, and data collection, with customizable IPs and enterprise direct-purchase discounts. |
+| <a href="https://2chat.cc/register?aff=4GAFVGKUWLAK"><img src="./docs/sponsors/2chat.png" width="460" alt="2chat.cc" /></a> | **[2chat.cc](https://2chat.cc/register?aff=4GAFVGKUWLAK)**<br>One endpoint for mainstream AI models. Unified API access, flexible token relay, simple and efficient, no downgrade, GPT from 0.07x. [Learn more about 2chat.cc](https://2chat.cc/register?aff=4GAFVGKUWLAK) |
+| <a href="https://www.ipoasis.com/?utm_source=github&utm_medium=sponsor&utm_campaign=github_sponsor&utm_content=GPT-Register-Tool"><img src="./docs/sponsors/ipoasis.png" width="460" alt="IPOasis global proxy" /></a> | **[IPOasis](https://www.ipoasis.com/?utm_source=github&utm_medium=sponsor&utm_campaign=github_sponsor&utm_content=GPT-Register-Tool)**<br>Covers 195+ countries and regions with 80M+ IPs across rotating residential, static residential, mobile, and datacenter proxies. With flexible geo-targeting, customizable plans, and stable connections for account management, web automation, and data collection, [start your free IPOasis trial](https://www.ipoasis.com/?utm_source=github&utm_medium=sponsor&utm_campaign=github_sponsor&utm_content=GPT-Register-Tool) to unlock reliable global proxy resources. |
+| <a href="https://browser302.com/?ref=0a1860d671cd05b69e&lang=en&utm_source=github&utm_medium=sponsor&utm_campaign=gpt_register_tool"><img src="./docs/sponsors/browser302.png" width="460" alt="Browser302 Cloud Anti-Detect Browser" /></a> | **[Browser302 Cloud Anti-Detect Browser](https://browser302.com/?ref=0a1860d671cd05b69e&lang=en&utm_source=github&utm_medium=sponsor&utm_campaign=gpt_register_tool) × [Proxy302 Global Residential Proxies](https://proxy302.com/?ref=0a1860d671cd05b69e&utm_source=github&utm_medium=sponsor&utm_campaign=gpt_register_tool)**<br>195+ country sticky dynamic & dedicated static residential IPs paired with C++-patched Chromium 159 cloud containers (Win32 Direct3D11, 0 Runtime.enable leak, ?humanize=guard kinematics) over 1-line Stealth CDP with 0 MB local RAM.<br>First month Pro for $5 with code `XMAS5`. |
 
 [![Buy me AI tokens](https://buymeatokens.com/api/badge/2951461586)](https://buymeatokens.com/2951461586?ref=badge)
 

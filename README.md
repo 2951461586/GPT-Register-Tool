@@ -34,44 +34,14 @@
 
 ## 赞助商
 
-### B2Proxy
-
-<a href="https://www.b2proxy.com/?utm_t=1&utm_i=276"><img width="1024" height="120" alt="B2Proxy" src="./docs/sponsors/b2proxy.png" /></a>
-
-[B2Proxy](https://www.b2proxy.com/?utm_t=1&utm_i=276) 覆盖 195+ 国家，拥有 8000 万+ 真实住宅 IP，提供动态住宅代理（$0.7/GB 起、流量永久有效）、原生静态住宅 IP（$0.12/IP/天起）及不限量住宅代理（$10/小时起）。<br>
-支持 GEO & ASN 定向，全系支持 HTTP/SOCKS5、账密/白名单认证，适配 SEO、市场调研、广告验证与 QA 测试。
-
-### VMcard
-
-<a href="https://vmcardio.com/zh/register?code=341051"><img width="1024" height="120" alt="VMcard · AI 代开专用虚拟卡" src="./docs/sponsors/vmcard.png" /></a>
-
-[VMcard · AI 代开专用虚拟卡](https://vmcardio.com/zh/register?code=341051) 支持 GPT / Claude / Cursor 批量代开，USDT 充值、API 自动开卡，凭业务流水申请专属费率。
-
-### PepeIP 佩佩代理
-
-<a href="https://app.pepeip.com/login?ref=YR6T"><img width="1024" height="120" alt="PepeIP 佩佩代理" src="./docs/sponsors/pepeip.jpg" /></a>
-
-[PepeIP 佩佩代理](https://app.pepeip.com/login?ref=YR6T) 独享静态 IP 资源，专注住宅 IP 代理服务，满足账号管理、网页自动化、数据采集等多种需求，可定制 IP，企业直采优惠多多！
-
-### 2chat.cc
-
-<a href="https://2chat.cc/register?aff=4GAFVGKUWLAK"><img width="1024" height="120" alt="2chat.cc" src="./docs/sponsors/2chat.png" /></a>
-
-[2chat.cc](https://2chat.cc/register?aff=4GAFVGKUWLAK) 一个接口，连接主流 AI 模型。统一 API 接入，灵活 Token 中转，简单高效，不降智，GPT 0.07x。[立即了解 2chat.cc](https://2chat.cc/register?aff=4GAFVGKUWLAK)
-
-### IPOasis
-
-<img width="1024" height="120" alt="IPOasis 全球代理" src="./docs/sponsors/ipoasis.png" />
-
-[IPOasis](https://www.ipoasis.com/?utm_source=github&utm_medium=sponsor&utm_campaign=github_sponsor&utm_content=GPT-Register-Tool) 覆盖全球 195+ 个国家和地区，拥有 8000 万+ IP 资源，提供动态住宅、静态住宅、移动及数据中心代理。<br>
-支持灵活的地区定位与购买规格选择，提供稳定可靠的代理连接，满足账号管理、网页自动化和数据采集等多种需求。[立即免费试用 IPOasis](https://www.ipoasis.com/?utm_source=github&utm_medium=sponsor&utm_campaign=github_sponsor&utm_content=GPT-Register-Tool)，解锁灵活可靠的全球代理资源。
-
-### Oxylabs
-
-<a href="https://oxylabs.go2cloud.org/aff_c?offer_id=7&aff_id=2970"><img width="1024" height="120" alt="Oxylabs" src="./docs/sponsors/oxylabs.png" /></a>
-
-- [Oxylabs 全球版](https://oxylabs.go2cloud.org/aff_c?offer_id=7&aff_id=2970)：100M+ 住宅 IP、2M+ 数据中心 IP 与 4G 移动代理，覆盖 195+ 国家/地区，支持国家与城市级定向，适合账号注册、跨境业务与数据采集。
-- [Oxylabs China 版](https://oxylabs.go2cloud.org/aff_c?offer_id=17&aff_id=2970)：面向中国市场的住宅 / 数据中心 / 移动代理，搭配中文控制台，本地化接入更省心。
+| 赞助横幅 | 赞助商介绍与专属链接 |
+| :--- | :--- |
+| <a href="https://www.b2proxy.com/?utm_t=1&utm_i=276"><img src="./docs/sponsors/b2proxy.png" width="460" alt="B2Proxy" /></a> | **[B2Proxy](https://www.b2proxy.com/?utm_t=1&utm_i=276)**<br>覆盖 195+ 国家，拥有 8000 万+ 真实住宅 IP，提供动态住宅代理（$0.7/GB 起、流量永久有效）、原生静态住宅 IP（$0.12/IP/天起）及不限量住宅代理（$10/小时起）。<br>支持 GEO & ASN 定向，全系支持 HTTP/SOCKS5、账密/白名单认证，适配 SEO、市场调研、广告验证与 QA 测试。 |
+| <a href="https://vmcardio.com/zh/register?code=341051"><img src="./docs/sponsors/vmcard.png" width="460" alt="VMcard · AI 代开专用虚拟卡" /></a> | **[VMcard · AI 代开专用虚拟卡](https://vmcardio.com/zh/register?code=341051)**<br>支持 GPT / Claude / Cursor 批量代开，USDT 充值、API 自动开卡，凭业务流水申请专属费率。 |
+| <a href="https://app.pepeip.com/login?ref=YR6T"><img src="./docs/sponsors/pepeip.jpg" width="460" alt="PepeIP 佩佩代理" /></a> | **[PepeIP 佩佩代理](https://app.pepeip.com/login?ref=YR6T)**<br>独享静态 IP 资源，专注住宅 IP 代理服务，满足账号管理、网页自动化、数据采集等多种需求，可定制 IP，企业直采优惠多多！ |
+| <a href="https://2chat.cc/register?aff=4GAFVGKUWLAK"><img src="./docs/sponsors/2chat.png" width="460" alt="2chat.cc" /></a> | **[2chat.cc](https://2chat.cc/register?aff=4GAFVGKUWLAK)**<br>一个接口，连接主流 AI 模型。统一 API 接入，灵活 Token 中转，简单高效，不降智，GPT 0.07x。[立即了解 2chat.cc](https://2chat.cc/register?aff=4GAFVGKUWLAK) |
+| <a href="https://www.ipoasis.com/?utm_source=github&utm_medium=sponsor&utm_campaign=github_sponsor&utm_content=GPT-Register-Tool"><img src="./docs/sponsors/ipoasis.png" width="460" alt="IPOasis 全球代理" /></a> | **[IPOasis](https://www.ipoasis.com/?utm_source=github&utm_medium=sponsor&utm_campaign=github_sponsor&utm_content=GPT-Register-Tool)**<br>覆盖全球 195+ 个国家和地区，拥有 8000 万+ IP 资源，提供动态住宅、静态住宅、移动及数据中心代理。<br>支持灵活的地区定位与购买规格选择，提供稳定可靠的代理连接，满足账号管理、网页自动化和数据采集等多种需求。[立即免费试用 IPOasis](https://www.ipoasis.com/?utm_source=github&utm_medium=sponsor&utm_campaign=github_sponsor&utm_content=GPT-Register-Tool)，解锁灵活可靠的全球代理资源。 |
+| <a href="https://browser302.com/?ref=0a1860d671cd05b69e&utm_source=github&utm_medium=sponsor&utm_campaign=gpt_register_tool"><img src="./docs/sponsors/browser302.png" width="460" alt="Browser302 云端反检测浏览器" /></a> | **[Browser302 云端反检测浏览器](https://browser302.com/?ref=0a1860d671cd05b69e&utm_source=github&utm_medium=sponsor&utm_campaign=gpt_register_tool) × [Proxy302 全球住宅代理](https://proxy302.com/?ref=0a1860d671cd05b69e&utm_source=github&utm_medium=sponsor&utm_campaign=gpt_register_tool)**<br>覆盖 195+ 国家动态粘性与独享静态住宅 IP，提供 C++ 源码级反检测 Chromium 159（Win32 Direct3D11 · 0 Runtime.enable · ?humanize=guard 拟人轨迹）一行 Stealth CDP 免本机内存直连。<br>GPT-Register-Tool 用户专属首月 $5 开通 Pro 优惠码：`XMAS5` |
 
 [![Buy me AI tokens](https://buymeatokens.com/api/badge/2951461586)](https://buymeatokens.com/2951461586?ref=badge)
 
