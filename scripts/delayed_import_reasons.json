@@ -371,6 +371,38 @@
     "sms_tool/kernel/session_derived.py -> decimal": {
       "reason": "deferred",
       "why": "2026-12-20 deep scan D10: decimal is only needed when paypal_amount formats a non-empty amount; keeping it function-local avoids paying its import cost on the desktop read startup path."
+    },
+    "sms_tool/payment/upi_exit_lease.py -> sms_tool.kernel.paths": {
+      "reason": "deferred",
+      "why": "2026-12-23 upi_link re-registration: runtime_file resolves the lease directory only when a lease is actually taken. A module-level import would grow the frozen payment -> kernel pair for one path helper, so the import stays inside _runtime_file."
+    },
+    "sms_tool/payment/upi_identity_store.py -> sms_tool.kernel.cross_process_gate": {
+      "reason": "deferred",
+      "why": "2026-12-23 upi_link re-registration: the identity ledger append holds the same cross-process write lock as the other runtime state files, but only when a write actually runs. Importing cross_process_write_lock at module scope would grow the frozen payment -> kernel pair."
+    },
+    "sms_tool/payment/upi_identity_store.py -> sms_tool.kernel.paths": {
+      "reason": "deferred",
+      "why": "2026-12-23 upi_link re-registration: runtime_file resolves the identity ledger path only when the store is opened. A module-level import would grow the frozen payment -> kernel pair for one path helper, so the import stays inside _runtime_file."
+    },
+    "sms_tool/upi_link/config.py -> sms_tool.config": {
+      "reason": "deferred",
+      "why": "2026-12-23 upi_link re-registration: load_merged_config is only needed when the default config path is requested. Importing sms_tool.config at module scope would pull the merged-config stack into every upi_link.config consumer, so the import stays inside _load_json."
+    },
+    "sms_tool/upi_link/config.py -> sms_tool.proxy.entry": {
+      "reason": "deferred",
+      "why": "2026-12-23 upi_link re-registration: retarget_region is the proxy-string authority, but it is only needed when a known region-tagged proxy is rewritten. The module docstring already keeps proxy.entry off the module-level import surface; the import stays inside _upi_retarget_region."
+    },
+    "sms_tool/pay_link/registry.py -> sms_tool.upi_link": {
+      "reason": "deferred",
+      "why": "2026-12-23 upi_link re-registration: the `native_upi` adapter resolves `generate_upi_qr_link` inside `upi_runner` so the ~9k-line UPI pipeline is not imported on every `--generate-paypal-ba-link`/batch run, and so the frozen `pay_link -> upi_link` module-level pair count stays at 0."
+    },
+    "sms_tool/payment/routing.py -> sms_tool.payment.upi_exit_lease": {
+      "reason": "deferred",
+      "why": "2026-12-23: the exclusive per-exit lease is opt-in (`payment.proxy_lease.enabled`), so the planner resolves the lease module only when it is deciding a proxy; a module-level import would put the lease (and its filesystem helpers) on every payment route plan."
+    },
+    "sms_tool/payment/upi_exit_lease.py -> sms_tool.kernel.cross_process_gate": {
+      "reason": "deferred",
+      "why": "2026-12-23 cross-process lock convergence: the lease reuses `cross_process_write_lock` instead of hand-rolling an O_EXCL file, and imports it at call time so a single lease operation pays the import only once (and the kernel import list for `payment` is unchanged in the module-level ratchet)."
     }
   }
 }

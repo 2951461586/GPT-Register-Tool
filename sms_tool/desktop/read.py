@@ -237,7 +237,12 @@ def _record_payload(
     result = {key: record.get(key) for key in _PUBLIC_COLUMNS}
     if _file_states is not None:
         path_text = str(record.get("json_path") or "").strip()
-        cached_state = _file_states.get(str(Path(path_text))) if path_text else None
+        # The preloaded keys are normalized (``_collect_unique_session_paths``); a
+        # stored path usually already is, so try it verbatim and pay for
+        # ``Path(...)`` only when the raw form misses.
+        cached_state = _file_states.get(path_text) if path_text else None
+        if cached_state is None and path_text:
+            cached_state = _file_states.get(str(Path(path_text)))
         file_state = dict(cached_state) if cached_state is not None else _empty_session_state()
     else:
         file_state = _session_file_state(record)
@@ -341,7 +346,10 @@ def _record_payload(
                 result["session"] = {}
     elif include_session:
         result["session"] = {}
-    result.setdefault("identity", _identity_payload(record, None))
+    if "identity" not in result:
+        # ``dict.setdefault`` evaluated this argument eagerly, so every row ran
+        # ``_identity_payload`` twice (profile: 3940 calls for 1970 rows).
+        result["identity"] = _identity_payload(record, None)
     return result
 
 

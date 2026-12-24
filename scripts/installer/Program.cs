@@ -13,6 +13,10 @@ using System.Drawing;
 internal static class Program
 {
     private const string AppName = "GPT-Register-Tool";
+    // issue #44: ownership marker. The installer writes it and the generated
+    // Uninstall.cmd refuses to delete a directory that lacks it, so an install can
+    // never turn a shared parent folder into a recursive delete target.
+    private const string InstallMarkerFile = ".gpt-register-tool";
 
     [STAThread]
     private static int Main(string[] args)
@@ -157,9 +161,20 @@ internal static class Program
 
     private static InstallResult Install(InstallOptions options, IProgress<string>? progress)
     {
-        string installDir = Environment.ExpandEnvironmentVariables(options.InstallDir.Trim('"'));
+        string installDir = ResolveInstallDir(options.InstallDir);
         progress?.Report("Creating install directory...");
+        string markerPath = Path.Combine(installDir, InstallMarkerFile);
+        if (Directory.Exists(installDir) && !File.Exists(markerPath) && Directory.EnumerateFileSystemEntries(installDir).Any())
+        {
+            // issue #44: installing into a folder that already holds other software shared the
+            // directory with it, and the uninstaller then deleted the whole thing.
+            throw new InvalidOperationException(
+                "Refusing to install into the non-empty directory '" + installDir + "': it was not created by this installer " +
+                "(no " + InstallMarkerFile + " marker). Choose another location.");
+        }
+
         Directory.CreateDirectory(installDir);
+        File.WriteAllLines(markerPath, new[] { AppName, installDir });
 
         progress?.Report("Extracting application files...");
         using Stream payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip")
@@ -239,12 +254,39 @@ internal static class Program
         }
     }
 
+    /// <summary>
+    /// Resolve the directory this product owns. A chosen parent folder (for example
+    /// ``/DIR=D:\apps``) gets the product subdirectory appended, so an install never lands
+    /// directly inside a directory shared with unrelated software; only a path whose leaf is
+    /// already the product name is used verbatim.
+    /// </summary>
+    private static string ResolveInstallDir(string requested)
+    {
+        string expanded = Environment.ExpandEnvironmentVariables((requested ?? "").Trim().Trim('"'));
+        if (string.IsNullOrWhiteSpace(expanded))
+        {
+            expanded = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppName);
+        }
+
+        string full = Path.GetFullPath(expanded);
+        string leaf = Path.GetFileName(full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        return string.Equals(leaf, AppName, StringComparison.OrdinalIgnoreCase) ? full : Path.Combine(full, AppName);
+    }
+
     private static void WriteUninstaller(string installDir)
     {
         string uninstallPath = Path.Combine(installDir, "Uninstall.cmd");
         string desktopShortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "SmsWorkbench.lnk");
         string startMenuDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs", AppName);
         string escapedInstallDir = installDir.Replace("'", "''");
+        // issue #44: prove the directory is ours before deleting it recursively. The marker
+        // is written by Install; a directory without it (a shared parent, a re-used folder)
+        // is left untouched and the user sees why.
+        string deleteCommand =
+            "$d='" + escapedInstallDir + "'; " +
+            "if (Test-Path -LiteralPath (Join-Path $d '" + InstallMarkerFile + "')) { " +
+            "Remove-Item -LiteralPath $d -Recurse -Force } else { " +
+            "Write-Warning ('Refusing to delete ' + $d + ': not a " + AppName + " install directory (missing " + InstallMarkerFile + ")') }";
         File.WriteAllLines(uninstallPath, new[]
         {
             "@echo off",
@@ -252,7 +294,7 @@ internal static class Program
             $@"rmdir /s /q ""{startMenuDir}"" 2>nul",
             $@"del /q ""{desktopShortcut}"" 2>nul",
             "cd /d \"%TEMP%\"",
-            "start \"\" powershell -NoProfile -ExecutionPolicy Bypass -Command \"Start-Sleep -Seconds 2; Remove-Item -LiteralPath '" + escapedInstallDir + "' -Recurse -Force\""
+            "start \"\" powershell -NoProfile -ExecutionPolicy Bypass -Command \"Start-Sleep -Seconds 2; " + deleteCommand + "\""
         });
     }
 

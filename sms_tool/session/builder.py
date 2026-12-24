@@ -6,6 +6,7 @@ shape consumed by the rest of the toolchain (CPA import, quota refresh, etc.).
 """
 
 import time
+from ..kernel import cookie_header as cookie_header_owner
 from ..kernel.native_loader import load_native_module
 
 _NATIVE_SESSION_BUILDER = load_native_module(
@@ -24,7 +25,7 @@ def _extract_nested(data, *keys):
     return current if isinstance(current, str) else ""
 
 
-_SESSION_COOKIE_PREFIXES = ("__Secure-next-auth.session-token", "next-auth.session-token")
+_SESSION_COOKIE_PREFIXES = cookie_header_owner.SESSION_COOKIE_PREFIXES
 
 
 def _session_token_from_cookie_header(cookie_header):
@@ -34,21 +35,12 @@ def _session_token_from_cookie_header(cookie_header):
     chunks.  A protocol registration keeps them only inside ``cookie_header``
     (the ``/api/auth/session`` body does not always echo ``sessionToken``), so
     without this the stored ``session_token`` column was empty for every
-    chunked cookie.
+    chunked cookie.  The Rust unit is the fast path; the pure-Python owner is
+    :mod:`sms_tool.kernel.cookie_header`.
     """
     if _NATIVE_SESSION_TOKEN_FROM_COOKIE_HEADER is not None and isinstance(cookie_header, str):
         return _NATIVE_SESSION_TOKEN_FROM_COOKIE_HEADER(cookie_header)
-    chunks = {}
-    for part in str(cookie_header or "").split(";"):
-        name, sep, value = part.strip().partition("=")
-        if not sep or not value:
-            continue
-        for prefix in _SESSION_COOKIE_PREFIXES:
-            if name == prefix:
-                return value
-            if name.startswith(prefix + ".") and name[len(prefix) + 1 :].isdigit():
-                chunks[int(name[len(prefix) + 1 :])] = value
-    return "".join(chunks[index] for index in sorted(chunks))
+    return cookie_header_owner.session_token_from_cookie(cookie_header)
 
 
 _UNUSED_AUTH_SESSION_KEYS = ("marketingEligibility",)
@@ -87,6 +79,105 @@ def _attach_prefetched_accounts_check(built, data, response):
     return built
 
 
+def _first_value(*values):
+    """First truthy value in the priority chain (the ``or``-chain helper)."""
+    for value in values:
+        if value:
+            return value
+    return None
+
+
+def _resolve_session_tokens(data, response, auth_session, mailbox):
+    """Resolve the family of tokens from data -> response -> nested -> auth_session."""
+    session_token = _first_value(
+        data.get("session_token"),
+        response.get("session_token"),
+        response.get("sessionToken"),
+        _extract_nested(response, "session", "session_token"),
+        auth_session.get("sessionToken"),
+        auth_session.get("session_token"),
+        _session_token_from_cookie_header(data.get("cookie_header") or response.get("cookie_header")),
+    )
+    access_token = _first_value(
+        data.get("access_token"),
+        response.get("access_token"),
+        response.get("accessToken"),
+        _extract_nested(response, "session", "access_token"),
+        auth_session.get("accessToken"),
+        auth_session.get("access_token"),
+    )
+    id_token = _first_value(
+        data.get("id_token"),
+        data.get("idToken"),
+        auth_session.get("idToken"),
+        auth_session.get("id_token"),
+        _extract_nested(auth_session, "session", "id_token"),
+        _extract_nested(auth_session, "session", "idToken"),
+    )
+    refresh_token = _first_value(
+        data.get("refresh_token"),
+        response.get("refresh_token"),
+        response.get("refreshToken"),
+        mailbox.get("refresh_token"),
+    )
+    oauth_refresh_token = _first_value(
+        data.get("oauth_refresh_token"),
+        auth_session.get("refreshToken"),
+        auth_session.get("refresh_token"),
+        _extract_nested(auth_session, "session", "refresh_token"),
+        _extract_nested(auth_session, "session", "refreshToken"),
+    )
+    return {
+        "session_token": session_token or "",
+        "access_token": access_token or "",
+        "id_token": id_token or "",
+        "refresh_token": refresh_token or "",
+        "oauth_refresh_token": oauth_refresh_token or "",
+    }
+
+
+def _derive_paypal_metadata(data, paypal):
+    """PayPal status / payment method derived from the paypal result block."""
+    ok = bool(paypal.get("ok"))
+    qr = paypal.get("qr_path") or paypal.get("qr_data")
+    paypal_status = _first_value(
+        data.get("paypal_status"),
+        paypal.get("paypal_status"),
+        "qr_ready" if ok and qr else "",
+        paypal.get("status"),
+        "pm_created" if ok and str(paypal.get("pm_id") or "").startswith("pm_") else "",
+        "link_ready" if paypal.get("url") else "",
+    )
+    payment_method = _first_value(
+        data.get("payment_method"),
+        paypal.get("payment_method"),
+        paypal.get("method"),
+        "paypal" if (paypal.get("url") or paypal.get("pm_id")) else "",
+    )
+    return paypal_status or "", payment_method or ""
+
+
+def _mailbox_block(mailbox):
+    """The stored mailbox credential block (empty when no mailbox was recorded)."""
+    if not mailbox:
+        return {}
+    return {
+        "email": mailbox.get("email", ""),
+        "password": mailbox.get("password", ""),
+        "refresh_token": mailbox.get("refresh_token", ""),
+        "access_token": mailbox.get("access_token", ""),
+        "source": mailbox.get("source", ""),
+        "provider": mailbox.get("provider", ""),
+        "order_no": mailbox.get("order_no", ""),
+        "token": mailbox.get("token", ""),
+        "purchase_id": mailbox.get("purchase_id", ""),
+        "project_name": mailbox.get("project_name", ""),
+        "price": mailbox.get("price", ""),
+        "purchase_total_cost": mailbox.get("purchase_total_cost", ""),
+        "balance_after": mailbox.get("balance_after", ""),
+    }
+
+
 def build_session_file(data):
     """Build the canonical session-file dict from a registration result.
 
@@ -100,61 +191,11 @@ def build_session_file(data):
     auth_session = data.get("auth_session") or response.get("auth_session") or {}
     paypal = data.get("paypal") or {}
 
-    # --- token resolution (priority: data → response → nested → auth_session) ---
-    session_token = (
-        data.get("session_token")
-        or response.get("session_token")
-        or response.get("sessionToken")
-        or _extract_nested(response, "session", "session_token")
-        or auth_session.get("sessionToken")
-        or auth_session.get("session_token")
-        or _session_token_from_cookie_header(data.get("cookie_header") or response.get("cookie_header"))
-    )
-    access_token = (
-        data.get("access_token")
-        or response.get("access_token")
-        or response.get("accessToken")
-        or _extract_nested(response, "session", "access_token")
-        or auth_session.get("accessToken")
-        or auth_session.get("access_token")
-    )
-    id_token = (
-        data.get("id_token")
-        or data.get("idToken")
-        or auth_session.get("idToken")
-        or auth_session.get("id_token")
-        or _extract_nested(auth_session, "session", "id_token")
-        or _extract_nested(auth_session, "session", "idToken")
-    )
-    refresh_token = (
-        data.get("refresh_token")
-        or response.get("refresh_token")
-        or response.get("refreshToken")
-        or mailbox.get("refresh_token")
-    )
-    oauth_refresh_token = (
-        data.get("oauth_refresh_token")
-        or auth_session.get("refreshToken")
-        or auth_session.get("refresh_token")
-        or _extract_nested(auth_session, "session", "refresh_token")
-        or _extract_nested(auth_session, "session", "refreshToken")
-    )
-
-    # --- derived paypal / refresh metadata ---
-    paypal_status = (
-        data.get("paypal_status")
-        or paypal.get("paypal_status")
-        or ("qr_ready" if paypal.get("ok") and (paypal.get("qr_path") or paypal.get("qr_data")) else "")
-        or paypal.get("status")
-        or ("pm_created" if paypal.get("ok") and str(paypal.get("pm_id") or "").startswith("pm_") else "")
-        or ("link_ready" if paypal.get("url") else "")
-    )
-    payment_method = (
-        data.get("payment_method")
-        or paypal.get("payment_method")
-        or paypal.get("method")
-        or ("paypal" if (paypal.get("url") or paypal.get("pm_id")) else "")
-    )
+    tokens = _resolve_session_tokens(data, response, auth_session, mailbox)
+    access_token = tokens["access_token"]
+    oauth_refresh_token = tokens["oauth_refresh_token"]
+    refresh_token = tokens["refresh_token"]
+    paypal_status, payment_method = _derive_paypal_metadata(data, paypal)
     refresh_token_status = data.get("refresh_token_status") or (
         "oauth_present" if oauth_refresh_token else ("legacy_present" if refresh_token else "no_rt")
     )
@@ -168,10 +209,10 @@ def build_session_file(data):
             "registration_state": data.get("registration_state") or ("active" if access_token else "failed"),
             "phone": data.get("phone", ""),
             "password": data.get("password", ""),
-            "session_token": session_token or "",
-            "access_token": access_token or "",
-            "id_token": id_token or "",
-            "refresh_token": refresh_token or "",
+            "session_token": tokens["session_token"],
+            "access_token": access_token,
+            "id_token": tokens["id_token"],
+            "refresh_token": refresh_token,
             "device_id": data.get("device_id") or response.get("device_id") or "",
             "identity_context": data.get("identity_context") or {},
             "auth_session_logging_id": data.get("auth_session_logging_id") or "",
@@ -190,7 +231,7 @@ def build_session_file(data):
             "session_type": data.get("session_type", ""),
             "plan_type": data.get("plan_type", ""),
             "proxy_audit": data.get("proxy_audit") or {},
-            "oauth_refresh_token": oauth_refresh_token or "",
+            "oauth_refresh_token": oauth_refresh_token,
             "refresh_token_status": refresh_token_status,
             "quota_status": data.get("quota_status", ""),
             "quota": data.get("quota") or {},
@@ -212,23 +253,7 @@ def build_session_file(data):
             ),
             "browser_diagnostics": data.get("browser_diagnostics") or {},
             "purchase": data.get("purchase") or purchase,
-            "mailbox": {
-                "email": mailbox.get("email", ""),
-                "password": mailbox.get("password", ""),
-                "refresh_token": mailbox.get("refresh_token", ""),
-                "access_token": mailbox.get("access_token", ""),
-                "source": mailbox.get("source", ""),
-                "provider": mailbox.get("provider", ""),
-                "order_no": mailbox.get("order_no", ""),
-                "token": mailbox.get("token", ""),
-                "purchase_id": mailbox.get("purchase_id", ""),
-                "project_name": mailbox.get("project_name", ""),
-                "price": mailbox.get("price", ""),
-                "purchase_total_cost": mailbox.get("purchase_total_cost", ""),
-                "balance_after": mailbox.get("balance_after", ""),
-            }
-            if mailbox
-            else {},
+            "mailbox": _mailbox_block(mailbox),
             "created_at": int(time.time()),
         },
         data,

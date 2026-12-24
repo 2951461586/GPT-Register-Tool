@@ -199,6 +199,53 @@ def _default_otp_timeout(mailbox) -> int:
     return deps.default_otp_timeout_for_provider(getattr(mailbox, "provider", ""))
 
 
+def _existing_login_send_failure(otp_send_response):
+    """Map a failed ``email-otp/send`` onto the caller's result tuple.
+
+    429 arms the process-wide registration rate-limit circuit: the throttle is
+    per-exit, not per-address (measured 2026-09-14: three addresses in one run,
+    each preceded by a full signup attempt), so the rest of the batch must wait
+    instead of being spent against a throttled endpoint. The signup lane's
+    circuit, ``Retry-After`` parser and wording are reused rather than inventing
+    a second policy here.
+    """
+    status = getattr(otp_send_response, "status_code", 0)
+    if status == 429:
+        retry_after = float(deps._retry_after_seconds(otp_send_response, default=300.0))
+        deps.mark_registration_rate_limited(retry_after)
+        return ({"ok": False, "error": f"registration_rate_limited:retry_after={retry_after:.0f}s"}, None)
+    return ({"ok": False, "error": f"existing_login_otp_send_failed:{status}"}, None)
+
+
+def _existing_login_validate_failure(session, auth_base, base_headers, otp_data):
+    """Dump the client auth session, then report the validate rejection.
+
+    🔴 ``identity_provider_mismatch`` is deliberately **not** checked here. It is
+    a real server verdict, but not one this endpoint can produce: its message
+    reads *"You tried signing in as "…" **using a password**"*, while this lane
+    posts only ``{"code": code}`` to ``email-otp/validate``. It was observed
+    exactly once, from ``create_account`` (400, 2026-09-15 07:33:37, run
+    ``b93f598d``), and zero times under any ``email_otp_validate:`` /
+    ``existing_login_otp_validate:`` prefix across every process log.
+    ``registration_handlers.create_account`` owns that branch; see the comment
+    there and ``failure_registry.PASSWORDLESS_SIGNUP_CODE``.
+    """
+    # The signup lane dumps the client auth session on this exact failure
+    # (``registration/handlers.py`` ``after_otp_validate_failed``). Without it a
+    # 401 here is indistinguishable from a plain wrong-code rejection.
+    try:
+        deps._fetch_client_auth_session_dump(
+            session, auth_base, base_headers, "existing_login_after_otp_validate_failed"
+        )
+    except Exception as exc:  # broad-except: compat
+        # A diagnostic dump: its own failure must never fail the stage.
+        _emit_operator_line(_LOGGER, f"  Existing account otp-validate dump warning: {exc}")
+    return (
+        {"ok": False, "error": f"existing_login_otp_validate:{json.dumps(otp_data, ensure_ascii=False)[:200]}"},
+        None,
+    )
+
+
 def _existing_login_otp(
     session,
     mailbox,
@@ -225,29 +272,7 @@ def _existing_login_otp(
         sentinel_so_token=fresh_so or sentinel_so_token,
     )
     if not ok:
-        status = getattr(otp_send_response, "status_code", 0)
-        if status == 429:
-            # The signup lane already answers this exact 429 by arming the
-            # process-wide registration rate-limit circuit
-            # (``registration_handlers._prepare_signup_auth_state``).  This
-            # lane used to collapse it to a bare status code instead, which
-            # classified ``unknown`` and left the batch marching: the throttle
-            # is per-exit, not per-address, so every later account in the run
-            # walked into it.  Measured 2026-09-14: three addresses in one run,
-            # each preceded by a full signup attempt, with no pause between
-            # them.
-            #
-            # Reuse the signup lane's circuit, its ``Retry-After`` parser and
-            # its wording rather than inventing a second policy here.  The
-            # string keeps the hard-stop semantics it already has
-            # (``registration_rate_limited`` is both a ``rate_limit`` marker and
-            # a terminal marker), so the address is still not retried -- what
-            # changes is that the rest of the batch waits instead of being
-            # spent against a throttled endpoint.
-            retry_after = float(deps._retry_after_seconds(otp_send_response, default=300.0))
-            deps.mark_registration_rate_limited(retry_after)
-            return ({"ok": False, "error": f"registration_rate_limited:retry_after={retry_after:.0f}s"}, None)
-        return ({"ok": False, "error": f"existing_login_otp_send_failed:{status}"}, None)
+        return _existing_login_send_failure(otp_send_response)
 
     email_cfg = deps.current_config_data().get("email_registration", {})
     poll_timeout = _safe_int(otp_timeout or email_cfg.get("otp_timeout"), _default_otp_timeout(mailbox))
@@ -284,31 +309,7 @@ def _existing_login_otp(
         use_sentinel=False,
     )
     if not otp_ok:
-        # The signup lane dumps the client auth session on this exact failure
-        # (``registration/handlers.py`` ``after_otp_validate_failed``).  Without
-        # it a 401 here is indistinguishable from a plain wrong-code rejection.
-        try:
-            deps._fetch_client_auth_session_dump(
-                session, auth_base, base_headers, "existing_login_after_otp_validate_failed"
-            )
-        except Exception as exc:  # broad-except: compat
-            # A diagnostic dump: it exists so a 401 can be told apart from a plain
-            # wrong-code rejection. Its own failure must never fail the stage.
-            _emit_operator_line(_LOGGER, f"  Existing account otp-validate dump warning: {exc}")
-        # 🔴 2026-09-16: ``identity_provider_mismatch`` is deliberately **not**
-        # checked here.  It is a real server verdict, but not one this endpoint
-        # can produce: its message reads *"You tried signing in as \"…\" **using
-        # a password**"*, while this lane posts only ``{"code": code}`` to
-        # ``email-otp/validate``.  It was observed exactly once, from
-        # ``create_account`` (400, 2026-09-15 07:33:37, run ``b93f598d``), and
-        # zero times under any ``email_otp_validate:`` /
-        # ``existing_login_otp_validate:`` prefix across every process log.
-        # ``registration_handlers.create_account`` owns that branch; see the
-        # comment there and ``failure_registry.PASSWORDLESS_SIGNUP_CODE``.
-        return (
-            {"ok": False, "error": f"existing_login_otp_validate:{json.dumps(otp_data, ensure_ascii=False)[:200]}"},
-            None,
-        )
+        return _existing_login_validate_failure(session, auth_base, base_headers, otp_data)
     mfa_result = totp._complete_existing_login_totp(
         session,
         auth_base,

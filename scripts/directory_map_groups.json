@@ -129,7 +129,8 @@
     ],
     "Payment-link state machine": [
       "sms_tool/pay_link/*.py",
-      "sms_tool/payment/*.py"
+      "sms_tool/payment/*.py",
+      "sms_tool/upi_link/*.py"
     ],
     "Payment batch execution": [
       "sms_tool/payment/*.py"

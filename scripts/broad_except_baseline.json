@@ -74,7 +74,7 @@
       "silent": 0
     },
     "sms_tool/browser/captcha_solver.py": {
-      "broad": 15,
+      "broad": 14,
       "silent": 0
     },
     "sms_tool/browser/fingerprint_pool.py": {
@@ -90,7 +90,7 @@
       "silent": 0
     },
     "sms_tool/browser/pool.py": {
-      "broad": 10,
+      "broad": 9,
       "silent": 0
     },
     "sms_tool/cli.py": {
@@ -268,6 +268,18 @@
     "sms_tool/payment/qualification_batch.py": {
       "broad": 6,
       "silent": 2
+    },
+    "sms_tool/payment/upi_billing.py": {
+      "broad": 1,
+      "silent": 0
+    },
+    "sms_tool/payment/upi_exit_health.py": {
+      "broad": 4,
+      "silent": 0
+    },
+    "sms_tool/payment/upi_fingerprint.py": {
+      "broad": 4,
+      "silent": 0
     },
     "sms_tool/payment/wire.py": {
       "broad": 2,
@@ -616,6 +628,70 @@
     "sms_tool/transport/page_truth.py": {
       "broad": 1,
       "silent": 0
+    },
+    "sms_tool/upi_link/browser.py": {
+      "broad": 7,
+      "silent": 0
+    },
+    "sms_tool/upi_link/dump.py": {
+      "broad": 1,
+      "silent": 0
+    },
+    "sms_tool/upi_link/extract.py": {
+      "broad": 2,
+      "silent": 0
+    },
+    "sms_tool/upi_link/flows.py": {
+      "broad": 2,
+      "silent": 0
+    },
+    "sms_tool/upi_link/gate_stages.py": {
+      "broad": 1,
+      "silent": 0
+    },
+    "sms_tool/upi_link/india_exit.py": {
+      "broad": 2,
+      "silent": 0
+    },
+    "sms_tool/upi_link/redirect_stage.py": {
+      "broad": 4,
+      "silent": 0
+    },
+    "sms_tool/upi_link/sentinel.py": {
+      "broad": 4,
+      "silent": 0
+    },
+    "sms_tool/upi_link/session.py": {
+      "broad": 2,
+      "silent": 0
+    },
+    "sms_tool/upi_link/stages.py": {
+      "broad": 3,
+      "silent": 0
+    },
+    "sms_tool/upi_link/stripe.py": {
+      "broad": 1,
+      "silent": 0
+    },
+    "sms_tool/upi_link/stripe_mandate.py": {
+      "broad": 1,
+      "silent": 0
+    },
+    "sms_tool/upi_link/stripe_payloads.py": {
+      "broad": 1,
+      "silent": 0
+    },
+    "sms_tool/upi_link/stripe_poll.py": {
+      "broad": 2,
+      "silent": 0
+    },
+    "sms_tool/upi_link/tax_stages.py": {
+      "broad": 4,
+      "silent": 0
+    },
+    "sms_tool/upi_link/verify.py": {
+      "broad": 2,
+      "silent": 0
     }
   },
   "policy": {
@@ -640,16 +716,16 @@
         "reason": "The protocol lane is where a swallowed exception is indistinguishable from a protocol failure: it lands in the funnel as 'unknown' while the batch keeps spending mailboxes. Silent handlers are 0 here and the broad count may only shrink."
       }
     },
-    "max_broad": 661,
+    "max_broad": 707,
     "max_silent": 69
   },
   "totals": {
-    "broad": 661,
+    "broad": 707,
     "silent": 69
   },
   "whitelist": {
     "sms_tool/browser/pool.py": {
-      "broad": 10,
+      "broad": 9,
       "reason": "Browser/process teardown shared by four drivers: killing a wedged child, closing a context, or recycling a slot is best effort by definition.",
       "silent": 0
     },

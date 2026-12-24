@@ -26,7 +26,14 @@ public sealed class PaymentMethodsTests
         Assert.Equal("USD", PaymentMethods.Find("paypal").Currency);
         Assert.All(
             PaymentMethods.All,
-            method => Assert.Equal(method.Id == "team_trial" ? "team_trial_direct" : "extract_server", method.Adapter));
+            method => Assert.Equal(
+                method.Id switch
+                {
+                    "team_trial" => "team_trial_direct",
+                    "upi" => "native_upi",
+                    _ => "extract_server",
+                },
+                method.Adapter));
         Assert.Contains(PaymentMethods.All, method => method.Id == "team_trial" && method.BatchEnabled && !method.RegistrationEnabled);
         Assert.Contains(PaymentMethods.BatchOptions, method => method.Id == "team_trial");
         Assert.DoesNotContain(PaymentMethods.RegistrationOptions, method => method.Id == "team_trial");

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import unittest
 from unittest.mock import Mock, patch
 
 from sms_tool.auth_flow import totp
@@ -38,17 +37,17 @@ def _run(verify_status, verify_body):
         )
 
 
-class TotpVerifyDeactivationTests(unittest.TestCase):
+class TestTotpVerifyDeactivationTests:
     def test_a_deactivated_account_keeps_the_status_prefix_and_adds_the_verdict(self):
         result = _run(403, _DEACTIVATED)
 
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["error"], "existing_login_totp_verify_failed:403:account_deactivated")
+        assert not result["ok"]
+        assert result["error"] == "existing_login_totp_verify_failed:403:account_deactivated"
 
     def test_an_unrelated_rejection_stays_a_bare_status(self):
         result = _run(401, {"error": {"code": "invalid_totp"}})
 
-        self.assertEqual(result["error"], "existing_login_totp_verify_failed:401")
+        assert result["error"] == "existing_login_totp_verify_failed:401"
 
     def test_a_non_json_body_with_the_marker_is_still_recognised(self):
         issue = Mock(status_code=200)
@@ -68,16 +67,14 @@ class TotpVerifyDeactivationTests(unittest.TestCase):
                 totp_secret="JBSWY3DPEHPK3PXP",
             )
 
-        self.assertTrue(result["error"].endswith(":account_deactivated"))
+        assert result["error"].endswith(":account_deactivated")
 
     def test_the_recovery_chain_reads_the_verdict_as_terminal(self):
         from sms_tool.accounts.account_recovery import _looks_account_deactivated
 
-        self.assertTrue(
-            _looks_account_deactivated({"error": "existing_login_totp_verify_failed:403:account_deactivated"})
-        )
-        self.assertFalse(_looks_account_deactivated({"error": "existing_login_totp_verify_failed:403"}))
+        assert _looks_account_deactivated({"error": "existing_login_totp_verify_failed:403:account_deactivated"})
+        assert not _looks_account_deactivated({"error": "existing_login_totp_verify_failed:403"})
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

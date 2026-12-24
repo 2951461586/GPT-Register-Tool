@@ -311,3 +311,30 @@ landed 2026-12-20 with native-tls) and `socks5://` upstreams all route through
 it. The Python relay is the fallback engine only (`engine=python` or a missing
 binary); `ProtocolProxyPoolBridge` no longer skips `https://` upstreams, so a
 batch pool can pin every slot including TLS-to-proxy entries.
+
+### What "fallback only" means now (decision, 2026-12-23)
+
+The Python engine is **not** a second implementation to keep in step. It exists
+for one case: a checkout where `native/proxy_pool_rs/target/release/proxy-pool-rs`
+was never built (`scripts/start_proxy_pool.py::_can_use_rust_engine` now returns
+`False` only for a missing binary — D6 closed the `https://`-upstream and
+health-edge-probe gaps). Rules that follow from that:
+
+* **New pool/bridge behaviour lands in `native/proxy_pool_rs` only.** Adding it
+to `sms_tool/proxy/pool.py` (1,072 lines) or the relay half of
+`sms_tool/proxy/bridge.py` (1,165 lines) buys nothing for production and
+doubles the surface every later change must be tested against.
+* **Parity is pinned, not assumed.**
+  `tests/proxy/test_proxy_bridge.py::test_rust_and_python_engines_match_on_two_hop_blocking_and_post_stop_snapshot`
+  drives both engines against the same upstreams (two-hop chaining, blocked
+  hosts, `/traffic` snapshot after stop); a change to either engine that
+  breaks the other fails there.
+* **The Python engine has no production caller.** `engine=auto` (the default)
+  resolves to Rust whenever the binary exists, which it does in the released
+  runtime. The Python path is therefore exercised only by that parity test and
+  by `tests/proxy/test_proxy_pool.py`; treat a bug report that only reproduces
+  with `engine=python` as a build problem first (is the binary there?), not as
+  a feature gap.
+* **Candidate for deletion, not growth.** Retiring `pool.py` + the relay half
+  of `bridge.py` (~1.9k lines) is the intended endpoint; it is blocked only by
+  keeping the no-binary fallback documented rather than removing it.

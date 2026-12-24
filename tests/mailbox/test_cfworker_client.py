@@ -1,4 +1,4 @@
-import unittest
+import pytest
 from typing import TypeVar
 from unittest.mock import MagicMock, patch
 
@@ -183,16 +183,16 @@ class AdminDetailResponse:
         }
 
 
-class CFWorkerMailboxClientTests(unittest.TestCase):
+class TestCFWorkerMailboxClientTests:
     def test_create_mailboxes_returns_addresses_from_worker_response(self):
         client = CFWorkerMailboxClient("https://worker.example", admin_token="admin")
 
         with patch.object(cfworker_client.curl_requests, "post", return_value=CreateMailboxResponse()) as post:
             emails = client.create_mailboxes(count=1, domain="liziai.cloud")
 
-        self.assertEqual(emails, ["oai-test@liziai.cloud"])
-        self.assertEqual(client.last_create_diagnostic["returned"], 1)
-        self.assertIn("/api/mailboxes", post.call_args.args[0])
+        assert emails == ["oai-test@liziai.cloud"]
+        assert client.last_create_diagnostic["returned"] == 1
+        assert "/api/mailboxes" in post.call_args.args[0]
 
     def test_create_mailboxes_never_synthesizes_addresses_after_provider_failures(self):
         client = CFWorkerMailboxClient("https://worker.example", admin_token="admin")
@@ -201,11 +201,11 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
             patch.object(cfworker_client.curl_requests, "post", return_value=EmptyCreateMailboxResponse()),
             patch.object(cfworker_client.curl_requests, "get", return_value=EmptyCreateMailboxResponse()),
         ):
-            with self.assertRaisesRegex(RuntimeError, "cfworker mailbox creation failed"):
+            with pytest.raises(RuntimeError, match="cfworker mailbox creation failed"):
                 client.create_mailboxes(count=1, domain="liziai.cloud")
 
-        self.assertFalse(client.last_create_diagnostic["ok"])
-        self.assertEqual(client.last_create_diagnostic["returned"], 0)
+        assert not client.last_create_diagnostic["ok"]
+        assert client.last_create_diagnostic["returned"] == 0
 
     def test_admin_all_hydrates_detail_and_decodes_chinese_mime_message(self):
         client = CFWorkerMailboxClient("https://worker.example", admin_token="admin")
@@ -218,18 +218,16 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
             messages = client._fetch_admin_messages("target@liziai.cloud", limit=5)
 
         normalized = cfworker_client._normalize_message(messages[0], email="target@liziai.cloud")
-        self.assertEqual(normalized["subject"], "你的 ChatGPT 临时验证码")
-        self.assertIn("你的验证码是 302959", normalized["body"]["content"])
-        self.assertNotIn("font-size", normalized["body"]["content"])
-        self.assertIn("/admin/all?limit=100", get.call_args_list[0].args[0])
-        self.assertIn("/admin/msg?id=worker-row-id&email=target%40liziai.cloud", get.call_args_list[1].args[0])
+        assert normalized["subject"] == "你的 ChatGPT 临时验证码"
+        assert "你的验证码是 302959" in normalized["body"]["content"]
+        assert "font-size" not in normalized["body"]["content"]
+        assert "/admin/all?limit=100" in get.call_args_list[0].args[0]
+        assert "/admin/msg?id=worker-row-id&email=target%40liziai.cloud" in get.call_args_list[1].args[0]
 
     def test_mixed_plain_and_encoded_rfc2047_subject_is_decoded(self):
         subject = "OpenAI - Access =?UTF-8?Q?Deactivated=0A=0A=5BC-q4RKCjo6DIKv=5D?="
 
-        self.assertEqual(
-            cfworker_client._decode_header_value(subject), "OpenAI - Access Deactivated\n\n[C-q4RKCjo6DIKv]"
-        )
+        assert cfworker_client._decode_header_value(subject) == "OpenAI - Access Deactivated\n\n[C-q4RKCjo6DIKv]"
 
     def test_cfworker_client_uses_configurable_timeout(self):
         with patch.object(mailbox_cfworker_module, "CFWorkerMailboxClient") as client:
@@ -241,8 +239,8 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
                 proxy="socks5h://127.0.0.1:7897",
             )
 
-        self.assertEqual(client.call_args.kwargs["timeout"], 30)
-        self.assertEqual(client.call_args.kwargs["proxy"], "socks5h://127.0.0.1:7897")
+        assert client.call_args.kwargs["timeout"] == 30
+        assert client.call_args.kwargs["proxy"] == "socks5h://127.0.0.1:7897"
 
     def test_admin_email_list_uses_proxy_filters_recipient_and_exposes_otp_body(self):
         proxy = "socks5h://127.0.0.1:7897"
@@ -256,12 +254,12 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
         with patch.object(cfworker_client.curl_requests, "get", return_value=FakeResponse()) as get:
             messages = client.fetch_messages("target@edu.liziai.cloud", limit=5)
 
-        self.assertEqual(get.call_args.kwargs["proxies"], {"http": proxy, "https": proxy})
-        self.assertEqual(len(messages), 1)
-        self.assertIn("123456", messages[0]["bodyPreview"])
+        assert get.call_args.kwargs["proxies"] == {"http": proxy, "https": proxy}
+        assert len(messages) == 1
+        assert "123456" in messages[0]["bodyPreview"]
         recipients = messages[0]["toRecipients"]
-        self.assertEqual(recipients[0]["emailAddress"]["address"], "target@edu.liziai.cloud")
-        self.assertEqual(messages[0]["receivedDateTime"], "2026-05-24T02:11:14Z")
+        assert recipients[0]["emailAddress"]["address"] == "target@edu.liziai.cloud"
+        assert messages[0]["receivedDateTime"] == "2026-05-24T02:11:14Z"
 
     def test_target_endpoint_falls_back_to_address_alias_when_first_target_endpoint_is_empty(self):
         client = CFWorkerMailboxClient("https://worker.example", admin_token="admin")
@@ -273,11 +271,11 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
         ) as get:
             messages = client.fetch_messages("target@edu.liziai.cloud", limit=5)
 
-        self.assertIn("/api/messages?email=target%40edu.liziai.cloud", get.call_args_list[0].args[0])
-        self.assertIn("/api/messages?address=target%40edu.liziai.cloud", get.call_args_list[1].args[0])
-        self.assertEqual(len(messages), 1)
-        self.assertIn("333333", messages[0]["bodyPreview"])
-        self.assertEqual(messages[0]["toRecipients"][0]["emailAddress"]["address"], "target@edu.liziai.cloud")
+        assert "/api/messages?email=target%40edu.liziai.cloud" in get.call_args_list[0].args[0]
+        assert "/api/messages?address=target%40edu.liziai.cloud" in get.call_args_list[1].args[0]
+        assert len(messages) == 1
+        assert "333333" in messages[0]["bodyPreview"]
+        assert messages[0]["toRecipients"][0]["emailAddress"]["address"] == "target@edu.liziai.cloud"
 
     def test_target_endpoint_alias_is_used_when_first_target_request_times_out(self):
         client = CFWorkerMailboxClient("https://worker.example", admin_token="admin")
@@ -289,16 +287,16 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
         ) as get:
             messages = client.fetch_messages("target@edu.liziai.cloud", limit=5)
 
-        self.assertIn("/api/messages?email=target%40edu.liziai.cloud", get.call_args_list[0].args[0])
-        self.assertIn("/api/messages?address=target%40edu.liziai.cloud", get.call_args_list[1].args[0])
-        self.assertEqual(len(messages), 1)
-        self.assertIn("333333", messages[0]["bodyPreview"])
+        assert "/api/messages?email=target%40edu.liziai.cloud" in get.call_args_list[0].args[0]
+        assert "/api/messages?address=target%40edu.liziai.cloud" in get.call_args_list[1].args[0]
+        assert len(messages) == 1
+        assert "333333" in messages[0]["bodyPreview"]
 
     def test_missing_recipient_messages_are_not_assumed_to_match_target_mailbox(self):
         client = CFWorkerMailboxClient("https://worker.example", admin_token="")
 
         with patch.object(cfworker_client.curl_requests, "get", return_value=MissingRecipientEndpointResponse()):
-            with self.assertRaises(RuntimeError):
+            with pytest.raises(RuntimeError):
                 client.fetch_messages("target@edu.liziai.cloud", limit=5)
 
     def test_normalized_message_does_not_synthesize_target_recipient(self):
@@ -311,7 +309,7 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
             email="target@edu.liziai.cloud",
         )
 
-        self.assertEqual(msg["toRecipients"], [])
+        assert msg["toRecipients"] == []
 
     def test_extracted_json_otp_takes_priority_over_html_numbers(self):
         msg = cfworker_client._normalize_message(
@@ -325,14 +323,14 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
             email="target@edu.liziai.cloud",
         )
 
-        self.assertTrue(msg["bodyPreview"].startswith('[{"value":"971234"}]'))
+        assert msg["bodyPreview"].startswith('[{"value":"971234"}]')
         candidate = mailbox_module._email_otp_candidate(
             MailboxAccount(email="target@edu.liziai.cloud", provider="cfworker"),
             msg,
             keyword="verification code",
             issued_after_unix=0,
         )
-        self.assertEqual(_required(candidate)["otp"], "971234")
+        assert _required(candidate)["otp"] == "971234"
 
     def test_rfc822_body_otp_beats_decoy_extracted_json(self):
         msg = cfworker_client._normalize_message(
@@ -362,7 +360,7 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
             issued_after_unix=0,
         )
 
-        self.assertEqual(_required(candidate)["otp"], "333350")
+        assert _required(candidate)["otp"] == "333350"
 
     def test_html_body_otp_beats_header_number_in_extracted_json(self):
         msg = cfworker_client._normalize_message(
@@ -388,7 +386,7 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
             issued_after_unix=0,
         )
 
-        self.assertEqual(_required(candidate)["otp"], "096114")
+        assert _required(candidate)["otp"] == "096114"
 
     def test_plain_text_detail_strips_leading_css_and_uses_visible_otp(self):
         msg = cfworker_client._normalize_message(
@@ -412,15 +410,15 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
             email="target@liziai.cloud",
         )
 
-        self.assertTrue(msg["bodyPreview"].startswith("Enter this temporary verification code"))
-        self.assertNotIn("#bodyCell", msg["bodyPreview"])
+        assert msg["bodyPreview"].startswith("Enter this temporary verification code")
+        assert "#bodyCell" not in msg["bodyPreview"]
         candidate = mailbox_module._email_otp_candidate(
             MailboxAccount(email="target@liziai.cloud", provider="cfworker"),
             msg,
             keyword="verification code",
             issued_after_unix=0,
         )
-        self.assertEqual(_required(candidate)["otp"], "388302")
+        assert _required(candidate)["otp"] == "388302"
 
     def test_cfworker_json_remark_does_not_make_otp_look_like_css_unit(self):
         mailbox = MailboxAccount(email="target@edu.liziai.cloud", provider="cfworker")
@@ -440,7 +438,7 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
             issued_after_unix=0,
         )
 
-        self.assertEqual(_required(candidate)["otp"], "453831")
+        assert _required(candidate)["otp"] == "453831"
 
     def test_cfworker_otp_poll_waits_for_newer_duplicate_code(self):
         mailbox = MailboxAccount(email="target@edu.liziai.cloud", provider="cfworker")
@@ -469,7 +467,7 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
             with patch.object(mailbox_polling, "fetch_mailbox_messages", side_effect=[[old], [new], [new]]):
                 code = mailbox_module.poll_email_otp(mailbox, timeout=1)
 
-        self.assertEqual(code, "222222")
+        assert code == "222222"
 
     def test_cfworker_otp_poll_skips_rejected_newer_code(self):
         mailbox = MailboxAccount(email="target@liziai.cloud", provider="cfworker")
@@ -504,7 +502,7 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
                     excluded_otps={"682375"},
                 )
 
-        self.assertEqual(code, "659948")
+        assert code == "659948"
 
     def test_cfworker_seen_message_is_accepted_when_it_is_inside_current_otp_window(self):
         mailbox = MailboxAccount(
@@ -529,7 +527,7 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
             fetch_messages_func=lambda _mailbox, **_kwargs: [message],
         )
 
-        self.assertEqual(_required(candidate)["otp"], "866835")
+        assert _required(candidate)["otp"] == "866835"
 
     def test_email_otp_candidate_accepts_code_in_subject(self):
         mailbox = MailboxAccount(email="target@edu.liziai.cloud", provider="cfworker")
@@ -544,7 +542,7 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
 
         candidate = mailbox_module._email_otp_candidate(mailbox, msg, issued_after_unix=0)
 
-        self.assertEqual(_required(candidate)["otp"], "333333")
+        assert _required(candidate)["otp"] == "333333"
 
     def test_target_endpoint_exposes_otp_from_raw_text_when_extracted_json_is_empty(self):
         client = CFWorkerMailboxClient("https://worker.example", admin_token="")
@@ -552,8 +550,8 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
         with patch.object(cfworker_client.curl_requests, "get", return_value=RawTextEndpointResponse()):
             messages = client.fetch_messages("target@edu.liziai.cloud", limit=5)
 
-        self.assertEqual(len(messages), 1)
-        self.assertIn("444444", messages[0]["bodyPreview"])
+        assert len(messages) == 1
+        assert "444444" in messages[0]["bodyPreview"]
 
     def test_fetch_uses_urllib_fallback_when_curl_request_fails(self):
         client = CFWorkerMailboxClient("https://worker.example", admin_token="")
@@ -564,8 +562,8 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
             ):
                 messages = client.fetch_messages("target@edu.liziai.cloud", limit=5)
 
-        self.assertEqual(len(messages), 1)
-        self.assertIn("444444", messages[0]["bodyPreview"])
+        assert len(messages) == 1
+        assert "444444" in messages[0]["bodyPreview"]
 
     def test_cfworker_fetch_falls_back_to_direct_when_configured(self):
         mailbox = MailboxAccount(email="target@edu.liziai.cloud", provider="cfworker")
@@ -587,9 +585,9 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
 
                 messages = mailbox_module.fetch_mailbox_messages(mailbox, limit=1, proxy="socks5h://127.0.0.1:7897")
 
-        self.assertEqual(messages, [{"id": "m1"}])
-        self.assertEqual(client_factory.call_args_list[0].kwargs["proxy"], "socks5h://127.0.0.1:7897")
-        self.assertIsNone(client_factory.call_args_list[1].kwargs["proxy"])
+        assert messages == [{"id": "m1"}]
+        assert client_factory.call_args_list[0].kwargs["proxy"] == "socks5h://127.0.0.1:7897"
+        assert client_factory.call_args_list[1].kwargs["proxy"] is None
 
     def test_cfworker_fetch_does_not_fall_back_to_direct_by_default(self):
         mailbox = MailboxAccount(email="target@edu.liziai.cloud", provider="cfworker")
@@ -603,11 +601,11 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
                 proxy_client.fetch_messages.side_effect = RuntimeError("proxy timeout")
                 client_factory.return_value = proxy_client
 
-                with self.assertRaises(RuntimeError):
+                with pytest.raises(RuntimeError):
                     mailbox_module.fetch_mailbox_messages(mailbox, limit=1, proxy="socks5h://127.0.0.1:7897")
 
         client_factory.assert_called_once()
-        self.assertEqual(client_factory.call_args.kwargs["proxy"], "socks5h://127.0.0.1:7897")
+        assert client_factory.call_args.kwargs["proxy"] == "socks5h://127.0.0.1:7897"
 
     def test_cfworker_fetch_can_skip_proxy_when_configured(self):
         mailbox = MailboxAccount(email="target@edu.liziai.cloud", provider="cfworker")
@@ -623,10 +621,10 @@ class CFWorkerMailboxClientTests(unittest.TestCase):
 
                 messages = mailbox_module.fetch_mailbox_messages(mailbox, limit=1, proxy="socks5h://127.0.0.1:7897")
 
-        self.assertEqual(messages, [{"id": "m1"}])
+        assert messages == [{"id": "m1"}]
         client_factory.assert_called_once()
-        self.assertIsNone(client_factory.call_args.kwargs["proxy"])
+        assert client_factory.call_args.kwargs["proxy"] is None
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

@@ -25,7 +25,11 @@ suffixes etc.) are recognized there — never hand-build provider URLs elsewhere
 `scripts/start_proxy_pool.py` serves a local **SOCKS5** endpoint that rotates
 over a pool of upstreams with health checks (pass `--engine auto|rust|python` to
 select between the native Tokio server under `native/proxy_pool_rs/` and the
-pure-Python `asyncio` server). Clients always speak SOCKS5 to the
+pure-Python `asyncio` server). The native engine is the only engine that gets
+new behaviour; the Python one is a **fallback for a missing binary** (the two
+are parity-pinned by `tests/proxy/test_proxy_bridge.py`). See
+`docs/current/registration-and-proxy-architecture.md` §"What 'fallback only'
+means now" before changing either engine. Clients always speak SOCKS5 to the
 listener; how each upstream is dialed depends on that entry's own scheme:
 
 | Upstream scheme | Dialed with |

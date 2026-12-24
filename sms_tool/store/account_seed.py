@@ -43,6 +43,14 @@ def load_account_seed(email: str = "", session_file: str = "") -> tuple[dict[str
         data.setdefault("refresh_token", record.get("refresh_token", ""))
         data.setdefault("registration_country", record.get("registration_country", ""))
         data.setdefault("batch_id", record.get("batch_id", ""))
+        # The inbox credential lives in these columns only: the session JSON's
+        # ``mailbox`` block keeps provider/source/purchase id but never the
+        # token, so without this a pool account's relogin chain answers
+        # ``missing_mailbox`` while the token sits in the row (measured
+        # 2026-12-23 on a ReMail-purchased account).
+        data.setdefault("mailbox_provider", record.get("mailbox_provider", ""))
+        data.setdefault("mailbox_source", record.get("mailbox_source", ""))
+        data.setdefault("mailbox_token", record.get("mailbox_token", ""))
     return data, json_path
 
 

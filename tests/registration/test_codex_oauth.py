@@ -1,4 +1,3 @@
-import unittest
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
@@ -21,7 +20,7 @@ def tearDownModule():
     _LEGACY_SEND.stop()
 
 
-class CodexOauthTests(unittest.TestCase):
+class TestCodexOauthTests:
     def test_refresh_skips_terminal_account_without_network(self):
         with patch("sms_tool.codex.oauth.collect_codex_oauth_tokens") as collect:
             result = codex_oauth.refresh_codex_oauth_session(
@@ -31,8 +30,8 @@ class CodexOauthTests(unittest.TestCase):
                 }
             )
 
-        self.assertFalse(result["ok"])
-        self.assertTrue(result["terminal"])
+        assert not result["ok"]
+        assert result["terminal"]
         collect.assert_not_called()
 
     def test_refresh_can_collect_without_persisting(self):
@@ -47,7 +46,7 @@ class CodexOauthTests(unittest.TestCase):
                 force_email_otp_login=True,
             )
 
-        self.assertIs(result, collected)
+        assert result is collected
         save.assert_not_called()
 
     def test_mailbox_from_data_falls_back_to_config_for_gmail(self):
@@ -64,7 +63,7 @@ class CodexOauthTests(unittest.TestCase):
         ):
             result = codex_oauth._mailbox_from_data({"email": "samplegmail01@gmail.com"})
 
-        self.assertIs(result, fallback)
+        assert result is fallback
         from_config.assert_called_once()
 
     def test_mailbox_from_data_does_not_fallback_to_config_for_non_gmail(self):
@@ -74,7 +73,7 @@ class CodexOauthTests(unittest.TestCase):
         ):
             result = codex_oauth._mailbox_from_data({"email": "user@example.com"})
 
-        self.assertIsNone(result)
+        assert result is None
         from_config.assert_not_called()
 
     def test_mailbox_from_data_rehydrates_flat_smailr_storage_fields(self):
@@ -88,9 +87,9 @@ class CodexOauthTests(unittest.TestCase):
         )
 
         assert result is not None
-        self.assertEqual(result.provider, "smailr")
-        self.assertEqual(result.source, "purchase")
-        self.assertEqual(result.token, "mailbox-id")
+        assert result.provider == "smailr"
+        assert result.source == "purchase"
+        assert result.token == "mailbox-id"
 
     def test_cfworker_mailbox_does_not_inherit_chatgpt_account_password(self):
         data = {
@@ -107,20 +106,20 @@ class CodexOauthTests(unittest.TestCase):
             result = codex_oauth._mailbox_from_data(data)
 
         assert result is not None
-        self.assertEqual(result.provider, "cfworker")
-        self.assertEqual(result.password, "")
+        assert result.provider == "cfworker"
+        assert result.password == ""
 
     def test_account_deactivated_response_is_terminal(self):
         body = '{"error":{"code":"account_deactivated","message":"You do not have an account because it has been deleted or deactivated."}}'
 
-        self.assertTrue(codex_oauth._is_account_deactivated_response(403, body))
-        self.assertFalse(codex_oauth._is_account_deactivated_response(401, body))
-        self.assertFalse(codex_oauth._is_account_deactivated_response(403, '{"error":"wrong code"}'))
+        assert codex_oauth._is_account_deactivated_response(403, body)
+        assert not codex_oauth._is_account_deactivated_response(401, body)
+        assert not codex_oauth._is_account_deactivated_response(403, '{"error":"wrong code"}')
 
     def test_phone_verification_url_detection(self):
-        self.assertTrue(codex_oauth._needs_phone_verification("https://auth.openai.com/add-phone"))
-        self.assertTrue(codex_oauth._needs_phone_verification("https://auth.openai.com/phone-verification"))
-        self.assertFalse(codex_oauth._needs_phone_verification("https://auth.openai.com/consent"))
+        assert codex_oauth._needs_phone_verification("https://auth.openai.com/add-phone")
+        assert codex_oauth._needs_phone_verification("https://auth.openai.com/phone-verification")
+        assert not codex_oauth._needs_phone_verification("https://auth.openai.com/consent")
 
     def test_phone_probe_only_does_not_complete_sms(self):
         with patch("sms_tool.codex.oauth.complete_phone_verification") as complete:
@@ -131,20 +130,17 @@ class CodexOauthTests(unittest.TestCase):
                 "https://auth.openai.com/add-phone",
                 phone_probe_only=True,
             )
-        self.assertFalse(result["ok"])
-        self.assertTrue(result["phone_verification_required"])
-        self.assertEqual(result["error"], "add_phone_required")
+        assert not result["ok"]
+        assert result["phone_verification_required"]
+        assert result["error"] == "add_phone_required"
         complete.assert_not_called()
 
     def test_protocol_stage_detection_matches_oauth_flow_urls(self):
-        self.assertEqual(
-            codex_oauth._detect_protocol_stage("http://localhost:1455/auth/callback?code=a&state=b"),
-            "callback",
-        )
-        self.assertEqual(codex_oauth._detect_protocol_stage("https://auth.openai.com/consent"), "consent")
-        self.assertEqual(codex_oauth._detect_protocol_stage("https://auth.openai.com/log-in/password"), "password")
-        self.assertEqual(codex_oauth._detect_protocol_stage("https://auth.openai.com/email-verification"), "email_otp")
-        self.assertEqual(codex_oauth._detect_protocol_stage("https://auth.openai.com/add-phone"), "add_phone")
+        assert codex_oauth._detect_protocol_stage("http://localhost:1455/auth/callback?code=a&state=b") == "callback"
+        assert codex_oauth._detect_protocol_stage("https://auth.openai.com/consent") == "consent"
+        assert codex_oauth._detect_protocol_stage("https://auth.openai.com/log-in/password") == "password"
+        assert codex_oauth._detect_protocol_stage("https://auth.openai.com/email-verification") == "email_otp"
+        assert codex_oauth._detect_protocol_stage("https://auth.openai.com/add-phone") == "add_phone"
 
     def test_logged_in_oauth_does_not_force_passwordless_otp(self):
         session = Mock()
@@ -177,7 +173,7 @@ class CodexOauthTests(unittest.TestCase):
                 force_email_otp_login=False,
             )
 
-        self.assertTrue(result["ok"])
+        assert result["ok"]
         finish.assert_called_once()
         passwordless.assert_not_called()
 
@@ -217,10 +213,10 @@ class CodexOauthTests(unittest.TestCase):
                 current_url="https://auth.openai.com/authorize",
             )
 
-        self.assertTrue(result["ok"])
+        assert result["ok"]
         new_oauth.assert_called_once()
-        self.assertGreaterEqual(follow.call_count, 1)
-        self.assertEqual(session.post.call_count, 2)
+        assert follow.call_count >= 1
+        assert session.post.call_count == 2
 
     def test_password_login_uses_password_verify_endpoint(self):
         session = Mock()
@@ -244,10 +240,10 @@ class CodexOauthTests(unittest.TestCase):
                 current_url="https://auth.openai.com/log-in/password",
             )
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["login_method"], "password")
-        self.assertEqual(session.post.call_args.args[0], "https://auth.openai.com/api/accounts/password/verify")
-        self.assertEqual(session.post.call_args.kwargs["json"], {"password": "Secret!A1"})
+        assert result["ok"]
+        assert result["login_method"] == "password"
+        assert session.post.call_args.args[0] == "https://auth.openai.com/api/accounts/password/verify"
+        assert session.post.call_args.kwargs["json"] == {"password": "Secret!A1"}
 
     def test_forced_password_stage_preserves_passwordless_failure(self):
         session = Mock()
@@ -273,10 +269,10 @@ class CodexOauthTests(unittest.TestCase):
                 force_email_otp_login=True,
             )
 
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["error"], "passwordless_email_otp_poll_timeout")
-        self.assertEqual(result["protocol_stage"], "email_otp")
-        self.assertEqual(result["fallback_from"], "email_otp_forced")
+        assert not result["ok"]
+        assert result["error"] == "passwordless_email_otp_poll_timeout"
+        assert result["protocol_stage"] == "email_otp"
+        assert result["fallback_from"] == "email_otp_forced"
 
     def test_forced_email_otp_preserves_passwordless_failure(self):
         session = Mock()
@@ -307,10 +303,10 @@ class CodexOauthTests(unittest.TestCase):
                 force_email_otp_login=True,
             )
 
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["error"], "phone_pool_exhausted")
-        self.assertEqual(result["protocol_stage"], "email_otp")
-        self.assertEqual(result["phone_attempt"], phone_attempt)
+        assert not result["ok"]
+        assert result["error"] == "phone_pool_exhausted"
+        assert result["protocol_stage"] == "email_otp"
+        assert result["phone_attempt"] == phone_attempt
 
     def test_passwordless_send_409_continues_to_mailbox_polling(self):
         response = Mock(status_code=409, text='{"error":"already pending"}')
@@ -320,8 +316,8 @@ class CodexOauthTests(unittest.TestCase):
         with patch("sms_tool.codex.oauth.load_cached_sentinel", return_value={}):
             result = codex_oauth._send_passwordless_otp(session, "did", "https://auth.openai.com/email-verification")
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["status_code"], 409)
+        assert result["ok"]
+        assert result["status_code"] == 409
 
     def test_resend_409_keeps_existing_otp_search_window(self):
         send = Mock(status_code=200, text="{}")
@@ -366,8 +362,8 @@ class CodexOauthTests(unittest.TestCase):
                 timeout=30,
             )
 
-        self.assertFalse(result["ok"])
-        self.assertEqual(issued_after_values, [1000, 1000])
+        assert not result["ok"]
+        assert issued_after_values == [1000, 1000]
 
     def test_passwordless_oauth_excludes_registration_and_rejected_otps(self):
         send = Mock(status_code=200, text="{}")
@@ -407,9 +403,9 @@ class CodexOauthTests(unittest.TestCase):
                 timeout=30,
             )
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(excluded_values[0], {"000000"})
-        self.assertEqual(excluded_values[1], {"000000", "111111"})
+        assert result["ok"]
+        assert excluded_values[0] == {"000000"}
+        assert excluded_values[1] == {"000000", "111111"}
 
     def test_single_phone_oauth_lane_stays_locked_until_token_exchange(self):
         class TrackingLock:
@@ -427,11 +423,11 @@ class CodexOauthTests(unittest.TestCase):
         phone_pool.lock = TrackingLock()
 
         def follow_redirects(*args, **kwargs):
-            self.assertTrue(phone_pool.lock.acquired)
+            assert phone_pool.lock.acquired
             return None, "http://localhost:1455/auth/callback?code=abc&state=s"
 
         def exchange_callback(*args, **kwargs):
-            self.assertTrue(phone_pool.lock.acquired)
+            assert phone_pool.lock.acquired
             return {"access_token": "at", "refresh_token": "rt"}
 
         with (
@@ -450,8 +446,8 @@ class CodexOauthTests(unittest.TestCase):
                 phone_pool=phone_pool,
             )
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["tokens"]["refresh_token"], "rt")
+        assert result["ok"]
+        assert result["tokens"]["refresh_token"] == "rt"
 
     def test_phone_verified_redirect_failure_preserves_phone_attempt(self):
         phone_attempt = {"ok": True, "phone": "+233555123456", "next_url": "https://auth.openai.com/continue"}
@@ -467,9 +463,9 @@ class CodexOauthTests(unittest.TestCase):
                 phone_pool=Mock(),
             )
 
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["phone_attempt"], phone_attempt)
-        self.assertIn("phone_verified_oauth_redirect_failed", result["error"])
+        assert not result["ok"]
+        assert result["phone_attempt"] == phone_attempt
+        assert "phone_verified_oauth_redirect_failed" in result["error"]
 
     def test_saved_oauth_result_exposes_phone_for_batch_mapping(self):
         phone_attempt = {"ok": True, "phone": "+233555123456", "provider": "smsbower"}
@@ -484,13 +480,13 @@ class CodexOauthTests(unittest.TestCase):
                 result={"phone_attempt": phone_attempt},
             )
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["phone"], "+233555123456")
-        self.assertEqual(result["phone_attempt"], phone_attempt)
+        assert result["ok"]
+        assert result["phone"] == "+233555123456"
+        assert result["phone_attempt"] == phone_attempt
         upsert.assert_called_once()
 
 
-class CompleteAboutYouTests(unittest.TestCase):
+class TestCompleteAboutYouTests:
     """The ``/about-you`` profile step that used to dead-end passwordless login.
 
     Landing there means the account exists server-side but its profile was never
@@ -525,16 +521,16 @@ class CompleteAboutYouTests(unittest.TestCase):
         ):
             result = codex_oauth._complete_about_you(Mock(), "did-1", "https://auth.openai.com/about-you")
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["url"], "https://chatgpt.com/api/auth/callback/openai?code=abc")
-        self.assertEqual(result["status_code"], 200)
-        self.assertEqual(request.call_args.args[2], "https://auth.openai.com/api/accounts/create_account")
-        self.assertEqual(request.call_args.kwargs["json"], {"name": "James Smith", "birthdate": "1990-01-02"})
+        assert result["ok"]
+        assert result["url"] == "https://chatgpt.com/api/auth/callback/openai?code=abc"
+        assert result["status_code"] == 200
+        assert request.call_args.args[2] == "https://auth.openai.com/api/accounts/create_account"
+        assert request.call_args.kwargs["json"] == {"name": "James Smith", "birthdate": "1990-01-02"}
         # The sentinel must be minted for the flow this endpoint expects.  The
         # recovery lane's cached sentinel is bound to a different flow, which is
         # why ``issue_sentinel_flow`` is called instead of ``with_sentinel``.
-        self.assertEqual(issue.call_args.kwargs["flow"], "oauth_create_account")
-        self.assertEqual(follow.call_args.args[1], "https://auth.openai.com/oauth/authorize?x=1")
+        assert issue.call_args.kwargs["flow"] == "oauth_create_account"
+        assert follow.call_args.args[1] == "https://auth.openai.com/oauth/authorize?x=1"
 
     def test_an_existing_account_is_reported_instead_of_walking_the_loop(self):
         """Measured 2026-09-14: 23/23 existing addresses answer this exact body."""
@@ -554,13 +550,10 @@ class CompleteAboutYouTests(unittest.TestCase):
         ):
             result = codex_oauth._complete_about_you(Mock(), "did-1", "https://auth.openai.com/about-you")
 
-        self.assertFalse(result["ok"])
-        self.assertEqual(
-            result["error"],
-            "about_you_existing_account_user_already_exists:continue_to_login",
-        )
-        self.assertEqual(result["recovery_action"], "continue_to_login")
-        self.assertEqual(result["redirect_uri"], "https://chatgpt.com/auth/login_with?callback_path=/")
+        assert not result["ok"]
+        assert result["error"] == "about_you_existing_account_user_already_exists:continue_to_login"
+        assert result["recovery_action"] == "continue_to_login"
+        assert result["redirect_uri"] == "https://chatgpt.com/auth/login_with?callback_path=/"
         # Following ``chatgpt.com/auth/login_with`` is the loop that cost an OTP
         # per lap and still produced no access token (4/4).  It must never run.
         follow.assert_not_called()
@@ -585,8 +578,8 @@ class CompleteAboutYouTests(unittest.TestCase):
         ):
             result = codex_oauth._complete_about_you(Mock(), "did-1", "https://auth.openai.com/about-you")
 
-        self.assertEqual(classify_error(result["error"]), "account")
-        self.assertIn("account", BATCH_DROPPED_CLASSES)
+        assert classify_error(result["error"]) == "account"
+        assert "account" in BATCH_DROPPED_CLASSES
 
     def test_the_dead_end_never_uses_the_terminal_flag(self):
         """``terminal`` makes the recovery chain persist ``account_deactivated``.
@@ -608,7 +601,7 @@ class CompleteAboutYouTests(unittest.TestCase):
         ):
             result = codex_oauth._complete_about_you(Mock(), "did-1", "https://auth.openai.com/about-you")
 
-        self.assertNotIn("terminal", result)
+        assert "terminal" not in result
         follow.assert_not_called()
 
     def test_missing_continue_url_is_reported_with_the_status(self):
@@ -620,9 +613,9 @@ class CompleteAboutYouTests(unittest.TestCase):
         ):
             result = codex_oauth._complete_about_you(Mock(), "did-1", "https://auth.openai.com/about-you")
 
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["error"], "about_you_no_continue_url")
-        self.assertEqual(result["status_code"], 500)
+        assert not result["ok"]
+        assert result["error"] == "about_you_no_continue_url"
+        assert result["status_code"] == 500
         follow.assert_not_called()
 
     def test_a_sentinel_failure_stops_before_posting(self):
@@ -632,12 +625,12 @@ class CompleteAboutYouTests(unittest.TestCase):
         ):
             result = codex_oauth._complete_about_you(Mock(), "did-1", "https://auth.openai.com/about-you")
 
-        self.assertFalse(result["ok"])
-        self.assertIn("about_you_sentinel_failed", result["error"])
+        assert not result["ok"]
+        assert "about_you_sentinel_failed" in result["error"]
         request.assert_not_called()
 
 
-class PasswordlessAboutYouIntegrationTests(unittest.TestCase):
+class TestPasswordlessAboutYouIntegrationTests:
     """``_passwordless_login_and_exchange`` must finish the page, not abandon it."""
 
     @staticmethod
@@ -684,12 +677,12 @@ class PasswordlessAboutYouIntegrationTests(unittest.TestCase):
         ):
             result = self._call(session)
 
-        self.assertTrue(result["ok"])
-        self.assertTrue(result["completed_about_you"])
+        assert result["ok"]
+        assert result["completed_about_you"]
         about.assert_called_once()
         # Authorization must resume from the URL the completion landed on, not
         # from the page we were stuck on.
-        self.assertEqual(finish.call_args.args[3], "https://auth.openai.com/consent")
+        assert finish.call_args.args[3] == "https://auth.openai.com/consent"
 
     def test_the_dead_end_reason_reaches_the_caller_verbatim(self):
         """A generic ``passwordless_about_you_required`` would hide the cause."""
@@ -715,10 +708,10 @@ class PasswordlessAboutYouIntegrationTests(unittest.TestCase):
         ):
             result = self._call(session)
 
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["error"], attempt["error"])
-        self.assertEqual(result["about_you"], attempt)
-        self.assertNotIn("terminal", result)
+        assert not result["ok"]
+        assert result["error"] == attempt["error"]
+        assert result["about_you"] == attempt
+        assert "terminal" not in result
         # Authorization cannot be resumed from a page we know is a dead end.
         finish.assert_not_called()
 
@@ -742,12 +735,12 @@ class PasswordlessAboutYouIntegrationTests(unittest.TestCase):
         ):
             result = self._call(session)
 
-        self.assertTrue(result["ok"])
-        self.assertNotIn("completed_about_you", result)
+        assert result["ok"]
+        assert "completed_about_you" not in result
         about.assert_not_called()
 
 
-class LiveSessionShortCircuitTests(unittest.TestCase):
+class TestLiveSessionShortCircuitTests:
     """The claim that lets the registration lane collect a refresh token for free.
 
     ``collect_codex_oauth_tokens`` follows the authorize URL first.  When the
@@ -785,9 +778,9 @@ class LiveSessionShortCircuitTests(unittest.TestCase):
                 force_email_otp_login=False,
             )
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["tokens"]["refresh_token"], "rt")
-        self.assertEqual(result["login_stage"], "live_session")
+        assert result["ok"]
+        assert result["tokens"]["refresh_token"] == "rt"
+        assert result["login_stage"] == "live_session"
         exchange.assert_called_once()
         # The OTP machinery is the expensive part; none of it may run.
         login.assert_not_called()
@@ -815,19 +808,19 @@ class LiveSessionShortCircuitTests(unittest.TestCase):
                 proxy=None,
             )
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["login_stage"], "login_required")
+        assert result["ok"]
+        assert result["login_stage"] == "login_required"
         login.assert_called_once()
         exchange.assert_not_called()
 
     def test_the_callback_signature_needs_both_parameters(self):
         # ``_has_callback_code`` is the gate the short circuit hangs on, so pin
         # its boundary: either parameter alone is not a callback.
-        self.assertTrue(codex_oauth._has_callback_code(self.CALLBACK_URL))
-        self.assertFalse(codex_oauth._has_callback_code("http://x/auth/callback?code=abc"))
-        self.assertFalse(codex_oauth._has_callback_code("http://x/auth/callback?state=s"))
-        self.assertFalse(codex_oauth._has_callback_code(""))
-        self.assertFalse(codex_oauth._has_callback_code(None))
+        assert codex_oauth._has_callback_code(self.CALLBACK_URL)
+        assert not codex_oauth._has_callback_code("http://x/auth/callback?code=abc")
+        assert not codex_oauth._has_callback_code("http://x/auth/callback?state=s")
+        assert not codex_oauth._has_callback_code("")
+        assert not codex_oauth._has_callback_code(None)
 
     def test_a_failure_after_walking_the_stages_still_says_so(self):
         # Worst case for the opt-in switch: the email code was spent and the
@@ -851,8 +844,8 @@ class LiveSessionShortCircuitTests(unittest.TestCase):
                 session=Mock(),
             )
 
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["login_stage"], "login_required")
+        assert not result["ok"]
+        assert result["login_stage"] == "login_required"
 
     def test_the_two_costs_survive_into_the_summary(self):
         # The field only earns its keep if it survives into what is actually
@@ -872,10 +865,10 @@ class LiveSessionShortCircuitTests(unittest.TestCase):
             "login_stage": "login_required",
             "tokens": {"refresh_token": "rt"},
         }
-        self.assertEqual(_oauth_result_summary(live)["login_stage"], "live_session")
-        self.assertEqual(_oauth_result_summary(spent)["login_stage"], "login_required")
+        assert _oauth_result_summary(live)["login_stage"] == "live_session"
+        assert _oauth_result_summary(spent)["login_stage"] == "login_required"
         # ...while the tokens themselves must not leak into the summary.
-        self.assertNotIn("tokens", _oauth_result_summary(live))
+        assert "tokens" not in _oauth_result_summary(live)
 
     def test_a_missing_email_never_touches_the_network(self):
         with (
@@ -884,12 +877,12 @@ class LiveSessionShortCircuitTests(unittest.TestCase):
         ):
             result = codex_oauth.collect_codex_oauth_tokens(data={}, session=Mock())
 
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["error"], "missing_email")
+        assert not result["ok"]
+        assert result["error"] == "missing_email"
         follow.assert_not_called()
 
 
-class AboutYouResponseSurfaceTests(unittest.TestCase):
+class TestAboutYouResponseSurfaceTests:
     """The no-continue-url branch reports the answer's *shape*, not the answer.
 
     ``_complete_about_you``'s failure dict is folded into the caller's result
@@ -931,10 +924,10 @@ class AboutYouResponseSurfaceTests(unittest.TestCase):
         # ``runtime/_mut_about_you_body_surface.py``.
         result = self._about_you(self._response({"zeta": 1, "alpha": "x" * 3000}))
 
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["error"], "about_you_no_continue_url")
-        self.assertNotIn("body", result)
-        self.assertEqual(result["body_digest"], {"keys": ["alpha", "zeta"]})
+        assert not result["ok"]
+        assert result["error"] == "about_you_no_continue_url"
+        assert "body" not in result
+        assert result["body_digest"] == {"keys": ["alpha", "zeta"]}
 
     def test_the_raw_text_never_reaches_the_summary(self):
         # The assertion is on the *summary*, because that is the thing that is
@@ -944,8 +937,8 @@ class AboutYouResponseSurfaceTests(unittest.TestCase):
         result = self._about_you(self._response({"detail": "SECRET" * 500}))
         rendered = repr(_oauth_result_summary({**result, "about_you": result}))
 
-        self.assertNotIn("SECRET", rendered)
-        self.assertIn("body_digest", rendered)
+        assert "SECRET" not in rendered
+        assert "body_digest" in rendered
 
     def test_a_non_json_answer_keeps_its_truncated_text(self):
         # ``json()`` raising stores ``{"_raw": <first 300 chars>}``.  Keys alone
@@ -953,11 +946,11 @@ class AboutYouResponseSurfaceTests(unittest.TestCase):
         # page apart from an empty body, and it is already capped.
         result = self._about_you(self._response(explode=True, text="y" * 4000))
 
-        self.assertNotIn("body", result)
+        assert "body" not in result
         digest = result["body_digest"]
-        self.assertEqual(sorted(digest), ["raw"])
-        self.assertEqual(len(digest["raw"]), 300)
-        self.assertEqual(digest["raw"], "y" * 300)
+        assert sorted(digest) == ["raw"]
+        assert len(digest["raw"]) == 300
+        assert digest["raw"] == "y" * 300
 
     def test_the_key_list_is_capped(self):
         # The whole point is an upper bound on one log line, so the bound needs
@@ -965,12 +958,12 @@ class AboutYouResponseSurfaceTests(unittest.TestCase):
         # change closed.
         result = self._about_you(self._response({f"k{i}": i for i in range(40)}))
 
-        self.assertEqual(len(result["body_digest"]["keys"]), 12)
+        assert len(result["body_digest"]["keys"]) == 12
 
 
-class CodexBackendAndFreshSentinelTests(unittest.TestCase):
+class TestCodexBackendAndFreshSentinelTests:
     def test_stale_chrome110_user_agent_removed(self):
-        self.assertFalse(hasattr(codex_oauth, "USER_AGENT"))
+        assert not hasattr(codex_oauth, "USER_AGENT")
 
     def test_collect_uses_protocol_http_backend_and_tls_fingerprint(self):
         fake_session = Mock()
@@ -1002,7 +995,7 @@ class CodexBackendAndFreshSentinelTests(unittest.TestCase):
                 {"email": "user@example.com", "device_id": "did-wreq"},
                 proxy="socks5h://127.0.0.1:1080",
             )
-        self.assertTrue(result["ok"])
+        assert result["ok"]
         make_session.assert_called_once_with(proxy="socks5h://127.0.0.1:1080")
         apply_tls.assert_called_once_with(fake_session, codex_oauth.CFG)
 
@@ -1013,11 +1006,11 @@ class CodexBackendAndFreshSentinelTests(unittest.TestCase):
             patch("sms_tool.codex.oauth.load_cached_sentinel") as cached,
         ):
             got = codex_oauth._codex_sentinel(Mock(), "did-1", flow="email_otp_validate", proxy="http://p:1")
-        self.assertEqual(got, {"sentinel_token": "fresh-tok", "sentinel_so_token": "fresh-so"})
+        assert got == {"sentinel_token": "fresh-tok", "sentinel_so_token": "fresh-so"}
         mint.assert_called_once()
-        self.assertEqual(mint.call_args.kwargs["flow"], "email_otp_validate")
+        assert mint.call_args.kwargs["flow"] == "email_otp_validate"
         cached.assert_not_called()
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

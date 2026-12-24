@@ -1,4 +1,3 @@
-import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -32,7 +31,7 @@ def _args(target="cpa"):
     )
 
 
-class CliImportTests(unittest.TestCase):
+class TestCliImportTests:
     def test_one_click_import_uses_all_access_token_accounts_not_only_paid(self):
         rows = [
             {"email": "registered@example.com", "access_token": "at_1", "paypal_status": ""},
@@ -55,14 +54,13 @@ class CliImportTests(unittest.TestCase):
                 cli._import_cpa(_args("cpa"))
 
         imported.assert_called_once()
-        self.assertEqual(imported.call_args.args[0], "cpa")
-        self.assertEqual(
-            imported.call_args.args[1],
+        assert imported.call_args.args[0] == "cpa"
+        assert (imported.call_args.args[1]) == (
             [
                 "registered@example.com",
                 "pending@example.com",
                 "paid@example.com",
-            ],
+            ]
         )
 
     def test_one_click_import_supports_sub2api_target(self):
@@ -82,13 +80,13 @@ class CliImportTests(unittest.TestCase):
                 cli._import_cpa(_args("sub2api"))
 
         imported.assert_called_once()
-        self.assertEqual(imported.call_args.args[0], "sub2api")
-        self.assertEqual(imported.call_args.args[1], ["registered@example.com"])
+        assert imported.call_args.args[0] == "sub2api"
+        assert imported.call_args.args[1] == ["registered@example.com"]
 
     def test_import_target_supports_cliproxyapi_alias(self):
-        self.assertEqual(normalize_import_target("cliproxyapi"), "cliproxyapi")
-        self.assertEqual(target_label("cliproxyapi"), "CLIProxyAPI")
+        assert normalize_import_target("cliproxyapi") == "cliproxyapi"
+        assert target_label("cliproxyapi") == "CLIProxyAPI"
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

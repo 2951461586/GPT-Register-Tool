@@ -250,15 +250,15 @@ class PaymentResultContractTests(unittest.TestCase):
                 "sms_tool.pay_link.registry.extract_link_via_server",
                 return_value={
                     "ok": False,
-                    "error": "UPI is unavailable",
-                    "error_code": "upi_not_available",
+                    "error": "PIX is unavailable",
+                    "error_code": "pix_not_available",
                 },
             ),
         ):
-            result = manager.generate_payment_link("token", payment_method="upi")
+            result = manager.generate_payment_link("token", payment_method="pix")
 
         self.assertEqual("failed", result["manager_state"])
-        self.assertEqual("upi_not_available", result["error_code"])
+        self.assertEqual("pix_not_available", result["error_code"])
         self.assertEqual("adapter", result["error_stage"])
         self.assertIs(False, result["retryable"])
 

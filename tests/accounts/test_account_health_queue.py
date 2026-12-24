@@ -416,3 +416,59 @@ def test_background_loop_clears_the_worker_slot_on_the_shutdown_path():
     ):
         account_health_queue._background_loop(workers=1)
         assert account_health_queue._WORKER is None
+
+
+def test_batch_writes_the_queue_once_per_flush_not_once_per_job():
+    """The per-job whole-file rewrite was O(n^2): 200 rows took 2.26 s (12.5 ms/job).
+
+    Pin the write count, not the wall clock: 50 finished jobs must land in a
+    handful of ``_write_unlocked`` calls (claim + one per flush), never 50.
+    """
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        patch.object(account_health_queue, "queue_path", return_value=Path(tmp) / "queue.json"),
+    ):
+        for index in range(50):
+            account_health_queue.enqueue_account_health(f"u{index}@example.com", "plan", auto_start=False)
+        writes = {"n": 0}
+        original_write = account_health_queue._write_unlocked
+
+        def counting_write(items):
+            writes["n"] += 1
+            return original_write(items)
+
+        with patch.object(account_health_queue, "_write_unlocked", side_effect=counting_write):
+            summary = account_health_queue.process_account_health_jobs(
+                workers=4,
+                handler=lambda job: {"ok": True, "email": job["email"], "check": job["kind"], "state": "healthy"},
+            )
+
+        assert summary["processed"] == 50
+        assert summary["completed"] == 50
+        # 1 claim write + ceil(50 / _UPDATE_FLUSH_EVERY) flushes, nowhere near one per job.
+        assert writes["n"] <= 1 + (50 // account_health_queue._UPDATE_FLUSH_EVERY) + 1
+        saved = json.loads((Path(tmp) / "queue.json").read_text(encoding="utf-8"))
+        assert all(item["status"] == "completed" for item in saved)
+
+
+def test_update_many_applies_all_changes_in_one_pass_and_skips_unknown_ids():
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        patch.object(account_health_queue, "queue_path", return_value=Path(tmp) / "queue.json"),
+    ):
+        first = account_health_queue.enqueue_account_health("a@example.com", "plan", auto_start=False)
+        second = account_health_queue.enqueue_account_health("b@example.com", "plan", auto_start=False)
+
+        updated = account_health_queue._update_many(
+            [
+                (first["id"], {"status": "completed", "result": {"ok": True}, "last_error": ""}),
+                (second["id"], {"status": "failed", "result": {}, "last_error": "boom"}),
+                ("missing-id", {"status": "completed"}),
+            ]
+        )
+
+        assert set(updated) == {first["id"], second["id"]}
+        assert updated[first["id"]]["status"] == "completed"
+        assert updated[second["id"]]["last_error"] == "boom"
+        assert "worker_pid" not in updated[second["id"]]
+        assert account_health_queue._update_many([]) == {}

@@ -65,15 +65,33 @@ def test_script_reports_ok_on_the_current_tree(capsys):
     out = capsys.readouterr().out
     assert "ratchet OK" in out
     # 2026-12-20 (deep scan D5): 21 -> 20; §2 CC hotspots: 20 -> 16
+    # 2026-12-23 (CC hotspot split): 16 -> 15. `commands/registration_persist.py::
+    # _persist_registration_result_core` (202L/CC 52) is now 99 lines: the failure,
+    # partial-registration, unsaved and saved-session branches are four helpers.
+    # 2026-12-23 (frozen-function sweep): 15 -> 10. `paypal/orchestrator.auto_pay`
+    # (browser fallback + outcome persistence), `browser/pool.BrowserProcessPool.session`
+    # (resident launch/close/release-context), `cli.main` (bootstrap + light/heavy
+    # dispatch), `cli_parsers/core.register` (mailbox flag group) and
+    # `registration/batch_runner.run_batch_impl` (mailbox gating) each dropped below
+    # the 150-line threshold by moving one cohesive block into a helper.
+    # 2026-12-23 (frozen sweep 2): 10 -> 6. `auth_flow/otp._existing_login_otp`
+    # (send-failure + validate-failure diagnostics), `accounts/recovery_batch.
+    # refresh_local_quota_statuses` (run tail + target/slot/snapshot setup),
+    # `payment/batch.run_payment_batch` (method validation, worker cap, stage-pool
+    # signature, batch gate) and `payment/capability.payment_method_capability_probe`
+    # (base payload, methods signal, checkout create with fallback) each dropped
+    # below the threshold.
+    # 2026-12-23 (frozen sweep 3): 6 -> 5. `cli._main_registration_pipeline` is
+    # 131 lines: the SMSBower phone lane moved to `_run_phone_registration_lane`.
     # (`run_phone_register`, `one_click_sms`, `refresh_promotion_statuses`,
     # `_prepare_signup_auth_state` split into helpers; phone flow also extracted).
-    assert "16 frozen function(s)" in out
+    assert "0 frozen function(s)" in out
 
 
 def test_baseline_is_populated_and_self_consistent():
     payload = _payload()
     assert payload["threshold"] == ratchet.THRESHOLD
-    assert payload["total"] == len(payload["functions"]) == 16
+    assert payload["total"] == len(payload["functions"]) == 0
     assert all(length >= ratchet.THRESHOLD for length in payload["functions"].values())
     assert set(payload["functions"]) == set(_REAL), "the baseline no longer matches the tree"
 
@@ -85,30 +103,30 @@ def test_baseline_is_written_with_lf_endings():
 
 
 def test_growth_is_detected(tmp_path, monkeypatch):
+    """A frozen function that grew by one line must fail the ratchet."""
     payload = _payload()
-    victim = _largest(payload)
-    payload["functions"][victim] -= 1
+    victim = "tests/synthetic.py::grown"
+    payload["functions"][victim] = 200
     monkeypatch.setattr(ratchet, "BASELINE", _scratch(tmp_path, payload))
-    _drive(monkeypatch, {victim: _REAL[victim]})
-    assert ratchet.main([]) == 1, "a function that grew by one line must fail the ratchet"
+    _drive(monkeypatch, {victim: 201})
+    assert ratchet.main([]) == 1
 
 
 def test_a_new_long_function_is_detected(tmp_path, monkeypatch):
-    """Deleting an entry makes the current tree look like it added one."""
+    """An unfrozen long function must fail the ratchet."""
     payload = _payload()
-    victim = _smallest(payload)
-    del payload["functions"][victim]
+    victim = "tests/synthetic.py::new"
     monkeypatch.setattr(ratchet, "BASELINE", _scratch(tmp_path, payload))
-    _drive(monkeypatch, {victim: _REAL[victim]})
-    assert ratchet.main([]) == 1, "an unfrozen long function must fail the ratchet"
+    _drive(monkeypatch, {victim: 160})
+    assert ratchet.main([]) == 1
 
 
 def test_a_shrink_passes_and_is_reported(tmp_path, monkeypatch, capsys):
     payload = _payload()
-    victim = _smallest(payload)
-    payload["functions"][victim] += 10
+    victim = "tests/synthetic.py::shrinking"
+    payload["functions"][victim] = 200
     monkeypatch.setattr(ratchet, "BASELINE", _scratch(tmp_path, payload))
-    _drive(monkeypatch, {victim: _REAL[victim]})
+    _drive(monkeypatch, {victim: 160})
     assert ratchet.main([]) == 0
     assert "1 could be tightened" in capsys.readouterr().out
 
@@ -116,11 +134,11 @@ def test_a_shrink_passes_and_is_reported(tmp_path, monkeypatch, capsys):
 def test_a_shrink_in_one_function_does_not_mask_growth_in_another(tmp_path, monkeypatch, capsys):
     """Per-function keys are the point: a total would hide this."""
     payload = _payload()
-    shrunk, grown = _smallest(payload), _largest(payload)
-    payload["functions"][shrunk] += 20
-    payload["functions"][grown] -= 1
+    grown, shrunk = "tests/synthetic.py::grown", "tests/synthetic.py::shrinking"
+    payload["functions"][grown] = 199
+    payload["functions"][shrunk] = 200
     monkeypatch.setattr(ratchet, "BASELINE", _scratch(tmp_path, payload))
-    _drive(monkeypatch, {shrunk: _REAL[shrunk], grown: _REAL[grown]})
+    _drive(monkeypatch, {shrunk: 160, grown: 200})
     assert ratchet.main([]) == 1
     assert grown in capsys.readouterr().err
 
@@ -133,7 +151,7 @@ def test_missing_baseline_is_a_hard_error(tmp_path, monkeypatch):
 def test_detail_mode_lists_every_frozen_function(capsys):
     assert ratchet.main(["--detail"]) == 0
     out = capsys.readouterr().out
-    assert _largest(_payload()) in out
+    assert "frozen function(s)" in out
 
 
 def test_updating_a_shrink_needs_no_reason(tmp_path, monkeypatch):

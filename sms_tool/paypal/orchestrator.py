@@ -11,6 +11,7 @@ import logging
 import contextlib
 import time
 from typing import Any, Callable
+from collections.abc import Mapping
 
 from ..store.account_seed import extract_access_token as _extract_access_token
 from ..store.account_seed import load_account_seed as _load_seed
@@ -138,50 +139,59 @@ def auto_pay(
     if not result.get("ok") and not reverse_only:
         if use_reverse:
             _LOGGER.info("%s", f"[*] Reverse protocol failed ({result.get('error', '')}), trying nodriver...")
-        # 5a. Try nodriver first (undetected Chrome)
-        result = _try_nodriver_pay(
+        result = _browser_fallback_pay(
             paypal_url=paypal_url,
             card=card,
             address=address,
-            first_name=first_name,
-            last_name=last_name,
-            alias_email=alias_email,
-            password=password,
-            phone=phone,
-            sms_api_url=sms_api_url,
+            profile={
+                "first_name": first_name,
+                "last_name": last_name,
+                "alias_email": alias_email,
+                "password": password,
+                "phone": phone,
+                "sms_api_url": sms_api_url,
+            },
             cfg=cfg,
             proxy=proxy,
+            headless=headless,
+            cookie_header=data.get("cookie_header", ""),
         )
-        # 5b. Fall back to Camoucat/CloakBrowser if nodriver fails
-        if not result.get("ok"):
-            _LOGGER.info("%s", f"[*] nodriver failed ({result.get('error', '')}), falling back to browser")
-            result = _try_browser_pay(
-                paypal_url=paypal_url,
-                card=card,
-                address=address,
-                first_name=first_name,
-                last_name=last_name,
-                alias_email=alias_email,
-                password=password,
-                phone=phone,
-                sms_api_url=sms_api_url,
-                cfg=cfg,
-                proxy=proxy,
-                headless=headless,
-                cookie_header=data.get("cookie_header", ""),
-            )
 
     # 6. Save results
+    _persist_paypal_outcome(data, result, target_email=target_email, json_path=json_path)
+    return result
+
+
+def _browser_fallback_pay(
+    *,
+    paypal_url: str,
+    card: Any,
+    address: Any,
+    profile: Mapping[str, str],
+    cfg: Mapping[str, Any],
+    proxy: str | None,
+    headless: bool,
+    cookie_header: str,
+) -> dict[str, Any]:
+    """5a nodriver first, then 5b Camoucat/CloakBrowser when nodriver fails."""
+    common = {"paypal_url": paypal_url, "card": card, "address": address, **profile, "cfg": cfg, "proxy": proxy}
+    result = _try_nodriver_pay(**common)
+    if result.get("ok"):
+        return result
+    _LOGGER.info("%s", f"[*] nodriver failed ({result.get('error', '')}), falling back to browser")
+    return _try_browser_pay(**common, headless=headless, cookie_header=cookie_header)
+
+
+def _persist_paypal_outcome(data: dict[str, Any], result: dict[str, Any], *, target_email: str, json_path: str) -> None:
+    """Step 6: record the outcome on the account payload / session file."""
     if result.get("ok"):
         saved_path = _record_paypal_success(data, result, target_email=target_email, json_path=json_path)
         _LOGGER.info("%s", f"[*] Payment completed. Session saved: {saved_path}")
-    else:
-        data["paypal_status"] = result.get("error", "payment_failed").split(":")[0]
-        data["success"] = False
-        _save_paypal_result(data, json_path)
-        _LOGGER.info("%s", f"[!] Payment failed: {result.get('error', '')}")
-
-    return result
+        return
+    data["paypal_status"] = result.get("error", "payment_failed").split(":")[0]
+    data["success"] = False
+    _save_paypal_result(data, json_path)
+    _LOGGER.info("%s", f"[!] Payment failed: {result.get('error', '')}")
 
 
 def _record_paypal_success(data: dict[str, Any], result: dict[str, Any], *, target_email: str, json_path: str) -> str:

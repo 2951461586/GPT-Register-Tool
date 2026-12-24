@@ -37,7 +37,6 @@ Four things this file pins down:
 
 from curl_cffi.requests.errors import RequestsError
 import json
-import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
@@ -145,7 +144,7 @@ def _drive(
     return result, signin_payloads, authorize_urls, recorder
 
 
-class CsrfMintingTests(unittest.TestCase):
+class TestCsrfMintingTests:
     """``_fetch_session_csrf_token`` mints on the session it is handed."""
 
     def test_token_is_minted_on_the_session_that_will_be_used(self):
@@ -157,11 +156,11 @@ class CsrfMintingTests(unittest.TestCase):
                 session, CHAT_BASE, {"accept": "application/json"}, "did-1", "slog-1"
             )
 
-        self.assertEqual(token, SESSION_TOKEN)
+        assert token == SESSION_TOKEN
         # Prime first, then read the token: the same order the signup lane uses,
         # and the reason the cookie and the token end up on the same client.
-        self.assertEqual(recorder.urls(), [f"{CHAT_BASE}/", f"{CHAT_BASE}/api/auth/csrf"])
-        self.assertTrue(all(record["session"] is session for record in recorder.calls))
+        assert recorder.urls() == [f"{CHAT_BASE}/", f"{CHAT_BASE}/api/auth/csrf"]
+        assert all(record["session"] is session for record in recorder.calls)
 
     def test_a_transport_failure_yields_no_token(self):
         def handler(record):
@@ -170,7 +169,7 @@ class CsrfMintingTests(unittest.TestCase):
         with patch.object(auth_flow.deps, "request_with_retry", _Recorder(handler)):
             token = auth_flow._fetch_session_csrf_token(object(), CHAT_BASE, {}, "did-1", "slog-1")
 
-        self.assertEqual(token, "")
+        assert token == ""
 
     def test_a_non_json_body_yields_no_token(self):
         class _NoJson:
@@ -183,27 +182,27 @@ class CsrfMintingTests(unittest.TestCase):
         with patch.object(auth_flow.deps, "request_with_retry", _Recorder(lambda record: _NoJson())):
             token = auth_flow._fetch_session_csrf_token(object(), CHAT_BASE, {}, "did-1", "slog-1")
 
-        self.assertEqual(token, "")
+        assert token == ""
 
 
-class SigninTokenSourceTests(unittest.TestCase):
+class TestSigninTokenSourceTests:
     """The signin POST must carry a token minted on its own session."""
 
     def test_signin_uses_the_session_minted_token_not_the_callers(self):
         _, signin_payloads, _, _ = _drive(mint_token=SESSION_TOKEN, authorize_landing=LOGIN_LANDING)
 
-        self.assertEqual(len(signin_payloads), 1)
-        self.assertEqual(signin_payloads[0]["csrfToken"], [SESSION_TOKEN])
-        self.assertNotEqual(signin_payloads[0]["csrfToken"], [CALLER_TOKEN])
+        assert len(signin_payloads) == 1
+        assert signin_payloads[0]["csrfToken"] == [SESSION_TOKEN]
+        assert signin_payloads[0]["csrfToken"] != [CALLER_TOKEN]
 
     def test_a_failed_mint_falls_back_to_the_callers_token(self):
         _, signin_payloads, _, _ = _drive(mint_token=None, authorize_landing=LOGIN_LANDING)
 
-        self.assertEqual(len(signin_payloads), 1)
-        self.assertEqual(signin_payloads[0]["csrfToken"], [CALLER_TOKEN])
+        assert len(signin_payloads) == 1
+        assert signin_payloads[0]["csrfToken"] == [CALLER_TOKEN]
 
 
-class LandingPredicateTests(unittest.TestCase):
+class TestLandingPredicateTests:
     """The control for the guard: it must fire on *one* landing, not on any.
 
     This has to assert the predicate directly. The end-to-end callback case
@@ -213,29 +212,29 @@ class LandingPredicateTests(unittest.TestCase):
     """
 
     def test_only_the_login_page_counts_as_a_login_landing(self):
-        self.assertTrue(auth_flow._is_chatgpt_auth_login_landing(LOGIN_LANDING))
-        self.assertFalse(auth_flow._is_chatgpt_auth_login_landing(CALLBACK_LANDING))
-        self.assertFalse(auth_flow._is_chatgpt_auth_login_landing(f"{AUTH_BASE}/log-in"))
-        self.assertFalse(auth_flow._is_chatgpt_auth_login_landing(""))
+        assert auth_flow._is_chatgpt_auth_login_landing(LOGIN_LANDING)
+        assert not auth_flow._is_chatgpt_auth_login_landing(CALLBACK_LANDING)
+        assert not auth_flow._is_chatgpt_auth_login_landing(f"{AUTH_BASE}/log-in")
+        assert not auth_flow._is_chatgpt_auth_login_landing("")
 
 
-class LoginLandingGuardTests(unittest.TestCase):
+class TestLoginLandingGuardTests:
     """Landing on the chatgpt login page must stop before ``continue``."""
 
     def test_login_landing_stops_before_the_doomed_continue(self):
         result, _, _, recorder = _drive(mint_token=SESSION_TOKEN, authorize_landing=LOGIN_LANDING)
 
-        self.assertFalse(result["ok"])
-        self.assertTrue(str(result["error"]).startswith(GUARD_PREFIX))
-        self.assertNotIn(f"{AUTH_BASE}/api/accounts/authorize/continue", recorder.urls())
-        self.assertFalse([url for url in recorder.urls() if "email-otp" in url])
+        assert not result["ok"]
+        assert str(result["error"]).startswith(GUARD_PREFIX)
+        assert f"{AUTH_BASE}/api/accounts/authorize/continue" not in recorder.urls()
+        assert not [url for url in recorder.urls() if "email-otp" in url]
 
     def test_the_callback_landing_still_returns_ok(self):
         """Regression guard for the pre-existing "already signed in" branch."""
         result, _, _, recorder = _drive(mint_token=SESSION_TOKEN, authorize_landing=CALLBACK_LANDING)
 
-        self.assertTrue(result["ok"])
-        self.assertNotIn(f"{AUTH_BASE}/api/accounts/authorize/continue", recorder.urls())
+        assert result["ok"]
+        assert f"{AUTH_BASE}/api/accounts/authorize/continue" not in recorder.urls()
 
     def test_the_guard_error_stays_a_retryable_auth_state(self):
         result, _, _, _ = _drive(mint_token=SESSION_TOKEN, authorize_landing=LOGIN_LANDING)
@@ -243,24 +242,24 @@ class LoginLandingGuardTests(unittest.TestCase):
         # Naming it after the failure it pre-empts is deliberate: a bare new
         # name would classify as ``unknown`` (terminal) and silently drop the
         # retry the current 409 path still gets.
-        self.assertEqual(classify_error(result["error"]), "auth_state")
-        self.assertTrue(registration_retry_decision(result["error"]).retryable)
+        assert classify_error(result["error"]) == "auth_state"
+        assert registration_retry_decision(result["error"]).retryable
 
 
-class AuthorizeContextTests(unittest.TestCase):
+class TestAuthorizeContextTests:
     """The authorize URL must carry the context the signup lane fills in."""
 
     def test_authorize_url_carries_the_login_context(self):
         _, _, authorize_urls, _ = _drive(mint_token=SESSION_TOKEN, authorize_landing=LOGIN_LANDING)
 
-        self.assertEqual(len(authorize_urls), 1)
+        assert len(authorize_urls) == 1
         query = parse_qs(urlparse(authorize_urls[0]).query)
-        self.assertEqual(query.get("auth_session_logging_id"), ["slog-1"])
-        self.assertEqual(query.get("login_hint"), [USERNAME])
-        self.assertEqual(query.get("device_id"), ["did-1"])
-        self.assertEqual(query.get("ext-oai-did"), ["did-1"])
-        self.assertTrue(query.get("ccaps"))
+        assert query.get("auth_session_logging_id") == ["slog-1"]
+        assert query.get("login_hint") == [USERNAME]
+        assert query.get("device_id") == ["did-1"]
+        assert query.get("ext-oai-did") == ["did-1"]
+        assert query.get("ccaps")
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

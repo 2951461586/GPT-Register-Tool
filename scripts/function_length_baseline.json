@@ -1,27 +1,8 @@
 {
   "threshold": 150,
-  "total": 16,
-  "functions": {
-    "scripts/registration_ab.py::_rule": 192,
-    "sms_tool/accounts/recovery_batch.py::refresh_local_quota_statuses": 163,
-    "sms_tool/auth_flow/otp.py::_existing_login_otp": 156,
-    "sms_tool/browser/captcha_solver.py::_solve_hcaptcha": 161,
-    "sms_tool/browser/captcha_solver.py::solve_recaptcha_on_page": 167,
-    "sms_tool/browser/nodriver_paypal.py::_do_pay": 285,
-    "sms_tool/browser/pool.py::BrowserProcessPool.session": 151,
-    "sms_tool/cli.py::_main_registration_pipeline": 181,
-    "sms_tool/cli.py::main": 158,
-    "sms_tool/cli_parsers/core.py::register": 163,
-    "sms_tool/commands/registration_persist.py::_persist_registration_result_core": 202,
-    "sms_tool/payment/batch.py::run_payment_batch": 174,
-    "sms_tool/payment/capability.py::payment_method_capability_probe": 176,
-    "sms_tool/paypal/orchestrator.py::auto_pay": 152,
-    "sms_tool/registration/batch_runner.py::run_batch_impl": 156,
-    "sms_tool/session/converter.py::convert_session": 278
-  },
+  "total": 0,
+  "functions": {},
   "reasons": {
-    "scripts/registration_ab.py::_rule": "P1-18: _rule's dispatch gains a two-line branch that delegates the whole decision to _rule_otp_validate_flow, so the growth is dispatch only (189 -> 192), not new decision logic; splitting further would move the remaining experiment chain without shrinking any body.",
-    "sms_tool/auth_flow/otp.py::_existing_login_otp": "growth is 3 explanatory comments plus one real narrowing (except Exception -> except TRANSPORT_ERRORS) in _existing_login_otp; no logic added",
     "sms_tool/config/schema.py::validate_config": "validate_config: one call line for the extracted _validate_tls_fingerprint_block helper (P0-1 tls_fingerprint config surface)"
   }
 }

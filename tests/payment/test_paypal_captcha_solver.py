@@ -467,7 +467,9 @@ def test_there_are_exactly_three_unbound_re_raise_sites():
         for stmt in node.body:
             if isinstance(stmt, ast.Raise) and stmt.exc is not None and stmt.cause is None:
                 sites.append(stmt.lineno)
-    assert sorted(sites) == [346, 512, 628]
+    # 2026-12-23: `_solve_hcaptcha` / `solve_recaptcha_on_page` were split into
+    # helpers; the same three exact sites moved down in line number.
+    assert sorted(sites) == [466, 536, 728]
 
 
 def test_captcha_error_is_a_plain_exception_subclass():

@@ -1343,6 +1343,41 @@ def _rule_inflow_challenge_handoff(metrics: Mapping[str, Mapping[str, Any]]) -> 
     return "inconclusive", f"success rates within {RATE_DELTA}: observe={observe_rate} rotate={rotate_rate}; " + h2_note
 
 
+def _rule_rate_with_guard(
+    default: Mapping[str, Any],
+    candidate: Mapping[str, Any],
+    *,
+    candidate_key: str,
+    favor: str,
+    failure_class: str | None = None,
+    guard_message: str = "",
+    red_flag_on_win: bool = False,
+) -> tuple[str, str]:
+    """Standard A/B success-rate rule with an optional failure-class guard."""
+    d_rate = default.get("registered_per_attempted")
+    c_rate = candidate.get("registered_per_attempted")
+    if d_rate is None or c_rate is None:
+        return "inconclusive", "registered_per_attempted unavailable (no batch funnel provided)"
+    growth = (
+        _failure_class_growth(default.get("failure_classes"), candidate.get("failure_classes"), failure_class)
+        if failure_class
+        else ""
+    )
+    guard_prefix = guard_message or f"{failure_class or 'failure'}-class failures grew"
+    if growth and not red_flag_on_win:
+        return "keep_default_off", f"{guard_prefix}: {growth}"
+    if c_rate > d_rate + RATE_DELTA:
+        if growth and red_flag_on_win:
+            return (
+                "favor_prime_with_red_flag",
+                f"prime {c_rate} > default {d_rate} + {RATE_DELTA}, but {failure_class}-class failures grew: {growth}",
+            )
+        return favor, f"{candidate_key} {c_rate} > default {d_rate} + {RATE_DELTA}"
+    if d_rate > c_rate + RATE_DELTA:
+        return "keep_default_off", f"{candidate_key} {c_rate} < default {d_rate} - {RATE_DELTA}"
+    return "inconclusive", f"success rates within {RATE_DELTA}: default={d_rate} {candidate_key}={c_rate}"
+
+
 def _rule(experiment: str, metrics: Mapping[str, Mapping[str, Any]], powered: bool) -> tuple[str, str]:
     if not powered:
         return "underpowered", f"each arm needs >= {MIN_ARM_ATTEMPTED} attempted registrations"
@@ -1374,158 +1409,64 @@ def _rule(experiment: str, metrics: Mapping[str, Mapping[str, Any]], powered: bo
             return "keep_default_off", f"bundle {b_rate} < default {d_rate} - {RATE_DELTA}"
         return "inconclusive", f"success rates within {RATE_DELTA}: default={d_rate} bundle={b_rate}"
 
-    if experiment == "p1-4-prime-password-page":
-        default = metrics.get("default") or {}
-        prime = metrics.get("prime") or {}
-        d_rate, p_rate = default.get("registered_per_attempted"), prime.get("registered_per_attempted")
-        if d_rate is None or p_rate is None:
-            return "inconclusive", "registered_per_attempted unavailable (no batch funnel provided)"
-        mailbox_growth = _failure_class_growth(default.get("failure_classes"), prime.get("failure_classes"), "mailbox")
-        if p_rate > d_rate + RATE_DELTA:
-            if mailbox_growth:
-                return (
-                    "favor_prime_with_red_flag",
-                    f"prime {p_rate} > default {d_rate} + {RATE_DELTA}, but mailbox-class failures grew: {mailbox_growth}",
-                )
-            return "favor_prime", f"prime {p_rate} > default {d_rate} + {RATE_DELTA}"
-        if d_rate > p_rate + RATE_DELTA:
-            return "keep_default_off", f"prime {p_rate} < default {d_rate} - {RATE_DELTA}"
-        return "inconclusive", f"success rates within {RATE_DELTA}: default={d_rate} prime={p_rate}"
-
+    # (experiment, arm key, favor verdict, guarded failure class, guard message)
+    standard_rules = (
+        ("p1-4-prime-password-page", "prime", "favor_prime", "mailbox", "mailbox-class failures grew"),
+        (
+            "p1-9-prime-navigation-headers",
+            "headers",
+            "favor_headers",
+            "auth_state",
+            "the navigation headers disturbed the transaction",
+        ),
+        ("p1-6-prime-about-you-page", "prime", "favor_prime", "account", "the navigation disturbed the transaction"),
+        ("p1-7-create-disallowed-backoff", "backoff", "favor_backoff", None, ""),
+        (
+            "p1-10-signin-screen-hint",
+            "login_or_signup",
+            "favor_login_or_signup",
+            "auth_state",
+            "the declared signin screen conflicts with the server's transaction reading",
+        ),
+        (
+            "p1-11-signin-prompt-login",
+            "prompt_login",
+            "favor_prompt_login",
+            "auth_state",
+            "the declared prompt conflicts with the server's transaction reading",
+        ),
+        (
+            "p1-12-signin-locale",
+            "locale",
+            "favor_locale",
+            "auth_state",
+            "the declared locale conflicts with the server's transaction reading",
+        ),
+    )
     if experiment in {"p1-5-signup-continue-screen-hint", "p1-8-email-verification-continue-hint"}:
-        default = metrics.get("default") or {}
-        hint = metrics.get("hint") or {}
-        d_rate, h_rate = default.get("registered_per_attempted"), hint.get("registered_per_attempted")
-        if d_rate is None or h_rate is None:
-            return "inconclusive", "registered_per_attempted unavailable (no batch funnel provided)"
-        auth_growth = _failure_class_growth(default.get("failure_classes"), hint.get("failure_classes"), "auth_state")
-        if auth_growth:
-            return (
-                "keep_default_off",
-                f"declared screen conflicts with the server's transaction reading; auth_state failures grew: {auth_growth}",
-            )
-        if h_rate > d_rate + RATE_DELTA:
-            return "favor_hint", f"hint {h_rate} > default {d_rate} + {RATE_DELTA}"
-        if d_rate > h_rate + RATE_DELTA:
-            return "keep_default_off", f"hint {h_rate} < default {d_rate} - {RATE_DELTA}"
-        return "inconclusive", f"success rates within {RATE_DELTA}: default={d_rate} hint={h_rate}"
-
-    if experiment == "p1-9-prime-navigation-headers":
-        default = metrics.get("default") or {}
-        headers = metrics.get("headers") or {}
-        d_rate, h_rate = default.get("registered_per_attempted"), headers.get("registered_per_attempted")
-        if d_rate is None or h_rate is None:
-            return "inconclusive", "registered_per_attempted unavailable (no batch funnel provided)"
-        auth_growth = _failure_class_growth(
-            default.get("failure_classes"), headers.get("failure_classes"), "auth_state"
+        return _rule_rate_with_guard(
+            metrics.get("default") or {},
+            metrics.get("hint") or {},
+            candidate_key="hint",
+            favor="favor_hint",
+            failure_class="auth_state",
+            guard_message="declared screen conflicts with the server's transaction reading",
         )
-        if auth_growth:
-            return (
-                "keep_default_off",
-                f"the navigation headers disturbed the transaction; auth_state failures grew: {auth_growth}",
+    for key, arm, favor, failure_class, guard_message in standard_rules:
+        if experiment == key:
+            return _rule_rate_with_guard(
+                metrics.get("default") or {},
+                metrics.get(arm) or {},
+                candidate_key=arm,
+                favor=favor,
+                failure_class=failure_class,
+                red_flag_on_win=(key == "p1-4-prime-password-page"),
             )
-        if h_rate > d_rate + RATE_DELTA:
-            return "favor_headers", f"headers {h_rate} > default {d_rate} + {RATE_DELTA}"
-        if d_rate > h_rate + RATE_DELTA:
-            return "keep_default_off", f"headers {h_rate} < default {d_rate} - {RATE_DELTA}"
-        return "inconclusive", f"success rates within {RATE_DELTA}: default={d_rate} headers={h_rate}"
-
-    if experiment == "p1-10-signin-screen-hint":
-        default = metrics.get("default") or {}
-        candidate = metrics.get("login_or_signup") or {}
-        d_rate, c_rate = default.get("registered_per_attempted"), candidate.get("registered_per_attempted")
-        if d_rate is None or c_rate is None:
-            return "inconclusive", "registered_per_attempted unavailable (no batch funnel provided)"
-        auth_growth = _failure_class_growth(
-            default.get("failure_classes"), candidate.get("failure_classes"), "auth_state"
-        )
-        if auth_growth:
-            return (
-                "keep_default_off",
-                f"the declared signin screen conflicts with the server's transaction reading; auth_state failures grew: {auth_growth}",
-            )
-        if c_rate > d_rate + RATE_DELTA:
-            return "favor_login_or_signup", f"login_or_signup {c_rate} > default {d_rate} + {RATE_DELTA}"
-        if d_rate > c_rate + RATE_DELTA:
-            return "keep_default_off", f"login_or_signup {c_rate} < default {d_rate} - {RATE_DELTA}"
-        return "inconclusive", f"success rates within {RATE_DELTA}: default={d_rate} login_or_signup={c_rate}"
-
-    if experiment == "p1-11-signin-prompt-login":
-        default = metrics.get("default") or {}
-        candidate = metrics.get("prompt_login") or {}
-        d_rate, c_rate = default.get("registered_per_attempted"), candidate.get("registered_per_attempted")
-        if d_rate is None or c_rate is None:
-            return "inconclusive", "registered_per_attempted unavailable (no batch funnel provided)"
-        auth_growth = _failure_class_growth(
-            default.get("failure_classes"), candidate.get("failure_classes"), "auth_state"
-        )
-        if auth_growth:
-            return (
-                "keep_default_off",
-                f"the declared prompt conflicts with the server's transaction reading; auth_state failures grew: {auth_growth}",
-            )
-        if c_rate > d_rate + RATE_DELTA:
-            return "favor_prompt_login", f"prompt_login {c_rate} > default {d_rate} + {RATE_DELTA}"
-        if d_rate > c_rate + RATE_DELTA:
-            return "keep_default_off", f"prompt_login {c_rate} < default {d_rate} - {RATE_DELTA}"
-        return "inconclusive", f"success rates within {RATE_DELTA}: default={d_rate} prompt_login={c_rate}"
-
-    if experiment == "p1-12-signin-locale":
-        default = metrics.get("default") or {}
-        candidate = metrics.get("locale") or {}
-        d_rate, c_rate = default.get("registered_per_attempted"), candidate.get("registered_per_attempted")
-        if d_rate is None or c_rate is None:
-            return "inconclusive", "registered_per_attempted unavailable (no batch funnel provided)"
-        auth_growth = _failure_class_growth(
-            default.get("failure_classes"), candidate.get("failure_classes"), "auth_state"
-        )
-        if auth_growth:
-            return (
-                "keep_default_off",
-                f"the declared locale conflicts with the server's transaction reading; auth_state failures grew: {auth_growth}",
-            )
-        if c_rate > d_rate + RATE_DELTA:
-            return "favor_locale", f"locale {c_rate} > default {d_rate} + {RATE_DELTA}"
-        if d_rate > c_rate + RATE_DELTA:
-            return "keep_default_off", f"locale {c_rate} < default {d_rate} - {RATE_DELTA}"
-        return "inconclusive", f"success rates within {RATE_DELTA}: default={d_rate} locale={c_rate}"
-
-    if experiment == "p1-6-prime-about-you-page":
-        default = metrics.get("default") or {}
-        prime = metrics.get("prime") or {}
-        d_rate, p_rate = default.get("registered_per_attempted"), prime.get("registered_per_attempted")
-        if d_rate is None or p_rate is None:
-            return "inconclusive", "registered_per_attempted unavailable (no batch funnel provided)"
-        account_growth = _failure_class_growth(default.get("failure_classes"), prime.get("failure_classes"), "account")
-        if account_growth:
-            return (
-                "keep_default_off",
-                f"the navigation disturbed the transaction; account-class failures grew: {account_growth}",
-            )
-        if p_rate > d_rate + RATE_DELTA:
-            return "favor_prime", f"prime {p_rate} > default {d_rate} + {RATE_DELTA}"
-        if d_rate > p_rate + RATE_DELTA:
-            return "keep_default_off", f"prime {p_rate} < default {d_rate} - {RATE_DELTA}"
-        return "inconclusive", f"success rates within {RATE_DELTA}: default={d_rate} prime={p_rate}"
-
-    if experiment == "p1-7-create-disallowed-backoff":
-        default = metrics.get("default") or {}
-        backoff = metrics.get("backoff") or {}
-        d_rate, b_rate = default.get("registered_per_attempted"), backoff.get("registered_per_attempted")
-        if d_rate is None or b_rate is None:
-            return "inconclusive", "registered_per_attempted unavailable (no batch funnel provided)"
-        if b_rate > d_rate + RATE_DELTA:
-            return "favor_backoff", f"backoff {b_rate} > default {d_rate} + {RATE_DELTA}"
-        if d_rate > b_rate + RATE_DELTA:
-            return "keep_default_off", f"backoff {b_rate} < default {d_rate} - {RATE_DELTA}"
-        return "inconclusive", f"success rates within {RATE_DELTA}: default={d_rate} backoff={b_rate}"
 
     if experiment == "p1-18-otp-validate-flow":
         return _rule_otp_validate_flow(metrics)
-
     if experiment == "p0-2b-inflow-challenge-handoff":
         return _rule_inflow_challenge_handoff(metrics)
-
     if experiment == "p0-2-cloudflare-observation":
         observe = metrics.get("observe") or {}
         return (
@@ -1533,7 +1474,6 @@ def _rule(experiment: str, metrics: Mapping[str, Mapping[str, Any]], powered: bo
             "no toggle: report per-exit challenge counts; in-flow rotation needs its own A/B before landing "
             f"(challenges={observe.get('probes_cloudflare')}, rate={observe.get('cloudflare_rate')})",
         )
-
     return "inconclusive", "no decision rule registered for this experiment"
 
 

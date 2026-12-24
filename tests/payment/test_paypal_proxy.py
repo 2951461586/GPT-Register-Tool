@@ -1,5 +1,4 @@
 import tempfile
-import unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -8,7 +7,7 @@ import pytest
 from sms_tool.paypal import proxy as paypal_proxy
 
 
-class PayPalProxyTests(unittest.TestCase):
+class TestPayPalProxyTests:
     def test_probe_detects_socks5h_when_bare_entry_defaulted_to_http(self):
         seen = []
 
@@ -25,12 +24,9 @@ class PayPalProxyTests(unittest.TestCase):
         with patch.object(paypal_proxy, "_probe_proxy_network", side_effect=fake_probe):
             result = paypal_proxy.probe_proxy("proxy.example:1080:user:pass", "US")
 
-        self.assertTrue(result.ok)
-        self.assertEqual(result.scheme, "socks5h")
-        self.assertEqual(
-            [value.split("://", 1)[0] for value in seen],
-            ["http", "socks5h"],
-        )
+        assert result.ok
+        assert result.scheme == "socks5h"
+        assert [value.split("://", 1)[0] for value in seen] == ["http", "socks5h"]
 
     # These two drive the real `_probe_proxy_network` and fake the layer *below*
     # it (paypal_proxy.requests.Session).  Neither reaches the network -- their
@@ -48,9 +44,9 @@ class PayPalProxyTests(unittest.TestCase):
         with patch.object(paypal_proxy.requests, "Session", return_value=FailingSession()):
             result = paypal_proxy.probe_proxy("http://user:pass@proxy.example:443", "JP")
 
-        self.assertNotIn("private-user", result.error)
-        self.assertNotIn("private-pass", result.error)
-        self.assertIn("http://***:***@proxy.example:443", result.error)
+        assert "private-user" not in result.error
+        assert "private-pass" not in result.error
+        assert "http://***:***@proxy.example:443" in result.error
 
     def test_payment_pool_falls_back_and_rotates_to_target_country(self):
         pool = [
@@ -70,31 +66,28 @@ class PayPalProxyTests(unittest.TestCase):
         with patch.object(paypal_proxy, "probe_proxy", side_effect=fake_probe):
             selected, attempts = paypal_proxy.select_proxy_from_pool(pool, "VN", "momo")
 
-        self.assertIn("as.zooproxy.com", selected)
-        self.assertIn("region-VN", selected)
-        self.assertEqual([item["ok"] for item in attempts], [False, True])
+        assert "as.zooproxy.com" in selected
+        assert "region-VN" in selected
+        assert [item["ok"] for item in attempts] == [False, True]
 
     def test_rotates_cliproxy_country_and_session(self):
         original = "socks5://user-region-US-sid-Ab12Cd34-t-5:secret@us.cliproxy.io:443"
 
         rotated = paypal_proxy.rotate_proxy_session(original, "GB")
 
-        self.assertIn("region-GB", rotated)
-        self.assertNotIn("sid-Ab12Cd34", rotated)
-        self.assertEqual(paypal_proxy.infer_proxy_country(rotated), "GB")
+        assert "region-GB" in rotated
+        assert "sid-Ab12Cd34" not in rotated
+        assert paypal_proxy.infer_proxy_country(rotated) == "GB"
 
     def test_rotates_kookeey_password_country_and_numeric_session(self):
         original = "http://account:base-US-87654321-5m@gate.kookeey.info:1000"
 
         rotated = paypal_proxy.rotate_proxy_session(original, "TR")
 
-        self.assertIn("-TR-", rotated)
-        self.assertNotIn("87654321", rotated)
-        self.assertEqual(paypal_proxy.infer_proxy_country(rotated), "TR")
-        self.assertEqual(
-            paypal_proxy.redact_proxy_url(rotated),
-            "http://***:***@gate.kookeey.info:1000",
-        )
+        assert "-TR-" in rotated
+        assert "87654321" not in rotated
+        assert paypal_proxy.infer_proxy_country(rotated) == "TR"
+        assert paypal_proxy.redact_proxy_url(rotated) == "http://***:***@gate.kookeey.info:1000"
 
     def test_state_prefers_successful_pair_and_never_persists_credentials(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -109,11 +102,11 @@ class PayPalProxyTests(unittest.TestCase):
 
             ranked = state.rank("provider", [provider_a, provider_b], country="US", checkout_proxy=checkout)
 
-            self.assertEqual(ranked, [provider_b])
+            assert ranked == [provider_b]
             raw = path.read_text(encoding="utf-8")
-            self.assertNotIn("checkout-pass", raw)
-            self.assertNotIn("secret-a", raw)
-            self.assertNotIn("secret-b", raw)
+            assert "checkout-pass" not in raw
+            assert "secret-a" not in raw
+            assert "secret-b" not in raw
 
     def test_cached_country_mismatch_is_not_replayed_for_that_country(self):
         """A mismatch recorded against another country must not fail this one.
@@ -140,11 +133,11 @@ class PayPalProxyTests(unittest.TestCase):
             )
 
             # The ask now matches the exit that was actually reached -> re-probe.
-            self.assertIsNone(state.cached_probe(proxy, "JP", "approve"))
+            assert state.cached_probe(proxy, "JP", "approve") is None
             # A different ask is still answered from cache (proxy stays skipped).
             skipped = state.cached_probe(proxy, "KR", "approve")
             assert skipped is not None
-            self.assertFalse(skipped.ok)
+            assert not skipped.ok
 
     def test_cached_transport_failure_still_skips_dead_proxy(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -166,7 +159,7 @@ class PayPalProxyTests(unittest.TestCase):
 
             cached = state.cached_probe(proxy, "JP", "approve")
             assert cached is not None
-            self.assertFalse(cached.ok)
+            assert not cached.ok
 
     def test_zero_cache_skips_known_nonzero_checkout(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -178,7 +171,7 @@ class PayPalProxyTests(unittest.TestCase):
 
             ranked = state.rank("checkout", [bad, good], country="US")
 
-            self.assertEqual(ranked, [good])
+            assert ranked == [good]
 
     @pytest.mark.allow_proxy_probe
     def test_proxy_probe_reports_country_mismatch(self):
@@ -201,10 +194,10 @@ class PayPalProxyTests(unittest.TestCase):
         with patch.object(paypal_proxy.requests, "Session", return_value=FakeSession()):
             result = paypal_proxy.probe_proxy("http://user:pass@proxy:1000", "US", "checkout")
 
-        self.assertFalse(result.ok)
-        self.assertEqual(result.country_code, "GB")
-        self.assertIn("country_mismatch", result.error)
+        assert not result.ok
+        assert result.country_code == "GB"
+        assert "country_mismatch" in result.error
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

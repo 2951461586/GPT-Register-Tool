@@ -103,9 +103,19 @@ namespace SmsWorkbench.Services
                 JsonObject? legacy = root?[method] as JsonObject;
                 JsonObject? configured = methods?[method] as JsonObject;
                 JsonObject? namedPools = protocol?["proxy_pools"] as JsonObject;
-                JsonObject? routes = configured?["stage_routes"] as JsonObject;
-                JsonObject? stages = configured?["stage_proxies"] as JsonObject;
-                JsonObject? countries = configured?["stage_proxy_countries"] as JsonObject;
+                // Mirrors kernel.payment_contract.method_payment_config: a method whose
+                // canonical block declares any routing map owns routing; a method that
+                // only exists in its legacy section (upi) keeps its stage_routes there.
+                // Reading canonical only left the batch window's pool boxes empty while
+                // the backend routed through upi.stage_routes -> proxy_pools.<name>.
+                bool canonicalOwnsRouting = configured is not null
+                    && (configured["stage_proxies"] is JsonObject
+                        || configured["stage_proxy_pools"] is JsonObject
+                        || configured["stage_routes"] is JsonObject
+                        || configured["stage_proxy_countries"] is JsonObject);
+                JsonObject? routes = (canonicalOwnsRouting ? configured?["stage_routes"] : legacy?["stage_routes"]) as JsonObject;
+                JsonObject? stages = (canonicalOwnsRouting ? configured?["stage_proxies"] : legacy?["stage_proxies"]) as JsonObject;
+                JsonObject? countries = (canonicalOwnsRouting ? configured?["stage_proxy_countries"] : legacy?["stage_proxy_countries"]) as JsonObject;
                 JsonObject? legacyStages = legacy?["stage_proxies"] as JsonObject;
                 JsonObject? legacyCountries = legacy?["stage_proxy_countries"] as JsonObject;
 

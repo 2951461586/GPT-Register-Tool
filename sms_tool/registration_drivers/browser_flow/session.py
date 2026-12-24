@@ -131,6 +131,90 @@ def _probe_error_text(exc: Exception | None, token: str) -> str:
     return message[:300]
 
 
+def _fetch_session_endpoint(session, session_url: str, timeout_ms: int):
+    """GET the session endpoint, tolerating adapters without a ``timeout_ms`` kwarg."""
+    try:
+        return session.fetch_json(session_url, timeout_ms=timeout_ms)
+    except TypeError as exc:
+        # Keep compatibility with small third-party adapters that still expose
+        # the pre-timeout fetch_json(url) signature.
+        if "timeout_ms" not in str(exc):
+            raise
+        return session.fetch_json(session_url)
+
+
+def _select_live_page(session) -> None:
+    """Let a driver that owns its own page selection recover before the next poll."""
+    select_page = getattr(session, "select_live_page", None)
+    if not callable(select_page):
+        return
+    try:
+        select_page()
+    except Exception as exc:
+        logger.debug("browser flow session diagnostic ignored: %s", exc)
+
+
+def _session_token_candidate(body: dict[str, Any], email: str) -> tuple[str, str, dict[str, Any]]:
+    """Return ``(access_token, id_token, user)``; raise on a foreign-account session."""
+    _session_raw: object = body.get("session")
+    candidate = _session_raw if isinstance(_session_raw, dict) else body
+    access_token = str(
+        candidate.get("accessToken") or candidate.get("access_token") or body.get("accessToken") or ""
+    ).strip()
+    _user_raw: object = candidate.get("user")
+    user = _user_raw if isinstance(_user_raw, dict) else body.get("user")
+    if not access_token:
+        return "", "", user or {}
+    user_email = str((user or {}).get("email") or "").strip().lower()
+    if user_email and user_email != email.lower():
+        raise BrowserRegistrationError("browser_session_email_mismatch")
+    id_token = str(candidate.get("idToken") or candidate.get("id_token") or "")
+    return access_token, id_token, user or {}
+
+
+def _session_failure_code(last_error_marker: str, last_status: int, last_fetch_error: str) -> str:
+    """Map the last poll outcome onto the stable failure code callers branch on."""
+    if "chatgpt_context_unavailable" in last_error_marker:
+        return "browser_chatgpt_context_unavailable"
+    if last_status == 429:
+        return "browser_session_rate_limited"
+    if last_status >= 500:
+        return "browser_session_unavailable"
+    if last_status and last_status != 200:
+        return "browser_session_http_error"
+    if last_fetch_error and not last_status:
+        return "browser_session_request_failed"
+    return "browser_session_access_token_missing"
+
+
+def _session_failure_details(
+    session,
+    *,
+    last_status: int,
+    last_body_keys: list[str],
+    attempts: int,
+    last_fetch_error: str,
+) -> str:
+    """Operator-facing detail string for a failed session read."""
+    details = f"http_{last_status or 'unknown'}"
+    if last_body_keys:
+        details += ":keys=" + ",".join(last_body_keys)
+    details += f":attempts={attempts}"
+    if last_fetch_error:
+        details += ":error=" + last_fetch_error
+    state_fn = getattr(session, "context_state", None)
+    if not callable(state_fn):
+        return details
+    try:
+        state: Any = state_fn()
+        if isinstance(state, dict):
+            details += ":host=" + str(state.get("current_host") or "")
+            details += ":session_cookie=" + ("present" if state.get("session_cookie_present") else "absent")
+    except Exception as exc:
+        logger.debug("browser flow session diagnostic ignored: %s", exc)
+    return details
+
+
 def _session_payload(
     session: PlaywrightBrowserSession,
     chat_base: str,
@@ -153,14 +237,7 @@ def _session_payload(
         remaining_ms = max(1_000, min(5_000, int(max(0.1, deadline - time.monotonic()) * 1_000)))
         try:
             session_url = f"{chat_base.rstrip('/')}/api/auth/session"
-            try:
-                payload = session.fetch_json(session_url, timeout_ms=remaining_ms)
-            except TypeError as exc:
-                # Keep compatibility with small third-party adapters that still
-                # expose the pre-timeout fetch_json(url) signature.
-                if "timeout_ms" not in str(exc):
-                    raise
-                payload = session.fetch_json(session_url)
+            payload = _fetch_session_endpoint(session, session_url, remaining_ms)
             last_fetch_error = ""
         except BrowserRegistrationError:
             raise
@@ -172,12 +249,7 @@ def _session_payload(
                     raise BrowserRegistrationError("browser_session_context_closed", last_fetch_error) from exc
             else:
                 consecutive_closed = 0
-            select_page = getattr(session, "select_live_page", None)
-            if callable(select_page):
-                try:
-                    select_page()
-                except Exception as exc:
-                    logger.debug("browser flow session diagnostic ignored: %s", exc)
+            _select_live_page(session)
             remaining = deadline - time.monotonic()
             if remaining > 0:
                 time.sleep(min(1, remaining))
@@ -198,55 +270,26 @@ def _session_payload(
         terminal_error = dom_fields._terminal_session_error(last_status, error_marker)
         if terminal_error:
             raise BrowserRegistrationError(terminal_error, f"http_{last_status or 'unknown'}")
-        _session_raw: object = body.get("session")
-        candidate = _session_raw if isinstance(_session_raw, dict) else body
-        access_token = str(
-            candidate.get("accessToken") or candidate.get("access_token") or body.get("accessToken") or ""
-        ).strip()
-        _user_raw: object = candidate.get("user")
-        user = _user_raw if isinstance(_user_raw, dict) else body.get("user")
-        user_email = str((user or {}).get("email") or "").strip().lower()
+        access_token, id_token, user = _session_token_candidate(body, email)
         if access_token:
-            if user_email and user_email != email.lower():
-                raise BrowserRegistrationError("browser_session_email_mismatch")
             return {
                 "body": body,
                 "access_token": access_token,
-                "id_token": str(candidate.get("idToken") or candidate.get("id_token") or ""),
-                "user": user or {},
+                "id_token": id_token,
+                "user": user,
                 "status_code": last_status,
             }
         remaining = deadline - time.monotonic()
         if remaining > 0:
             time.sleep(min(1, remaining))
-    details = f"http_{last_status or 'unknown'}"
-    if last_body_keys:
-        details += ":keys=" + ",".join(last_body_keys)
-    details += f":attempts={attempts}"
-    if last_fetch_error:
-        details += ":error=" + last_fetch_error
-    state_fn = getattr(session, "context_state", None)
-    if callable(state_fn):
-        try:
-            state: Any = state_fn()
-            if isinstance(state, dict):
-                details += ":host=" + str(state.get("current_host") or "")
-                details += ":session_cookie=" + ("present" if state.get("session_cookie_present") else "absent")
-        except Exception as exc:
-            logger.debug("browser flow session diagnostic ignored: %s", exc)
-    if "chatgpt_context_unavailable" in last_error_marker:
-        code = "browser_chatgpt_context_unavailable"
-    elif last_status == 429:
-        code = "browser_session_rate_limited"
-    elif last_status >= 500:
-        code = "browser_session_unavailable"
-    elif last_status and last_status != 200:
-        code = "browser_session_http_error"
-    elif last_fetch_error and not last_status:
-        code = "browser_session_request_failed"
-    else:
-        code = "browser_session_access_token_missing"
-    raise BrowserRegistrationError(code, details)
+    details = _session_failure_details(
+        session,
+        last_status=last_status,
+        last_body_keys=last_body_keys,
+        attempts=attempts,
+        last_fetch_error=last_fetch_error,
+    )
+    raise BrowserRegistrationError(_session_failure_code(last_error_marker, last_status, last_fetch_error), details)
 
 
 def _browser_diagnostics(page: Any, driver: str) -> dict[str, Any]:

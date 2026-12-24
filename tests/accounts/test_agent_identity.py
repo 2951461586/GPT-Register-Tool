@@ -2,7 +2,6 @@ import base64
 import json
 import tempfile
 import time
-import unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,7 +20,7 @@ def _jwt(claims):
     return f"{encode({'alg': 'none'})}.{encode(claims)}.signature"
 
 
-class AgentIdentityTests(unittest.TestCase):
+class TestAgentIdentityTests:
     def test_create_agent_identity_builds_valid_sub2api_payload_without_retaining_at(self):
         access_token = _jwt(
             {
@@ -58,15 +57,15 @@ class AgentIdentityTests(unittest.TestCase):
         with patch.object(agent_identity, "_create_agent_registration_session", return_value=FakeSession()):
             result = agent_identity.create_agent_identity({"access_token": access_token})
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["data"]["auth_mode"], "agent_identity")
-        self.assertEqual(result["data"]["agent_identity"]["agent_runtime_id"], "runtime-free")
-        self.assertEqual(result["data"]["agent_identity"]["account_id"], "acct-free")
-        self.assertTrue(agent_identity.validate_agent_identity(result["data"])["ok"])
-        self.assertEqual(captured["headers"]["Authorization"], f"Bearer {access_token}")
-        self.assertNotIn("capabilities", captured["json"])
-        self.assertNotIn("ttl", captured["json"])
-        self.assertNotIn(access_token, json.dumps(result))
+        assert result["ok"]
+        assert result["data"]["auth_mode"] == "agent_identity"
+        assert result["data"]["agent_identity"]["agent_runtime_id"] == "runtime-free"
+        assert result["data"]["agent_identity"]["account_id"] == "acct-free"
+        assert agent_identity.validate_agent_identity(result["data"])["ok"]
+        assert captured["headers"]["Authorization"] == f"Bearer {access_token}"
+        assert "capabilities" not in captured["json"]
+        assert "ttl" not in captured["json"]
+        assert access_token not in json.dumps(result)
 
     def test_agent_identity_round_trip_uses_dedicated_file(self):
         private_key = agent_identity.Ed25519PrivateKey.generate()
@@ -91,12 +90,12 @@ class AgentIdentityTests(unittest.TestCase):
             written = agent_identity.write_agent_identity(data, export_dir=directory)
             loaded = agent_identity.load_agent_identity("free@example.com", export_dir=directory)
 
-            self.assertTrue(written["ok"])
-            self.assertTrue(loaded["ok"])
-            self.assertEqual(Path(written["path"]).name, "agent-free@example.com.json")
-            self.assertEqual(loaded["data"]["agent_identity"]["agent_runtime_id"], "runtime-free")
-            self.assertEqual(loaded["data"]["auth_mode"], "agent_identity")
-            self.assertNotIn("task_id", loaded["data"]["agent_identity"])
+            assert written["ok"]
+            assert loaded["ok"]
+            assert Path(written["path"]).name == "agent-free@example.com.json"
+            assert loaded["data"]["agent_identity"]["agent_runtime_id"] == "runtime-free"
+            assert loaded["data"]["auth_mode"] == "agent_identity"
+            assert "task_id" not in loaded["data"]["agent_identity"]
 
     def test_provision_agent_identity_persists_new_identity(self):
         auth_json = {
@@ -130,11 +129,11 @@ class AgentIdentityTests(unittest.TestCase):
         ):
             result = agent_identity.provision_agent_identity(source)
 
-        self.assertTrue(result["ok"])
-        self.assertFalse(result["reused"])
-        self.assertEqual(result["path"], "agent.json")
+        assert result["ok"]
+        assert not result["reused"]
+        assert result["path"] == "agent.json"
         created.assert_called_once()
-        self.assertNotIn("task_id", auth_json["agent_identity"])
+        assert "task_id" not in auth_json["agent_identity"]
         register_task.assert_not_called()
         written.assert_called_once_with(auth_json, export_dir="")
 
@@ -164,9 +163,9 @@ class AgentIdentityTests(unittest.TestCase):
         ):
             result = agent_identity.provision_agent_identity({"access_token": "header.payload.signature"})
 
-        self.assertTrue(result["ok"])
-        self.assertTrue(result["reused"])
-        self.assertEqual(result["data"]["agent_identity"]["agent_runtime_id"], "runtime-stale")
+        assert result["ok"]
+        assert result["reused"]
+        assert result["data"]["agent_identity"]["agent_runtime_id"] == "runtime-stale"
         register_task.assert_not_called()
         created.assert_not_called()
 
@@ -203,8 +202,8 @@ class AgentIdentityTests(unittest.TestCase):
         with patch.object(agent_identity.curl_requests, "post", return_value=FakeResponse()):
             result = agent_identity.register_agent_identity_task(auth_json, disposable_canary=True)
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["task_id"], "task-encrypted")
+        assert result["ok"]
+        assert result["task_id"] == "task-encrypted"
 
     def test_agent_assertion_signs_runtime_task_and_timestamp(self):
         private_key = agent_identity.Ed25519PrivateKey.generate()
@@ -229,7 +228,7 @@ class AgentIdentityTests(unittest.TestCase):
             timestamp="2026-07-23T00:00:00Z",
         )
 
-        self.assertTrue(result["ok"])
+        assert result["ok"]
         encoded = result["authorization"].split(" ", 1)[1]
         envelope = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
         signature = base64.b64decode(envelope["signature"])
@@ -239,14 +238,11 @@ class AgentIdentityTests(unittest.TestCase):
         )
 
     def test_agent_identity_task_and_probe_require_disposable_canary(self):
-        self.assertEqual(
-            agent_identity.register_agent_identity_task({})["error"],
-            "agent_task_registration_requires_disposable_canary",
+        assert (
+            agent_identity.register_agent_identity_task({})["error"]
+            == "agent_task_registration_requires_disposable_canary"
         )
-        self.assertEqual(
-            agent_identity.probe_agent_identity({})["error"],
-            "agent_identity_probe_requires_disposable_canary",
-        )
+        assert agent_identity.probe_agent_identity({})["error"] == "agent_identity_probe_requires_disposable_canary"
 
     def test_disposable_canary_probe_registers_ephemeral_task(self):
         private_key = agent_identity.Ed25519PrivateKey.generate()
@@ -277,12 +273,12 @@ class AgentIdentityTests(unittest.TestCase):
         ):
             result = agent_identity.probe_agent_identity(auth_json, disposable_canary=True)
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["event"], "response.completed")
-        self.assertTrue(result["consumed"])
+        assert result["ok"]
+        assert result["event"] == "response.completed"
+        assert result["consumed"]
         register_task.assert_called_once()
-        self.assertTrue(register_task.call_args.kwargs["disposable_canary"])
-        self.assertEqual(post.call_args.kwargs["json"]["reasoning"]["summary"], "auto")
+        assert register_task.call_args.kwargs["disposable_canary"]
+        assert post.call_args.kwargs["json"]["reasoning"]["summary"] == "auto"
 
     def test_agent_identity_probe_surfaces_nested_api_error(self):
         private_key = agent_identity.Ed25519PrivateKey.generate()
@@ -318,9 +314,9 @@ class AgentIdentityTests(unittest.TestCase):
         ):
             result = agent_identity.probe_agent_identity(auth_json, disposable_canary=True)
 
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["error"], "agent_identity_probe_http_400")
-        self.assertEqual(result["message"], "invalid reasoning summary")
+        assert not result["ok"]
+        assert result["error"] == "agent_identity_probe_http_400"
+        assert result["message"] == "invalid reasoning summary"
 
     def test_rebuild_uses_codex_rt_then_chatgpt_session_before_stored_at(self):
         source = {"email": "free@example.com", "access_token": "stored.at.token"}
@@ -337,7 +333,7 @@ class AgentIdentityTests(unittest.TestCase):
                 return {"ok": False, "error": "agent_registration_http_401"}
             if token == "chatgpt.session.token":
                 return {"ok": True, "data": identity}
-            self.fail("stored AT must not be attempted after session succeeds")
+            raise AssertionError("stored AT must not be attempted after session succeeds")
 
         with (
             patch.object(agent_identity, "_refresh_agent_identity_codex_rt", return_value=(codex_source, "")),
@@ -355,10 +351,10 @@ class AgentIdentityTests(unittest.TestCase):
         ):
             result = agent_identity.rebuild_agent_identity(source_data=source)
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["token_source"], "chatgpt_session")
-        self.assertEqual([item["source"] for item in result["attempts"]], ["codex_rt", "chatgpt_session"])
-        self.assertEqual(created.call_count, 2)
+        assert result["ok"]
+        assert result["token_source"] == "chatgpt_session"
+        assert [item["source"] for item in result["attempts"]] == ["codex_rt", "chatgpt_session"]
+        assert created.call_count == 2
 
     def test_auto_mode_prefers_agent_identity_for_free_account(self):
         auth_json = {
@@ -409,9 +405,9 @@ class AgentIdentityTests(unittest.TestCase):
         ):
             result = sub2api_import._prepare_sub2api_import_data("free@example.com", auth_mode="auto")
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["auth_mode"], "agent_identity")
-        self.assertEqual(result["data"], auth_json)
+        assert result["ok"]
+        assert result["auth_mode"] == "agent_identity"
+        assert result["data"] == auth_json
         created.assert_called_once()
 
     def test_agent_identity_upload_only_verifies_remote_config(self):
@@ -446,10 +442,10 @@ class AgentIdentityTests(unittest.TestCase):
                 group_name="codex",
             )
 
-        self.assertTrue(result["ok"])
-        self.assertTrue(result["verification"]["ok"])
-        self.assertTrue(result["verification"]["structural_only"])
-        self.assertFalse(result["verification"]["execution_tested"])
+        assert result["ok"]
+        assert result["verification"]["ok"]
+        assert result["verification"]["structural_only"]
+        assert not result["verification"]["execution_tested"]
         tested.assert_not_called()
 
     def test_agent_identity_payload_is_preserved_and_named_from_nested_email(self):
@@ -466,8 +462,8 @@ class AgentIdentityTests(unittest.TestCase):
 
         payload = sub2api_import._build_sub2api_payload(token_data, group_ids=[7])
 
-        self.assertEqual(payload["name"], "free@example.com")
-        self.assertEqual(json.loads(payload["content"]), token_data)
+        assert payload["name"] == "free@example.com"
+        assert json.loads(payload["content"]) == token_data
 
     def test_sub2api_sse_test_requires_successful_final_event(self):
         class FakeResponse:
@@ -477,9 +473,9 @@ class AgentIdentityTests(unittest.TestCase):
         with patch.object(sub2api_import.curl_requests, "request", return_value=FakeResponse()):
             result = sub2api_import._request_sub2api_test("https://sub.example", "jwt-token", 42)
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["event"], "test_complete")
+        assert result["ok"]
+        assert result["event"] == "test_complete"
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

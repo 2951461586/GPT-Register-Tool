@@ -23,7 +23,6 @@ got shorter *and* nothing was lost.
 
 import io
 import json
-import unittest
 from contextlib import redirect_stdout
 from unittest.mock import Mock, patch
 
@@ -119,18 +118,18 @@ def _summary(keys=None, signals=None):
     }
 
 
-class CompactAuthDumpTextTests(unittest.TestCase):
+class TestCompactAuthDumpTextTests:
     """``compact_auth_dump_text`` -- a repeat is a marker, a change is a diff."""
 
-    def setUp(self):
+    def setup_method(self, method):
         auth_state._LAST_DUMP_TEXT.clear()
         auth_state._SEEN_DUMP_SHAPES.clear()
 
     def test_the_first_summary_for_a_stage_prints_in_full(self):
         text = auth_state.compact_auth_dump_text("after_otp_send", _summary())
 
-        self.assertIn("signup_mode", text)
-        self.assertIn("email_verification_mode", text)
+        assert "signup_mode" in text
+        assert "email_verification_mode" in text
 
     def test_an_identical_summary_collapses_to_a_marker(self):
         summary = _summary()
@@ -138,7 +137,7 @@ class CompactAuthDumpTextTests(unittest.TestCase):
 
         text = auth_state.compact_auth_dump_text("after_otp_send", summary)
 
-        self.assertEqual(text, "17 keys unchanged")
+        assert text == "17 keys unchanged"
 
     def test_a_reordered_key_list_is_not_a_change(self):
         """Same names, different order is not a shape change.
@@ -150,7 +149,7 @@ class CompactAuthDumpTextTests(unittest.TestCase):
 
         text = auth_state.compact_auth_dump_text("s", _summary(keys=["username", "signup_mode"]))
 
-        self.assertEqual(text, "2 keys unchanged")
+        assert text == "2 keys unchanged"
 
     def test_a_changed_summary_prints_only_what_moved(self):
         """The change *is* the signal: passwordless magic link vs email mode.
@@ -163,10 +162,10 @@ class CompactAuthDumpTextTests(unittest.TestCase):
 
         text = auth_state.compact_auth_dump_text("after_otp_send", magic_link)
 
-        self.assertTrue(text.startswith("changed: "), text)
-        self.assertIn("passwordless_login_magic_link_sent", text)
+        assert text.startswith("changed: "), text
+        assert "passwordless_login_magic_link_sent" in text
         # ``top_keys`` did not move, so it must not be reprinted.
-        self.assertNotIn("top_keys", text)
+        assert "top_keys" not in text
 
     def test_an_alternating_shape_still_names_the_keys_it_moved(self):
         """A single 13-key account among 17-key ones flips the cache *twice*.
@@ -194,19 +193,19 @@ class CompactAuthDumpTextTests(unittest.TestCase):
         out_again = auth_state.compact_auth_dump_text("after_signup_state", login)
 
         # First sighting of the 13-key shape: the diff carries the whole signal.
-        self.assertTrue(out.startswith("changed: {"), out)
-        self.assertLess(len(out), 400, out)
-        self.assertIn("passwordless_login_magic_link_sent", out)
+        assert out.startswith("changed: {"), out
+        assert len(out) < 400, out
+        assert "passwordless_login_magic_link_sent" in out
 
         # Round trips keep the marker *and* the names, so the log stays walkable.
         for text, key in (
             (back, "passwordless_login_magic_link_sent"),
             (out_again, "passwordless_login_magic_link_sent"),
         ):
-            self.assertIn("(seen before)", text)
-            self.assertIn(key, text)
-        self.assertIn('"added"', back)
-        self.assertIn('"removed"', out_again)
+            assert "(seen before)" in text
+            assert key in text
+        assert '"added"' in back
+        assert '"removed"' in out_again
 
     def test_a_seen_before_line_stays_bounded(self):
         """P2-1 的代价必须可量化：一行最多与首个 diff 同量级，不是全文重印。"""
@@ -215,13 +214,13 @@ class CompactAuthDumpTextTests(unittest.TestCase):
 
         back = auth_state.compact_auth_dump_text("s", _summary(keys=_SIGNUP_KEYS))
 
-        self.assertIn("(seen before)", back)
+        assert "(seen before)" in back
         # 同时钉住「带了 diff」——只断言长度的话，裸计数那一版也会通过。
-        self.assertIn('"added"', back)
-        self.assertIn("passwordless_login_magic_link_sent", back)
-        self.assertLess(len(back), 400, back)
+        assert '"added"' in back
+        assert "passwordless_login_magic_link_sent" in back
+        assert len(back) < 400, back
         # The full summary it replaced is an order of magnitude longer.
-        self.assertGreater(len(json.dumps(_summary(keys=_SIGNUP_KEYS), ensure_ascii=False)), 700)
+        assert len(json.dumps(_summary(keys=_SIGNUP_KEYS), ensure_ascii=False)) > 700
 
     def test_a_shape_never_seen_before_still_prints_its_diff(self):
         """The seen-before shortcut must not swallow a genuinely new shape."""
@@ -229,8 +228,8 @@ class CompactAuthDumpTextTests(unittest.TestCase):
 
         text = auth_state.compact_auth_dump_text("s", _summary(keys=_LOGIN_KEYS))
 
-        self.assertTrue(text.startswith("changed: {"), text)
-        self.assertIn("passwordless_login_magic_link_sent", text)
+        assert text.startswith("changed: {"), text
+        assert "passwordless_login_magic_link_sent" in text
 
     def test_a_changed_signal_length_counts_as_a_change(self):
         """Values are redacted to a length, so the length *is* the observation."""
@@ -239,7 +238,7 @@ class CompactAuthDumpTextTests(unittest.TestCase):
 
         text = auth_state.compact_auth_dump_text("s", shifted)
 
-        self.assertIn("len=34", text)
+        assert "len=34" in text
 
     def test_each_stage_tracks_its_own_summary(self):
         """Otherwise the two stages would alternate and never collapse."""
@@ -251,14 +250,14 @@ class CompactAuthDumpTextTests(unittest.TestCase):
         again_signup = auth_state.compact_auth_dump_text("after_signup_state", signup)
         again_otp = auth_state.compact_auth_dump_text("after_otp_send", otp)
 
-        self.assertEqual(again_signup, "17 keys unchanged")
-        self.assertEqual(again_otp, "16 keys unchanged")
+        assert again_signup == "17 keys unchanged"
+        assert again_otp == "16 keys unchanged"
 
     def test_a_non_dict_passes_through(self):
-        self.assertEqual(auth_state.compact_auth_dump_text("s", "raw"), "raw")
+        assert auth_state.compact_auth_dump_text("s", "raw") == "raw"
 
 
-class DumpKeyDiffTests(unittest.TestCase):
+class TestDumpKeyDiffTests:
     """``_dump_key_diff`` -- the diff must be complete, not merely short.
 
     A diff that drops "this key disappeared" is worse than the full reprint it
@@ -269,7 +268,7 @@ class DumpKeyDiffTests(unittest.TestCase):
     def test_only_the_moved_keys_are_reported(self):
         diff = auth_state._dump_key_diff({"a": 1, "b": 2, "c": 3}, {"a": 1, "b": 9, "c": 3})
 
-        self.assertEqual({"b": 9}, diff)
+        assert {"b": 9} == diff
 
     def test_a_list_reports_added_and_removed_names(self):
         diff = auth_state._dump_key_diff(
@@ -277,15 +276,14 @@ class DumpKeyDiffTests(unittest.TestCase):
             {"client_auth_session_keys": ["passwordless_login_magic_link_sent", "session_id"]},
         )
 
-        self.assertEqual(
+        assert (
             {
                 "client_auth_session_keys": {
                     "added": ["passwordless_login_magic_link_sent"],
                     "removed": ["email_verification_mode"],
                 }
-            },
-            diff,
-        )
+            }
+        ) == (diff)
 
     def test_a_vanished_key_reports_none_not_absence(self):
         diff = auth_state._dump_key_diff(
@@ -293,31 +291,30 @@ class DumpKeyDiffTests(unittest.TestCase):
             {"signals": {}},
         )
 
-        self.assertEqual({"signals": {"client_auth_session.email_verification_mode": None}}, diff)
+        assert {"signals": {"client_auth_session.email_verification_mode": None}} == diff
 
     def test_nested_dicts_diff_in_place(self):
         diff = auth_state._dump_key_diff({"signals": {"x": 1, "y": 2}}, {"signals": {"x": 1, "y": 3}})
 
-        self.assertEqual({"signals": {"y": 3}}, diff)
+        assert {"signals": {"y": 3}} == diff
 
     def test_an_unchanged_summary_diffs_to_nothing(self):
-        self.assertEqual({}, auth_state._dump_key_diff({"a": 1}, {"a": 1}))
+        assert {} == auth_state._dump_key_diff({"a": 1}, {"a": 1})
 
     def test_a_reordered_list_diffs_to_nothing(self):
         """Order is not shape, so an empty added/removed pair is not a diff."""
-        self.assertEqual(
-            {},
+        assert ({}) == (
             auth_state._dump_key_diff(
                 {"client_auth_session_keys": ["b", "a"]},
                 {"client_auth_session_keys": ["a", "b"]},
-            ),
+            )
         )
 
 
-class DumpPrintWiringTests(unittest.TestCase):
+class TestDumpPrintWiringTests:
     """The *printed* line is compact; the *returned* summary is not."""
 
-    def setUp(self):
+    def setup_method(self, method):
         auth_state._LAST_DUMP_TEXT.clear()
         auth_state._SEEN_DUMP_SHAPES.clear()
 
@@ -344,9 +341,9 @@ class DumpPrintWiringTests(unittest.TestCase):
         _, first = self._dump(body)
         _, second = self._dump(body)
 
-        self.assertIn("signup_mode", first)
-        self.assertIn("unchanged", second)
-        self.assertNotIn("signup_mode", second)
+        assert "signup_mode" in first
+        assert "unchanged" in second
+        assert "signup_mode" not in second
 
     def test_the_printed_line_is_never_silently_truncated(self):
         """The observed max grew to ~1290 chars with the 2026-10-06 discriminator
@@ -358,23 +355,23 @@ class DumpPrintWiringTests(unittest.TestCase):
         """
         body = self._body(extra_signals=2)
         full = json.dumps(auth_state.auth_dump_summary(body), ensure_ascii=False)
-        self.assertGreater(len(full), 1200, "probe is outside the discriminating region")
-        self.assertLess(len(full), 1600, "probe would be cut by the new cap too")
+        assert len(full) > 1200, "probe is outside the discriminating region"
+        assert len(full) < 1600, "probe would be cut by the new cap too"
 
         _, printed = self._dump(body)
 
-        self.assertNotIn("unchanged", printed)
-        self.assertTrue(printed.rstrip().endswith("}"), printed[-90:])
+        assert "unchanged" not in printed
+        assert printed.rstrip().endswith("}"), printed[-90:]
 
     def test_the_caller_still_gets_the_uncompacted_summary(self):
         """Compaction is a printing concern; the seam keeps its contract."""
         summary, _ = self._dump(self._body())
 
-        self.assertIn("signup_mode", summary["client_auth_session_keys"])
-        self.assertIn("client_auth_session.session_id", summary["signals"])
+        assert "signup_mode" in summary["client_auth_session_keys"]
+        assert "client_auth_session.session_id" in summary["signals"]
 
 
-class DumpFailureDiagnosticsTests(unittest.TestCase):
+class TestDumpFailureDiagnosticsTests:
     """A non-200 dump used to print the status code and nothing else.
 
     Measured 2026-09-14: a dead-end account's relogin printed
@@ -383,7 +380,7 @@ class DumpFailureDiagnosticsTests(unittest.TestCase):
     indistinguishable -- exactly the case the dump exists to explain.
     """
 
-    def setUp(self):
+    def setup_method(self, method):
         auth_state._LAST_DUMP_TEXT.clear()
         auth_state._SEEN_DUMP_SHAPES.clear()
 
@@ -406,32 +403,32 @@ class DumpFailureDiagnosticsTests(unittest.TestCase):
         """For a Cloudflare block page, *what* came back is the diagnosis."""
         _, printed = self._dump_response(404, text="<html>Just a moment...</html>")
 
-        self.assertIn("404", printed)
-        self.assertIn("Just a moment", printed)
+        assert "404" in printed
+        assert "Just a moment" in printed
 
     def test_a_json_failure_prints_key_names_only(self):
         """The values are not needed to act on it; the keys are."""
         _, printed = self._dump_response(404, body={"detail": "Not Found", "request_id": "r-1"})
 
-        self.assertIn("body_keys=", printed)
-        self.assertIn("detail", printed)
-        self.assertNotIn("Not Found", printed)
+        assert "body_keys=" in printed
+        assert "detail" in printed
+        assert "Not Found" not in printed
 
     def test_an_empty_failure_body_says_so(self):
         """``<empty>`` must be distinguishable from a page that had content."""
         _, printed = self._dump_response(404, text="")
 
-        self.assertIn("body=<empty>", printed)
+        assert "body=<empty>" in printed
 
     def test_the_failure_body_does_not_leak_into_the_200_path(self):
         """Negative control: the success path keeps its exact contract."""
         _, printed = self._dump_response(200, body={"checksum": "c", "session_id": "s", "client_auth_session": {}})
 
-        self.assertNotIn("body=", printed)
-        self.assertNotIn("body_keys=", printed)
+        assert "body=" not in printed
+        assert "body_keys=" not in printed
 
 
-class CreateAccountResponseLineTests(unittest.TestCase):
+class TestCreateAccountResponseLineTests:
     """``_create_account_response_line`` -- same budget, spent on the decision."""
 
     def _line(self, status, data):
@@ -440,25 +437,25 @@ class CreateAccountResponseLineTests(unittest.TestCase):
     def test_a_success_names_the_landing_instead_of_dumping_it_twice(self):
         line = self._line(200, _SUCCESS_200)
 
-        self.assertIn("page.type=external_url", line)
-        self.assertIn(f"continue_url={_CALLBACK}", line)
-        self.assertNotIn("page.payload", line)
-        self.assertLess(len(line), 200)
+        assert "page.type=external_url" in line
+        assert f"continue_url={_CALLBACK}" in line
+        assert "page.payload" not in line
+        assert len(line) < 200
 
     def test_a_success_does_not_log_the_single_use_oauth_code(self):
         """The query string is a one-shot code, not a signal -- and it is huge."""
         line = self._line(200, _SUCCESS_200)
 
-        self.assertNotIn(_CODE, line)
-        self.assertNotIn("scope=openid", line)
+        assert _CODE not in line
+        assert "scope=openid" not in line
 
     def test_a_failure_still_prints_the_raw_body(self):
         """The recovery object lives past the 300-char mark; that is why 600 exists."""
         line = self._line(400, _user_already_exists_400())
 
-        self.assertIn("continue_to_login", line)
-        self.assertIn("user_already_exists", line)
-        self.assertLessEqual(len(line), 600)
+        assert "continue_to_login" in line
+        assert "user_already_exists" in line
+        assert len(line) <= 600
 
     def test_an_unrecognised_success_falls_back_to_the_raw_body(self):
         """Better a long line than one that says nothing about the landing."""
@@ -466,19 +463,19 @@ class CreateAccountResponseLineTests(unittest.TestCase):
 
         line = self._line(200, data)
 
-        self.assertEqual(line, json.dumps(data, ensure_ascii=False)[:600])
+        assert line == json.dumps(data, ensure_ascii=False)[:600]
 
     def test_a_success_that_also_carries_an_error_reports_it(self):
         data = {"page": {"type": "external_url"}, "error": {"code": "boom"}}
 
         line = self._line(200, data)
 
-        self.assertIn("boom", line)
+        assert "boom" in line
 
     def test_a_non_dict_body_is_dumped_raw(self):
         line = self._line(200, ["not", "a", "dict"])
 
-        self.assertEqual(line, json.dumps(["not", "a", "dict"], ensure_ascii=False)[:600])
+        assert line == json.dumps(["not", "a", "dict"], ensure_ascii=False)[:600]
 
     def test_the_sanitizer_is_applied_on_every_path(self):
         """Both branches are operator-visible, so both must be redacted."""
@@ -491,8 +488,8 @@ class CreateAccountResponseLineTests(unittest.TestCase):
         registration_handlers._create_account_response_line(200, _SUCCESS_200, spy)
         registration_handlers._create_account_response_line(400, _user_already_exists_400(), spy)
 
-        self.assertEqual(len(calls), 2)
+        assert len(calls) == 2
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

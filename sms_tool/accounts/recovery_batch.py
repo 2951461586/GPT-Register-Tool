@@ -130,6 +130,42 @@ def _heavy_lane_slots(max_workers: int) -> int:
     return max(1, min(max_workers - 1, max_workers * 3 // 4))
 
 
+def _liveness_snapshot_writer(accounts, ordered, run_id, deps):
+    """Per-batch snapshot path plus the writer closure the pool calls back into.
+
+    ``deps`` carries the caller's call-time ``account_recovery`` names so a test
+    patching them is still seen.
+    """
+    cfg, _local_quota_accounts, _proxy_pool_for, runtime_file = deps
+    snapshot_path = runtime_file(cfg, "account_liveness_batches") / f"{run_id}.json"
+
+    def persist_snapshot(*, terminal: bool = False) -> None:
+        _write_liveness_snapshot(snapshot_path, run_id, len(accounts), ordered, terminal=terminal)
+
+    return snapshot_path, persist_snapshot
+
+
+def _prepare_liveness_targets(emails, *, relogin_on_401: bool, proxy, deps):
+    """Accounts to probe plus the relogin proxy pool for this batch."""
+    cfg, local_quota_accounts, proxy_pool_for, _runtime_file = deps
+    if relogin_on_401:
+        _refresh_mailbox_quarantine_state()
+    accounts = local_quota_accounts(emails)
+    relogin_pool = proxy_pool_for(cfg, "relogin") if (relogin_on_401 and not proxy) else []
+    return accounts, relogin_pool
+
+
+def _liveness_slots(workers, account_count: int):
+    """Worker cap plus the heavy-lane semaphores the browser/relogin paths share."""
+    max_workers = max(1, min(int(workers or 1), 16, account_count or 1))
+    heavy_lane_slots = _heavy_lane_slots(max_workers)
+    return (
+        max_workers,
+        threading.BoundedSemaphore(heavy_lane_slots),
+        threading.BoundedSemaphore(heavy_lane_slots),
+    )
+
+
 def refresh_local_quota_statuses(
     emails: list[str] | None = None,
     workers: int = 4,
@@ -171,25 +207,17 @@ def refresh_local_quota_statuses(
         runtime_file,
     )
 
-    if relogin_on_401:
-        _refresh_mailbox_quarantine_state()
-    accounts = _local_quota_accounts(emails)
-    relogin_pool = proxy_pool_for(CFG, "relogin") if (relogin_on_401 and not proxy) else []
+    deps = (CFG, _local_quota_accounts, proxy_pool_for, runtime_file)
+    accounts, relogin_pool = _prepare_liveness_targets(emails, relogin_on_401=relogin_on_401, proxy=proxy, deps=deps)
     run_id = uuid.uuid4().hex
     _emit_account_batch_event(run_id, "batch_started", "running", total=len(accounts), detail="账号测活开始")
     # Liveness probe is a light GET; heavy 401 relogins and browser fallbacks use narrower semaphores.
-    max_workers = max(1, min(int(workers or 1), 16, len(accounts) or 1))
-    heavy_lane_slots = _heavy_lane_slots(max_workers)
-    browser_slots = threading.BoundedSemaphore(heavy_lane_slots)
-    relogin_slots = threading.BoundedSemaphore(heavy_lane_slots)
+    max_workers, browser_slots, relogin_slots = _liveness_slots(workers, len(accounts))
     batch_deadline = time.monotonic() + max(30, int(batch_timeout or 900))
     # OTP recovery gets its own budget bounded by batch_deadline rather than the single HTTP probe budget.
     relogin_budget = max(30, int(relogin_timeout or timeout or 300))
     ordered: list[dict[str, Any] | None] = [None] * len(accounts)
-    snapshot_path = runtime_file(CFG, "account_liveness_batches") / f"{run_id}.json"
-
-    def persist_snapshot(*, terminal: bool = False) -> None:
-        _write_liveness_snapshot(snapshot_path, run_id, len(accounts), ordered, terminal=terminal)
+    snapshot_path, persist_snapshot = _liveness_snapshot_writer(accounts, ordered, run_id, deps)
 
     def run(index: int, account: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         email = str(account.get("email") or "").strip()
@@ -272,14 +300,46 @@ def refresh_local_quota_statuses(
         )
         return index, result
 
+    return _finish_liveness_run(
+        accounts=accounts,
+        ordered=ordered,
+        run_id=run_id,
+        snapshot_path=snapshot_path,
+        run_fn=run,
+        persist_snapshot=persist_snapshot,
+        max_workers=max_workers,
+        batch_timeout=batch_timeout,
+        timed_out_health_result=_timed_out_health_result,
+        item_is_account_deactivated=_item_is_account_deactivated,
+        probe_is_token_invalid=_probe_is_token_invalid,
+        looks_account_deactivated=_looks_account_deactivated,
+    )
+
+
+def _finish_liveness_run(
+    *,
+    accounts,
+    ordered,
+    run_id,
+    snapshot_path,
+    run_fn,
+    persist_snapshot,
+    max_workers,
+    batch_timeout,
+    timed_out_health_result,
+    item_is_account_deactivated,
+    probe_is_token_invalid,
+    looks_account_deactivated,
+):
+    """Run the worker pool, persist the terminal snapshot and build the summary."""
     _execute_liveness_pool(
         accounts=accounts,
         ordered=ordered,
         max_workers=max_workers,
         batch_timeout=batch_timeout,
-        run_fn=run,
+        run_fn=run_fn,
         persist_snapshot_fn=persist_snapshot,
-        timed_out_health_result_fn=_timed_out_health_result,
+        timed_out_health_result_fn=timed_out_health_result,
     )
     results = [item for item in ordered if item is not None]
     persist_snapshot(terminal=True)
@@ -289,9 +349,9 @@ def refresh_local_quota_statuses(
         accounts=accounts,
         run_id=run_id,
         snapshot_path=snapshot_path,
-        item_is_account_deactivated=_item_is_account_deactivated,
-        probe_is_token_invalid=_probe_is_token_invalid,
-        looks_account_deactivated=_looks_account_deactivated,
+        item_is_account_deactivated=item_is_account_deactivated,
+        probe_is_token_invalid=probe_is_token_invalid,
+        looks_account_deactivated=looks_account_deactivated,
     )
 
 

@@ -47,6 +47,41 @@ def _register_batch_target_flags(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _register_mailbox_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--buy-remail-mailbox", action="store_true", help="Buy ReMail long-term mailbox before registration"
+    )
+    parser.add_argument(
+        "--buy-cfworker-mailbox", action="store_true", help="Use CF Worker temp mailboxes before registration"
+    )
+    parser.add_argument(
+        "--cfworker-domain", default=None, help="CF Worker mailbox domain, default cfworker_domain in config.json"
+    )
+    parser.add_argument(
+        "--buy-smailr-mailbox", action="store_true", help="Use Smailr disposable mailboxes before registration"
+    )
+    parser.add_argument(
+        "--smailr-domain", default=None, help="Smailr mailbox domain, default smailr.default_domain in config.json"
+    )
+    parser.add_argument(
+        "--remail-service-mode", choices=["code", "purchase"], default=None, help="ReMail service mode override"
+    )
+    parser.add_argument(
+        "--remail-supply", choices=["private_first", "public_only"], default=None, help="ReMail inventory policy"
+    )
+    parser.add_argument("--remail-email-suffix", default=None, help="ReMail mailbox domain suffix")
+    parser.add_argument("--remail-project-id", type=int, default=None, help="ReMail project ID")
+    parser.add_argument("--remail-product-id", type=int, default=None, help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--mailbox-file",
+        default=None,
+        help="Unified mailbox file: Graph, Gmail, ReMail, CFWorker, or iCloud receive URL",
+    )
+    parser.add_argument(
+        "--chatai-mailbox-file", default=None, help="Legacy mixed mailbox file: Chatai plus all unified mailbox formats"
+    )
+
+
 def register(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--desktop-ipc", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--desktop-serve", action="store_true", help=argparse.SUPPRESS)
@@ -84,38 +119,7 @@ def register(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--email-refresh-token", default=None, help="Mailbox refresh token")
     parser.add_argument("--email-access-token", default=None, help="Mailbox access token")
     parser.add_argument("--remail-token", default=None, help="ReMail service token; requires --email")
-    parser.add_argument(
-        "--buy-remail-mailbox", action="store_true", help="Buy ReMail long-term mailbox before registration"
-    )
-    parser.add_argument(
-        "--buy-cfworker-mailbox", action="store_true", help="Use CF Worker temp mailboxes before registration"
-    )
-    parser.add_argument(
-        "--cfworker-domain", default=None, help="CF Worker mailbox domain, default cfworker_domain in config.json"
-    )
-    parser.add_argument(
-        "--buy-smailr-mailbox", action="store_true", help="Use Smailr disposable mailboxes before registration"
-    )
-    parser.add_argument(
-        "--smailr-domain", default=None, help="Smailr mailbox domain, default smailr.default_domain in config.json"
-    )
-    parser.add_argument(
-        "--remail-service-mode", choices=["code", "purchase"], default=None, help="ReMail service mode override"
-    )
-    parser.add_argument(
-        "--remail-supply", choices=["private_first", "public_only"], default=None, help="ReMail inventory policy"
-    )
-    parser.add_argument("--remail-email-suffix", default=None, help="ReMail mailbox domain suffix")
-    parser.add_argument("--remail-project-id", type=int, default=None, help="ReMail project ID")
-    parser.add_argument("--remail-product-id", type=int, default=None, help=argparse.SUPPRESS)
-    parser.add_argument(
-        "--mailbox-file",
-        default=None,
-        help="Unified mailbox file: Graph, Gmail, ReMail, CFWorker, or iCloud receive URL",
-    )
-    parser.add_argument(
-        "--chatai-mailbox-file", default=None, help="Legacy mixed mailbox file: Chatai plus all unified mailbox formats"
-    )
+    _register_mailbox_flags(parser)
     parser.add_argument(
         "--phone-register", action="store_true", help="Register with phone number via SMSBower instead of email"
     )

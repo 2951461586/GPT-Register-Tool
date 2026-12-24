@@ -62,7 +62,7 @@ python -m sms_tool --generate-ba-link --at <ACCESS_TOKEN> \
   --promotion-proxy <JP/TH/VN> --require-ba-token
 ```
 
-通用支付链接提取（支持全部 15 种目录方式）：
+通用支付链接提取（支持全部 16 种目录方式；其中 `upi` 走进程内 `native_upi`，`team_trial` 走原生托管，其余 14 种走外部提链服务）：
 
 ```bash
 python -m sms_tool --generate-payment-link --payment-method paypal --at <ACCESS_TOKEN>

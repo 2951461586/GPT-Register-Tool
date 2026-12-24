@@ -458,6 +458,82 @@ def _probe_error_result(
     return result
 
 
+def _probe_methods_signal(
+    signal_reader: Any, *, access_token: str, context: dict[str, Any], checkout_proxy_text: str, timeout: Any
+) -> dict[str, Any]:
+    """Best-effort ``payment_methods_signal`` read; failures are silently empty."""
+    if not callable(signal_reader):
+        return {}
+    try:
+        raw_signal = signal_reader(
+            access_token=access_token,
+            auth_context=context,
+            proxy=checkout_proxy_text,
+            timeout=max(5, int(timeout or 45)),
+        )
+    except Exception:
+        return {}
+    return dict(raw_signal) if isinstance(raw_signal, Mapping) else {}
+
+
+def _create_probe_checkout(
+    wire: PaymentCapabilityTransport,
+    *,
+    fallback_transport: PaymentCapabilityTransport | None,
+    contract: CheckoutRequestContract,
+    access_token: str,
+    context: dict[str, Any],
+    checkout_proxy_text: str,
+    timeout: int,
+) -> tuple[Any, PaymentCapabilityTransport, bool]:
+    """Create the Checkout on ``wire``, falling back only on eligible failures.
+
+    A browser/external session can still open the Checkout the protocol
+    transport was refused. Only risk-block and transport failures fall through;
+    a deterministic contract error does not.
+    """
+    try:
+        checkout = wire.create_checkout(
+            contract,
+            access_token=access_token,
+            auth_context=context,
+            proxy=checkout_proxy_text,
+            timeout=timeout,
+        )
+        return checkout, wire, False
+    except CapabilityProbeError as primary_error:
+        if fallback_transport is None:
+            raise
+        if not _should_try_fallback(primary_error):
+            raise
+        checkout = fallback_transport.create_checkout(
+            contract,
+            access_token=access_token,
+            auth_context=context,
+            proxy=checkout_proxy_text,
+            timeout=timeout,
+        )
+        return checkout, fallback_transport, True
+
+
+def _capability_probe_base(method: str) -> dict[str, Any]:
+    """The failure-shaped result every early return of the probe spreads from."""
+    return {
+        "ok": False,
+        "operation": "payment_method_capability_probe",
+        "payment_method": method,
+        "status": "unknown",
+        "classification": "unknown",
+        "eligible": None,
+        "method_available": None,
+        "conclusive": False,
+        "retryable": False,
+        "error_stage": "",
+        "error_code": "",
+        "error": "",
+    }
+
+
 def payment_method_capability_probe(
     access_token: str,
     payment_method: str,
@@ -488,20 +564,7 @@ def payment_method_capability_probe(
 ) -> dict[str, Any]:
     """Create Checkout and call Stripe init, stopping before payment-method creation."""
     method = str(payment_method or "").strip().lower().replace("-", "_")
-    base = {
-        "ok": False,
-        "operation": "payment_method_capability_probe",
-        "payment_method": method,
-        "status": "unknown",
-        "classification": "unknown",
-        "eligible": None,
-        "method_available": None,
-        "conclusive": False,
-        "retryable": False,
-        "error_stage": "",
-        "error_code": "",
-        "error": "",
-    }
+    base = _capability_probe_base(method)
     if not str(access_token or "").strip():
         return {
             **base,
@@ -550,43 +613,22 @@ def payment_method_capability_probe(
             checkout_ui_mode=checkout_ui_mode,
         )
         wire: PaymentCapabilityTransport = transport or ChatGPTStripeCapabilityTransport()
-        if callable(signal_reader):
-            try:
-                raw_signal = signal_reader(
-                    access_token=str(access_token).strip(),
-                    auth_context=context,
-                    proxy=checkout_proxy_text,
-                    timeout=max(5, int(timeout or 45)),
-                )
-            except Exception:
-                raw_signal = {}
-            if isinstance(raw_signal, Mapping):
-                signal = dict(raw_signal)
-        try:
-            checkout = wire.create_checkout(
-                contract,
-                access_token=str(access_token).strip(),
-                auth_context=context,
-                proxy=checkout_proxy_text,
-                timeout=checkout_timeout,
-            )
-        except CapabilityProbeError as primary_error:
-            # A browser/external session can still open the Checkout the
-            # protocol transport was refused. Only risk-block and transport
-            # failures fall through; a deterministic contract error does not.
-            if fallback_transport is None:
-                raise
-            if not _should_try_fallback(primary_error):
-                raise
-            checkout = fallback_transport.create_checkout(
-                contract,
-                access_token=str(access_token).strip(),
-                auth_context=context,
-                proxy=checkout_proxy_text,
-                timeout=checkout_timeout,
-            )
-            wire = fallback_transport
-            fallback_used = True
+        signal = _probe_methods_signal(
+            signal_reader,
+            access_token=str(access_token).strip(),
+            context=context,
+            checkout_proxy_text=checkout_proxy_text,
+            timeout=timeout,
+        )
+        checkout, wire, fallback_used = _create_probe_checkout(
+            wire,
+            fallback_transport=fallback_transport,
+            contract=contract,
+            access_token=str(access_token).strip(),
+            context=context,
+            checkout_proxy_text=checkout_proxy_text,
+            timeout=checkout_timeout,
+        )
         init_payload, checkout_kind, evidence_sources = _probe_read_evidence(
             wire,
             contract,

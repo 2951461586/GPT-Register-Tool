@@ -1,12 +1,13 @@
 {
   "schema": "unittest_style.v1",
   "files": {
-    "accounts": 16,
-    "config": 7,
-    "mailbox": 12,
-    "payment": 26,
-    "proxy": 7,
-    "registration": 47,
-    "workbench": 12
+    "accounts": 9,
+    "config": 6,
+    "governance": 1,
+    "mailbox": 7,
+    "payment": 17,
+    "proxy": 5,
+    "registration": 33,
+    "workbench": 6
   }
 }

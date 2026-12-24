@@ -46,9 +46,12 @@ def _write(path: Path, payload, encoding: str = "utf-8") -> Path:
     return path
 
 
-#: The seven keys ``load_account_seed`` backfills from the SQLite record. Whenever
-#: a record is returned at all, **all seven land in the result** (empty string if
+#: The ten keys ``load_account_seed`` backfills from the SQLite record. Whenever
+#: a record is returned at all, **all ten land in the result** (empty string if
 #: the column was absent) -- so "seed contains nothing" never means ``{}``.
+#: The three ``mailbox_*`` columns joined on 2026-12-23: the inbox token lives
+#: only there (the session JSON's ``mailbox`` block has no token), and without
+#: them the relogin chain reported ``missing_mailbox`` for pool accounts.
 DEFAULT_KEYS = (
     "email",
     "access_token",
@@ -57,6 +60,9 @@ DEFAULT_KEYS = (
     "refresh_token",
     "registration_country",
     "batch_id",
+    "mailbox_provider",
+    "mailbox_source",
+    "mailbox_token",
 )
 EMPTY_DEFAULTS = {key: "" for key in DEFAULT_KEYS}
 

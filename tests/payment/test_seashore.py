@@ -349,15 +349,21 @@ def test_timeout_and_transport_errors_are_retryable():
 
 
 def test_registry_routes_enabled_seashore_method_to_the_adapter(monkeypatch):
+    """A seashore-enabled method on the ``extract_server`` adapter uses seashore.
+
+    ``upi`` left this path on 2026-12-23 (the ``native_upi`` adapter runs it
+    in-process again), so the example method is ``gopay`` -- the invariant under
+    test is the routing, not the method.
+    """
     calls = []
 
-    def fake_seashore(access_token, *, payment_method="upi", config=None, **_kwargs):
+    def fake_seashore(access_token, *, payment_method="gopay", config=None, **_kwargs):
         calls.append((access_token, payment_method, config.cdk if config else ""))
-        return {"ok": True, "status": "link_ready", "url": "https://pay.example.test/upi/1"}
+        return {"ok": True, "status": "link_ready", "url": "https://pay.example.test/gopay/1"}
 
     monkeypatch.setattr(pay_registry, "extract_link_via_seashore", fake_seashore)
     registry = pay_registry.build_default_payment_registry()
-    adapter = registry.get("upi")
+    adapter = registry.get("gopay")
 
     config = {
         "chatgpt": {},
@@ -366,15 +372,15 @@ def test_registry_routes_enabled_seashore_method_to_the_adapter(monkeypatch):
                 "enabled": True,
                 "api_base": "https://seashore.lol",
                 "cdk": "PBK-DEMO-0000",
-                "methods": ["upi"],
+                "methods": ["gopay"],
             }
         },
     }
     result = registry.execute_mapping(
-        PaymentRequest.create(payment_method="upi", access_token="at-1", runtime_config=config)
+        PaymentRequest.create(payment_method="gopay", access_token="at-1", runtime_config=config)
     )
-    assert result["url"] == "https://pay.example.test/upi/1"
-    assert calls == [("at-1", "upi", "PBK-DEMO-0000")]
+    assert result["url"] == "https://pay.example.test/gopay/1"
+    assert calls == [("at-1", "gopay", "PBK-DEMO-0000")]
 
 
 def test_registry_keeps_extract_server_when_seashore_is_disabled(monkeypatch):
@@ -391,17 +397,17 @@ def test_registry_keeps_extract_server_when_seashore_is_disabled(monkeypatch):
     monkeypatch.setattr(pay_registry, "extract_link_via_seashore", fake_seashore)
     monkeypatch.setattr(pay_registry, "extract_link_via_server", fake_extract_server)
     registry = pay_registry.build_default_payment_registry()
-    adapter = registry.get("upi")
+    adapter = registry.get("gopay")
 
     config = {
         "chatgpt": {},
         "protocol_payments": {
-            "seashore_server": {"enabled": False, "cdk": "PBK-DEMO-0000", "methods": ["upi"]},
+            "seashore_server": {"enabled": False, "cdk": "PBK-DEMO-0000", "methods": ["gopay"]},
             "extract_link_server": {"mode": "off"},
         },
     }
     result = registry.execute_mapping(
-        PaymentRequest.create(payment_method="upi", access_token="at-1", runtime_config=config)
+        PaymentRequest.create(payment_method="gopay", access_token="at-1", runtime_config=config)
     )
     assert called == {"seashore": False, "extract_server": False}
     assert result["ok"] is False

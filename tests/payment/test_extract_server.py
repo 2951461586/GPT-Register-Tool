@@ -200,7 +200,7 @@ class ExtractServerManagerRoutingTests(unittest.TestCase):
         }
         for method, url in (
             ("paypal", "https://www.paypal.com/agreements/approve?ba_token=BA-TEST"),
-            ("upi", "https://pay.openai.com/c/pay/cs_test_upi"),
+            ("kakao", "https://pay.openai.com/c/pay/cs_test_kakao"),
             ("pix", "https://checkout.example.test/pix/123"),
             ("direct_card", "https://chatgpt.com/checkout/openai_llc/oaics_test"),
         ):
@@ -264,7 +264,7 @@ class ExtractServerManagerRoutingTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmp,
             patch("sms_tool.pay_link.persistence._state_path", return_value=Path(tmp) / "runs.jsonl"),
         ):
-            result = manager.generate_payment_link("at-token", payment_method="upi", runtime_config=cfg)
+            result = manager.generate_payment_link("at-token", payment_method="pix", runtime_config=cfg)
         self.assertFalse(result["ok"])
         self.assertEqual(result["error_code"], "extract_server_disabled")
         self.assertEqual(result["manager_state"], "failed")

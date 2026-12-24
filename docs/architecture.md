@@ -31,8 +31,9 @@ export remain separate workflows.
 | `registration/result.py` | Shared result assembly | Success decisions |
 | `store/` | Persistence and domain facts | Provider side effects |
 | `accounts/account_recovery.py`, `codex/oauth.py` | Existing-account recovery and OAuth | Automatic new signup |
-| `payment_*`, `pay_link/`, `paypal/` | Payment planning and explicit execution | Mailbox purchasing or account signup |
-| `pay_link/` | The **registry** (`registry.py`) and shared extraction state machine (`core.py`, `extract_server.py`). All 15 catalog payment methods route through the unified `extract_server` adapter; legacy in-repo source extractors were retired. | Per-method in-repo source extractors or bypassing `payment_catalog` |
+| `payment_*`, `pay_link/`, `paypal/`, `upi_link/` | Payment planning and explicit execution | Mailbox purchasing or account signup |
+| `pay_link/` | The **registry** (`registry.py`) and shared extraction state machine (`core.py`, `extract_server.py`). Every catalog method routes through the registry: `extract_server` (or a seashore-enabled provider) for the regional/PayPal methods, `native_upi` for `upi` (in-process `sms_tool.upi_link`, restored 2026-12-23) and `team_trial_direct` for `team_trial`. | Per-method in-repo source extractors outside the registry, or bypassing `payment_catalog` |
+| `upi_link/` | In-process UPI protocol QR-link extraction (Checkout / Stripe / Sentinel / approve). Sentinel minting uses `sms_tool.sentinel`, not a vendored Node bridge. | Catalog dispatch (`pay_link`) or PayPal browser automation |
 
 ## Dependency Direction
 
@@ -209,13 +210,13 @@ above.
 <!-- ratchet-numbers:begin architecture -->
 | Measure | Value |
 | --- | --- |
-| Module-level cross-directory edges | 627 |
-| Directory pairs | 129 |
+| Module-level cross-directory edges | 687 |
+| Directory pairs | 137 |
 | Mutual pairs / minority-direction edges | 6 / 11 |
-| Delayed cross-directory edges | 322 |
-| Delayed imports in the package | 460 (baseline 460) |
-| Functions at or above 150 lines | 16 (frozen, `scripts/function_length_ratchet.py`) |
-| Claimed tracked `sms_tool` modules | 342 of 342 (0 unclaimed, 38 directory-map groups) |
+| Delayed cross-directory edges | 332 |
+| Delayed imports in the package | 475 (baseline 475) |
+| Functions at or above 150 lines | 0 (frozen, `scripts/function_length_ratchet.py`) |
+| Claimed tracked `sms_tool` modules | 368 of 368 (0 unclaimed, 38 directory-map groups) |
 <!-- ratchet-numbers:end architecture -->
 
 `tests/config/test_pilens_scope_config.py` pins the scope and the formatting
@@ -288,8 +289,9 @@ new account modules omit the redundant `account_` prefix; the retired
 removed; `tests/governance/test_sentinel_version_pin.py` pins the Sentinel
 native runtime asset (`sms_tool/sentinel/bundle.py` / `sms_tool/sentinel/native_ffi.py`)
 after retiring the Node.js runtime, the vendored UPI Sentinel bridge, and the legacy
-in-repo source payment extractors (all 15 catalog methods now route through
-`sms_tool/pay_link/extract_server.py`); and
+in-repo source payment extractors (14 of the 16 catalog methods route through
+`sms_tool/pay_link/extract_server.py`; `upi` runs in-process via `native_upi` in
+`sms_tool/upi_link` since 2026-12-23, and `team_trial` via `team_trial_direct`); and
 `tests/SmsWorkbench.Tests/NamespaceArchitectureTests.cs` pins WPF role-folder
 namespaces, cross-layer isolation, and uniform `ObservableObject` ViewModel
 inheritance.

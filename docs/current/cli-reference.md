@@ -90,6 +90,7 @@ are omitted.
 | `--one-click-scan` | — | Batch OAuth scan accounts for account_deactivated and add-phone/secondary phone verification |
 | `--one-click-sms` | — | Run Codex OAuth login for selected account(s), complete phone SMS verification, and store RT |
 | `--open-paypal-link` | — | Open saved PayPal payment link for --email |
+| `--paid-timeout` | value | Seconds to wait for UPI payment when --wait-paid is set (default 900) |
 | `--password` | value | Use a specific password |
 | `--payment-batch-id` | value | Batch ID; reused only together with --payment-resume-checkpoint |
 | `--payment-canary` | value | Limit a payment batch to the first N unique accounts |
@@ -152,6 +153,7 @@ are omitted.
 | `--remail-supply` | choices: `private_first`, `public_only` | ReMail inventory policy |
 | `--remail-token` | value | ReMail service token; requires --email |
 | `--require-ba-token` | — | Require a PayPal BA approve URL/token; fail instead of returning hosted fallback |
+| `--require-server-upi-mandate` | — | Verify the server returned the expected UPI mandate_options before continuing |
 | `--scan-deep-probe` | — | Allow --one-click-scan to run OAuth/email-OTP deep probing; default is AT probe-only |
 | `--scan-relogin-mode` | choices: `auto`, `web_session`, `codex_oauth` | Relogin mode for --one-click-scan --quota-auto-relogin; auto tries RT, web session, protocol email-OTP, then Codex OAuth |
 | `--seashore-quota` | — | Sign in to the Seashore publisher API with the configured CDK and print quota JSON |
@@ -186,5 +188,6 @@ are omitted.
 | `--team-workspace-name` | value | Workspace name for --payment-method team_trial hosted checkout (default: MyTeam) |
 | `--test-payment-proxies` | — | Probe checkout/approve/update proxy exits and print JSON |
 | `--view-inbox` | — | Fetch recent mailbox messages for --email/--session-file and print JSON |
+| `--wait-paid` | — | Keep the UPI checkout session open and poll until the QR is paid or timed out |
 | `--workers` | value | Concurrent workers for batch registration and account operations |
 | `-h`, `--help` | — | show this help message and exit |

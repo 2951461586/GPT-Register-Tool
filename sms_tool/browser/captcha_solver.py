@@ -322,6 +322,126 @@ def _accept_language_for_locale(locale_value: str | None) -> str:
     return "en-US,en;q=0.9"
 
 
+def _create_hcaptcha_bridge(tmpdir: str):
+    """Start the local /event + /result + /error bridge server inside ``tmpdir``."""
+    bridge_state: dict[str, Any] = {"events": [], "result": None, "error": None}
+    result_event = threading.Event()
+    error_event = threading.Event()
+
+    class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args: Any, **kwargs: Any):
+            super().__init__(*args, directory=tmpdir, **kwargs)
+
+        def log_message(self, fmt: str, *args: Any) -> None:
+            return
+
+        def _write_json(self, status: int, payload: dict) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self) -> None:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = 0
+            raw_body = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                payload = json.loads(raw_body.decode("utf-8") or "{}")
+            except Exception:
+                payload = {}
+            if self.path == "/event":
+                bridge_state["events"].append(payload)
+                self._write_json(200, {"ok": True})
+                return
+            if self.path == "/result":
+                bridge_state["result"] = payload
+                result_event.set()
+                self._write_json(200, {"ok": True})
+                return
+            if self.path == "/error":
+                bridge_state["error"] = payload
+                error_event.set()
+                self._write_json(200, {"ok": True})
+                return
+            self._write_json(404, {"error": "not found"})
+
+    class _BridgeServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    httpd = _BridgeServer(("127.0.0.1", 0), _QuietHandler)
+    server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    server_thread.start()
+    return httpd, bridge_state, result_event, error_event
+
+
+def _launch_hcaptcha_page(
+    sync_playwright, origin: str, site_key: str, rqdata: str, proxy: str, headless: bool, locale: str
+):
+    """Launch Chromium on the local bridge page and return ``(ctx, browser, page)``."""
+    playwright_ctx = sync_playwright().start()
+    launch_kwargs: dict[str, Any] = {
+        "headless": headless,
+        "args": ["--no-sandbox", "--disable-dev-shm-usage"],
+    }
+    pw_proxy = _playwright_proxy(proxy)
+    if pw_proxy:
+        launch_kwargs["proxy"] = pw_proxy
+    browser = playwright_ctx.chromium.launch(**launch_kwargs)
+    context = browser.new_context(
+        viewport={"width": 1280, "height": 960},
+        user_agent=(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+        ),
+        locale=locale or "en-US",
+        timezone_id="America/New_York",
+        extra_http_headers={"Accept-Language": _accept_language_for_locale(locale)},
+    )
+    page = context.new_page()
+    page.goto(f"{origin}/index.html", wait_until="domcontentloaded", timeout=60000)
+    return playwright_ctx, browser, page
+
+
+def _drain_hcaptcha_events(events: list[dict], logged_events: int, log: Callable[[str], None]) -> int:
+    """Log the bridge's diagnostic events and return the new cursor."""
+    while logged_events < len(events):
+        event = events[logged_events]
+        logged_events += 1
+        event_type = event.get("type") or "event"
+        tag = event.get("tag") or ""
+        if tag:
+            log(f"[captcha] invisible payload: {tag}")
+        elif event_type in ("frame_ready", "invisible_initialize", "invisible_execute"):
+            log(f"[captcha] invisible event: {event_type}")
+    return logged_events
+
+
+def _close_hcaptcha_resources(playwright_ctx, browser, page, httpd) -> None:
+    """Best-effort cleanup of the browser, Playwright context and bridge server."""
+    if page is not None:
+        try:
+            page.close()
+        except Exception as exc:
+            logger.debug("captcha solver cleanup/probe ignored: %s", exc)
+    if browser is not None:
+        try:
+            browser.close()
+        except Exception as exc:
+            logger.debug("captcha solver cleanup/probe ignored: %s", exc)
+    if playwright_ctx is not None:
+        try:
+            playwright_ctx.stop()
+        except Exception as exc:
+            logger.debug("captcha solver cleanup/probe ignored: %s", exc)
+    httpd.shutdown()
+    httpd.server_close()
+
+
 def _solve_hcaptcha(
     *,
     site_key: str,
@@ -346,58 +466,9 @@ def _solve_hcaptcha(
         raise CaptchaError("playwright is required for hCaptcha solving: pip install playwright")
 
     with tempfile.TemporaryDirectory(prefix="hcaptcha-bridge-") as tmpdir:
-        bridge_state: dict[str, Any] = {"events": [], "result": None, "error": None}
-        result_event = threading.Event()
-        error_event = threading.Event()
-
-        class _QuietHandler(http.server.SimpleHTTPRequestHandler):
-            def __init__(self, *args: Any, **kwargs: Any):
-                super().__init__(*args, directory=tmpdir, **kwargs)
-
-            def log_message(self, fmt: str, *args: Any) -> None:
-                return
-
-            def _write_json(self, status: int, payload: dict) -> None:
-                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def do_POST(self) -> None:
-                try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                except ValueError:
-                    length = 0
-                raw_body = self.rfile.read(length) if length > 0 else b"{}"
-                try:
-                    payload = json.loads(raw_body.decode("utf-8") or "{}")
-                except Exception:
-                    payload = {}
-                if self.path == "/event":
-                    bridge_state["events"].append(payload)
-                    self._write_json(200, {"ok": True})
-                    return
-                if self.path == "/result":
-                    bridge_state["result"] = payload
-                    result_event.set()
-                    self._write_json(200, {"ok": True})
-                    return
-                if self.path == "/error":
-                    bridge_state["error"] = payload
-                    error_event.set()
-                    self._write_json(200, {"ok": True})
-                    return
-                self._write_json(404, {"error": "not found"})
-
-        class _BridgeServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
-            allow_reuse_address = True
-            daemon_threads = True
-
-        httpd = _BridgeServer(("127.0.0.1", 0), _QuietHandler)
-        port = httpd.server_address[1]
-        origin = f"http://127.0.0.1:{port}"
+        log(f"[captcha] hCaptcha solver site_key={site_key[:16]} headless={headless}")
+        httpd, bridge_state, result_event, error_event = _create_hcaptcha_bridge(tmpdir)
+        origin = f"http://127.0.0.1:{httpd.server_address[1]}"
         frame_id = str(uuid.uuid4())
         wrapper_url = _build_hcaptcha_bridge_url(invisible=True, frame_id=frame_id, origin=origin)
         html = _build_hcaptcha_bridge_html(
@@ -407,52 +478,21 @@ def _solve_hcaptcha(
             rqdata=rqdata,
             locale=locale,
         )
+        # pi-lens-ignore: unchecked-throwing-call-python
         with open(os.path.join(tmpdir, "index.html"), "w", encoding="utf-8") as f:
             f.write(html)
-
-        server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-        server_thread.start()
 
         playwright_ctx = None
         browser = None
         page = None
         try:
-            log(f"[captcha] hCaptcha solver site_key={site_key[:16]} headless={headless}")
-            playwright_ctx = sync_playwright().start()
-            launch_kwargs: dict[str, Any] = {
-                "headless": headless,
-                "args": ["--no-sandbox", "--disable-dev-shm-usage"],
-            }
-            pw_proxy = _playwright_proxy(proxy)
-            if pw_proxy:
-                launch_kwargs["proxy"] = pw_proxy
-            browser = playwright_ctx.chromium.launch(**launch_kwargs)
-            context = browser.new_context(
-                viewport={"width": 1280, "height": 960},
-                user_agent=(
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
-                ),
-                locale=locale or "en-US",
-                timezone_id="America/New_York",
-                extra_http_headers={"Accept-Language": _accept_language_for_locale(locale)},
+            playwright_ctx, browser, page = _launch_hcaptcha_page(
+                sync_playwright, origin, site_key, rqdata, proxy, headless, locale
             )
-            page = context.new_page()
-            page.goto(f"{origin}/index.html", wait_until="domcontentloaded", timeout=60000)
-
             deadline = time.time() + timeout_ms / 1000
             logged_events = 0
             while time.time() < deadline:
-                events = bridge_state["events"]
-                while logged_events < len(events):
-                    event = events[logged_events]
-                    logged_events += 1
-                    event_type = event.get("type") or "event"
-                    tag = event.get("tag") or ""
-                    if tag:
-                        log(f"[captcha] invisible payload: {tag}")
-                    elif event_type in ("frame_ready", "invisible_initialize", "invisible_execute"):
-                        log(f"[captcha] invisible event: {event_type}")
+                logged_events = _drain_hcaptcha_events(bridge_state["events"], logged_events, log)
                 if result_event.wait(timeout=1):
                     result = bridge_state.get("result") or {}
                     token = str(result.get("response") or "")
@@ -466,23 +506,7 @@ def _solve_hcaptcha(
                     raise CaptchaError(f"hCaptcha error: {str(err)[:240]}")
             raise CaptchaError(f"hCaptcha timeout ({timeout_ms // 1000}s)")
         finally:
-            if page is not None:
-                try:
-                    page.close()
-                except Exception as exc:
-                    logger.debug("captcha solver cleanup/probe ignored: %s", exc)
-            if browser is not None:
-                try:
-                    browser.close()
-                except Exception as exc:
-                    logger.debug("captcha solver cleanup/probe ignored: %s", exc)
-            if playwright_ctx is not None:
-                try:
-                    playwright_ctx.stop()
-                except Exception as exc:
-                    logger.debug("captcha solver cleanup/probe ignored: %s", exc)
-            httpd.shutdown()
-            httpd.server_close()
+            _close_hcaptcha_resources(playwright_ctx, browser, page, httpd)
 
 
 # ──────────────────────────── reCAPTCHA solver ────────────────────────────
@@ -539,6 +563,7 @@ def _solve_recaptcha(
 
     with tempfile.TemporaryDirectory(prefix="recaptcha-bridge-") as tmpdir:
         html_path = os.path.join(tmpdir, "index.html")
+        # pi-lens-ignore: unchecked-throwing-call-python
         with open(html_path, "w", encoding="utf-8") as f:
             f.write(html_content)
 
@@ -606,6 +631,81 @@ class CaptchaError(Exception):
     """Raised when CAPTCHA solving fails."""
 
 
+def _recaptcha_close(playwright_ctx, browser, context, page) -> None:
+    """Best-effort cleanup for the reCAPTCHA Playwright objects."""
+    if page is not None:
+        try:
+            page.close()
+        except Exception as exc:
+            logger.debug("captcha solver cleanup/probe ignored: %s", exc)
+    if context is not None:
+        try:
+            context.close()
+        except Exception as exc:
+            logger.debug("captcha solver cleanup/probe ignored: %s", exc)
+    if browser is not None:
+        try:
+            browser.close()
+        except Exception as exc:
+            logger.debug("captcha solver cleanup/probe ignored: %s", exc)
+    if playwright_ctx is not None:
+        try:
+            playwright_ctx.stop()
+        except Exception as exc:
+            logger.debug("captcha solver cleanup/probe ignored: %s", exc)
+
+
+def _recaptcha_inject_cookies(context, cookies) -> None:
+    """Add ``.paypal.com`` cookies from the caller's HTTP session (best effort)."""
+    if not cookies:
+        return
+    for name, value in cookies.items():
+        try:
+            if name and value and len(str(name)) < 128 and len(str(value)) < 2048:
+                context.add_cookies(
+                    [
+                        {
+                            "name": str(name),
+                            "value": str(value),
+                            "domain": ".paypal.com",
+                            "path": "/",
+                        }
+                    ]
+                )
+        except Exception as exc:
+            logger.debug("captcha solver cleanup/probe ignored: %s", exc)
+
+
+def _recaptcha_find_frame(page, *needles: str, timeout: float = 0.0):
+    """First frame whose URL contains one of ``needles``, optionally polling."""
+    deadline = time.time() + timeout
+    while True:
+        for frame in page.frames:
+            if any(needle in (frame.url or "").lower() for needle in needles):
+                return frame
+        if time.time() >= deadline:
+            return None
+        time.sleep(0.5)
+
+
+def _recaptcha_debug(page, path: str, log: Callable[[str], None]) -> None:
+    """Best-effort screenshot + frame listing for a failed solve."""
+    try:
+        page.screenshot(path=path)
+        log(f"[captcha] page title: {page.title()}")
+        log(f"[captcha] page url: {page.url}")
+        log(f"[captcha] screenshot saved: {path}")
+        for frame in page.frames:
+            log(f"[captcha] frame: {frame.url[:100]}")
+    except Exception as exc:
+        logger.debug("captcha solver cleanup/probe ignored: %s", exc)
+
+
+def _recaptcha_token(page) -> str:
+    """Read ``grecaptcha.getResponse()`` from the page."""
+    return str(page.evaluate("typeof grecaptcha !== 'undefined' ? grecaptcha.getResponse() : ''") or "")
+
+
 def solve_recaptcha_on_page(
     *,
     page_url: str,
@@ -652,23 +752,7 @@ def solve_recaptcha_on_page(
             locale=locale or "en-US",
         )
 
-        # Inject cookies from the HTTP session (best effort)
-        if cookies:
-            for name, value in cookies.items():
-                try:
-                    if name and value and len(str(name)) < 128 and len(str(value)) < 2048:
-                        context.add_cookies(
-                            [
-                                {
-                                    "name": str(name),
-                                    "value": str(value),
-                                    "domain": ".paypal.com",
-                                    "path": "/",
-                                }
-                            ]
-                        )
-                except Exception as exc:
-                    logger.debug("captcha solver cleanup/probe ignored: %s", exc)
+        _recaptcha_inject_cookies(context, cookies)
 
         page = context.new_page()
 
@@ -680,35 +764,15 @@ def solve_recaptcha_on_page(
         recaptcha_frame = None
         deadline = time.time() + timeout_ms / 1000
 
-        # Wait for reCAPTCHA iframe to appear
-        while time.time() < deadline:
-            for frame in page.frames:
-                if "recaptcha" in (frame.url or "").lower():
-                    recaptcha_frame = frame
-                    break
-            if recaptcha_frame:
-                break
-            time.sleep(0.5)
+        recaptcha_frame = _recaptcha_find_frame(page, "recaptcha", timeout=max(0.0, deadline - time.time()))
 
         if not recaptcha_frame:
             # Maybe it's invisible v3 - try extracting token directly
-            token = page.evaluate("typeof grecaptcha !== 'undefined' ? grecaptcha.getResponse() : ''")
+            token = _recaptcha_token(page)
             if token:
                 log(f"[captcha] reCAPTCHA v3 token extracted, len={len(token)}")
                 return token, ""
-            # Debug: screenshot and page title
-            try:
-                page.screenshot(path="runtime/captcha_debug.png")
-                title = page.title()
-                url = page.url
-                log(f"[captcha] page title: {title}")
-                log(f"[captcha] page url: {url}")
-                log(f"[captcha] screenshot saved: runtime/captcha_debug.png")
-                # List all frames
-                for f in page.frames:
-                    log(f"[captcha] frame: {f.url[:100]}")
-            except Exception as exc:
-                logger.debug("captcha solver cleanup/probe ignored: %s", exc)
+            _recaptcha_debug(page, "runtime/captcha_debug.png", log)
             raise CaptchaError("reCAPTCHA iframe not found on page")
 
         log("[captcha] reCAPTCHA iframe found, clicking checkbox...")
@@ -724,52 +788,19 @@ def solve_recaptcha_on_page(
 
         # Wait for token to appear (checkbox solved or challenge completed)
         while time.time() < deadline:
-            token = page.evaluate("typeof grecaptcha !== 'undefined' ? grecaptcha.getResponse() : ''")
+            token = _recaptcha_token(page)
             if token:
                 log(f"[captcha] reCAPTCHA solved, token_len={len(token)}")
                 return token, ""
-
-            # Check if image challenge appeared
-            challenge_frame = None
-            for frame in page.frames:
-                if "bframe" in (frame.url or "").lower() or "challenge" in (frame.url or "").lower():
-                    challenge_frame = frame
-                    break
+            challenge_frame = _recaptcha_find_frame(page, "bframe", "challenge", timeout=0.0)
             if challenge_frame:
                 log("[captcha] Image challenge detected, waiting for manual/solver...")
-                # Take screenshot for debugging
-                try:
-                    page.screenshot(path="runtime/captcha_challenge.png")
-                    log("[captcha] Screenshot saved: runtime/captcha_challenge.png")
-                except Exception as exc:
-                    logger.debug("captcha solver cleanup/probe ignored: %s", exc)
-                # For image challenges, we need external help
-                # Wait a bit in case it auto-solves
+                _recaptcha_debug(page, "runtime/captcha_challenge.png", log)
                 time.sleep(5)
                 continue
-
             time.sleep(1)
 
         raise CaptchaError(f"reCAPTCHA solve timeout ({timeout_ms // 1000}s)")
 
     finally:
-        if page is not None:
-            try:
-                page.close()
-            except Exception as exc:
-                logger.debug("captcha solver cleanup/probe ignored: %s", exc)
-        if context is not None:
-            try:
-                context.close()
-            except Exception as exc:
-                logger.debug("captcha solver cleanup/probe ignored: %s", exc)
-        if browser is not None:
-            try:
-                browser.close()
-            except Exception as exc:
-                logger.debug("captcha solver cleanup/probe ignored: %s", exc)
-        if playwright_ctx is not None:
-            try:
-                playwright_ctx.stop()
-            except Exception as exc:
-                logger.debug("captcha solver cleanup/probe ignored: %s", exc)
+        _recaptcha_close(playwright_ctx, browser, context, page)

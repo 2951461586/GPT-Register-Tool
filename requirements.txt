@@ -21,6 +21,11 @@ pyotp>=2.12.4
 # RSS watchdog for the browser process pool (browser_pool._browser_footprint_mb).
 # Declared rather than optional so a fresh install keeps the memory cap working.
 psutil>=7.0,<8
+# UPI QR PNG rendering (``upi_link/session._write_qr_png``). Declared rather than
+# optional so a fresh install can write the QR instead of failing at the last
+# step of the UPI lane; the ``[pil]`` extra pulls Pillow, which ``qrcode`` needs
+# to save a PNG.
+qrcode[pil]>=8.0
 
 # Anti-detect browser (preferred)
 camoucat[geoip]>=0.5.12

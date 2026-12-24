@@ -866,6 +866,48 @@ class CustomCheckoutProtocolClient:
                 context["currency"] = text
                 break
 
+    @staticmethod
+    def _seed_checkout_context(context: dict[str, Any], spec: Mapping[str, Any]) -> None:
+        """Fill the create-spec fields into ``context`` on the first call."""
+        currency = str(spec.get("currency") or "USD").upper()
+        amount_minor = (
+            int(spec["amount_minor"])
+            if "amount_minor" in spec and spec["amount_minor"] is not None
+            else minor_units_from_amount(spec.get("amount", Decimal("0")), currency)
+        )
+        checkout_url = str(spec.get("checkout_url") or "")
+        context.update(
+            checkout_id=openai_internal_checkout_id(str(spec.get("checkout_id") or checkout_url)),
+            checkout_url=checkout_url,
+            publishable_key=str(spec.get("publishable_key") or ""),
+            currency=currency,
+            amount_minor=amount_minor,
+            country=str(spec.get("country") or "").strip().upper(),
+            processor=str(spec.get("processor") or processor_from_checkout_url(checkout_url) or "openai_llc"),
+            customer_session_client_secret=str(spec.get("customer_session_client_secret") or ""),
+            confirm_return_url=str(spec.get("confirm_return_url") or ""),
+            passive_captcha_ekey=str(spec.get("passive_captcha_ekey") or "").strip(),
+        )
+
+    @staticmethod
+    def _expected_totals(spec: Mapping[str, Any], context: Mapping[str, Any]) -> tuple[str, int]:
+        """The (currency, minor amount) the checkout must still quote before paying."""
+        expected_currency = str(spec.get("expected_currency") or context["currency"]).upper()
+        if "expected_amount_minor" in spec and spec["expected_amount_minor"] is not None:
+            return expected_currency, int(spec["expected_amount_minor"])
+        if "expected_amount" in spec and spec["expected_amount"] is not None:
+            return expected_currency, minor_units_from_amount(spec["expected_amount"], expected_currency)
+        return expected_currency, int(context["amount_minor"])
+
+    @staticmethod
+    def _submission_started(context: Mapping[str, Any]) -> bool:
+        """True once a confirm/token request may have reached the upstream."""
+        return bool(
+            context.get("app_confirmation_started")
+            or context.get("stripe_confirmation_started")
+            or context.get("token_started")
+        )
+
     def run(
         self,
         context: dict[str, Any],
@@ -881,25 +923,7 @@ class CustomCheckoutProtocolClient:
             return dict(context["terminal_result"])
         try:
             if not context.get("checkout_id"):
-                currency = str(spec.get("currency") or "USD").upper()
-                amount_minor = (
-                    int(spec["amount_minor"])
-                    if "amount_minor" in spec and spec["amount_minor"] is not None
-                    else minor_units_from_amount(spec.get("amount", Decimal("0")), currency)
-                )
-                checkout_url = str(spec.get("checkout_url") or "")
-                context.update(
-                    checkout_id=openai_internal_checkout_id(str(spec.get("checkout_id") or checkout_url)),
-                    checkout_url=checkout_url,
-                    publishable_key=str(spec.get("publishable_key") or ""),
-                    currency=currency,
-                    amount_minor=amount_minor,
-                    country=str(spec.get("country") or "").strip().upper(),
-                    processor=str(spec.get("processor") or processor_from_checkout_url(checkout_url) or "openai_llc"),
-                    customer_session_client_secret=str(spec.get("customer_session_client_secret") or ""),
-                    confirm_return_url=str(spec.get("confirm_return_url") or ""),
-                    passive_captcha_ekey=str(spec.get("passive_captcha_ekey") or "").strip(),
-                )
+                self._seed_checkout_context(context, spec)
             if not str(context.get("checkout_id") or "").startswith("oaics_"):
                 return self._outcome(
                     context,
@@ -941,16 +965,7 @@ class CustomCheckoutProtocolClient:
             )
             resolved_billing = _resolve_billing(billing, country=target_country)
             self._sync_quote(context, resolved_billing)
-            expected_currency = str(spec.get("expected_currency") or context["currency"]).upper()
-            expected_minor = (
-                int(spec["expected_amount_minor"])
-                if "expected_amount_minor" in spec and spec["expected_amount_minor"] is not None
-                else (
-                    minor_units_from_amount(spec["expected_amount"], expected_currency)
-                    if "expected_amount" in spec and spec["expected_amount"] is not None
-                    else int(context["amount_minor"])
-                )
-            )
+            expected_currency, expected_minor = self._expected_totals(spec, context)
             if int(context["amount_minor"]) != expected_minor or str(context["currency"]).upper() != expected_currency:
                 return self._outcome(
                     context, "pending", "checkout", "taxes changed payable amount; confirm updated quote before paying"
@@ -971,19 +986,10 @@ class CustomCheckoutProtocolClient:
             stopped = self._app_confirm(context)
             return stopped or self._reconcile_or_confirm_intent(context, read_only=False)
         except ProtocolPaymentError as exc:
-            started = bool(
-                context.get("app_confirmation_started")
-                or context.get("stripe_confirmation_started")
-                or context.get("token_started")
-            )
-            state = "unknown" if started else "request_rejected"
+            state = "unknown" if self._submission_started(context) else "request_rejected"
             return self._outcome(context, state, exc.error_stage or stage, str(exc)[:240], code=exc.error_code)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-            started = bool(
-                context.get("app_confirmation_started")
-                or context.get("stripe_confirmation_started")
-                or context.get("token_started")
-            )
+            started = self._submission_started(context)
             state = "unknown" if started else "request_rejected"
             msg = (
                 f"upstream failure ({type(exc).__name__}); verify before retrying"

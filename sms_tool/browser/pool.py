@@ -215,6 +215,55 @@ class BrowserProcessPool:
         self._resident_identity: dict[int, Mapping[str, Any] | None] = {}
         self._log = logging.getLogger("browser_pool")
 
+    def _close_resident(self, slot: Any, label: str) -> None:
+        """Close and forget the resident browser for one slot (best effort)."""
+        old = self._residents.pop(slot.slot_id, None)
+        if old is not None:
+            try:
+                old.close()
+            except Exception as exc:
+                self._log.warning("resident close failed %s slot=%s: %s", label, slot.slot_id, exc)
+        self._resident_proxy.pop(slot.slot_id, None)
+        self._resident_identity.pop(slot.slot_id, None)
+
+    def _launch_resident(
+        self,
+        slot: Any,
+        session_overrides: Mapping[str, Any],
+        requested_proxy: Any,
+        requested_identity: Any,
+    ) -> Any:
+        """Launch a resident browser process for ``slot`` and record its identity."""
+        kwargs = {
+            "proxy": self.proxy,
+            "headless": self.headless,
+            "timeout_ms": self.timeout_ms,
+            "locale": self.locale,
+            "timezone_id": self.timezone_id,
+        }
+        kwargs.update(session_overrides)
+        resident = self.session_factory(self.driver, config=self.config, **kwargs)
+        resident.__enter__()
+        self._residents[slot.slot_id] = resident
+        self._resident_proxy[slot.slot_id] = requested_proxy
+        self._resident_identity[slot.slot_id] = requested_identity
+        return resident
+
+    def _release_account_context(self, slot: Any, resident: Any) -> None:
+        """Keep the process alive; only release the per-account context.
+
+        Drivers without ``release_account_context`` fall back to a full close
+        (degrading gracefully to the old per-account behaviour).
+        """
+        try:
+            release = getattr(resident, "release_account_context", None)
+            if release is not None:
+                release()
+            else:
+                resident.close()
+        except Exception as exc:
+            self._log.warning("resident context release failed slot=%s: %s", slot.slot_id, exc)
+
     @contextmanager
     def session(self, **session_overrides: Any):
         """Acquire a browser session from the pool.
@@ -253,30 +302,8 @@ class BrowserProcessPool:
             if relaunch:
                 # Tear down any prior resident before launching a fresh process
                 # (proxy/identity change or first use of this slot generation).
-                old = self._residents.pop(slot.slot_id, None)
-                if old is not None:
-                    try:
-                        old.close()
-                    except Exception as exc:
-                        self._log.warning(
-                            "resident close failed during relaunch slot=%s: %s",
-                            slot.slot_id,
-                            exc,
-                        )
-                self._resident_proxy.pop(slot.slot_id, None)
-                kwargs = {
-                    "proxy": self.proxy,
-                    "headless": self.headless,
-                    "timeout_ms": self.timeout_ms,
-                    "locale": self.locale,
-                    "timezone_id": self.timezone_id,
-                }
-                kwargs.update(session_overrides)
-                resident = self.session_factory(self.driver, config=self.config, **kwargs)
-                resident.__enter__()
-                self._residents[slot.slot_id] = resident
-                self._resident_proxy[slot.slot_id] = requested_proxy
-                self._resident_identity[slot.slot_id] = requested_identity
+                self._close_resident(slot, "during relaunch")
+                resident = self._launch_resident(slot, session_overrides, requested_proxy, requested_identity)
             else:
                 # Reuse: swap in a fresh isolated context on the resident browser.
                 # If the driver cannot renew (no resident browser, CDP quirk,
@@ -306,19 +333,7 @@ class BrowserProcessPool:
                     self._residents.pop(slot.slot_id, None)
                     self._resident_proxy.pop(slot.slot_id, None)
                     self._resident_identity.pop(slot.slot_id, None)
-                    kwargs = {
-                        "proxy": self.proxy,
-                        "headless": self.headless,
-                        "timeout_ms": self.timeout_ms,
-                        "locale": self.locale,
-                        "timezone_id": self.timezone_id,
-                    }
-                    kwargs.update(session_overrides)
-                    resident = self.session_factory(self.driver, config=self.config, **kwargs)
-                    resident.__enter__()
-                    self._residents[slot.slot_id] = resident
-                    self._resident_proxy[slot.slot_id] = requested_proxy
-                    self._resident_identity[slot.slot_id] = requested_identity
+                    resident = self._launch_resident(slot, session_overrides, requested_proxy, requested_identity)
 
             yield resident, slot
             slot.health = BrowserHealth.HEALTHY
@@ -337,34 +352,9 @@ class BrowserProcessPool:
             if slot.needs_recycle(self.pool_config.max_uses_per_process):
                 # Browser reached its use limit or was flagged failed: tear the
                 # process down fully so the next acquire relaunches clean.
-                if resident is not None:
-                    try:
-                        resident.close()
-                    except Exception as exc:
-                        self._log.warning(
-                            "resident close failed during recycle slot=%s: %s",
-                            slot.slot_id,
-                            exc,
-                        )
-                self._residents.pop(slot.slot_id, None)
-                self._resident_proxy.pop(slot.slot_id, None)
-                self._resident_identity.pop(slot.slot_id, None)
+                self._close_resident(slot, "during recycle")
             elif resident is not None:
-                # Keep the process alive; only release the per-account context.
-                # Drivers without ``release_account_context`` fall back to a full
-                # close (degrading gracefully to the old per-account behaviour).
-                try:
-                    release = getattr(resident, "release_account_context", None)
-                    if release is not None:
-                        release()
-                    else:
-                        resident.close()
-                except Exception as exc:
-                    self._log.warning(
-                        "resident context release failed slot=%s: %s",
-                        slot.slot_id,
-                        exc,
-                    )
+                self._release_account_context(slot, resident)
             self._release_slot(slot)
             self._semaphore.release()
 

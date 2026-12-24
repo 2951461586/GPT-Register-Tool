@@ -22,8 +22,9 @@ rotation are centralized in the planner.
 The legacy in-repo source extractors (the former protocol-payment subprocess
 tree, UPI link package, PayPal link package, wallet package, OAICS provider,
 subprocess adapter layer, and regional payment adapter) have been retired. All
-15 catalog payment methods now dispatch through the single `extract_server`
-adapter (`sms_tool/pay_link/registry.py` → `sms_tool/pay_link/extract_server.py`,
+14 of the 16 catalog payment methods dispatch through the `extract_server`
+adapter (`upi` runs in-process via `native_upi` / `sms_tool.upi_link` since
+2026-12-23, and `team_trial` via `team_trial_direct`) (`sms_tool/pay_link/registry.py` → `sms_tool/pay_link/extract_server.py`,
 backed by a pooled `requests.Session` / `HTTPAdapter` with
 `ExtractLinkServerConfig.mode = "only"` matching `config.example.json`),
 while `sms_tool/payment/capability.py` and `sms_tool/payment/qualification.py` remain in-tree

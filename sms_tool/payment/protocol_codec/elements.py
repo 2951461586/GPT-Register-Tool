@@ -26,15 +26,15 @@ def _string_list(value: Any) -> list[str]:
     return []
 
 
-def project_elements_context(payload: Any, *, raw_json: bool = False) -> dict[str, Any]:
-    """Project a Stripe ``/v1/elements/sessions`` JSON response into a sanitized context.
+def _native_or_decoded(payload: Any, raw_json: bool) -> tuple[Any, dict[str, Any] | None]:
+    """Decode a raw JSON string when asked, then try the Rust projection.
 
-    Pure and total: never raises on partial payloads and never exposes raw
-    ``passive_captcha.rqdata`` (only its boolean presence).
+    Returns ``(payload, projected)``: ``projected`` is not ``None`` when the
+    native unit answered and the caller can return immediately.
     """
     if raw_json and isinstance(payload, str):
         if _NATIVE_PROJECT_ELEMENTS_CONTEXT is not None:
-            return _NATIVE_PROJECT_ELEMENTS_CONTEXT(payload)
+            return payload, _NATIVE_PROJECT_ELEMENTS_CONTEXT(payload)
         try:
             decoded = json.loads(payload)
         except ValueError:
@@ -42,42 +42,49 @@ def project_elements_context(payload: Any, *, raw_json: bool = False) -> dict[st
         payload = decoded if isinstance(decoded, Mapping) else {}
     if _NATIVE_PROJECT_ELEMENTS_CONTEXT is not None:
         if not isinstance(payload, Mapping):
-            return _NATIVE_PROJECT_ELEMENTS_CONTEXT(None)
+            return payload, _NATIVE_PROJECT_ELEMENTS_CONTEXT(None)
         raw_payload = dict(payload) if not isinstance(payload, dict) else payload
         try:
-            return _NATIVE_PROJECT_ELEMENTS_CONTEXT(raw_payload)
+            return payload, _NATIVE_PROJECT_ELEMENTS_CONTEXT(raw_payload)
         except TypeError:
             pass
-    data = payload if isinstance(payload, Mapping) else {}
-    session_id = str(data.get("session_id") or "").strip()
-    config_id = str(data.get("config_id") or "").strip()
-    raw_customer = data.get("customer")
-    customer_id = ""
-    if isinstance(raw_customer, str) and raw_customer.strip().startswith("cus_"):
-        customer_id = raw_customer.strip()
-    elif isinstance(raw_customer, Mapping):
-        candidate = str(raw_customer.get("id") or "").strip()
-        if not candidate.startswith("cus_"):
-            session_obj = raw_customer.get("customer_session")
-            if isinstance(session_obj, Mapping):
-                nested = session_obj.get("customer")
-                if isinstance(nested, str):
-                    candidate = nested.strip()
-                elif isinstance(nested, Mapping):
-                    candidate = str(nested.get("id") or "").strip()
-        if candidate.startswith("cus_"):
-            customer_id = candidate
+    return payload, None
 
+
+def _elements_customer_id(raw_customer: Any) -> str:
+    """``customer`` may be a ``cus_`` string, a mapping, or a nested session."""
+    if isinstance(raw_customer, str) and raw_customer.strip().startswith("cus_"):
+        return raw_customer.strip()
+    if not isinstance(raw_customer, Mapping):
+        return ""
+    candidate = str(raw_customer.get("id") or "").strip()
+    if not candidate.startswith("cus_"):
+        session_obj = raw_customer.get("customer_session")
+        if isinstance(session_obj, Mapping):
+            nested = session_obj.get("customer")
+            if isinstance(nested, str):
+                candidate = nested.strip()
+            elif isinstance(nested, Mapping):
+                candidate = str(nested.get("id") or "").strip()
+    return candidate if candidate.startswith("cus_") else ""
+
+
+def _elements_experiment_assignments(data: Mapping[str, Any]) -> dict[str, str]:
     assignments: dict[str, str] = {}
     experiments = data.get("experiments_data")
-    if isinstance(experiments, Mapping):
-        raw_assignments = experiments.get("experiment_assignments")
-        if isinstance(raw_assignments, Mapping):
-            for key, val in raw_assignments.items():
-                name = str(key or "").strip()
-                if isinstance(val, str) and _ELEMENTS_EXPERIMENT_KEY_RE.fullmatch(name):
-                    assignments[name] = val.strip()
+    if not isinstance(experiments, Mapping):
+        return assignments
+    raw_assignments = experiments.get("experiment_assignments")
+    if not isinstance(raw_assignments, Mapping):
+        return assignments
+    for key, val in raw_assignments.items():
+        name = str(key or "").strip()
+        if isinstance(val, str) and _ELEMENTS_EXPERIMENT_KEY_RE.fullmatch(name):
+            assignments[name] = val.strip()
+    return assignments
 
+
+def _elements_payment_methods(data: Mapping[str, Any]) -> list[str]:
     methods = _string_list(data.get("ordered_payment_method_types_and_wallets"))
     if not methods:
         specs = data.get("payment_method_specs")
@@ -87,24 +94,40 @@ def project_elements_context(payload: Any, *, raw_json: bool = False) -> dict[st
                     mtype = str(item.get("type") or "").strip()
                     if mtype:
                         methods.append(mtype)
-    methods = list(dict.fromkeys(methods))
+    return list(dict.fromkeys(methods))
 
+
+def _elements_storage_strategies(data: Mapping[str, Any]) -> list[str]:
     raw_strategies = data.get("browser_storage_strategies")
     if raw_strategies is None and isinstance(data.get("link_settings"), Mapping):
         raw_strategies = data["link_settings"].get("browser_storage_strategies")
-    storage_strategies = list(
-        dict.fromkeys(s for s in _string_list(raw_strategies) if _STORAGE_STRATEGY_RE.fullmatch(s))
-    )
+    return list(dict.fromkeys(s for s in _string_list(raw_strategies) if _STORAGE_STRATEGY_RE.fullmatch(s)))
 
+
+def _elements_passive_captcha(data: Mapping[str, Any]) -> tuple[str, bool]:
     passive = data.get("passive_captcha")
     passive_map = passive if isinstance(passive, Mapping) else {}
     site_key = str(passive_map.get("site_key") or passive_map.get("sitekey") or "").strip()
     rqdata_present = bool(str(passive_map.get("rqdata") or "").strip())
+    return site_key, rqdata_present
 
+
+def project_elements_context(payload: Any, *, raw_json: bool = False) -> dict[str, Any]:
+    """Project a Stripe ``/v1/elements/sessions`` JSON response into a sanitized context.
+
+    Pure and total: never raises on partial payloads and never exposes raw
+    ``passive_captcha.rqdata`` (only its boolean presence).
+    """
+    payload, projected = _native_or_decoded(payload, raw_json)
+    if projected is not None:
+        return projected
+    data: Mapping[str, Any] = payload if isinstance(payload, Mapping) else {}
+    session_id = str(data.get("session_id") or "").strip()
+    site_key, rqdata_present = _elements_passive_captcha(data)
     return {
         "session_id": session_id,
-        "config_id": config_id,
-        "customer_id": customer_id,
+        "config_id": str(data.get("config_id") or "").strip(),
+        "customer_id": _elements_customer_id(data.get("customer")),
         "object_id": str(data.get("id") or session_id).strip(),
         "object_kind": str(data.get("object") or "elements_session").strip(),
         "object_type": str(data.get("type") or "").strip(),
@@ -112,9 +135,9 @@ def project_elements_context(payload: Any, *, raw_json: bool = False) -> dict[st
         "merchant_id": str(data.get("merchant_id") or "").strip(),
         "merchant_country": str(data.get("merchant_country") or "").strip().upper(),
         "merchant_currency": str(data.get("merchant_currency") or "").strip().lower(),
-        "experiment_assignments": assignments,
-        "payment_method_types": methods,
-        "browser_storage_strategies": storage_strategies,
+        "experiment_assignments": _elements_experiment_assignments(data),
+        "payment_method_types": _elements_payment_methods(data),
+        "browser_storage_strategies": _elements_storage_strategies(data),
         "passive_captcha_present": bool(site_key or rqdata_present),
         "passive_captcha_site_key": site_key,
         "passive_captcha_rqdata_present": rqdata_present,

@@ -1,12 +1,11 @@
 import tempfile
-import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from sms_tool.paypal import authorization_queue as queue
 
 
-class PayPalAuthorizationQueueTests(unittest.TestCase):
+class TestPayPalAuthorizationQueueTests:
     def test_enqueue_deduplicates_ba_token_and_redacts_public_payload(self):
         with (
             tempfile.TemporaryDirectory() as tmp,
@@ -24,12 +23,12 @@ class PayPalAuthorizationQueueTests(unittest.TestCase):
             )
             stored = queue.list_paypal_ba_authorizations()
 
-        self.assertEqual(first["id"], second["id"])
-        self.assertEqual(len(stored), 1)
-        self.assertTrue(stored[0]["approval_url_present"])
-        self.assertTrue(stored[0]["ba_token_present"])
-        self.assertNotIn("approval_url", stored[0])
-        self.assertNotIn("ba_token", stored[0])
+        assert first["id"] == second["id"]
+        assert len(stored) == 1
+        assert stored[0]["approval_url_present"]
+        assert stored[0]["ba_token_present"]
+        assert "approval_url" not in stored[0]
+        assert "ba_token" not in stored[0]
 
     def test_process_updates_durable_status_and_emits_terminal_event(self):
         events = []
@@ -48,12 +47,12 @@ class PayPalAuthorizationQueueTests(unittest.TestCase):
             )
             stored = queue.list_paypal_ba_authorizations()
 
-        self.assertTrue(report["ok"])
-        self.assertEqual(stored[0]["status"], "completed")
-        self.assertEqual(stored[0]["attempts"], 1)
-        self.assertTrue(events[-1]["account_terminal"])
-        self.assertEqual(events[-1]["operation"], "paypal_ba_authorize")
+        assert report["ok"]
+        assert stored[0]["status"] == "completed"
+        assert stored[0]["attempts"] == 1
+        assert events[-1]["account_terminal"]
+        assert events[-1]["operation"] == "paypal_ba_authorize"
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

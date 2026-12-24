@@ -626,8 +626,36 @@ def test_summary_facts_are_pinned():
         # Every added edge points inward at Layer 5; the alternative (keeping
         # the derivation duplicated in desktop and store) is the drift risk
         # the materialization exists to remove.
-        "total_module_edges": 627,
-        "ordered_pairs": 129,
+        # 2026-12-23 (upi_link re-registration + in-process Sentinel):
+        # 627 -> 673 edges (+46, reviewed increase), ordered_pairs 129 -> 136,
+        # mutual_pairs=6 and minority_edges=11 unchanged, delayed_cross_dir_edges
+        # 322 -> 329. Re-registered `sms_tool/upi_link` as a layer-4 subpackage
+        # after the 2026-11-24 retirement. The seven new pairs are inward or
+        # same-layer: `upi_link -> geo` 1, `kernel` 3, `payment` 27, `paypal` 1,
+        # `proxy` 5, `sentinel` 1, `transport` 8. Sentinel minting now uses
+        # `sms_tool.sentinel`; `upi_link/_vendor` is gone. Five new deferred
+        # delayed imports carry reasons in `delayed_import_reasons.json`.
+        # 2026-12-23 (cross-process lock + cookie/env leaf convergence):
+        # 673 -> 679 edges (+6, reviewed increase), ordered_pairs 136 -> 137,
+        # mutual_pairs=6 and minority_edges=11 unchanged, delayed_cross_dir_edges
+        # 329 -> 331. Two new Layer-1 leaves with one owner each
+        # (`kernel/env_values.py` for env coercion, `kernel/cookie_header.py`
+        # for Cookie header parsing) replace three duplicated pure-Python
+        # copies: `payment -> kernel` +2, `session -> kernel` +2,
+        # `upi_link -> kernel` +1 (`upi_link/env.py` delegates), and
+        # `upi_link/env.py::_emit` now writes through
+        # `observability.operator_output.safe_print` (+1 `upi_link ->
+        # observability`) instead of a bare `print`. Every edge points inward at
+        # a layer-5 leaf / the operator-output seam; the alternative is keeping
+        # the copies that had already drifted (the UPI one only knew the
+        # `__Secure-` cookie prefix).
+        # 2026-12-23 (UPI stages split into gate_stages / tax_stages / redirect_stage):
+        # 679 -> 682 edges (+3), ordered_pairs 137 unchanged (no new pair types),
+        # mutual_pairs=6, minority_edges=11. The three stage slices are new sibling
+        # modules inside `upi_link/` importing `payment.pp_link_helpers` and
+        # `transport.endpoints` directly (tax +2 payment edges, redirect +1 transport).
+        "total_module_edges": 687,
+        "ordered_pairs": 137,
         "mutual_pairs": 6,
         "minority_edges": 11,
         # 2026-10-21: 188 -> 190 when the provider ports seam (providers/ports.py)
@@ -806,7 +834,25 @@ def test_summary_facts_are_pinned():
         # stops the replenishment loop before buying more mailboxes. All edges
         # are function-local (`startup` class) and baseline/reason entries are
         # updated.
-        "delayed_cross_dir_edges": 322,
+        # 2026-12-23 (upi_link re-registration): 322 -> 329 (+7). The re-added
+        # package keeps seven function-local cross-directory imports: three
+        # `payment/upi_* -> kernel` path/lock helpers, `upi_link/config.py`
+        # reaching `sms_tool.config` and `proxy.entry`, plus the provider-class
+        # `session -> sentinel` and `stripe -> browser.captcha_solver` seams.
+        # The five deferred edges carry reasons in
+        # `scripts/delayed_import_reasons.json`.
+        # 2026-12-23 (cross-process lock + cookie/env leaf convergence):
+        # 329 -> 331 (+2). `payment/upi_exit_lease.py` now takes its mutex from
+        # `kernel.cross_process_gate.cross_process_write_lock` (function-local,
+        # one lock owner) and `payment/routing.py` resolves the opt-in lease
+        # module at proxy-selection time; both carry reasons in
+        # `scripts/delayed_import_reasons.json`.
+        # 2026-12-23 (live UPI run follow-up): 331 -> 332 (+1).
+        # `commands/payment_links._upi_stored_auth_context` resolves the stored
+        # account row (device id + cookie header) for `--generate-upi-qr` inside
+        # the function, so the CLI import path stays free of the store (the
+        # pre-retirement CLI only accepted `--device-id`/`--session-token`).
+        "delayed_cross_dir_edges": 332,
         # Imports under `if TYPE_CHECKING:` never run, so they are not runtime
         # edges. 1 here since 2026-10-23: `payment/link_manager.py` declares its
         # `pay_link` re-exports type-only (the module is not a package, so the

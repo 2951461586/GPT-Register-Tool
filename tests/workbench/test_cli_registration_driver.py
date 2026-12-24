@@ -1,9 +1,9 @@
-import unittest
+import pytest
 
 from sms_tool import cli
 
 
-class RegistrationDriverCliChoicesTests(unittest.TestCase):
+class TestRegistrationDriverCliChoicesTests:
     def _driver_choices(self):
         # Read the real choices straight off the production parser so the test
         # cannot silently drift if the help string is edited.
@@ -14,13 +14,13 @@ class RegistrationDriverCliChoicesTests(unittest.TestCase):
     def test_all_expected_drivers_are_present(self):
         choices = self._driver_choices()
         for expected in ["protocol", "playwright", "roxy", "cloak", "camoucat"]:
-            self.assertIn(expected, choices)
+            assert expected in choices
 
     def test_unknown_driver_is_rejected(self):
         parser = cli.build_parser()
-        with self.assertRaises(SystemExit):
+        with pytest.raises(SystemExit):
             parser.parse_args(["--registration-driver", "not-a-driver"])
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

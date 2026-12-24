@@ -1,12 +1,11 @@
 import json
-import unittest
 from unittest.mock import patch
 
 from sms_tool.importers import sub2api as sub2api_import
 from sms_tool.importers import targets as import_targets
 
 
-class Sub2ApiImportTests(unittest.TestCase):
+class TestSub2ApiImportTests:
     def test_agent_identity_import_skips_destructive_post_import_probe(self):
         prepared = {
             "ok": True,
@@ -34,9 +33,9 @@ class Sub2ApiImportTests(unittest.TestCase):
                 verify_after_import=True,
             )
 
-        self.assertTrue(result["ok"])
-        self.assertTrue(upload.call_args.kwargs["verify_after_import"])
-        self.assertIn("agent_identity_execution_probe_skipped", result["warnings"])
+        assert result["ok"]
+        assert upload.call_args.kwargs["verify_after_import"]
+        assert "agent_identity_execution_probe_skipped" in result["warnings"]
 
     def test_direct_agent_identity_upload_never_runs_account_test(self):
         def fake_request(origin, path, token="", method="GET", body=None, timeout=30):
@@ -69,8 +68,8 @@ class Sub2ApiImportTests(unittest.TestCase):
                 verify_after_import=True,
             )
 
-        self.assertTrue(result["ok"])
-        self.assertTrue(result["verification"]["structural_only"])
+        assert result["ok"]
+        assert result["verification"]["structural_only"]
         tested.assert_not_called()
 
     def test_oauth_upload_can_still_run_account_test(self):
@@ -102,7 +101,7 @@ class Sub2ApiImportTests(unittest.TestCase):
                 verify_after_import=True,
             )
 
-        self.assertTrue(result["ok"])
+        assert result["ok"]
         tested.assert_called_once_with("https://sub.example", "jwt-token", 42)
 
     def test_build_sub2api_payload_uses_codex_session_import_shape(self):
@@ -119,16 +118,16 @@ class Sub2ApiImportTests(unittest.TestCase):
             concurrency=10,
         )
 
-        self.assertEqual(payload["name"], "paid@example.com")
-        self.assertEqual(payload["group_ids"], [7])
-        self.assertEqual(payload["proxy_id"], 9)
-        self.assertEqual(payload["priority"], 1)
-        self.assertEqual(payload["concurrency"], 10)
-        self.assertTrue(payload["auto_pause_on_expired"])
-        self.assertTrue(payload["update_existing"])
+        assert payload["name"] == "paid@example.com"
+        assert payload["group_ids"] == [7]
+        assert payload["proxy_id"] == 9
+        assert payload["priority"] == 1
+        assert payload["concurrency"] == 10
+        assert payload["auto_pause_on_expired"]
+        assert payload["update_existing"]
         content = json.loads(payload["content"])
-        self.assertEqual(content["access_token"], "at_123")
-        self.assertEqual(content["refresh_token"], "rt_123")
+        assert content["access_token"] == "at_123"
+        assert content["refresh_token"] == "rt_123"
 
     def test_upload_to_sub2api_resolves_group_and_posts_import_endpoint(self):
         calls = []
@@ -150,11 +149,11 @@ class Sub2ApiImportTests(unittest.TestCase):
                 verify_after_import=False,
             )
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["created"], 1)
-        self.assertEqual(calls[0][1], "/api/v1/admin/groups/all")
-        self.assertEqual(calls[1][1], "/api/v1/admin/accounts/import/codex-session")
-        self.assertEqual(calls[1][2], "jwt-token")
+        assert result["ok"]
+        assert result["created"] == 1
+        assert calls[0][1] == "/api/v1/admin/groups/all"
+        assert calls[1][1] == "/api/v1/admin/accounts/import/codex-session"
+        assert calls[1][2] == "jwt-token"
 
     def test_import_target_dispatches_sub2api(self):
         with patch.object(import_targets, "import_sub2api_sessions", return_value={"ok": True}) as imported:
@@ -165,9 +164,9 @@ class Sub2ApiImportTests(unittest.TestCase):
                 sub2api_token="jwt-token",
             )
 
-        self.assertTrue(result["ok"])
+        assert result["ok"]
         imported.assert_called_once()
-        self.assertEqual(imported.call_args.args[0], ["paid@example.com"])
+        assert imported.call_args.args[0] == ["paid@example.com"]
 
     def test_sk_api_key_with_login_config_uses_login_token(self):
         calls = []
@@ -193,10 +192,10 @@ class Sub2ApiImportTests(unittest.TestCase):
                 verify_after_import=False,
             )
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(calls[0][0], "/api/v1/auth/login")
-        self.assertEqual(calls[1][1], "jwt-token")
-        self.assertEqual(result["group_ids"], [3])
+        assert result["ok"]
+        assert calls[0][0] == "/api/v1/auth/login"
+        assert calls[1][1] == "jwt-token"
+        assert result["group_ids"] == [3]
 
     def test_admin_api_key_uses_x_api_key_header(self):
         captured = {}
@@ -219,9 +218,9 @@ class Sub2ApiImportTests(unittest.TestCase):
                 token="admin-secret",
             )
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(captured.get("x-api-key"), "admin-secret")
-        self.assertNotIn("Authorization", captured)
+        assert result["ok"]
+        assert captured.get("x-api-key") == "admin-secret"
+        assert "Authorization" not in captured
 
     def test_resolve_proxy_id_randomizes_configured_proxy_id_list(self):
         with patch.object(sub2api_import.random, "choice", return_value=4) as choice:
@@ -231,7 +230,7 @@ class Sub2ApiImportTests(unittest.TestCase):
                 proxy_id="1,2,3,4,5",
             )
 
-        self.assertEqual(proxy_id, 4)
+        assert proxy_id == 4
         choice.assert_called_once_with([1, 2, 3, 4, 5])
 
     def test_resolve_proxy_id_omits_proxy_when_not_configured(self):
@@ -240,7 +239,7 @@ class Sub2ApiImportTests(unittest.TestCase):
             "admin-secret",
         )
 
-        self.assertIsNone(proxy_id)
+        assert proxy_id is None
 
     def test_fetch_sub2api_auth_files_normalizes_error_account_for_401_filter(self):
         def fake_request(origin, path, token="", method="GET", body=None, timeout=30):
@@ -268,9 +267,9 @@ class Sub2ApiImportTests(unittest.TestCase):
                 api_url="https://sub.example/api/v1", api_token="jwt-token"
             )
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["files"][0]["email"], "bad@example.com")
-        self.assertEqual(result["files"][0]["probe"]["status_code"], 401)
+        assert result["ok"]
+        assert result["files"][0]["email"] == "bad@example.com"
+        assert result["files"][0]["probe"]["status_code"] == 401
 
     def test_auto_auth_mode_falls_back_to_oauth_on_agent_identity_403(self):
         """When auth_mode=auto and Agent Identity registration returns 403
@@ -305,10 +304,10 @@ class Sub2ApiImportTests(unittest.TestCase):
                 auth_mode="auto",
             )
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["auth_mode"], "oauth")
-        self.assertEqual(result["mode"], "codex_session_json")
-        self.assertTrue(any("agent_identity_fallback_to_oauth" in w for w in result["warnings"]))
+        assert result["ok"]
+        assert result["auth_mode"] == "oauth"
+        assert result["mode"] == "codex_session_json"
+        assert any("agent_identity_fallback_to_oauth" in w for w in result["warnings"])
         write_cpa.assert_called_once()
 
     def test_explicit_agent_identity_mode_falls_back_on_403_registry_disabled(self):
@@ -344,9 +343,9 @@ class Sub2ApiImportTests(unittest.TestCase):
                 auth_mode="agent_identity",
             )
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["auth_mode"], "oauth")
-        self.assertTrue(any("agent_identity_fallback_to_oauth" in w for w in result["warnings"]))
+        assert result["ok"]
+        assert result["auth_mode"] == "oauth"
+        assert any("agent_identity_fallback_to_oauth" in w for w in result["warnings"])
         write_cpa.assert_called_once()
 
     def test_explicit_agent_identity_mode_does_not_fall_back_on_non_403_error(self):
@@ -379,9 +378,9 @@ class Sub2ApiImportTests(unittest.TestCase):
                 auth_mode="agent_identity",
             )
 
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["error"], "agent_registration_request_failed")
+        assert not result["ok"]
+        assert result["error"] == "agent_registration_request_failed"
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

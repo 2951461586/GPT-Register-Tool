@@ -978,6 +978,23 @@ def _resolve_prewarmed_sentinel(prewarmed: dict[Any, Any], index: Any) -> Any:
         return None
 
 
+def _prepare_batch_mailboxes(mailboxes):
+    """Dedupe + drop already-registered / dead-end mailboxes; ``None`` when nothing is left."""
+    mailboxes = _unique_mailboxes(mailboxes)
+    mailboxes, skipped_registered, skipped_dead = _drop_already_registered(mailboxes)
+    if skipped_registered:
+        _announce_skipped(skipped_registered)
+    if skipped_dead:
+        _announce_dead_end(skipped_dead)
+    if (skipped_registered or skipped_dead) and not mailboxes:
+        safe_print(
+            "[!] Every available mailbox is already registered or a known dead end; nothing to sign up. "
+            "Add fresh mailboxes, or set registration.skip_registered_mailboxes=false to attempt them anyway."
+        )
+        return None
+    return mailboxes
+
+
 def run_batch_impl(
     count=1,
     proxy=None,
@@ -1006,17 +1023,8 @@ def run_batch_impl(
     registration_driver = normalize_registration_driver(registration_driver, CFG)
     email_cfg = _cfg_dict("email_registration")
     backend = ensure_batch_sentinel_readiness(CFG, registration_driver)
-    mailboxes = _unique_mailboxes(mailboxes)
-    mailboxes, skipped_registered, skipped_dead = _drop_already_registered(mailboxes)
-    if skipped_registered:
-        _announce_skipped(skipped_registered)
-    if skipped_dead:
-        _announce_dead_end(skipped_dead)
-    if (skipped_registered or skipped_dead) and not mailboxes:
-        safe_print(
-            "[!] Every available mailbox is already registered or a known dead end; nothing to sign up. "
-            "Add fresh mailboxes, or set registration.skip_registered_mailboxes=false to attempt them anyway."
-        )
+    mailboxes = _prepare_batch_mailboxes(mailboxes)
+    if mailboxes is None:
         return []
     _prune_stale_checkpoints_best_effort()
     batch_id = str(batch_id or "").strip() or uuid.uuid4().hex

@@ -6,7 +6,7 @@ The config-gated entry points must additionally be strict no-ops while the
 feature is disabled (the shipping default).
 """
 
-import unittest
+import pytest
 
 from sms_tool.registration.chatgpt_bootstrap import (
     ANON_BASE,
@@ -47,10 +47,10 @@ class _FakePage:
         return {"status": self.status, "ok": 200 <= self.status < 400, "body": ""}
 
 
-class BootstrapConfigTests(unittest.TestCase):
+class TestBootstrapConfigTests:
     def test_defaults_disabled(self):
         for cfg in (None, {}, {"registration": {}}):
-            self.assertFalse(bootstrap_config(cfg)["enabled"])
+            assert not bootstrap_config(cfg)["enabled"]
 
     def test_reads_registration_section(self):
         cfg = bootstrap_config(
@@ -63,116 +63,113 @@ class BootstrapConfigTests(unittest.TestCase):
                 }
             }
         )
-        self.assertTrue(cfg["enabled"])
-        self.assertFalse(cfg["anonymous"])
-        self.assertTrue(cfg["authenticated"])  # default preserved
+        assert cfg["enabled"]
+        assert not cfg["anonymous"]
+        assert cfg["authenticated"]  # default preserved
 
     def test_coerces_truthy_values(self):
         cfg = bootstrap_config({"registration": {"chatgpt_bootstrap": {"enabled": "yes"}}})
-        self.assertIs(cfg["enabled"], True)
+        assert cfg["enabled"] is True
 
 
-class AnonymousBootstrapTests(unittest.TestCase):
+class TestAnonymousBootstrapTests:
     def test_hits_anonymous_endpoints_with_timezone(self):
         page = _FakePage(tz=480)
         result = anonymous_bootstrap(page)
-        self.assertEqual(result["stats"]["attempted"], 6)
-        self.assertEqual(result["stats"]["ok"], 6)
-        self.assertTrue(all(url.startswith(ANON_BASE) for url in page.urls))
-        self.assertIn(
-            f"{ANON_BASE}/accounts/check/v4-2023-04-27?timezone_offset_min=480",
-            page.urls,
-        )
+        assert result["stats"]["attempted"] == 6
+        assert result["stats"]["ok"] == 6
+        assert all(url.startswith(ANON_BASE) for url in page.urls)
+        assert f"{ANON_BASE}/accounts/check/v4-2023-04-27?timezone_offset_min=480" in page.urls
 
     def test_covers_all_system_hints_modes(self):
         page = _FakePage()
         anonymous_bootstrap(page)
         joined = "\n".join(page.urls)
         for mode in ("custom_agents", "connectors", "basic"):
-            self.assertIn(f"system_hints?mode={mode}", joined)
+            assert f"system_hints?mode={mode}" in joined
 
     def test_no_page_returns_skipped(self):
         result = anonymous_bootstrap(None)
-        self.assertTrue(result["skipped"])
-        self.assertEqual(result["reason"], "no_page")
+        assert result["skipped"]
+        assert result["reason"] == "no_page"
 
     def test_page_crash_is_counted_not_raised(self):
         page = _FakePage(raise_on_evaluate=True)
         result = anonymous_bootstrap(page)
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["stats"]["failed"], 6)
-        self.assertEqual(result["stats"]["ok"], 0)
+        assert not result["ok"]
+        assert result["stats"]["failed"] == 6
+        assert result["stats"]["ok"] == 0
 
     def test_http_error_is_counted_not_raised(self):
         page = _FakePage(status=500)
         result = anonymous_bootstrap(page)
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["stats"]["failed"], 6)
+        assert not result["ok"]
+        assert result["stats"]["failed"] == 6
 
     def test_strict_mode_raises(self):
         page = _FakePage(status=403)
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             anonymous_bootstrap(page, strict=True)
 
 
-class AuthenticatedBootstrapTests(unittest.TestCase):
+class TestAuthenticatedBootstrapTests:
     def test_sends_bearer_and_device_headers(self):
         page = _FakePage()
         result = authenticated_bootstrap(page, "tok-123", device_id="dev-9")
-        self.assertEqual(result["stats"]["attempted"], 7)
-        self.assertTrue(all(url.startswith(API_BASE) for url in page.urls))
+        assert result["stats"]["attempted"] == 7
+        assert all(url.startswith(API_BASE) for url in page.urls)
         for headers in page.headers:
-            self.assertEqual(headers["Authorization"], "Bearer tok-123")
-            self.assertEqual(headers["oai-device-id"], "dev-9")
+            assert headers["Authorization"] == "Bearer tok-123"
+            assert headers["oai-device-id"] == "dev-9"
 
     def test_bearer_prefix_not_doubled(self):
         page = _FakePage()
         authenticated_bootstrap(page, "Bearer tok-123")
-        self.assertEqual(page.headers[0]["Authorization"], "Bearer tok-123")
+        assert page.headers[0]["Authorization"] == "Bearer tok-123"
 
     def test_omits_authorization_without_token(self):
         page = _FakePage()
         authenticated_bootstrap(page, "")
-        self.assertNotIn("Authorization", page.headers[0])
+        assert "Authorization" not in page.headers[0]
 
     def test_no_page_returns_skipped(self):
-        self.assertTrue(authenticated_bootstrap(None)["skipped"])
+        assert authenticated_bootstrap(None)["skipped"]
 
 
-class ConfigGatedEntryPointTests(unittest.TestCase):
+class TestConfigGatedEntryPointTests:
     """The wiring used by the registration flow must be a strict no-op by default."""
 
     def test_disabled_makes_no_page_calls(self):
         page = _FakePage()
         result = run_anonymous_bootstrap(page, {})
-        self.assertTrue(result["skipped"])
-        self.assertEqual(page.urls, [])
-        self.assertEqual(page.scripts, [])
+        assert result["skipped"]
+        assert page.urls == []
+        assert page.scripts == []
 
     def test_enabled_runs_warm_up(self):
         page = _FakePage()
         result = run_anonymous_bootstrap(page, {"registration": {"chatgpt_bootstrap": {"enabled": True}}})
-        self.assertFalse(result.get("skipped"))
-        self.assertEqual(len(page.urls), 6)
+        assert not result.get("skipped")
+        assert len(page.urls) == 6
 
     def test_authenticated_disabled_makes_no_calls(self):
         page = _FakePage()
         result = run_authenticated_bootstrap(page, "tok", config={})
-        self.assertTrue(result["skipped"])
-        self.assertEqual(page.urls, [])
+        assert result["skipped"]
+        assert page.urls == []
 
     def test_anonymous_flag_can_disable_single_phase(self):
         page = _FakePage()
         cfg = {"registration": {"chatgpt_bootstrap": {"enabled": True, "anonymous": False}}}
-        self.assertTrue(run_anonymous_bootstrap(page, cfg)["skipped"])
-        self.assertEqual(page.urls, [])
+        assert run_anonymous_bootstrap(page, cfg)["skipped"]
+        assert page.urls == []
 
     def test_crash_never_propagates(self):
         page = _FakePage(raise_on_evaluate=True)
         cfg = {"registration": {"chatgpt_bootstrap": {"enabled": True}}}
         # Must not raise even though every single request fails.
-        self.assertFalse(run_anonymous_bootstrap(page, cfg)["ok"])
+        assert not run_anonymous_bootstrap(page, cfg)["ok"]
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

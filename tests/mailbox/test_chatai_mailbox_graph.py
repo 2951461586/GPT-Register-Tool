@@ -1,4 +1,3 @@
-import unittest
 from unittest.mock import patch
 
 from sms_tool.mailbox import router as mailbox_module
@@ -22,7 +21,7 @@ class FakeMessagesResponse:
         return {"value": []}
 
 
-class ChataiMailboxGraphTests(unittest.TestCase):
+class TestChataiMailboxGraphTests:
     def test_graph_mailbox_refresh_and_fetch_use_requested_proxy(self):
         mailbox = MailboxAccount(
             email="user@hotmail.com",
@@ -43,25 +42,20 @@ class ChataiMailboxGraphTests(unittest.TestCase):
                 proxy="socks5h://127.0.0.1:7897",
             )
 
-        self.assertEqual(messages, [])
-        self.assertEqual(
-            post.call_args.kwargs["proxies"],
+        assert messages == []
+        assert post.call_args.kwargs["proxies"] == (
             {
                 "http": "socks5h://127.0.0.1:7897",
                 "https": "socks5h://127.0.0.1:7897",
-            },
+            }
         )
-        self.assertEqual(
-            get.call_args.kwargs["proxies"],
+        assert get.call_args.kwargs["proxies"] == (
             {
                 "http": "socks5h://127.0.0.1:7897",
                 "https": "socks5h://127.0.0.1:7897",
-            },
+            }
         )
-        self.assertEqual(
-            post.call_args.kwargs["data"]["scope"],
-            "https://graph.microsoft.com/.default offline_access",
-        )
+        assert post.call_args.kwargs["data"]["scope"] == "https://graph.microsoft.com/.default offline_access"
 
     def test_graph_mailbox_uses_configured_mailbox_proxy_before_requested_proxy(self):
         mailbox = MailboxAccount(
@@ -83,22 +77,20 @@ class ChataiMailboxGraphTests(unittest.TestCase):
                 proxy="socks5h://127.0.0.1:1080",
             )
 
-        self.assertEqual(messages, [])
-        self.assertEqual(
-            post.call_args.kwargs["proxies"],
+        assert messages == []
+        assert post.call_args.kwargs["proxies"] == (
             {
                 "http": "http://127.0.0.1:7897",
                 "https": "http://127.0.0.1:7897",
-            },
+            }
         )
-        self.assertEqual(
-            get.call_args.kwargs["proxies"],
+        assert get.call_args.kwargs["proxies"] == (
             {
                 "http": "http://127.0.0.1:7897",
                 "https": "http://127.0.0.1:7897",
-            },
+            }
         )
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

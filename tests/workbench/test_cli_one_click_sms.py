@@ -1,4 +1,3 @@
-import unittest
 from argparse import Namespace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,8 +6,8 @@ from unittest.mock import patch
 from sms_tool import cli
 
 
-class OneClickSmsCliTests(unittest.TestCase):
-    def setUp(self):
+class TestOneClickSmsCliTests:
+    def setup_method(self, method):
         # ``_one_click_sms_max_reuse`` is a lazily-bound global: ``cli`` leaves it
         # ``None`` until ``_load_helper_deps`` runs, which normally happens inside
         # ``main()``. Depending on another test having triggered that is an
@@ -19,7 +18,7 @@ class OneClickSmsCliTests(unittest.TestCase):
     def test_one_click_sms_forces_one_phone_per_email(self):
         args = Namespace(max_reuse_count=5)
 
-        self.assertEqual(cli._one_click_sms_max_reuse(args), 1)
+        assert cli._one_click_sms_max_reuse(args) == 1
 
     def test_view_inbox_loads_explicit_chatai_mailbox_file(self):
         with TemporaryDirectory() as tmp:
@@ -39,10 +38,10 @@ class OneClickSmsCliTests(unittest.TestCase):
 
             mailbox = cli._mailbox_from_explicit_args(args)
 
-        self.assertIsNotNone(mailbox)
-        self.assertEqual(mailbox.email, "user@example.com")
-        self.assertEqual(mailbox.token, "client-id")
-        self.assertEqual(mailbox.refresh_token, "refresh-token")
+        assert mailbox is not None
+        assert mailbox.email == "user@example.com"
+        assert mailbox.token == "client-id"
+        assert mailbox.refresh_token == "refresh-token"
 
     def test_one_click_sms_merges_explicit_mailbox_into_seed(self):
         class FakePhonePool:
@@ -87,11 +86,11 @@ class OneClickSmsCliTests(unittest.TestCase):
             ):
                 cli._one_click_sms(args)
 
-        self.assertEqual(captured["mailbox"]["email"], "user@example.com")
-        self.assertEqual(captured["mailbox"]["provider"], "chatai")
-        self.assertEqual(captured["mailbox"]["token"], "client-id")
-        self.assertEqual(captured["mailbox"]["refresh_token"], "refresh-token")
+        assert captured["mailbox"]["email"] == "user@example.com"
+        assert captured["mailbox"]["provider"] == "chatai"
+        assert captured["mailbox"]["token"] == "client-id"
+        assert captured["mailbox"]["refresh_token"] == "refresh-token"
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

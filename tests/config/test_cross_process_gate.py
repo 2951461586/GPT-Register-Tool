@@ -1,15 +1,15 @@
 """Offline tests for the cross-process file-lock semaphore."""
 
+import pytest
 import ast
 import tempfile
-import unittest
 from concurrent import futures as _futures
 from pathlib import Path
 
 from sms_tool.kernel.cross_process_gate import CrossProcessSemaphore, GateTimeoutError
 
 
-class CrossProcessGateTests(unittest.TestCase):
+class TestCrossProcessGateTests:
     def test_two_instances_share_the_slot_budget(self):
         with tempfile.TemporaryDirectory() as tmp:
             first = CrossProcessSemaphore("shared", 2, base_dir=tmp)
@@ -19,7 +19,7 @@ class CrossProcessGateTests(unittest.TestCase):
             # Both slots are now held (by different instances == processes);
             # a third acquisition must time out instead of overselling.
             third = CrossProcessSemaphore("shared", 2, base_dir=tmp)
-            with self.assertRaises(GateTimeoutError):
+            with pytest.raises(GateTimeoutError):
                 third.acquire(timeout=0.3, poll_interval=0.05)
             second.release()
             third.acquire(timeout=5)  # freed slot is reusable by another instance
@@ -31,7 +31,7 @@ class CrossProcessGateTests(unittest.TestCase):
             gate = CrossProcessSemaphore("solo", 1, base_dir=tmp)
             gate.acquire(timeout=5)
             other = CrossProcessSemaphore("solo", 1, base_dir=tmp)
-            with self.assertRaises(GateTimeoutError):
+            with pytest.raises(GateTimeoutError):
                 other.acquire(timeout=0.3, poll_interval=0.05)
             gate.release()
             other.acquire(timeout=5)
@@ -42,7 +42,7 @@ class CrossProcessGateTests(unittest.TestCase):
             gate = CrossProcessSemaphore("ctx", 1, base_dir=tmp)
             with gate:
                 probe = CrossProcessSemaphore("ctx", 1, base_dir=tmp)
-                with self.assertRaises(GateTimeoutError):
+                with pytest.raises(GateTimeoutError):
                     probe.acquire(timeout=0.2, poll_interval=0.05)
             probe.acquire(timeout=5)
             probe.release()
@@ -61,15 +61,15 @@ class CrossProcessGateTests(unittest.TestCase):
 
             with _futures.ThreadPoolExecutor(max_workers=6) as executor:
                 list(executor.map(worker, range(6)))
-            self.assertEqual(len(acquired), 6)
+            assert len(acquired) == 6
 
     def test_gate_directory_is_created(self):
         with tempfile.TemporaryDirectory() as tmp:
             CrossProcessSemaphore("fresh", 4, base_dir=tmp)
-            self.assertTrue((Path(tmp) / "gates" / "fresh").is_dir())
+            assert (Path(tmp) / "gates" / "fresh").is_dir()
 
 
-class CrossProcessGateDiscardTests(unittest.TestCase):
+class TestCrossProcessGateDiscardTests:
     """``discard()`` — the fix for unbounded gate directories.
 
     ``payment_batch`` and ``payment_operation`` build a gate whose name embeds a
@@ -85,13 +85,10 @@ class CrossProcessGateDiscardTests(unittest.TestCase):
             gate.acquire(timeout=5)
             gate.release()
             slot = Path(tmp) / "gates" / "ephemeral" / "slot-0.lock"
-            self.assertTrue(slot.exists(), "sentinel: the slot must exist before discard")
+            assert slot.exists(), "sentinel: the slot must exist before discard"
             gate.discard()
-            self.assertFalse(slot.exists(), "discard left the slot file behind")
-            self.assertFalse(
-                (Path(tmp) / "gates" / "ephemeral").exists(),
-                "discard left the gate directory behind",
-            )
+            assert not slot.exists(), "discard left the slot file behind"
+            assert not (Path(tmp) / "gates" / "ephemeral").exists(), "discard left the gate directory behind"
 
     def test_discard_is_idempotent_and_safe_without_acquiring(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -116,15 +113,12 @@ class CrossProcessGateDiscardTests(unittest.TestCase):
             owner.acquire(timeout=5)
             owner.release()
             owner.discard()
-            self.assertFalse(
-                (Path(tmp) / "gates" / "eph").exists(),
-                "sentinel: discard must have removed the directory",
-            )
+            assert not (Path(tmp) / "gates" / "eph").exists(), "sentinel: discard must have removed the directory"
             waiter.acquire(timeout=5)
             # The rebuilt slot must still exclude a third party: rebuilding is
             # not allowed to hand the gate to two holders at once.
             third = CrossProcessSemaphore("eph", 1, base_dir=tmp)
-            with self.assertRaises(GateTimeoutError):
+            with pytest.raises(GateTimeoutError):
                 third.acquire(timeout=0.3, poll_interval=0.05)
             waiter.release()
             third.acquire(timeout=5)
@@ -173,15 +167,15 @@ def _discard_call_sites() -> set[tuple[str, str]]:
     return sites
 
 
-class CrossProcessGateCallSiteTests(unittest.TestCase):
+class TestCrossProcessGateCallSiteTests:
     def test_discard_is_only_called_from_ephemeral_gates(self):
         sites = _discard_call_sites() - _EXEMPT_DISCARD_SITES
-        self.assertTrue(sites, "sentinel: the AST scan found nothing — it is broken")
+        assert sites, "sentinel: the AST scan found nothing — it is broken"
         for site in _ALLOWED_DISCARD_SITES:
-            self.assertIn(site, sites, f"{site} no longer calls discard()")
+            assert site in sites, f"{site} no longer calls discard()"
         unexpected = sites - _ALLOWED_DISCARD_SITES
-        self.assertEqual(set(), unexpected, "unreviewed discard() call site")
+        assert set() == unexpected, "unreviewed discard() call site"
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

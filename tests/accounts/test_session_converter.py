@@ -1,7 +1,6 @@
 import base64
 import json
 import tempfile
-import unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,7 +16,7 @@ def _jwt(payload):
     return f"{part({'alg': 'none'})}.{part(payload)}."
 
 
-class SessionConverterTests(unittest.TestCase):
+class TestSessionConverterTests:
     def test_collect_nested_session_like_objects(self):
         access = _jwt(
             {
@@ -36,8 +35,8 @@ class SessionConverterTests(unittest.TestCase):
 
         found = conv.collect_session_like_objects(document)
 
-        self.assertEqual(len(found), 1)
-        self.assertEqual(found[0]["path"], "$.outer.items[0]")
+        assert len(found) == 1
+        assert found[0]["path"] == "$.outer.items[0]"
 
     def test_convert_session_outputs_multiple_formats(self):
         access = _jwt(
@@ -56,16 +55,16 @@ class SessionConverterTests(unittest.TestCase):
 
         result = conv.convert_json_value({"sessions": [record]}, fmt="sub2api")
 
-        self.assertEqual(len(result["converted"]), 1)
-        self.assertEqual(result["output"]["accounts"][0]["credentials"]["chatgpt_account_id"], "acct-1")
+        assert len(result["converted"]) == 1
+        assert result["output"]["accounts"][0]["credentials"]["chatgpt_account_id"] == "acct-1"
         cpa = conv.build_output_document("cpa", result["converted"])
-        self.assertEqual(cpa["account_id"], "acct-1")
-        self.assertEqual(cpa["email"], "a@example.com")
-        self.assertTrue(cpa["id_token_synthetic"])
+        assert cpa["account_id"] == "acct-1"
+        assert cpa["email"] == "a@example.com"
+        assert cpa["id_token_synthetic"]
         codex = conv.build_output_document("codex", result["converted"])
-        self.assertEqual(codex["tokens"]["account_id"], "acct-1")
+        assert codex["tokens"]["account_id"] == "acct-1"
         axon = conv.build_output_document("axonhub", result["converted"])
-        self.assertEqual(axon["tokens"]["refresh_token"], conv.AXONHUB_PLACEHOLDER_REFRESH_TOKEN)
+        assert axon["tokens"]["refresh_token"] == conv.AXONHUB_PLACEHOLDER_REFRESH_TOKEN
 
     def test_cli_convert_session_json_writes_output(self):
         access = _jwt(
@@ -94,9 +93,9 @@ class SessionConverterTests(unittest.TestCase):
                 cli.main()
 
             data = json.loads(out.read_text(encoding="utf-8"))
-            self.assertEqual(data["account_id"], "acct-2")
-            self.assertEqual(data["email"], "b@example.com")
+            assert data["account_id"] == "acct-2"
+            assert data["email"] == "b@example.com"
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

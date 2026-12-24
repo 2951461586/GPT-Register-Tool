@@ -1,4 +1,3 @@
-import unittest
 import io
 import json
 from unittest.mock import patch
@@ -6,7 +5,7 @@ from unittest.mock import patch
 from sms_tool import cli
 
 
-class GenerateBaLinkCliProxyTests(unittest.TestCase):
+class TestGenerateBaLinkCliProxyTests:
     def test_extract_payment_link_uses_payment_pool_fallback_for_momo(self):
         seen = {}
         cfg = {
@@ -51,9 +50,9 @@ class GenerateBaLinkCliProxyTests(unittest.TestCase):
                     ):
                         cli.main()
 
-        self.assertIn("as.zooproxy.com", seen["proxy"])
-        self.assertIn("region-VN", seen["proxy"])
-        self.assertEqual(seen["target_country"], "VN")
+        assert "as.zooproxy.com" in seen["proxy"]
+        assert "region-VN" in seen["proxy"]
+        assert seen["target_country"] == "VN"
 
     def test_extract_payment_link_uses_selected_account_access_token(self):
         seen = {}
@@ -89,8 +88,8 @@ class GenerateBaLinkCliProxyTests(unittest.TestCase):
                     ):
                         cli.main()
 
-        self.assertEqual(seen["access_token"], "selected-at")
-        self.assertEqual(seen["auth_context"]["email"], "selected@example.com")
+        assert seen["access_token"] == "selected-at"
+        assert seen["auth_context"]["email"] == "selected@example.com"
 
     def test_extract_payment_link_rotates_configured_stage_proxies_to_selected_countries(self):
         seen = {}
@@ -129,10 +128,10 @@ class GenerateBaLinkCliProxyTests(unittest.TestCase):
                 ):
                     cli.main()
 
-        self.assertIn("base-JP-", seen["checkout_proxy"])
-        self.assertIn("base-DE-", seen["approve_proxy"])
-        self.assertIn("base-BR-", seen["promotion_proxy"])
-        self.assertEqual(seen["stage_proxy_countries"], {"checkout": "JP", "approve": "DE", "promotion": "BR"})
+        assert "base-JP-" in seen["checkout_proxy"]
+        assert "base-DE-" in seen["approve_proxy"]
+        assert "base-BR-" in seen["promotion_proxy"]
+        assert seen["stage_proxy_countries"] == {"checkout": "JP", "approve": "DE", "promotion": "BR"}
 
     def test_payment_proxy_probe_reports_three_operator_stages(self):
         cfg = {
@@ -169,9 +168,9 @@ class GenerateBaLinkCliProxyTests(unittest.TestCase):
                         cli.main()
 
         result = json.loads(stdout.getvalue())
-        self.assertTrue(result["ok"])
-        self.assertEqual(set(result["stages"]), {"checkout", "approve", "update"})
-        self.assertEqual(result["stages"]["update"]["expected_country"], "JP")
+        assert result["ok"]
+        assert set(result["stages"]) == {"checkout", "approve", "update"}
+        assert result["stages"]["update"]["expected_country"] == "JP"
 
     def test_generate_ba_link_prefers_stage_proxies_when_proxy_not_explicit(self):
         seen = {}
@@ -209,10 +208,10 @@ class GenerateBaLinkCliProxyTests(unittest.TestCase):
                 with patch("sms_tool.commands.payment_links.generate_payment_link", side_effect=fake_generate_pp_link):
                     cli.main()
 
-        self.assertIsNone(seen["proxy"])
-        self.assertEqual(seen["checkout_proxy"], "socks5h://checkout-proxy")
-        self.assertEqual(seen["provider_proxy"], "http://provider-proxy:11001")
-        self.assertEqual(seen["approve_proxy"], "http://approve-proxy:11002")
+        assert seen["proxy"] is None
+        assert seen["checkout_proxy"] == "socks5h://checkout-proxy"
+        assert seen["provider_proxy"] == "http://provider-proxy:11001"
+        assert seen["approve_proxy"] == "http://approve-proxy:11002"
 
     def test_generate_ba_link_keeps_explicit_single_proxy(self):
         seen = {}
@@ -245,10 +244,10 @@ class GenerateBaLinkCliProxyTests(unittest.TestCase):
                 with patch("sms_tool.commands.payment_links.generate_payment_link", side_effect=fake_generate_pp_link):
                     cli.main()
 
-        self.assertEqual(seen["proxy"], "http://explicit-proxy:8080")
-        self.assertIsNone(seen["checkout_proxy"])
-        self.assertIsNone(seen["provider_proxy"])
-        self.assertIsNone(seen["approve_proxy"])
+        assert seen["proxy"] == "http://explicit-proxy:8080"
+        assert seen["checkout_proxy"] is None
+        assert seen["provider_proxy"] is None
+        assert seen["approve_proxy"] is None
 
     def test_generate_chatgpt_checkout_link_uses_checkout_country(self):
         seen = {}
@@ -275,9 +274,9 @@ class GenerateBaLinkCliProxyTests(unittest.TestCase):
                 with patch("sms_tool.commands.payment_links.generate_payment_link", side_effect=fake_generate_pp_link):
                     cli.main()
 
-        self.assertEqual(seen["paypal_generation_type"], "chatgpt_checkout_link")
-        self.assertEqual(seen["target_country"], "US")
-        self.assertEqual(seen["checkout_country"], "JP")
+        assert seen["paypal_generation_type"] == "chatgpt_checkout_link"
+        assert seen["target_country"] == "US"
+        assert seen["checkout_country"] == "JP"
 
     def test_generate_hosted_long_url_uses_checkout_country_and_custom_proxy(self):
         seen = {}
@@ -322,13 +321,13 @@ class GenerateBaLinkCliProxyTests(unittest.TestCase):
                 with patch("sms_tool.commands.payment_links.generate_payment_link", side_effect=fake_generate_pp_link):
                     cli.main()
 
-        self.assertEqual(seen["proxy"], "socks5h://127.0.0.1:7897")
-        self.assertIsNone(seen["checkout_proxy"])
-        self.assertIsNone(seen["provider_proxy"])
-        self.assertEqual(seen["target_country"], "GB")
-        self.assertEqual(seen["checkout_country"], "US")
-        self.assertEqual(seen["paypal_generation_type"], "hosted_long_url")
-        self.assertFalse(seen["require_ba_token"])
+        assert seen["proxy"] == "socks5h://127.0.0.1:7897"
+        assert seen["checkout_proxy"] is None
+        assert seen["provider_proxy"] is None
+        assert seen["target_country"] == "GB"
+        assert seen["checkout_country"] == "US"
+        assert seen["paypal_generation_type"] == "hosted_long_url"
+        assert not seen["require_ba_token"]
 
     def test_generate_upi_qr_prefers_upi_stage_proxies_when_proxy_not_explicit(self):
         seen = {}
@@ -365,13 +364,13 @@ class GenerateBaLinkCliProxyTests(unittest.TestCase):
                 ):
                     cli.main()
 
-        self.assertIsNone(seen["proxy"])
-        self.assertEqual(seen["checkout_proxy"], "socks5h://jp-checkout")
-        self.assertEqual(seen["provider_proxy"], "http://in-provider:11001")
-        self.assertEqual(seen["approve_proxy"], "http://in-approve:11002")
-        self.assertEqual(seen["target_country"], "JP")
-        self.assertEqual(seen["checkout_country"], "JP")
-        self.assertEqual(seen["payment_country"], "IN")
+        assert seen["proxy"] is None
+        assert seen["checkout_proxy"] == "socks5h://jp-checkout"
+        assert seen["provider_proxy"] == "http://in-provider:11001"
+        assert seen["approve_proxy"] == "http://in-approve:11002"
+        assert seen["target_country"] == "JP"
+        assert seen["checkout_country"] == "JP"
+        assert seen["payment_country"] == "IN"
 
     def test_generate_upi_qr_does_not_inherit_paypal_or_hardcoded_provider_proxy(self):
         seen = {}
@@ -394,10 +393,10 @@ class GenerateBaLinkCliProxyTests(unittest.TestCase):
                 ):
                     cli.main()
 
-        self.assertIsNone(seen["proxy"])
-        self.assertIsNone(seen["checkout_proxy"])
-        self.assertIsNone(seen["provider_proxy"])
-        self.assertIsNone(seen["approve_proxy"])
+        assert seen["proxy"] is None
+        assert seen["checkout_proxy"] is None
+        assert seen["provider_proxy"] is None
+        assert seen["approve_proxy"] is None
 
     def test_generate_upi_qr_cli_country_overrides_are_split(self):
         seen = {}
@@ -424,10 +423,10 @@ class GenerateBaLinkCliProxyTests(unittest.TestCase):
                 ):
                     cli.main()
 
-        self.assertEqual(seen["target_country"], "JP")
-        self.assertEqual(seen["checkout_country"], "JP")
-        self.assertEqual(seen["payment_country"], "IN")
+        assert seen["target_country"] == "JP"
+        assert seen["checkout_country"] == "JP"
+        assert seen["payment_country"] == "IN"
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

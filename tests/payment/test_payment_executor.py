@@ -1,10 +1,8 @@
-import unittest
-
 from sms_tool.payment.executor import PaymentExecutionRequest, PaymentFlowExecutor
 from sms_tool.payment.routing import PaymentRoutePlan
 
 
-class PaymentFlowExecutorTests(unittest.TestCase):
+class TestPaymentFlowExecutorTests:
     def test_unknown_post_side_effect_result_is_not_retryable(self):
         executor = PaymentFlowExecutor(
             lambda _request: {
@@ -26,9 +24,9 @@ class PaymentFlowExecutorTests(unittest.TestCase):
                 options={},
             )
         )
-        self.assertEqual(result["manager_state"], "unknown")
-        self.assertTrue(result["requires_reconciliation"])
-        self.assertFalse(result["retryable"])
+        assert result["manager_state"] == "unknown"
+        assert result["requires_reconciliation"]
+        assert not result["retryable"]
 
     def test_adapter_error_code_survives_normalization(self):
         executor = PaymentFlowExecutor(
@@ -48,8 +46,8 @@ class PaymentFlowExecutorTests(unittest.TestCase):
                 options={},
             )
         )
-        self.assertEqual(result["error_code"], "method_not_available")
+        assert result["error_code"] == "method_not_available"
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

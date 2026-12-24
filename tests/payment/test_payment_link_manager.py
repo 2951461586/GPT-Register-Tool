@@ -82,7 +82,7 @@ class PaymentLinkManagerTests(unittest.TestCase):
         )
         self.assertTrue(
             all(
-                item["adapter"] == ("team_trial_direct" if key == "team_trial" else "extract_server")
+                item["adapter"] == {"team_trial": "team_trial_direct", "upi": "native_upi"}.get(key, "extract_server")
                 and item["available"]
                 for key, item in methods.items()
             )
@@ -433,12 +433,12 @@ class PaymentLinkManagerTests(unittest.TestCase):
                     "sms_tool.pay_link.registry.extract_link_via_server",
                     return_value={
                         "ok": False,
-                        "error": "UPI unavailable",
-                        "error_code": "upi_not_available",
+                        "error": "PayPal unavailable",
+                        "error_code": "paypal_unavailable",
                     },
                 ):
-                    result = manager.generate_payment_link("token", payment_method="upi")
-        self.assertEqual(result["error_code"], "upi_not_available")
+                    result = manager.generate_payment_link("token", payment_method="paypal")
+        self.assertEqual(result["error_code"], "paypal_unavailable")
         self.assertEqual(result["manager_state"], "failed")
 
     def test_blik_requires_explicit_six_digit_code_before_calling_server(self):

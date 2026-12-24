@@ -236,82 +236,70 @@ _UNKNOWN_CONFIRM_CODES = frozenset({"payment_outcome_unknown", "stripe_transport
 _GATEWAY_UNKNOWN_HTTP = frozenset({408, 500, 502, 503, 504})
 
 
-def classify_stripe_outcome(confirm: Any, poll: Any = None) -> dict[str, Any]:
-    """Classify a Stripe Hosted/Custom Checkout confirm + optional poll response."""
-    out: dict[str, Any] = {
-        "state": "unknown",
-        "code": "",
-        "decline_code": "",
-        "message": "",
-        "intent_status": "",
-        "charge_id": "",
-        "payment_method_id": "",
-        "challenge_type": "",
-    }
+def _absorb_error_fields(out: dict[str, Any], err: Any, *, overwrite: bool) -> None:
+    """Copy one Stripe error object into ``out`` (first-wins unless ``overwrite``)."""
+    if not isinstance(err, dict):
+        return
+    for key in ("code", "decline_code", "message"):
+        value = err.get(key)
+        text = str(value or "")
+        if key == "message":
+            text = text[:200]
+        if text:
+            if overwrite:
+                out[key] = text or out[key]
+            else:
+                out[key] = out[key] or text
+    if err.get("charge"):
+        out["charge_id"] = str(err["charge"]) if overwrite else out["charge_id"] or str(err["charge"])
+    payment_method = err.get("payment_method")
+    if isinstance(payment_method, dict) and payment_method.get("id"):
+        pm_id = str(payment_method["id"])
+        out["payment_method_id"] = pm_id if overwrite else out["payment_method_id"] or pm_id
 
-    def scan(obj: Any) -> None:
-        if not isinstance(obj, dict):
-            return
-        top_err = obj.get("last_payment_error") or obj.get("last_setup_error")
-        if isinstance(top_err, dict):
-            out["code"] = out["code"] or str(top_err.get("code") or "")
-            out["decline_code"] = out["decline_code"] or str(top_err.get("decline_code") or "")
-            out["message"] = out["message"] or str(top_err.get("message") or "")[:200]
-            if top_err.get("charge"):
-                out["charge_id"] = out["charge_id"] or str(top_err["charge"])
-            pm = top_err.get("payment_method")
-            if isinstance(pm, dict) and pm.get("id"):
-                out["payment_method_id"] = out["payment_method_id"] or str(pm["id"])
-        if obj.get("status") and not out["intent_status"]:
-            out["intent_status"] = str(obj["status"])
-        for holder in ("payment_intent", "setup_intent"):
-            sub = obj.get(holder)
-            if isinstance(sub, dict):
-                if sub.get("status"):
-                    out["intent_status"] = str(sub["status"])
-                na = sub.get("next_action")
-                if isinstance(na, dict) and not out["challenge_type"]:
-                    sdk = na.get("use_stripe_sdk")
-                    if isinstance(sdk, dict) and sdk.get("type"):
-                        out["challenge_type"] = str(sdk["type"])
-                    elif na.get("type"):
-                        out["challenge_type"] = str(na["type"])
-                err = sub.get("last_payment_error") or sub.get("last_setup_error")
-                if isinstance(err, dict):
-                    out["code"] = str(err.get("code") or "") or out["code"]
-                    out["decline_code"] = str(err.get("decline_code") or "") or out["decline_code"]
-                    if err.get("message"):
-                        out["message"] = str(err["message"])[:200]
-                    if err.get("charge"):
-                        out["charge_id"] = str(err["charge"])
-                    pm = err.get("payment_method")
-                    if isinstance(pm, dict) and pm.get("id"):
-                        out["payment_method_id"] = str(pm["id"])
-        err = obj.get("error")
-        if isinstance(err, dict):
-            out["code"] = out["code"] or str(err.get("code") or "")
-            out["decline_code"] = out["decline_code"] or str(err.get("decline_code") or "")
-            out["message"] = out["message"] or str(err.get("message") or "")[:200]
-            if err.get("charge"):
-                out["charge_id"] = out["charge_id"] or str(err["charge"])
-            pm = err.get("payment_method")
-            if isinstance(pm, dict) and pm.get("id"):
-                out["payment_method_id"] = out["payment_method_id"] or str(pm["id"])
 
-    confirm_dict = confirm if isinstance(confirm, dict) else {}
-    poll_dict = poll if isinstance(poll, dict) else {}
-    confirm_body = confirm_dict.get("body") if "body" in confirm_dict else confirm_dict
-    body_dict = confirm_body if isinstance(confirm_body, dict) else {}
-    scan(body_dict)
-    scan(poll_dict)
+def _absorb_intent(out: dict[str, Any], sub: dict[str, Any]) -> None:
+    """One ``payment_intent`` / ``setup_intent`` object: status, next_action, error."""
+    if sub.get("status"):
+        out["intent_status"] = str(sub["status"])
+    next_action = sub.get("next_action")
+    if isinstance(next_action, dict) and not out["challenge_type"]:
+        sdk = next_action.get("use_stripe_sdk")
+        if isinstance(sdk, dict) and sdk.get("type"):
+            out["challenge_type"] = str(sdk["type"])
+        elif next_action.get("type"):
+            out["challenge_type"] = str(next_action["type"])
+    intent_err = sub.get("last_payment_error") or sub.get("last_setup_error")
+    if isinstance(intent_err, dict):
+        # An intent-level error replaces whatever an earlier object had recorded.
+        _absorb_error_fields(out, intent_err, overwrite=True)
 
+
+def _scan_stripe_payload(out: dict[str, Any], obj: Any) -> None:
+    """Fold one confirm/poll object into the running outcome dict."""
+    if not isinstance(obj, dict):
+        return
+    _absorb_error_fields(out, obj.get("last_payment_error") or obj.get("last_setup_error"), overwrite=False)
+    if obj.get("status") and not out["intent_status"]:
+        out["intent_status"] = str(obj["status"])
+    for holder in ("payment_intent", "setup_intent"):
+        sub = obj.get(holder)
+        if isinstance(sub, dict):
+            _absorb_intent(out, sub)
+    _absorb_error_fields(out, obj.get("error"), overwrite=False)
+
+
+def _classify_stripe_state(
+    out: dict[str, Any],
+    *,
+    confirm_http: int,
+    poll_state: str,
+    payment_status: str,
+    has_error: bool,
+) -> str:
+    """The decision table behind ``classify_stripe_outcome``'s ``state``."""
     status = out["intent_status"].lower()
-    raw_http = confirm_dict.get("status")
-    confirm_http = raw_http if isinstance(raw_http, int) and not isinstance(raw_http, bool) else 0
-    poll_state = str(poll_dict.get("state") or poll_dict.get("payment_object_status") or "").lower()
-    payment_status = str(poll_dict.get("payment_status") or body_dict.get("payment_status") or "").lower()
     err_code = out["code"].lower()
-    has_error = bool(out["decline_code"] or out["code"])
     gateway_unknown = not out["decline_code"] and (
         confirm_http in _GATEWAY_UNKNOWN_HTTP or err_code.startswith("stripe_http_5") or err_code == "stripe_http_408"
     )
@@ -324,25 +312,55 @@ def classify_stripe_outcome(confirm: Any, poll: Any = None) -> dict[str, Any]:
             and (status in {"complete", "completed"} or payment_status in {"paid", "no_payment_required"})
         )
     ):
-        out["state"] = "paid"
-    elif err_code in _UNKNOWN_CONFIRM_CODES or gateway_unknown:
-        out["state"] = "unknown"
-    elif "captcha" in out["message"].lower():
-        out["state"] = "challenge_required"
-    elif out["decline_code"]:
-        out["state"] = "card_declined"
-    elif (
+        return "paid"
+    if err_code in _UNKNOWN_CONFIRM_CODES or gateway_unknown:
+        return "unknown"
+    if "captcha" in out["message"].lower():
+        return "challenge_required"
+    if out["decline_code"]:
+        return "card_declined"
+    if (
         err_code == "checkout_confirm_error"
         or confirm_http in {400, 429}
         or err_code in {"stripe_http_400", "stripe_http_429"}
     ):
-        out["state"] = "confirm_error"
-    elif out["code"]:
-        out["state"] = "card_declined"
-    elif status == "requires_action":
-        out["state"] = "challenge_required"
-    elif poll_state in {"failed", "canceled", "expired"}:
-        out["state"] = "card_declined"
-    elif status in {"processing", "pending"} or poll_state == "processing":
-        out["state"] = "pending"
+        return "confirm_error"
+    if out["code"]:
+        return "card_declined"
+    if status == "requires_action":
+        return "challenge_required"
+    if poll_state in {"failed", "canceled", "expired"}:
+        return "card_declined"
+    if status in {"processing", "pending"} or poll_state == "processing":
+        return "pending"
+    return "unknown"
+
+
+def classify_stripe_outcome(confirm: Any, poll: Any = None) -> dict[str, Any]:
+    """Classify a Stripe Hosted/Custom Checkout confirm + optional poll response."""
+    out: dict[str, Any] = {
+        "state": "unknown",
+        "code": "",
+        "decline_code": "",
+        "message": "",
+        "intent_status": "",
+        "charge_id": "",
+        "payment_method_id": "",
+        "challenge_type": "",
+    }
+    confirm_dict = confirm if isinstance(confirm, dict) else {}
+    poll_dict = poll if isinstance(poll, dict) else {}
+    confirm_body = confirm_dict.get("body") if "body" in confirm_dict else confirm_dict
+    body_dict = confirm_body if isinstance(confirm_body, dict) else {}
+    _scan_stripe_payload(out, body_dict)
+    _scan_stripe_payload(out, poll_dict)
+    raw_http = confirm_dict.get("status")
+    confirm_http = raw_http if isinstance(raw_http, int) and not isinstance(raw_http, bool) else 0
+    out["state"] = _classify_stripe_state(
+        out,
+        confirm_http=confirm_http,
+        poll_state=str(poll_dict.get("state") or poll_dict.get("payment_object_status") or "").lower(),
+        payment_status=str(poll_dict.get("payment_status") or body_dict.get("payment_status") or "").lower(),
+        has_error=bool(out["decline_code"] or out["code"]),
+    )
     return out

@@ -135,21 +135,7 @@ async def _run(
         await close_bridge()
 
 
-async def _do_pay(
-    browser: Any,
-    paypal_url: str,
-    card: dict,
-    address: dict,
-    first_name: str,
-    last_name: str,
-    alias_email: str,
-    password: str,
-    phone: str,
-    sms_cfg: dict,
-    timeout: int,
-) -> dict[str, Any]:
-    deadline = time.time() + timeout
-
+async def _nd_navigate_and_captcha(browser, paypal_url, page, timeout) -> None:
     # ── Step 1: Navigate ──
     _LOGGER.info("%s", "[nd-pay] Navigating to PayPal...")
     page = await browser.get(paypal_url)
@@ -179,6 +165,8 @@ async def _do_pay(
             if "pay with paypal" in content.lower():
                 break
 
+
+async def _nd_click_create_account(page) -> None:
     # ── Step 3: Click "Create Account" ──
     _LOGGER.info("%s", "[nd-pay] Looking for Create Account button...")
     create_clicked = False
@@ -212,6 +200,8 @@ async def _do_pay(
         await asyncio.sleep(3)
     await _debug_page(page, "02_after_create_account")
 
+
+async def _nd_fill_identity(page, alias_email, password, first_name, last_name) -> None:
     # ── Step 4: Fill email ──
     _LOGGER.info("%s", f"[nd-pay] Filling email: {alias_email}")
     await _fill_field(
@@ -263,6 +253,8 @@ async def _do_pay(
     )
     await _debug_page(page, "04_after_password_name")
 
+
+async def _nd_fill_phone_and_card(page, phone, card) -> None:
     # ── Step 8: Fill phone ──
     _LOGGER.info("%s", f"[nd-pay] Filling phone: {phone}")
     await _fill_field(
@@ -316,6 +308,8 @@ async def _do_pay(
 
     await _debug_page(page, "05_after_card")
 
+
+async def _nd_fill_address_and_submit(page, address, phone, sms_cfg, deadline) -> None:
     # ── Step 10: Fill billing address ──
     addr_line = address.get("line1", "")
     city = address.get("city", "")
@@ -375,11 +369,9 @@ async def _do_pay(
     )
     await asyncio.sleep(5)
 
-    # ── Step 14: Wait for redirect ──
-    _LOGGER.info("%s", "[nd-pay] Waiting for redirect...")
-    final_url = await _wait_for_redirect(page, deadline)
 
-    # ── Step 5: Extract cookies and result ──
+async def _nd_extract_result(browser, final_url) -> tuple[dict, dict, str, str]:
+    """Extract browser cookies and the result contract from the final URL."""
     cookies = {}
     try:
         jar = browser.cookies
@@ -390,36 +382,62 @@ async def _do_pay(
     except Exception as e:
         _LOGGER.info("%s", f"[nd-pay] Cookie extraction failed: {e}")
 
-    _LOGGER.info("%s", f"[nd-pay] Final URL: {final_url[:80]}")
-    _LOGGER.info("%s", f"[nd-pay] Extracted {len(cookies)} cookies")
-
-    # Check if we got redirected back to Stripe/ChatGPT
     ok = "chatgpt.com" in final_url or "stripe.com" in final_url
+    access_token = ""
     if ok:
-        # Try to extract access token from URL fragment
         from urllib.parse import parse_qs, urlparse
 
         parsed = urlparse(final_url)
-        fragment = parsed.fragment or ""
-        params = parse_qs(fragment)
-        access_token = ""
+        params = parse_qs(parsed.fragment or "")
         for key in ("access_token", "accessToken"):
             if key in params:
                 access_token = params[key][0]
         if access_token and access_token.startswith("eyJ"):
-            return {
-                "ok": True,
-                "access_token": access_token,
-                "final_url": final_url,
-                "cookies": cookies,
-            }
+            return (
+                {"ok": True, "access_token": access_token, "final_url": final_url, "cookies": cookies},
+                cookies,
+                final_url,
+                access_token,
+            )
+    return (
+        {
+            "ok": ok,
+            "final_url": final_url,
+            "cookies": cookies,
+            "error": "" if ok else f"unexpected final URL: {final_url[:80]}",
+        },
+        cookies,
+        final_url,
+        access_token,
+    )
 
-    return {
-        "ok": ok,
-        "final_url": final_url,
-        "cookies": cookies,
-        "error": "" if ok else f"unexpected final URL: {final_url[:80]}",
-    }
+
+async def _do_pay(
+    browser: Any,
+    paypal_url: str,
+    card: dict,
+    address: dict,
+    first_name: str,
+    last_name: str,
+    alias_email: str,
+    password: str,
+    phone: str,
+    sms_cfg: dict,
+    timeout: int,
+) -> dict[str, Any]:
+    deadline = time.time() + timeout
+    _LOGGER.info("%s", "[nd-pay] Navigating to PayPal...")
+    page = await browser.get(paypal_url)
+    await _nd_navigate_and_captcha(browser, paypal_url, page, timeout)
+    await _nd_click_create_account(page)
+    await _nd_fill_identity(page, alias_email, password, first_name, last_name)
+    await _nd_fill_phone_and_card(page, phone, card)
+    await _nd_fill_address_and_submit(page, address, phone, sms_cfg, deadline)
+    final_url = await _wait_for_redirect(page, deadline)
+    outcome, cookies, final_url, access_token = await _nd_extract_result(browser, final_url)
+    _LOGGER.info("%s", f"[nd-pay] Final URL: {final_url[:80]}")
+    _LOGGER.info("%s", f"[nd-pay] Extracted {len(cookies)} cookies")
+    return outcome
 
 
 # ── Helper functions ──

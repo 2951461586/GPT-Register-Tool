@@ -81,3 +81,17 @@ external runtime dependency.)
    `python -m pytest tests/governance/test_runtime_manifest.py`.
 4. Rebuild the package and confirm `--doctor --json` runs through the bundled
    interpreter.
+
+## Install location and uninstall safety (issue #44)
+
+The installer never shares a directory with unrelated software:
+
+- `<installer> /DIR=D:\apps` resolves to `D:\apps\GPT-Register-Tool`; only a path whose
+  leaf is already the product name is used verbatim
+  (`scripts/installer/Program.cs::ResolveInstallDir`). The default
+  (`%LOCALAPPDATA%\GPT-Register-Tool`) is unchanged.
+- `Install` refuses a target that exists, is non-empty and has no ownership marker.
+- Every install writes `.gpt-register-tool` (product name + resolved path) and the
+  generated `Uninstall.cmd` only runs `Remove-Item -Recurse -Force` when that marker
+  is present; otherwise it warns and deletes nothing. Without the guard an install into
+  a parent folder turned the uninstaller into a recursive delete of the whole folder.

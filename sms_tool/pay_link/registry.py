@@ -23,6 +23,7 @@ from .base import (
     _LOGGER,
     _config_data,
     _protocol_cfg,
+    _select_kwargs,
 )
 from .extract_server import extract_link_via_server, resolve_extract_server_config
 from .seashore import extract_link_via_seashore, resolve_seashore_config
@@ -37,11 +38,40 @@ def probe_team_trial_eligibility(*args: Any, **kwargs: Any) -> dict[str, Any]:
 def build_default_payment_registry() -> PaymentAdapterRegistry:
     """Build and validate the complete adapter composition for the catalog.
 
-    Regional wallet / PayPal methods route through the external Paylink
-    Extraction Server adapter, while ``team_trial`` executes natively in-process
-    against ChatGPT's hosted Team Checkout endpoint.
+    Regional wallet / PayPal / regional methods route through the external
+    Paylink Extraction Server adapter, ``upi`` runs in-process through
+    ``sms_tool.upi_link`` (the ``native_upi`` adapter, restored 2026-12-23),
+    and ``team_trial`` executes natively in-process against ChatGPT's hosted
+    Team Checkout endpoint.
     """
     registry = PaymentAdapterRegistry()
+
+    def upi_runner(
+        *,
+        access_token: str,
+        proxy: Any = None,
+        auth_context: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """Run the in-process UPI lane (``sms_tool.upi_link``).
+
+        The exit-country gate is the pipeline's own
+        ``_upi_assert_egress_contract`` after its region retarget, so this
+        runner must not gate before it (see PROXY_GUIDE.md).
+        """
+        from ..upi_link import UPI_CALL_OPTIONS, generate_upi_qr_link, upi_invocation
+
+        runtime_config = kwargs.pop("runtime_config", None)
+        kwargs.pop("payment_method", None)
+        return generate_upi_qr_link(
+            **upi_invocation(
+                access_token,
+                runtime_config,
+                proxy=proxy,
+                auth_context=auth_context,
+                **_select_kwargs(kwargs, set(UPI_CALL_OPTIONS)),
+            )
+        )
 
     def extract_server_runner(
         *,
@@ -129,7 +159,10 @@ def build_default_payment_registry() -> PaymentAdapterRegistry:
 
     extract_server_methods = tuple(key for key, defn in CATALOG_METHODS.items() if defn.adapter == "extract_server")
     team_trial_methods = tuple(key for key, defn in CATALOG_METHODS.items() if defn.adapter == "team_trial_direct")
+    native_upi_methods = tuple(key for key, defn in CATALOG_METHODS.items() if defn.adapter == "native_upi")
     registry.register(FunctionPaymentAdapter("extract_server", extract_server_methods, extract_server_runner))
+    if native_upi_methods:
+        registry.register(FunctionPaymentAdapter("native_upi", native_upi_methods, upi_runner))
     if team_trial_methods:
         registry.register(FunctionPaymentAdapter("team_trial_direct", team_trial_methods, team_trial_runner))
     registry.validate_methods(set(PAYMENT_METHODS))

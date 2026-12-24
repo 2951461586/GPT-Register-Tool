@@ -1,33 +1,28 @@
-import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from sms_tool.paypal import protocol as paypal_protocol
 
 
-class PayPalProtocolTests(unittest.TestCase):
+class TestPayPalProtocolTests:
     def test_extracts_ba_and_ec_tokens(self):
-        self.assertEqual(
-            paypal_protocol.extract_ba_token("https://www.paypal.com/agreements/approve?ba_token=BA-123_ABC-def"),
-            "BA-123_ABC-def",
+        assert (
+            paypal_protocol.extract_ba_token("https://www.paypal.com/agreements/approve?ba_token=BA-123_ABC-def")
+            == "BA-123_ABC-def"
         )
-        self.assertEqual(
-            paypal_protocol.extract_ec_token("<input value='EC-1ABCD234EFGH56789'>"),
-            "EC-1ABCD234EFGH56789",
-        )
-        self.assertIsNone(paypal_protocol.extract_ba_token("https://pm-redirects.stripe.com/authorize/test"))
-        self.assertIsNone(paypal_protocol.extract_ec_token("missing"))
+        assert paypal_protocol.extract_ec_token("<input value='EC-1ABCD234EFGH56789'>") == "EC-1ABCD234EFGH56789"
+        assert paypal_protocol.extract_ba_token("https://pm-redirects.stripe.com/authorize/test") is None
+        assert paypal_protocol.extract_ec_token("missing") is None
 
     def test_extracts_paypal_approve_url_from_body_or_bare_token(self):
-        self.assertEqual(
+        assert (
             paypal_protocol._extract_paypal_approve_url(
                 r'{"url":"https:\/\/www.paypal.com\/agreements\/approve?ba_token=BA-BODY_123.456-789\u0026x=1"}'
-            ),
-            "https://www.paypal.com/agreements/approve?ba_token=BA-BODY_123.456-789&x=1",
-        )
-        self.assertEqual(
-            paypal_protocol._extract_paypal_approve_url("next=paypal&ba_token=BA-ONLY_123.456-789"),
-            "https://www.paypal.com/agreements/approve?ba_token=BA-ONLY_123.456-789",
+            )
+        ) == ("https://www.paypal.com/agreements/approve?ba_token=BA-BODY_123.456-789&x=1")
+        assert (
+            paypal_protocol._extract_paypal_approve_url("next=paypal&ba_token=BA-ONLY_123.456-789")
+            == "https://www.paypal.com/agreements/approve?ba_token=BA-ONLY_123.456-789"
         )
 
     def test_follows_stripe_redirect_location_then_body(self):
@@ -60,14 +55,11 @@ class PayPalProtocolTests(unittest.TestCase):
                 log=logs.append,
             )
 
-        self.assertEqual(
-            resolved,
-            "https://www.paypal.com/agreements/approve?ba_token=BA-FOLLOW_123.456-789&x=1",
-        )
-        self.assertEqual(session.urls[-1], "https://pm-redirects.stripe.com/authorize/next")
-        self.assertTrue(any("location=" in entry for entry in logs))
-        self.assertTrue(any("body=" in entry for entry in logs))
+        assert resolved == "https://www.paypal.com/agreements/approve?ba_token=BA-FOLLOW_123.456-789&x=1"
+        assert session.urls[-1] == "https://pm-redirects.stripe.com/authorize/next"
+        assert any("location=" in entry for entry in logs)
+        assert any("body=" in entry for entry in logs)
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

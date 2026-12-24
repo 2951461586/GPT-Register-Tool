@@ -1,6 +1,5 @@
 import threading
 from urllib.parse import urlsplit
-import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from unittest.mock import patch
@@ -13,7 +12,7 @@ from sms_tool.registration.batch_runner import (
 from sms_tool.storage import _status
 
 
-class BatchErrorClassificationTests(unittest.TestCase):
+class TestBatchErrorClassificationTests:
     def test_worker_exception_is_redacted_in_result_and_console_output(self):
         def fail(**_kwargs):
             raise RuntimeError("proxy=http://user:pass@proxy.example:8080 access_token=sk-live_secret")
@@ -27,11 +26,11 @@ class BatchErrorClassificationTests(unittest.TestCase):
                 run_email_func=fail,
             )[0]
 
-        self.assertNotIn("user:pass", output.getvalue())
-        self.assertNotIn("sk-live_secret", output.getvalue())
-        self.assertNotIn("user:pass", result["error"])
-        self.assertNotIn("sk-live_secret", result["error"])
-        self.assertIn("RuntimeError", result["error"])
+        assert "user:pass" not in output.getvalue()
+        assert "sk-live_secret" not in output.getvalue()
+        assert "user:pass" not in result["error"]
+        assert "sk-live_secret" not in result["error"]
+        assert "RuntimeError" in result["error"]
 
     def test_retryable_network_failure_gets_fresh_proxy_and_second_attempt(self):
         calls = []
@@ -54,9 +53,9 @@ class BatchErrorClassificationTests(unittest.TestCase):
                 run_email_func=fake_run_email,
             )
 
-        self.assertEqual(calls, ["proxy-attempt-1", "proxy-attempt-2"])
-        self.assertTrue(results[0]["success"])
-        self.assertEqual(results[0]["registration_attempts"], 2)
+        assert calls == ["proxy-attempt-1", "proxy-attempt-2"]
+        assert results[0]["success"]
+        assert results[0]["registration_attempts"] == 2
 
     def test_registration_proxy_falls_back_from_kookeey_to_cliproxy(self):
         pool = [
@@ -71,7 +70,7 @@ class BatchErrorClassificationTests(unittest.TestCase):
         with patch("sms_tool.registration.batch_runner.probe_proxy_with_scheme_detection", side_effect=fake_probe):
             selected = select_registration_proxy_base(pool)
 
-        self.assertEqual(selected, pool[1])
+        assert selected == pool[1]
 
     def test_registration_proxy_falls_back_from_cliproxy_to_zoorproxy(self):
         pool = [
@@ -85,7 +84,7 @@ class BatchErrorClassificationTests(unittest.TestCase):
         with patch("sms_tool.registration.batch_runner.probe_proxy_with_scheme_detection", side_effect=fake_probe):
             selected = select_registration_proxy_base(pool)
 
-        self.assertEqual(selected, pool[1])
+        assert selected == pool[1]
 
     def test_registration_proxy_pool_keeps_all_healthy_static_exits(self):
         pool = [
@@ -100,7 +99,7 @@ class BatchErrorClassificationTests(unittest.TestCase):
         with patch("sms_tool.registration.batch_runner.probe_proxy_with_scheme_detection", side_effect=fake_probe):
             selected = select_registration_proxy_pool(pool)
 
-        self.assertEqual(selected, [pool[0], pool[2]])
+        assert selected == [pool[0], pool[2]]
 
     def test_health_ranking_cannot_flatten_endpoint_interleaving(self):
         pool = [
@@ -131,14 +130,13 @@ class BatchErrorClassificationTests(unittest.TestCase):
             selected = select_registration_proxy_pool(pool)
 
         hosts = [urlsplit(value).hostname for value in selected]
-        self.assertEqual(
-            hosts,
+        assert hosts == (
             [
                 "provider-a.example",
                 "provider-b.example",
                 "provider-a.example",
                 "provider-b.example",
-            ],
+            ]
         )
 
     def test_account_proxy_egress_is_pinned_across_retries(self):
@@ -171,8 +169,8 @@ class BatchErrorClassificationTests(unittest.TestCase):
 
         # Account 0 is pinned to pool[0] for BOTH attempts; account 1 to pool[1].
         # No retry rotates to a different pool member.
-        self.assertEqual(calls, [pool[0] + "-sid", pool[0] + "-sid", pool[1] + "-sid"])
-        self.assertTrue(all(result["success"] for result in results))
+        assert calls == [pool[0] + "-sid", pool[0] + "-sid", pool[1] + "-sid"]
+        assert all(result["success"] for result in results)
 
     def test_dynamic_registration_proxy_refreshes_sid_per_account(self):
         proxies = []
@@ -189,11 +187,11 @@ class BatchErrorClassificationTests(unittest.TestCase):
             run_email_func=run_email,
         )
 
-        self.assertEqual(len(results), 2)
-        self.assertEqual(len(proxies), 2)
-        self.assertTrue(all(proxy.startswith("http://user-region-US-sid-") for proxy in proxies))
-        self.assertTrue(all("sid-ABCDEFGH" not in proxy for proxy in proxies))
-        self.assertNotEqual(proxies[0], proxies[1])
+        assert len(results) == 2
+        assert len(proxies) == 2
+        assert all(proxy.startswith("http://user-region-US-sid-") for proxy in proxies)
+        assert all("sid-ABCDEFGH" not in proxy for proxy in proxies)
+        assert proxies[0] != proxies[1]
 
     def test_batch_runner_honors_ten_requested_workers(self):
         barrier = threading.Barrier(10, timeout=3)
@@ -209,8 +207,8 @@ class BatchErrorClassificationTests(unittest.TestCase):
                 run_email_func=run_email,
             )
 
-        self.assertEqual(len(results), 10)
-        self.assertTrue(all(result["success"] for result in results))
+        assert len(results) == 10
+        assert all(result["success"] for result in results)
 
     def test_network_failure_is_not_marked_dropped(self):
         results = run_batch_impl(
@@ -222,8 +220,8 @@ class BatchErrorClassificationTests(unittest.TestCase):
             },
         )
 
-        self.assertEqual(results[0]["failure_class"], "network")
-        self.assertFalse(results[0]["dropped"])
+        assert results[0]["failure_class"] == "network"
+        assert not results[0]["dropped"]
 
     def test_account_failure_is_marked_dropped(self):
         results = run_batch_impl(
@@ -235,8 +233,8 @@ class BatchErrorClassificationTests(unittest.TestCase):
             },
         )
 
-        self.assertEqual(results[0]["failure_class"], "account")
-        self.assertTrue(results[0]["dropped"])
+        assert results[0]["failure_class"] == "account"
+        assert results[0]["dropped"]
 
     def test_mailbox_timeout_is_not_marked_dropped(self):
         results = run_batch_impl(
@@ -248,8 +246,8 @@ class BatchErrorClassificationTests(unittest.TestCase):
             },
         )
 
-        self.assertEqual(results[0]["failure_class"], "mailbox")
-        self.assertFalse(results[0]["dropped"])
+        assert results[0]["failure_class"] == "mailbox"
+        assert not results[0]["dropped"]
 
     def test_invalid_auth_state_is_not_marked_dropped(self):
         results = run_batch_impl(
@@ -261,8 +259,8 @@ class BatchErrorClassificationTests(unittest.TestCase):
             },
         )
 
-        self.assertEqual(results[0]["failure_class"], "auth_state")
-        self.assertFalse(results[0]["dropped"])
+        assert results[0]["failure_class"] == "auth_state"
+        assert not results[0]["dropped"]
 
     def test_rate_limit_is_not_retried_or_marked_dropped(self):
         calls = []
@@ -283,9 +281,9 @@ class BatchErrorClassificationTests(unittest.TestCase):
             run_email_func=run_email,
         )
 
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(results[0]["failure_class"], "rate_limit")
-        self.assertFalse(results[0]["dropped"])
+        assert len(calls) == 1
+        assert results[0]["failure_class"] == "rate_limit"
+        assert not results[0]["dropped"]
 
     def test_storage_keeps_network_failures_separate_from_dead_accounts(self):
         status = _status(
@@ -295,7 +293,7 @@ class BatchErrorClassificationTests(unittest.TestCase):
             has_refresh_token=False,
         )
 
-        self.assertEqual(status, "network_failed")
+        assert status == "network_failed"
 
     def test_storage_keeps_mailbox_failures_separate_from_dead_accounts(self):
         status = _status(
@@ -305,7 +303,7 @@ class BatchErrorClassificationTests(unittest.TestCase):
             has_refresh_token=False,
         )
 
-        self.assertEqual(status, "mailbox_failed")
+        assert status == "mailbox_failed"
 
     def test_storage_keeps_auth_state_failures_separate_from_dead_accounts(self):
         status = _status(
@@ -315,7 +313,7 @@ class BatchErrorClassificationTests(unittest.TestCase):
             has_refresh_token=False,
         )
 
-        self.assertEqual(status, "auth_state_failed")
+        assert status == "auth_state_failed"
 
     def test_storage_keeps_rate_limits_separate_from_dead_accounts(self):
         status = _status(
@@ -325,7 +323,7 @@ class BatchErrorClassificationTests(unittest.TestCase):
             has_refresh_token=False,
         )
 
-        self.assertEqual(status, "rate_limited")
+        assert status == "rate_limited"
 
     def test_storage_marks_transport_unknown_at_probe_as_pending(self):
         status = _status(
@@ -339,8 +337,8 @@ class BatchErrorClassificationTests(unittest.TestCase):
             has_refresh_token=False,
         )
 
-        self.assertEqual(status, "pending")
+        assert status == "pending"
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

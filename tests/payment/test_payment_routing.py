@@ -1,10 +1,9 @@
-import unittest
 from unittest.mock import patch
 
 from sms_tool.payment.routing import PaymentRoutePlanner, method_payment_config
 
 
-class PaymentRoutePlannerTests(unittest.TestCase):
+class TestPaymentRoutePlannerTests:
     def test_runtime_country_override_wins_over_configured_route_country(self):
         config = {
             "protocol_payments": {
@@ -34,10 +33,7 @@ class PaymentRoutePlannerTests(unittest.TestCase):
                 },
             )
 
-        self.assertEqual(
-            {route.expected_country for route in plan.routes.values()},
-            {"GB"},
-        )
+        assert {route.expected_country for route in plan.routes.values()} == {"GB"}
 
     def test_canonical_country_map_does_not_retain_stale_legacy_provider_countries(self):
         config = {
@@ -69,8 +65,8 @@ class PaymentRoutePlannerTests(unittest.TestCase):
         }
 
         merged = method_payment_config(config, "paypal")
-        self.assertEqual(merged["stage_proxy_countries"], {"checkout": "US", "approve": "US"})
-        self.assertEqual(merged["stage_proxies"], {})
+        assert merged["stage_proxy_countries"] == {"checkout": "US", "approve": "US"}
+        assert merged["stage_proxies"] == {}
 
         with patch(
             "sms_tool.paypal.proxy.select_proxy_from_pool",
@@ -85,9 +81,9 @@ class PaymentRoutePlannerTests(unittest.TestCase):
                 },
             )
 
-        self.assertEqual(plan.routes["stripe_init"].expected_country, "US")
-        self.assertEqual(plan.routes["payment_method"].expected_country, "US")
-        self.assertEqual(plan.routes["confirm"].expected_country, "US")
+        assert plan.routes["stripe_init"].expected_country == "US"
+        assert plan.routes["payment_method"].expected_country == "US"
+        assert plan.routes["confirm"].expected_country == "US"
 
     def test_named_pools_are_selected_once_and_reused_by_stage(self):
         config = {
@@ -121,17 +117,17 @@ class PaymentRoutePlannerTests(unittest.TestCase):
         ):
             plan = PaymentRoutePlanner(config).plan("gopay")
 
-        self.assertEqual([item[2] for item in seen], ["checkout", "approve"])
-        self.assertEqual(plan.proxy_for("promotion"), "http://user:secret@approve.example:8080/TH")
-        self.assertEqual(plan.proxy_for("approve"), "http://user:secret@approve.example:8080/JP")
-        self.assertNotIn("secret", str(plan.public_dict()))
+        assert [item[2] for item in seen] == ["checkout", "approve"]
+        assert plan.proxy_for("promotion") == "http://user:secret@approve.example:8080/TH"
+        assert plan.proxy_for("approve") == "http://user:secret@approve.example:8080/JP"
+        assert "secret" not in str(plan.public_dict())
 
     def test_explicit_shared_proxy_bypasses_configured_pools(self):
         config = {"protocol_payments": {"methods": {"gopay": {"checkout_proxy_pool": ["http://pool.example:8080"]}}}}
         with patch("sms_tool.paypal.proxy.select_proxy_from_pool") as select:
             plan = PaymentRoutePlanner(config).plan("gopay", options={"proxy": "http://explicit.example:8080"})
         select.assert_not_called()
-        self.assertEqual(plan.checkout_proxy, "http://explicit.example:8080")
+        assert plan.checkout_proxy == "http://explicit.example:8080"
 
     def test_explicit_stage_pool_bypasses_configured_named_route(self):
         config = {
@@ -155,7 +151,7 @@ class PaymentRoutePlannerTests(unittest.TestCase):
                 options={"checkout_proxy_pool": ["http://operator.example:8080"]},
             )
 
-        self.assertEqual(plan.checkout_proxy, "http://operator.example:8080")
+        assert plan.checkout_proxy == "http://operator.example:8080"
 
     def test_explicit_stage_proxy_bypasses_configured_named_route(self):
         config = {
@@ -177,7 +173,7 @@ class PaymentRoutePlannerTests(unittest.TestCase):
             )
 
         select.assert_not_called()
-        self.assertEqual(plan.checkout_proxy, "http://operator.example:8080")
+        assert plan.checkout_proxy == "http://operator.example:8080"
 
     def test_automatic_country_ignores_legacy_manual_country_config(self):
         config = {
@@ -206,8 +202,8 @@ class PaymentRoutePlannerTests(unittest.TestCase):
         with patch("sms_tool.paypal.proxy.select_proxy_from_pool", side_effect=select):
             plan = PaymentRoutePlanner(config).plan("gopay", options={"auto_proxy_country": True})
 
-        self.assertEqual(seen[0], ("checkout", "ID"))
-        self.assertEqual(plan.routes["approve"].expected_country, "JP")
+        assert seen[0] == ("checkout", "ID")
+        assert plan.routes["approve"].expected_country == "JP"
 
     def test_ipwo_bare_pool_is_canonicalized_and_retargeted_to_stage_country(self):
         config = {
@@ -223,8 +219,8 @@ class PaymentRoutePlannerTests(unittest.TestCase):
         ):
             plan = PaymentRoutePlanner(config).plan("paypal")
 
-        self.assertTrue(plan.checkout_proxy.startswith("http://"))
-        self.assertIn("custom_zone_JP", plan.checkout_proxy)
+        assert plan.checkout_proxy.startswith("http://")
+        assert "custom_zone_JP" in plan.checkout_proxy
 
     def test_paypal_approve_accepts_general_country_list_region(self):
         plan = PaymentRoutePlanner({}).plan(
@@ -239,14 +235,14 @@ class PaymentRoutePlannerTests(unittest.TestCase):
             select_proxies=False,
         )
 
-        self.assertEqual(plan.routes["approve"].expected_country, "TR")
+        assert plan.routes["approve"].expected_country == "TR"
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))
 
 
-class PaymentRoutePlannerSeamTests(unittest.TestCase):
+class TestPaymentRoutePlannerSeamTests:
     """The selection seam keeps ``plan()`` testable without network I/O."""
 
     def test_selector_and_rotator_are_injectable(self):
@@ -268,13 +264,13 @@ class PaymentRoutePlannerSeamTests(unittest.TestCase):
 
         plan = PaymentRoutePlanner(config, selector=selector, rotator=rotator).plan("paypal")
 
-        self.assertTrue(any(call[0] == "select" for call in calls), calls)
-        self.assertTrue(any(call[0] == "rotate" for call in calls), calls)
-        self.assertEqual(plan.checkout_proxy, "http://checkout.example:8081")
+        assert any(call[0] == "select" for call in calls), calls
+        assert any(call[0] == "rotate" for call in calls), calls
+        assert plan.checkout_proxy == "http://checkout.example:8081"
         # The pool is selected once for the checkout group; the attempts ride on
         # the first stage that performed the selection (auth_gate), not on every
         # stage that reuses the chosen proxy.
-        self.assertEqual(plan.attempts["auth_gate"][0]["proxy"], "http://checkout.example:8080")
+        assert plan.attempts["auth_gate"][0]["proxy"] == "http://checkout.example:8080"
 
     def test_default_seam_still_uses_the_live_selector(self):
         config = {
@@ -293,4 +289,4 @@ class PaymentRoutePlannerSeamTests(unittest.TestCase):
 
         select.assert_called_once()
         rotate.assert_called_once()
-        self.assertEqual(plan.checkout_proxy, "http://checkout.example:8080")
+        assert plan.checkout_proxy == "http://checkout.example:8080"

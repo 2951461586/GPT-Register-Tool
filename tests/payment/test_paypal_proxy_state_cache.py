@@ -10,7 +10,6 @@ import ast
 import sys
 import tempfile
 import threading
-import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,14 +19,14 @@ if str(ROOT) not in sys.path:
 from sms_tool.paypal import proxy as pp  # noqa: E402
 
 
-class PayPalProxyStateCacheTests(unittest.TestCase):
-    def setUp(self):
+class TestPayPalProxyStateCacheTests:
+    def setup_method(self, method):
         self._tmp = tempfile.mkdtemp()
         self._saved_cache = dict(pp._PAYPAL_PROXY_STATE_CACHE)
         pp._PAYPAL_PROXY_STATE_CACHE.clear()
         self.state_file = Path(self._tmp) / "paypal_proxy_state.json"
 
-    def tearDown(self):
+    def teardown_method(self, method):
         import shutil
 
         pp._PAYPAL_PROXY_STATE_CACHE.clear()
@@ -40,8 +39,8 @@ class PayPalProxyStateCacheTests(unittest.TestCase):
     def test_same_config_returns_cached_instance(self):
         first = pp._paypal_proxy_state(self._cfg())
         second = pp._paypal_proxy_state(self._cfg())
-        self.assertIs(first, second)
-        self.assertEqual(len(pp._PAYPAL_PROXY_STATE_CACHE), 1)
+        assert first is second
+        assert len(pp._PAYPAL_PROXY_STATE_CACHE) == 1
 
     def test_concurrent_threads_share_one_cache_instance(self):
         # Without _CACHE_LOCK a ThreadPoolExecutor fan-out could create several
@@ -60,25 +59,25 @@ class PayPalProxyStateCacheTests(unittest.TestCase):
         for thread in threads:
             thread.join()
 
-        self.assertEqual(len(results), 8)
-        self.assertEqual(len({id(state) for state in results}), 1)
+        assert len(results) == 8
+        assert len({id(state) for state in results}) == 1
 
     def test_state_save_creates_cross_process_lock_file(self):
         state = pp._paypal_proxy_state(self._cfg())
         state.record_result("checkout", "http://user:pass@gw.example.com:9000", True)
-        self.assertTrue(self.state_file.exists())
-        self.assertTrue(self.state_file.with_name(self.state_file.name + ".lock").exists())
+        assert self.state_file.exists()
+        assert self.state_file.with_name(self.state_file.name + ".lock").exists()
 
     def test_state_round_trips_result(self):
         state = pp._paypal_proxy_state(self._cfg())
         state.record_result("checkout", "http://user:pass@gw.example.com:9000", False, reason="proxy auth")
         reloaded = pp._paypal_proxy_state(self._cfg())
         record = reloaded._load()["stages"]["checkout"].get(pp.proxy_key("http://user:pass@gw.example.com:9000"))
-        self.assertIsNotNone(record)
-        self.assertEqual(int(record["fail"]), 1)
+        assert record is not None
+        assert int(record["fail"]) == 1
 
 
-class PayPalProjectRootDepthTests(unittest.TestCase):
+class TestPayPalProjectRootDepthTests:
     """``PROJECT_ROOT`` must stay at the repo root after the ``paypal/`` move.
 
     ``sms_tool/paypal_proxy.py`` and ``sms_tool/paypal_extract.py`` used
@@ -95,19 +94,19 @@ class PayPalProjectRootDepthTests(unittest.TestCase):
     """
 
     def test_proxy_project_root_is_the_repo_root(self):
-        self.assertEqual(Path(pp.PROJECT_ROOT).resolve(), ROOT)
+        assert Path(pp.PROJECT_ROOT).resolve() == ROOT
 
     def test_extract_project_root_is_the_repo_root(self):
         from sms_tool.paypal import extract as px
 
-        self.assertEqual(Path(px.PROJECT_ROOT).resolve(), ROOT)
+        assert Path(px.PROJECT_ROOT).resolve() == ROOT
 
     def test_default_state_file_lands_in_the_runtime_dir_not_the_package(self):
         # No explicit ``state_file``: the default relative path is what live
         # runs use, so this is the case that produced the stray tree.
         state = pp._paypal_proxy_state({})
-        self.assertEqual(state.path, ROOT / "runtime" / "paypal_proxy_state.json")
-        self.assertNotEqual(state.path.parent.name, "sms_tool")
+        assert state.path == ROOT / "runtime" / "paypal_proxy_state.json"
+        assert state.path.parent.name != "sms_tool"
 
     def test_no_module_in_the_paypal_package_points_project_root_at_the_package(self):
         """A blanket guard: any moved module that kept the old depth goes red."""
@@ -127,14 +126,12 @@ class PayPalProjectRootDepthTests(unittest.TestCase):
                 )
                 offenders.append(f"{path.name}: PROJECT_ROOT uses {depth} .parent(s)")
                 if depth < 3:
-                    self.fail(
+                    raise AssertionError(
                         f"{path.name}: PROJECT_ROOT resolves to the package dir, not the repo root "
                         f"({depth} .parent(s); sms_tool/paypal/<module>.py needs 3)"
                     )
-        self.assertEqual(
-            offenders, ["extract.py: PROJECT_ROOT uses 3 .parent(s)", "proxy.py: PROJECT_ROOT uses 3 .parent(s)"]
-        )
+        assert offenders == ["extract.py: PROJECT_ROOT uses 3 .parent(s)", "proxy.py: PROJECT_ROOT uses 3 .parent(s)"]
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

@@ -1,8 +1,10 @@
 # 外部提链服务器（Paylink Extraction Server）
 
-15 种目录支付方式（`paypal`、`pix`、`upi`、`ideal`、`kakao_pay` 等）统一经
-`sms_tool/pay_link/extract_server.py` 调用**外部提链服务器**取链接；`team_trial`
-（GPT Team 5 席位试用）是唯一不走外部服务的原生适配器。本文是该适配器的契约归属：
+16 种目录支付方式中，14 种（`paypal`、`pix`、`ideal`、`kakao` 等）经
+`sms_tool/pay_link/extract_server.py` 调用**外部提链服务器**取链接（也可由 Seashore
+适配器按配置接管）；`upi` 自 2026-12-23 起走进程内 `native_upi` 适配器
+（`sms_tool/upi_link`，不依赖外部提链服务器）；`team_trial`（GPT Team 5 席位试用）
+走原生 `team_trial_direct` 适配器。本文是 `extract_server` 适配器的契约归属：
 服务从哪来、HTTP 长什么样、失败怎么读。
 
 （`docs/audits/scans/scan-2026-10-01-protocol-registration-payment-link.md` 记录过
@@ -37,6 +39,8 @@
 - **Seashore**（<https://seashore.lol/publisher>）是已写入本仓库的独立适配器：它是 UPI 扫码任务
   撮合平台，登录/提交/任务均走自己的 `/api/publisher/*` 接口，**不是** `/api/v1/extract`，不能
   填 `api_base`。契约、配置与限制见第 6 节。
+  注意：Seashore 分支写在 `extract_server_runner` 里，因此只对路由到 `extract_server` 的方法生效；
+  `upi` 现在走 `native_upi`（进程内），不再自动经过 Seashore，除非在目录/适配器层显式改路由。
 
 ## 2. HTTP 契约（自建服务需要实现的部分）
 

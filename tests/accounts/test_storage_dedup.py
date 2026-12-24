@@ -2,7 +2,6 @@ import base64
 import json
 import tempfile
 import threading
-import unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,7 +9,7 @@ from sms_tool import storage
 from sms_tool.store import connection
 
 
-class StorageDedupTests(unittest.TestCase):
+class TestStorageDedupTests:
     @staticmethod
     def _access_token(plan_type):
         payload = (
@@ -30,18 +29,16 @@ class StorageDedupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "accounts.sqlite3"
             with connection.database_path_override(db_path):
-                self.assertTrue(
-                    storage.record_registration_audit(
-                        {
-                            "email": "failed@example.com",
-                            "success": False,
-                            "error": "access_token_probe_http_401",
-                            "response": {"access_token_probe": {"status_code": 401}},
-                            "access_token_telemetry": {"token_hash": "hash", "iat": 1, "exp": 2},
-                        },
-                        batch_id="batch-1",
-                        state="failed",
-                    )
+                assert storage.record_registration_audit(
+                    {
+                        "email": "failed@example.com",
+                        "success": False,
+                        "error": "access_token_probe_http_401",
+                        "response": {"access_token_probe": {"status_code": 401}},
+                        "access_token_telemetry": {"token_hash": "hash", "iat": 1, "exp": 2},
+                    },
+                    batch_id="batch-1",
+                    state="failed",
                 )
                 conn = storage._connect()
                 try:
@@ -49,10 +46,10 @@ class StorageDedupTests(unittest.TestCase):
                     audit = conn.execute("SELECT state,at_status_code,token_hash FROM registration_audit").fetchone()
                 finally:
                     conn.close()
-        self.assertEqual(accounts, 0)
-        self.assertEqual(audit["state"], "failed")
-        self.assertEqual(audit["at_status_code"], 401)
-        self.assertEqual(audit["token_hash"], "hash")
+        assert accounts == 0
+        assert audit["state"] == "failed"
+        assert audit["at_status_code"] == 401
+        assert audit["token_hash"] == "hash"
 
     def test_the_audit_row_keeps_the_relogin_cause_that_the_error_column_hides(self):
         """``user_already_exists`` outranks the re-login cause, so it needs its own field.
@@ -65,18 +62,16 @@ class StorageDedupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "accounts.sqlite3"
             with connection.database_path_override(db_path):
-                self.assertTrue(
-                    storage.record_registration_audit(
-                        {
-                            "email": "half@example.com",
-                            "success": False,
-                            "error": "existing_account_user_already_exists:continue_to_login",
-                            "existing_login_error": "existing_login_password_step_unknown",
-                            "response": {"access_token_probe": {"status_code": 0}},
-                        },
-                        batch_id="batch-2",
-                        state="partial_registered",
-                    )
+                assert storage.record_registration_audit(
+                    {
+                        "email": "half@example.com",
+                        "success": False,
+                        "error": "existing_account_user_already_exists:continue_to_login",
+                        "existing_login_error": "existing_login_password_step_unknown",
+                        "response": {"access_token_probe": {"status_code": 0}},
+                    },
+                    batch_id="batch-2",
+                    state="partial_registered",
                 )
                 conn = storage._connect()
                 try:
@@ -84,12 +79,9 @@ class StorageDedupTests(unittest.TestCase):
                 finally:
                     conn.close()
 
-        self.assertEqual(row["state"], "partial_registered")
-        self.assertEqual(row["error"], "existing_account_user_already_exists:continue_to_login")
-        self.assertEqual(
-            json.loads(row["detail_json"])["existing_login_error"],
-            "existing_login_password_step_unknown",
-        )
+        assert row["state"] == "partial_registered"
+        assert row["error"] == "existing_account_user_already_exists:continue_to_login"
+        assert json.loads(row["detail_json"])["existing_login_error"] == "existing_login_password_step_unknown"
 
     def test_the_audit_row_reports_an_absent_relogin_cause_as_empty(self):
         """The key is always present, so "the lane never ran" is distinguishable
@@ -111,7 +103,7 @@ class StorageDedupTests(unittest.TestCase):
                 finally:
                     conn.close()
 
-        self.assertEqual(json.loads(row["detail_json"])["existing_login_error"], "")
+        assert json.loads(row["detail_json"])["existing_login_error"] == ""
 
     def test_deactivated_remail_account_is_added_to_dead_history(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -120,16 +112,14 @@ class StorageDedupTests(unittest.TestCase):
                 connection.database_path_override(db_path),
                 patch("sms_tool.providers.mailbox_remail.record_dead_remail_account") as record,
             ):
-                self.assertTrue(
-                    storage.upsert_account(
-                        {
-                            "email": "dead@example.com",
-                            "success": False,
-                            "error": "account_deactivated",
-                            "oauth_refresh_token": "rt_TEST",
-                            "mailbox": {"provider": "remail", "email": "dead@example.com", "order_no": "R-DEAD"},
-                        }
-                    )
+                assert storage.upsert_account(
+                    {
+                        "email": "dead@example.com",
+                        "success": False,
+                        "error": "account_deactivated",
+                        "oauth_refresh_token": "rt_TEST",
+                        "mailbox": {"provider": "remail", "email": "dead@example.com", "order_no": "R-DEAD"},
+                    }
                 )
                 conn = storage._connect()
                 try:
@@ -140,19 +130,15 @@ class StorageDedupTests(unittest.TestCase):
                     conn.close()
 
         record.assert_called_once()
-        self.assertEqual(row["status"], "account_deactivated")
-        self.assertEqual(row["error"], "account_deactivated")
+        assert row["status"] == "account_deactivated"
+        assert row["error"] == "account_deactivated"
 
     def test_upsert_reuses_existing_email_case_insensitively(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "accounts.sqlite3"
             with connection.database_path_override(db_path):
-                self.assertTrue(
-                    storage.upsert_account({"email": "User@Example.com", "success": False, "error": "first"})
-                )
-                self.assertTrue(
-                    storage.upsert_account({"email": "user@example.com", "success": True, "access_token": "tok"})
-                )
+                assert storage.upsert_account({"email": "User@Example.com", "success": False, "error": "first"})
+                assert storage.upsert_account({"email": "user@example.com", "success": True, "access_token": "tok"})
 
                 conn = storage._connect()
                 try:
@@ -160,37 +146,33 @@ class StorageDedupTests(unittest.TestCase):
                 finally:
                     conn.close()
 
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["email"], "user@example.com")
-        self.assertEqual(rows[0]["success"], 1)
-        self.assertEqual(rows[0]["access_token"], "tok")
-        self.assertEqual(rows[0]["error"], "")
+        assert len(rows) == 1
+        assert rows[0]["email"] == "user@example.com"
+        assert rows[0]["success"] == 1
+        assert rows[0]["access_token"] == "tok"
+        assert rows[0]["error"] == ""
 
     def test_upsert_clears_failed_error_when_refresh_token_is_acquired(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "accounts.sqlite3"
             with connection.database_path_override(db_path):
-                self.assertTrue(
-                    storage.upsert_account(
-                        {
-                            "email": "rt@example.com",
-                            "success": False,
-                            "error": "passwordless_email_otp_poll_timeout",
-                        }
-                    )
+                assert storage.upsert_account(
+                    {
+                        "email": "rt@example.com",
+                        "success": False,
+                        "error": "passwordless_email_otp_poll_timeout",
+                    }
                 )
-                self.assertTrue(
-                    storage.upsert_account(
-                        {
-                            "email": "rt@example.com",
-                            "success": True,
-                            "access_token": "at",
-                            "oauth_refresh_token": "rt_TEST",
-                            "refresh_token_status": "oauth_present",
-                            "error": "passwordless_email_otp_poll_timeout",
-                            "paypal": {"ok": True, "url": "https://example.com/pay"},
-                        }
-                    )
+                assert storage.upsert_account(
+                    {
+                        "email": "rt@example.com",
+                        "success": True,
+                        "access_token": "at",
+                        "oauth_refresh_token": "rt_TEST",
+                        "refresh_token_status": "oauth_present",
+                        "error": "passwordless_email_otp_poll_timeout",
+                        "paypal": {"ok": True, "url": "https://example.com/pay"},
+                    }
                 )
 
                 conn = storage._connect()
@@ -202,28 +184,26 @@ class StorageDedupTests(unittest.TestCase):
                 finally:
                     conn.close()
 
-        self.assertEqual(row["status"], "paypal_ready")
-        self.assertEqual(row["error"], "")
-        self.assertEqual(row["refresh_token_status"], "oauth_present")
-        self.assertEqual(row["oauth_refresh_token"], "rt_TEST")
-        self.assertEqual(row["paypal_status"], "link_ready")
-        self.assertNotIn("passwordless_email_otp_poll_timeout", row["raw_json"])
+        assert row["status"] == "paypal_ready"
+        assert row["error"] == ""
+        assert row["refresh_token_status"] == "oauth_present"
+        assert row["oauth_refresh_token"] == "rt_TEST"
+        assert row["paypal_status"] == "link_ready"
+        assert "passwordless_email_otp_poll_timeout" not in row["raw_json"]
 
     def test_upsert_does_not_treat_mailbox_refresh_token_as_codex_rt(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "accounts.sqlite3"
             with connection.database_path_override(db_path):
-                self.assertTrue(
-                    storage.upsert_account(
-                        {
-                            "email": "mailbox-rt@example.com",
-                            "success": True,
-                            "access_token": "at",
-                            "oauth_refresh_token": "M.C_FAKE_MAILBOX_TOKEN",
-                            "refresh_token": "M.C_FAKE_MAILBOX_TOKEN",
-                            "refresh_token_status": "oauth_present",
-                        }
-                    )
+                assert storage.upsert_account(
+                    {
+                        "email": "mailbox-rt@example.com",
+                        "success": True,
+                        "access_token": "at",
+                        "oauth_refresh_token": "M.C_FAKE_MAILBOX_TOKEN",
+                        "refresh_token": "M.C_FAKE_MAILBOX_TOKEN",
+                        "refresh_token_status": "oauth_present",
+                    }
                 )
 
                 conn = storage._connect()
@@ -235,25 +215,23 @@ class StorageDedupTests(unittest.TestCase):
                 finally:
                     conn.close()
 
-        self.assertEqual(row["refresh_token_status"], "no_rt")
-        self.assertEqual(row["oauth_refresh_token"], "")
-        self.assertEqual(row["refresh_token"], "M.C_FAKE_MAILBOX_TOKEN")
+        assert row["refresh_token_status"] == "no_rt"
+        assert row["oauth_refresh_token"] == ""
+        assert row["refresh_token"] == "M.C_FAKE_MAILBOX_TOKEN"
 
     def test_upsert_persists_opaque_oauth_refresh_token(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "accounts.sqlite3"
             opaque = "ab." + "A" * 96 + "." + "B" * 96
             with connection.database_path_override(db_path):
-                self.assertTrue(
-                    storage.upsert_account(
-                        {
-                            "email": "opaque-rt@example.com",
-                            "success": True,
-                            "access_token": "at",
-                            "oauth_refresh_token": opaque,
-                            "refresh_token_status": "oauth_present",
-                        }
-                    )
+                assert storage.upsert_account(
+                    {
+                        "email": "opaque-rt@example.com",
+                        "success": True,
+                        "access_token": "at",
+                        "oauth_refresh_token": opaque,
+                        "refresh_token_status": "oauth_present",
+                    }
                 )
                 conn = storage._connect()
                 try:
@@ -264,23 +242,21 @@ class StorageDedupTests(unittest.TestCase):
                 finally:
                     conn.close()
 
-        self.assertEqual(row["refresh_token_status"], "oauth_present")
-        self.assertEqual(row["oauth_refresh_token"], opaque)
-        self.assertEqual(row["refresh_token"], opaque)
+        assert row["refresh_token_status"] == "oauth_present"
+        assert row["oauth_refresh_token"] == opaque
+        assert row["refresh_token"] == opaque
 
     def test_upsert_derives_account_type_from_auth_session(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "accounts.sqlite3"
             with connection.database_path_override(db_path):
-                self.assertTrue(
-                    storage.upsert_account(
-                        {
-                            "email": "plan@example.com",
-                            "success": True,
-                            "access_token": "at",
-                            "auth_session": {"account": {"planType": "plus"}},
-                        }
-                    )
+                assert storage.upsert_account(
+                    {
+                        "email": "plan@example.com",
+                        "success": True,
+                        "access_token": "at",
+                        "auth_session": {"account": {"planType": "plus"}},
+                    }
                 )
                 conn = storage._connect()
                 try:
@@ -290,21 +266,19 @@ class StorageDedupTests(unittest.TestCase):
                 finally:
                     conn.close()
 
-        self.assertEqual(row["account_type"], "plus")
+        assert row["account_type"] == "plus"
 
     def test_upsert_prefers_refreshed_token_plan_over_stale_auth_session(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "accounts.sqlite3"
             with connection.database_path_override(db_path):
-                self.assertTrue(
-                    storage.upsert_account(
-                        {
-                            "email": "upgraded@example.com",
-                            "success": True,
-                            "access_token": self._access_token("plus"),
-                            "auth_session": {"account": {"planType": "free"}},
-                        }
-                    )
+                assert storage.upsert_account(
+                    {
+                        "email": "upgraded@example.com",
+                        "success": True,
+                        "access_token": self._access_token("plus"),
+                        "auth_session": {"account": {"planType": "free"}},
+                    }
                 )
                 conn = storage._connect()
                 try:
@@ -314,15 +288,13 @@ class StorageDedupTests(unittest.TestCase):
                 finally:
                     conn.close()
 
-        self.assertEqual(row["account_type"], "plus")
+        assert row["account_type"] == "plus"
 
     def test_upsert_repairs_misplaced_alias_plus(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "accounts.sqlite3"
             with connection.database_path_override(db_path):
-                self.assertTrue(
-                    storage.upsert_account({"email": "SampleAccount66@+oai01hotmail.com", "success": False})
-                )
+                assert storage.upsert_account({"email": "SampleAccount66@+oai01hotmail.com", "success": False})
 
                 conn = storage._connect()
                 try:
@@ -330,7 +302,7 @@ class StorageDedupTests(unittest.TestCase):
                 finally:
                     conn.close()
 
-        self.assertEqual(row["email"], "sampleaccount66+oai01@hotmail.com")
+        assert row["email"] == "sampleaccount66+oai01@hotmail.com"
 
     def test_upsert_reuses_preexisting_misplaced_alias_plus_row(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -351,14 +323,12 @@ class StorageDedupTests(unittest.TestCase):
                 finally:
                     conn.close()
 
-                self.assertTrue(
-                    storage.upsert_account(
-                        {
-                            "email": "sampleaccount66+oai01@hotmail.com",
-                            "success": True,
-                            "access_token": "tok",
-                        }
-                    )
+                assert storage.upsert_account(
+                    {
+                        "email": "sampleaccount66+oai01@hotmail.com",
+                        "success": True,
+                        "access_token": "tok",
+                    }
                 )
 
                 conn = storage._connect()
@@ -367,29 +337,27 @@ class StorageDedupTests(unittest.TestCase):
                 finally:
                     conn.close()
 
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["email"], "sampleaccount66+oai01@hotmail.com")
-        self.assertEqual(rows[0]["success"], 1)
-        self.assertEqual(rows[0]["access_token"], "tok")
+        assert len(rows) == 1
+        assert rows[0]["email"] == "sampleaccount66+oai01@hotmail.com"
+        assert rows[0]["success"] == 1
+        assert rows[0]["access_token"] == "tok"
 
     def test_upsert_marks_pm_created_state_without_paypal_url(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "accounts.sqlite3"
             with connection.database_path_override(db_path):
-                self.assertTrue(
-                    storage.upsert_account(
-                        {
-                            "email": "pm@example.com",
-                            "success": True,
-                            "access_token": "at",
-                            "paypal": {
-                                "ok": True,
-                                "link_type": "pm_created",
-                                "pm_id": "pm_TESTPAYPAL",
-                                "url": "",
-                            },
-                        }
-                    )
+                assert storage.upsert_account(
+                    {
+                        "email": "pm@example.com",
+                        "success": True,
+                        "access_token": "at",
+                        "paypal": {
+                            "ok": True,
+                            "link_type": "pm_created",
+                            "pm_id": "pm_TESTPAYPAL",
+                            "url": "",
+                        },
+                    }
                 )
 
                 conn = storage._connect()
@@ -401,30 +369,28 @@ class StorageDedupTests(unittest.TestCase):
                 finally:
                     conn.close()
 
-        self.assertEqual(row["status"], "paypal_pm_created")
-        self.assertEqual(row["paypal_status"], "pm_created")
-        self.assertEqual(row["paypal_ok"], 1)
-        self.assertEqual(row["paypal_url"], "")
-        self.assertEqual(row["paypal_pm_id"], "pm_TESTPAYPAL")
+        assert row["status"] == "paypal_pm_created"
+        assert row["paypal_status"] == "pm_created"
+        assert row["paypal_ok"] == 1
+        assert row["paypal_url"] == ""
+        assert row["paypal_pm_id"] == "pm_TESTPAYPAL"
 
     def test_upsert_detects_upi_payment_method_from_currency_and_types(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "accounts.sqlite3"
             with connection.database_path_override(db_path):
-                self.assertTrue(
-                    storage.upsert_account(
-                        {
-                            "email": "upi@example.com",
-                            "success": True,
-                            "access_token": "at",
-                            "paypal": {
-                                "ok": True,
-                                "url": "https://pay.openai.com/c/pay/cs_live_UPI",
-                                "currency": "inr",
-                                "payment_method_types": ["card", "upi"],
-                            },
-                        }
-                    )
+                assert storage.upsert_account(
+                    {
+                        "email": "upi@example.com",
+                        "success": True,
+                        "access_token": "at",
+                        "paypal": {
+                            "ok": True,
+                            "url": "https://pay.openai.com/c/pay/cs_live_UPI",
+                            "currency": "inr",
+                            "payment_method_types": ["card", "upi"],
+                        },
+                    }
                 )
 
                 conn = storage._connect()
@@ -436,9 +402,9 @@ class StorageDedupTests(unittest.TestCase):
                 finally:
                     conn.close()
 
-        self.assertEqual(row["payment_method"], "upi")
-        self.assertEqual(row["paypal_status"], "link_ready")
-        self.assertIn("cs_live_UPI", row["paypal_url"])
+        assert row["payment_method"] == "upi"
+        assert row["paypal_status"] == "link_ready"
+        assert "cs_live_UPI" in row["paypal_url"]
 
     def test_concurrent_marker_updates_preserve_all_blocks_and_write_session_json_atomically(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -446,15 +412,13 @@ class StorageDedupTests(unittest.TestCase):
             session_path = Path(tmp) / "concurrent.json"
             session_path.write_text(json.dumps({"email": "race@example.com"}), encoding="utf-8")
             with connection.database_path_override(db_path):
-                self.assertTrue(
-                    storage.upsert_account(
-                        {
-                            "email": "race@example.com",
-                            "success": True,
-                            "access_token": "at_race",
-                            "json_path": str(session_path),
-                        }
-                    )
+                assert storage.upsert_account(
+                    {
+                        "email": "race@example.com",
+                        "success": True,
+                        "access_token": "at_race",
+                        "json_path": str(session_path),
+                    }
                 )
                 errors: list[Exception] = []
                 barrier = threading.Barrier(3)
@@ -497,7 +461,7 @@ class StorageDedupTests(unittest.TestCase):
                 for t in threads:
                     t.join(timeout=10)
 
-                self.assertEqual(errors, [])
+                assert errors == []
                 conn = storage._connect()
                 try:
                     row = conn.execute("SELECT raw_json FROM accounts WHERE email=?", ("race@example.com",)).fetchone()
@@ -507,12 +471,12 @@ class StorageDedupTests(unittest.TestCase):
                 disk = json.loads(session_path.read_text(encoding="utf-8"))
                 leftover_tmps = list(Path(tmp).glob("*.tmp"))
 
-        self.assertEqual(leftover_tmps, [])
+        assert leftover_tmps == []
         for payload in (raw, disk):
-            self.assertEqual(payload["quota_status"], "正常")
-            self.assertEqual(payload["promotion_status"], "可领Plus优惠")
-            self.assertEqual(payload["payment_qualification"]["state"], "eligible")
+            assert payload["quota_status"] == "正常"
+            assert payload["promotion_status"] == "可领Plus优惠"
+            assert payload["payment_qualification"]["state"] == "eligible"
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

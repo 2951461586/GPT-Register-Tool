@@ -40,7 +40,7 @@ WPF / C# desktop frontend (`SmsWorkbench/` & `SmsWorkbench.Contracts/`) intentio
 
 Every accelerated Python module loads its unit submodule from its domain extension at import time and falls back cleanly to the pure-Python implementation if the compiled `_native.pyd` is absent (for example in a pure-Python CI checkout without a Rust build):
 
-- `RUST_ANYTHING_MODE=old` (or `original`): force all 90 units onto their pure-Python implementations (used for differential testing and re-recording).
+- `RUST_ANYTHING_MODE=old` (or `original`): force all 88 units onto their pure-Python implementations (used for differential testing and re-recording).
 - `RUST_ANYTHING_MODE=new` (or `rust`): require native extensions to load and raise immediately on import error.
 - Per-unit override: `RUST_ANYTHING_UNIT_<UNIT>=old|new` (for example `RUST_ANYTHING_UNIT_PROTOCOL_PAYMENT=old`, `RUST_ANYTHING_UNIT_REGISTRATION_DEVICE_SEED=old`, `RUST_ANYTHING_UNIT_REGISTRATION_QUALITY=old`, `RUST_ANYTHING_UNIT_SENTINEL_DEVICE_CHECK=old`, `RUST_ANYTHING_UNIT_NORMALIZE_PROXY_URL=old`, `RUST_ANYTHING_UNIT_SANITIZE_TEXT=old`).
 

@@ -344,13 +344,18 @@ class ConfigureLoggingTests(unittest.TestCase):
 
 class EntryPointWiringTests(unittest.TestCase):
     def test_cli_main_calls_configure_logging(self):
-        """Round 6 P0: the module was dead code until this wiring existed."""
-        source = inspect.getsource(cli.main)
+        """Round 6 P0: the module was dead code until this wiring existed.
+
+        2026-12-23: ``main`` was split below the 150-line ratchet; the runtime
+        wiring lives in ``cli._bootstrap_runtime`` which ``main`` calls first.
+        """
+        self.assertIn("_bootstrap_runtime()", inspect.getsource(cli.main))
+        source = inspect.getsource(cli._bootstrap_runtime)
         self.assertIn("configure_logging", source)
 
     def test_wiring_requests_no_console_handler(self):
         """A StreamHandler would inject formatter lines into the WPF IPC stream."""
-        source = inspect.getsource(cli.main)
+        source = inspect.getsource(cli._bootstrap_runtime)
         self.assertIn("to_console=False", source)
 
 

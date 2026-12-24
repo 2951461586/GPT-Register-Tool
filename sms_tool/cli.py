@@ -393,7 +393,7 @@ def _run_registration_entry(args, base_dir) -> None:
         _main_registration_pipeline(args, base_dir)
 
 
-def main():
+def _bootstrap_runtime() -> None:
     # Parsed ahead of the real parser so `--init-config` can run on a machine
     # whose config is empty -- `initialize_runtime_config` would raise first.
     pre_parser = argparse.ArgumentParser(add_help=False)
@@ -426,15 +426,8 @@ def main():
 
     configure_logging(to_console=False)
 
-    parser = build_parser()
-    args = parser.parse_args()
-    if args.register_and_import:
-        args.import_cpa = True
-    _normalize_proxy_args(args)
 
-    base_dir = args.output_dir or str(output_dir(CFG))
-    if _main_early_commands(args):
-        return
+def _delete_account_command(args) -> None:
     if args.delete_account:
         from .accounts.account_lifecycle import AccountDeleteRequest, AccountLifecycle
         from .commands.helpers import read_email_file, unique_emails
@@ -469,79 +462,111 @@ def main():
         if failures:
             raise SystemExit(3)
         return
-    if _dispatch_protocol_account_commands(args):
-        return
+
+
+def _dispatch_light_commands(args, base_dir) -> bool:
+    """Commands that run before the heavy registration imports."""
     if args.rebuild_sqlite:
         _load_storage_deps()
         count = rebuild_from_session_dir(base_dir)
         safe_print(f"[*] SQLite rebuilt: {database_path()} ({count} account record(s))")
-        return
+        return True
     if args.list_paypal_links:
         _print_paypal_links(args.email)
-        return
+        return True
     if args.open_paypal_link:
         _open_paypal_link(args.email)
-        return
+        return True
     if args.list_paypal_ba_queue:
         _list_paypal_ba_queue(args)
-        return
+        return True
     if args.process_paypal_ba_queue:
         _process_paypal_ba_queue(args)
-        return
+        return True
     if args.import_cpa and not args.register_and_import:
         _import_cpa(args)
-        return
+        return True
     if args.refresh_cpa_quota or args.refresh_local_quota:
         _refresh_cpa_quota(args)
-        return
+        return True
     if getattr(args, "quota_usage", False):
         _quota_usage(args)
-        return
+        return True
     if getattr(args, "check_promotion", False):
         _check_promotion(args)
-        return
+        return True
     if getattr(args, "check_payment_qualification", False):
         _check_payment_qualification(args)
-        return
+        return True
     if args.export_codex_json:
         _export_codex_json(args)
-        return
+        return True
     if _dispatch_payment_cli(args):
-        return
+        return True
     if args.generate_ba_link:
         _generate_ba_link(args)
-        return
+        return True
     if args.generate_upi_qr:
         _generate_upi_qr(args)
-        return
+        return True
     if args.refresh_session:
         _refresh_session(args)
-        return
+        return True
     if args.view_inbox:
         _view_inbox(args)
-        return
+        return True
     if args.gmail_send:
         _gmail_send(args)
-        return
+        return True
     if args.auto_pay or args.auto_pay_reverse_only:
         _auto_pay(args)
-        return
+        return True
     if args.batch_auto_pay:
         _batch_auto_pay(args)
+        return True
+
+    return False
+
+
+def _dispatch_post_heavy_commands(args) -> bool:
+    """Commands served after `_load_heavy_deps`."""
+    if args.one_click_sms:
+        _one_click_sms(args)
+        return True
+    if args.one_click_scan:
+        _one_click_scan(args)
+        return True
+
+    if args.convert_session_json:
+        _convert_session_json(args)
+        return True
+
+    return False
+
+
+def main():
+    _bootstrap_runtime()
+
+    parser = build_parser()
+    args = parser.parse_args()
+    if args.register_and_import:
+        args.import_cpa = True
+    _normalize_proxy_args(args)
+
+    base_dir = args.output_dir or str(output_dir(CFG))
+    if _main_early_commands(args):
+        return
+    if args.delete_account:
+        _delete_account_command(args)
+        return
+    if _dispatch_protocol_account_commands(args):
+        return
+    if _dispatch_light_commands(args, base_dir):
         return
 
     _load_heavy_deps()
     _apply_registration_proxy_defaults(args)
-
-    if args.one_click_sms:
-        _one_click_sms(args)
-        return
-    if args.one_click_scan:
-        _one_click_scan(args)
-        return
-
-    if args.convert_session_json:
-        _convert_session_json(args)
+    if _dispatch_post_heavy_commands(args):
         return
 
     _run_registration_entry(args, base_dir)
@@ -642,6 +667,66 @@ def _run_email_registration_batch(
     )
 
 
+def _run_phone_registration_lane(
+    args, base_dir, *, effective_count: int, pipeline_started: float, mailbox_seconds: float
+) -> bool:
+    """SMSBower phone registration batch; ``True`` when the lane handled the run."""
+    if not getattr(args, "phone_register", False):
+        return False
+    from .registration.orchestrator import run_phone_register
+
+    proxy_pool = _proxy_pool_values(args)
+    if len(proxy_pool) > 1:
+        from .registration.batch_runner import select_registration_proxy_base
+
+        selected_proxy = select_registration_proxy_base(proxy_pool, args.proxy)
+        proxy_pool = [selected_proxy] if selected_proxy else []
+    registration_proxy = proxy_pool[0] if proxy_pool else args.proxy
+    results = []
+    register_started = time.time()
+    for i in range(effective_count):
+        safe_print(f"\n{'=' * 60}")
+        safe_print(f"[*] Phone registration {i + 1}/{effective_count}")
+        safe_print(f"{'=' * 60}")
+        result = run_phone_register(
+            proxy=registration_proxy,
+            password=args.password,
+            codex_oauth=False,
+            smsbower_country=args.smsbower_country,
+        )
+        results.append(result)
+        registration_commands.persist_registration_result(
+            args,
+            result,
+            base_dir,
+            _registration_command_context(),
+            pipeline_timing=registration_commands.registration_pipeline_timing(
+                pipeline_started,
+                mailbox_seconds,
+                register_started,
+            ),
+        )
+        if result.get("success"):
+            safe_print(f"[OK] Phone registered: {result.get('phone', '')} | AT: [REDACTED]")
+        else:
+            safe_print(f"[FAIL] {result.get('error', 'unknown')}")
+    report = _save_registration_results(
+        args,
+        results,
+        effective_count=effective_count,
+        base_dir=base_dir,
+        pipeline_started=pipeline_started,
+        mailbox_seconds=0,
+        register_seconds=time.time() - register_started,
+    )
+    if bool(getattr(args, "desktop_ipc", False)):
+        emit_result(report, enabled=True)
+    exit_code = _registration_exit_code(report)
+    if exit_code:
+        raise SystemExit(exit_code)
+    return True
+
+
 def _main_registration_pipeline(args, base_dir) -> None:
     """The registration pipeline: load mailboxes, preflight, register, report.
 
@@ -733,59 +818,13 @@ def _main_registration_pipeline(args, base_dir) -> None:
     # Phone reuse pool (auto-enable when smsbower or paypal_auto phone is configured)
     phone_pool = _registration_phone_pool(args)
 
-    # Phone registration mode (via SMSBower)
-    if getattr(args, "phone_register", False):
-        from .registration.orchestrator import run_phone_register
-
-        proxy_pool = _proxy_pool_values(args)
-        if len(proxy_pool) > 1:
-            from .registration.batch_runner import select_registration_proxy_base
-
-            selected_proxy = select_registration_proxy_base(proxy_pool, args.proxy)
-            proxy_pool = [selected_proxy] if selected_proxy else []
-        registration_proxy = proxy_pool[0] if proxy_pool else args.proxy
-        results = []
-        register_started = time.time()
-        for i in range(effective_count):
-            safe_print(f"\n{'=' * 60}")
-            safe_print(f"[*] Phone registration {i + 1}/{effective_count}")
-            safe_print(f"{'=' * 60}")
-            result = run_phone_register(
-                proxy=registration_proxy,
-                password=args.password,
-                codex_oauth=False,
-                smsbower_country=args.smsbower_country,
-            )
-            results.append(result)
-            registration_commands.persist_registration_result(
-                args,
-                result,
-                base_dir,
-                _registration_command_context(),
-                pipeline_timing=registration_commands.registration_pipeline_timing(
-                    pipeline_started,
-                    mailbox_seconds,
-                    register_started,
-                ),
-            )
-            if result.get("success"):
-                safe_print(f"[OK] Phone registered: {result.get('phone', '')} | AT: [REDACTED]")
-            else:
-                safe_print(f"[FAIL] {result.get('error', 'unknown')}")
-        report = _save_registration_results(
-            args,
-            results,
-            effective_count=effective_count,
-            base_dir=base_dir,
-            pipeline_started=pipeline_started,
-            mailbox_seconds=0,
-            register_seconds=time.time() - register_started,
-        )
-        if bool(getattr(args, "desktop_ipc", False)):
-            emit_result(report, enabled=True)
-        exit_code = _registration_exit_code(report)
-        if exit_code:
-            raise SystemExit(exit_code)
+    if _run_phone_registration_lane(
+        args,
+        base_dir,
+        effective_count=effective_count,
+        pipeline_started=pipeline_started,
+        mailbox_seconds=mailbox_seconds,
+    ):
         return
 
     effective_count, target_success = _resolve_target_success_plan(args, mailboxes, effective_count)

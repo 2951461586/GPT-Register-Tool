@@ -244,70 +244,7 @@ def collect_session_like_objects(value: Any, source_name: str = "pasted-json") -
     return found
 
 
-def convert_session(
-    record: dict[str, Any], now: Any | None = None, source_name: str = "pasted-json", source_path: str = ""
-) -> dict[str, Any]:
-    if not isinstance(record, dict):
-        raise ValueError("session is not a JSON object")
-
-    access_token = first_non_empty(
-        record.get("accessToken"),
-        record.get("access_token"),
-        nested(record, "tokens", "accessToken"),
-        nested(record, "tokens", "access_token"),
-        nested(record, "token", "accessToken"),
-        nested(record, "token", "access_token"),
-        nested(record, "credentials", "accessToken"),
-        nested(record, "credentials", "access_token"),
-        nested(record, "auth_session", "accessToken"),
-        nested(record, "auth_session", "access_token"),
-        nested(record, "auth_session", "session", "accessToken"),
-        nested(record, "auth_session", "session", "access_token"),
-    )
-    if not access_token:
-        raise ValueError("missing accessToken")
-    session_token = first_non_empty(
-        record.get("sessionToken"),
-        record.get("session_token"),
-        nested(record, "tokens", "sessionToken"),
-        nested(record, "tokens", "session_token"),
-    )
-    refresh_token = first_non_empty(
-        record.get("refreshToken"),
-        record.get("refresh_token"),
-        nested(record, "tokens", "refreshToken"),
-        nested(record, "tokens", "refresh_token"),
-        nested(record, "token", "refreshToken"),
-        nested(record, "token", "refresh_token"),
-        nested(record, "credentials", "refresh_token"),
-    )
-    input_id_token = first_non_empty(
-        record.get("idToken"),
-        record.get("id_token"),
-        nested(record, "tokens", "idToken"),
-        nested(record, "tokens", "id_token"),
-        nested(record, "token", "idToken"),
-        nested(record, "token", "id_token"),
-        nested(record, "credentials", "id_token"),
-    )
-
-    payload = parse_jwt_payload(access_token)
-    id_payload = parse_jwt_payload(input_id_token)
-    auth = openai_auth(payload)
-    id_auth = openai_auth(id_payload)
-    profile = openai_profile(payload)
-    expires_at = (
-        ""
-        if refresh_token
-        else first_non_empty(
-            timestamp_from_unix_seconds(payload.get("exp")),
-            normalize_timestamp(record.get("expires")),
-            normalize_timestamp(record.get("expiresAt")),
-            normalize_timestamp(record.get("expired")),
-            normalize_timestamp(record.get("expires_at")),
-        )
-    )
-    access_token_expires_at = "" if refresh_token else timestamp_from_unix_seconds(payload.get("exp"))
+def _extract_session_identity(record, payload, id_payload, auth, id_auth, profile, expires_at, now, source_name):
     email = first_non_empty(
         nested(record, "user", "email"),
         record.get("email"),
@@ -378,12 +315,175 @@ def convert_session(
         id_auth.get("chatgpt_plan_type"),
     )
     exported_at = normalize_timestamp(now or datetime.now(timezone.utc))
-    name = first_non_empty(email, source_name, "ChatGPT Account")
+    return {
+        "email": email,
+        "account_id": account_id,
+        "chatgpt_account_id": chatgpt_account_id,
+        "workspace_id": workspace_id,
+        "user_id": user_id,
+        "plan_type": plan_type,
+        "exported_at": exported_at,
+        "name": first_non_empty(email, source_name, "ChatGPT Account"),
+        "access_token_expires_at": "" if expires_at else "",
+    }
+
+
+def _extract_session_fields(
+    record: dict[str, Any], now: Any | None = None, source_name: str = "pasted-json"
+) -> dict[str, Any]:
+    if not isinstance(record, dict):
+        raise ValueError("session is not a JSON object")
+
+    access_token = first_non_empty(
+        record.get("accessToken"),
+        record.get("access_token"),
+        nested(record, "tokens", "accessToken"),
+        nested(record, "tokens", "access_token"),
+        nested(record, "token", "accessToken"),
+        nested(record, "token", "access_token"),
+        nested(record, "credentials", "accessToken"),
+        nested(record, "credentials", "access_token"),
+        nested(record, "auth_session", "accessToken"),
+        nested(record, "auth_session", "access_token"),
+        nested(record, "auth_session", "session", "accessToken"),
+        nested(record, "auth_session", "session", "access_token"),
+    )
+    if not access_token:
+        raise ValueError("missing accessToken")
+    session_token = first_non_empty(
+        record.get("sessionToken"),
+        record.get("session_token"),
+        nested(record, "tokens", "sessionToken"),
+        nested(record, "tokens", "session_token"),
+    )
+    refresh_token = first_non_empty(
+        record.get("refreshToken"),
+        record.get("refresh_token"),
+        nested(record, "tokens", "refreshToken"),
+        nested(record, "tokens", "refresh_token"),
+        nested(record, "token", "refreshToken"),
+        nested(record, "token", "refresh_token"),
+        nested(record, "credentials", "refresh_token"),
+    )
+    input_id_token = first_non_empty(
+        record.get("idToken"),
+        record.get("id_token"),
+        nested(record, "tokens", "idToken"),
+        nested(record, "tokens", "id_token"),
+        nested(record, "token", "idToken"),
+        nested(record, "token", "id_token"),
+        nested(record, "credentials", "id_token"),
+    )
+
+    payload = parse_jwt_payload(access_token)
+    id_payload = parse_jwt_payload(input_id_token)
+    auth = openai_auth(payload)
+    id_auth = openai_auth(id_payload)
+    profile = openai_profile(payload)
+    expires_at = (
+        ""
+        if refresh_token
+        else first_non_empty(
+            timestamp_from_unix_seconds(payload.get("exp")),
+            normalize_timestamp(record.get("expires")),
+            normalize_timestamp(record.get("expiresAt")),
+            normalize_timestamp(record.get("expired")),
+            normalize_timestamp(record.get("expires_at")),
+        )
+    )
+    ident = _extract_session_identity(record, payload, id_payload, auth, id_auth, profile, expires_at, now, source_name)
+    email = ident["email"]
+    account_id = ident["account_id"]
+    chatgpt_account_id = ident["chatgpt_account_id"]
+    workspace_id = ident["workspace_id"]
+    user_id = ident["user_id"]
+    plan_type = ident["plan_type"]
+    exported_at = ident["exported_at"]
+    name = ident["name"]
+    access_token_expires_at = "" if refresh_token else timestamp_from_unix_seconds(payload.get("exp"))
     synthetic_id_token = (
         "" if input_id_token else build_synthetic_codex_id_token(email, account_id, plan_type, user_id, expires_at)
     )
     id_token = first_non_empty(input_id_token, synthetic_id_token)
+    return {
+        "access_token": access_token,
+        "session_token": session_token,
+        "refresh_token": refresh_token,
+        "payload": payload,
+        "id_payload": id_payload,
+        "auth": auth,
+        "id_auth": id_auth,
+        "profile": profile,
+        "expires_at": expires_at,
+        "access_token_expires_at": access_token_expires_at,
+        "email": email,
+        "account_id": account_id,
+        "chatgpt_account_id": chatgpt_account_id,
+        "workspace_id": workspace_id,
+        "user_id": user_id,
+        "plan_type": plan_type,
+        "exported_at": exported_at,
+        "name": name,
+        "synthetic_id_token": synthetic_id_token,
+        "id_token": id_token,
+    }
 
+
+def _build_codex_manager_payloads(
+    access_token,
+    id_token,
+    input_id_token,
+    refresh_token,
+    email,
+    name,
+    account_id,
+    chatgpt_account_id,
+    workspace_id,
+    expires_at,
+    exported_at,
+    sub2api_account,
+):
+    codex_manager = {
+        "tokens": strip_unavailable(
+            {
+                "access_token": access_token,
+                "refresh_token": refresh_token or "",
+                "id_token": input_id_token or "",
+                "account_id": account_id,
+                "chatgpt_account_id": chatgpt_account_id,
+            }
+        ),
+        "meta": strip_unavailable(
+            {
+                "label": name,
+                "workspace_id": workspace_id,
+                "chatgpt_account_id": chatgpt_account_id,
+                "note": "Imported from ChatGPT session",
+            }
+        ),
+    }
+    return codex_manager
+
+
+def _build_session_payloads(record: dict[str, Any], f: dict[str, Any]) -> dict[str, Any]:
+    access_token = f["access_token"]
+    session_token = f["session_token"]
+    refresh_token = f["refresh_token"]
+    payload = f["payload"]
+    auth = f["auth"]
+    expires_at = f["expires_at"]
+    access_token_expires_at = f["access_token_expires_at"]
+    email = f["email"]
+    name = f["name"]
+    account_id = f["account_id"]
+    chatgpt_account_id = f["chatgpt_account_id"]
+    workspace_id = f["workspace_id"]
+    user_id = f["user_id"]
+    plan_type = f["plan_type"]
+    exported_at = f["exported_at"]
+    synthetic_id_token = f["synthetic_id_token"]
+    id_token = f["id_token"]
+    input_id_token = id_token if not f["synthetic_id_token"] else ""
     cpa = strip_unavailable(
         {
             "type": "codex",
@@ -488,39 +588,52 @@ def convert_session(
             else "refresh_token is a placeholder; access_token works only until it expires.",
         }
     )
-    codex_manager = {
-        "tokens": strip_unavailable(
-            {
-                "access_token": access_token,
-                "refresh_token": refresh_token or "",
-                "id_token": input_id_token or "",
-                "account_id": account_id,
-                "chatgpt_account_id": chatgpt_account_id,
-            }
-        ),
-        "meta": strip_unavailable(
-            {
-                "label": name,
-                "workspace_id": workspace_id,
-                "chatgpt_account_id": chatgpt_account_id,
-                "note": "Imported from ChatGPT session",
-            }
-        ),
+    codex_manager = _build_codex_manager_payloads(
+        access_token,
+        id_token,
+        input_id_token,
+        refresh_token,
+        email,
+        name,
+        account_id,
+        chatgpt_account_id,
+        workspace_id,
+        expires_at,
+        exported_at,
+        sub2api_account,
+    )
+    return {
+        "cpa": cpa,
+        "cockpit": cockpit,
+        "nine_router": nine_router,
+        "codex_auth_json": codex_auth_json,
+        "axonhub": axonhub,
+        "codex_manager": codex_manager,
+        "sub2api_account": sub2api_account,
     }
+
+
+def convert_session(
+    record: dict[str, Any], now: Any | None = None, source_name: str = "pasted-json", source_path: str = ""
+) -> dict[str, Any]:
+    if not isinstance(record, dict):
+        raise ValueError("session is not a JSON object")
+    fields = _extract_session_fields(record, now=now, source_name=source_name)
+    payloads = _build_session_payloads(record, fields)
     return {
         "sourceName": source_name,
         "sourcePath": source_path,
-        "email": email,
-        "name": name,
-        "expiresAt": expires_at,
-        "accessTokenExpiresAt": access_token_expires_at,
-        "cpa": cpa,
-        "cockpit": cockpit,
-        "nineRouter": nine_router,
-        "codexAuthJson": codex_auth_json,
-        "axonHub": axonhub,
-        "codexManager": codex_manager,
-        "sub2apiAccount": sub2api_account,
+        "email": fields["email"],
+        "name": fields["name"],
+        "expiresAt": fields["expires_at"],
+        "accessTokenExpiresAt": fields["access_token_expires_at"],
+        "cpa": payloads["cpa"],
+        "cockpit": payloads["cockpit"],
+        "nineRouter": payloads["nine_router"],
+        "codexAuthJson": payloads["codex_auth_json"],
+        "axonHub": payloads["axonhub"],
+        "codexManager": payloads["codex_manager"],
+        "sub2apiAccount": payloads["sub2api_account"],
     }
 
 
@@ -590,8 +703,11 @@ def convert_sessions_json(
         )
         if encoded is not None:
             return json.loads(encoded)
-    data = json.loads(raw_json.lstrip("\ufeff"))
-    effective_now = now_iso or datetime.fromtimestamp(now_unix, tz=timezone.utc)
+    try:
+        data = json.loads(raw_json.lstrip("\ufeff"))
+        effective_now = now_iso or datetime.fromtimestamp(now_unix, tz=timezone.utc)
+    except (ValueError, TypeError, OSError, OverflowError) as exc:
+        raise ValueError("invalid session JSON") from exc
     return convert_sources(
         collect_session_like_objects(data, source_name=source_name),
         fmt=fmt,
@@ -605,8 +721,11 @@ def convert_json_value(value: Any, fmt: str = "sub2api", source_name: str = "jso
 
 def convert_json_file(path: str | Path, fmt: str = "sub2api") -> dict[str, Any]:
     target = Path(path)
-    raw_text = target.read_text(encoding="utf-8-sig")
-    if _NATIVE_CONVERT_SESSIONS_JSON is not None:
-        return convert_sessions_json(raw_text, fmt=fmt, source_name=str(target))
-    data = json.loads(raw_text)
+    try:
+        raw_text = target.read_text(encoding="utf-8-sig")
+        if _NATIVE_CONVERT_SESSIONS_JSON is not None:
+            return convert_sessions_json(raw_text, fmt=fmt, source_name=str(target))
+        data = json.loads(raw_text)
+    except (OSError, ValueError, TypeError) as exc:
+        raise ValueError(f"cannot read session JSON file: {target}") from exc
     return convert_json_value(data, fmt=fmt, source_name=str(target))

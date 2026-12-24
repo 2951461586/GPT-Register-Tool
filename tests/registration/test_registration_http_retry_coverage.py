@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import ast
 import pathlib
-import unittest
 from unittest.mock import patch
 
 from sms_tool.transport import http_client
@@ -62,7 +61,7 @@ class _zero_retry_delay:
 # --------------------------------------------------------------------------
 # 2FA: nine call sites
 # --------------------------------------------------------------------------
-class TestTwoFactorUsesTheTransportRetry(unittest.TestCase):
+class TestTwoFactorUsesTheTransportRetry:
     def test_transport_error_is_retried_instead_of_failing_enrollment(self):
         with _zero_retry_delay():
             session = _FlakyEnrollSession()
@@ -75,10 +74,10 @@ class TestTwoFactorUsesTheTransportRetry(unittest.TestCase):
                 poll_otp_fn=lambda *a, **k: (_ for _ in ()).throw(AssertionError("the OTP fallback must not run")),
             )
 
-        self.assertTrue(result.get("ok"), result.get("error"))
-        self.assertEqual(result.get("totp_secret"), "JBSWY3DPEHPK3PXPJBSWY3DP")
+        assert result.get("ok"), result.get("error")
+        assert result.get("totp_secret") == "JBSWY3DPEHPK3PXPJBSWY3DP"
         # First attempt hit the transient reset, the retry succeeded.
-        self.assertEqual(session.enroll_attempts, 2)
+        assert session.enroll_attempts == 2
 
     def test_auth_429_opens_the_circuit_for_the_rest_of_the_session(self):
         session = _ThrottledSession()
@@ -91,11 +90,11 @@ class TestTwoFactorUsesTheTransportRetry(unittest.TestCase):
             poll_otp_fn=lambda *a, **k: (_ for _ in ()).throw(AssertionError("the OTP fallback must not run")),
         )
 
-        self.assertFalse(result.get("ok"))
-        self.assertIn("session_circuit_open", str(result.get("error")))
+        assert not result.get("ok")
+        assert "session_circuit_open" in str(result.get("error"))
         # The circuit is checked *before* the request is issued, so the enroll
         # POST never reached the wire.
-        self.assertEqual(session.post_calls, [])
+        assert session.post_calls == []
 
 
 class _FlakyEnrollSession:
@@ -141,7 +140,7 @@ class _ThrottledSession:
 # --------------------------------------------------------------------------
 # Sentinel: one call site
 # --------------------------------------------------------------------------
-class TestSentinelChallengeUsesTheTransportRetry(unittest.TestCase):
+class TestSentinelChallengeUsesTheTransportRetry:
     def test_transport_error_is_retried(self):
         with _zero_retry_delay():
             session = _FlakySentinelSession()
@@ -153,12 +152,12 @@ class TestSentinelChallengeUsesTheTransportRetry(unittest.TestCase):
                 timeout_seconds=30,
             )
 
-        self.assertEqual(payload["token"], "sentinel-token")
+        assert payload["token"] == "sentinel-token"
         # The proof travels with the challenge (turnstile.dx binding): the
         # generated requirements token is returned alongside the payload so
         # the runner can decode dx with the key the server encrypted it with.
-        self.assertTrue(proof.startswith("gAAAAAC"))
-        self.assertEqual(session.attempts, 2)
+        assert proof.startswith("gAAAAAC")
+        assert session.attempts == 2
 
 
 class _FlakySentinelSession:
@@ -175,7 +174,7 @@ class _FlakySentinelSession:
 # --------------------------------------------------------------------------
 # Preflight: two call sites
 # --------------------------------------------------------------------------
-class TestProxySchemeProbeSurvivesATransientBlip(unittest.TestCase):
+class TestProxySchemeProbeSurvivesATransientBlip:
     """A single reset used to be answered "socks5 is broken" -> scheme downgrade.
 
     ``_proxy_scheme_reachable`` is a yes/no probe whose answer selects the
@@ -204,8 +203,8 @@ class TestProxySchemeProbeSurvivesATransientBlip(unittest.TestCase):
                 "socks5h://user:pw@127.0.0.1:1080", "https://chatgpt.com/robots.txt"
             )
 
-        self.assertTrue(reachable)
-        self.assertEqual(len(attempts), 2)
+        assert reachable
+        assert len(attempts) == 2
 
 
 # --------------------------------------------------------------------------
@@ -240,22 +239,22 @@ def _raw_session_calls(source: str) -> list[tuple[int, str, str]]:
     return offenders
 
 
-class TestNoRawSessionVerbInTheRegistrationLane(unittest.TestCase):
+class TestNoRawSessionVerbInTheRegistrationLane:
     def test_guarded_modules_route_every_verb_through_retry(self):
         for relative in GUARDED_MODULES:
             source = (REPO_ROOT / relative).read_text(encoding="utf-8")
-            self.assertEqual(_raw_session_calls(source), [], f"raw session verb in {relative}")
+            assert _raw_session_calls(source) == [], f"raw session verb in {relative}"
 
     def test_scanner_flags_a_raw_verb(self):
         """Negative test: the gate above must not be a no-op."""
         sample = "def step(session):\n    return session.get('https://chatgpt.com', timeout=15)\n"
-        self.assertEqual(_raw_session_calls(sample), [(2, "session", "get")])
+        assert _raw_session_calls(sample) == [(2, "session", "get")]
 
     def test_scanner_ignores_a_plain_variable(self):
         """And it must not fire on an unrelated object."""
         sample = "def step(profile):\n    return profile.get('user_agent')\n"
-        self.assertEqual(_raw_session_calls(sample), [])
+        assert _raw_session_calls(sample) == []
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

@@ -1,8 +1,8 @@
 {
-  "delayed_cross_dir_edges": 317,
+  "delayed_cross_dir_edges": 332,
   "minority_edges": 11,
   "mutual_pairs": 6,
-  "ordered_pairs": 129,
+  "ordered_pairs": 137,
   "pairs": {
     "sms_tool -> sms_tool/desktop": 1,
     "sms_tool -> sms_tool/kernel": 16,
@@ -10,7 +10,7 @@
     "sms_tool -> sms_tool/store": 2,
     "sms_tool/accounts -> sms_tool": 14,
     "sms_tool/accounts -> sms_tool/codex": 2,
-    "sms_tool/accounts -> sms_tool/kernel": 19,
+    "sms_tool/accounts -> sms_tool/kernel": 18,
     "sms_tool/accounts -> sms_tool/mailbox": 3,
     "sms_tool/accounts -> sms_tool/observability": 1,
     "sms_tool/accounts -> sms_tool/providers": 1,
@@ -72,7 +72,7 @@
     "sms_tool/pay_link -> sms_tool/kernel": 5,
     "sms_tool/pay_link -> sms_tool/payment": 11,
     "sms_tool/payment -> sms_tool": 3,
-    "sms_tool/payment -> sms_tool/kernel": 24,
+    "sms_tool/payment -> sms_tool/kernel": 26,
     "sms_tool/payment -> sms_tool/observability": 1,
     "sms_tool/payment -> sms_tool/proxy": 2,
     "sms_tool/payment -> sms_tool/store": 2,
@@ -124,7 +124,7 @@
     "sms_tool/sentinel -> sms_tool/proxy": 1,
     "sms_tool/sentinel -> sms_tool/transport": 5,
     "sms_tool/session -> sms_tool": 2,
-    "sms_tool/session -> sms_tool/kernel": 4,
+    "sms_tool/session -> sms_tool/kernel": 6,
     "sms_tool/session -> sms_tool/transport": 4,
     "sms_tool/store -> sms_tool": 7,
     "sms_tool/store -> sms_tool/accounts": 1,
@@ -132,8 +132,16 @@
     "sms_tool/transport -> sms_tool": 2,
     "sms_tool/transport -> sms_tool/geo": 3,
     "sms_tool/transport -> sms_tool/kernel": 8,
-    "sms_tool/transport -> sms_tool/observability": 1
+    "sms_tool/transport -> sms_tool/observability": 1,
+    "sms_tool/upi_link -> sms_tool/geo": 1,
+    "sms_tool/upi_link -> sms_tool/kernel": 4,
+    "sms_tool/upi_link -> sms_tool/observability": 1,
+    "sms_tool/upi_link -> sms_tool/payment": 33,
+    "sms_tool/upi_link -> sms_tool/paypal": 1,
+    "sms_tool/upi_link -> sms_tool/proxy": 5,
+    "sms_tool/upi_link -> sms_tool/sentinel": 1,
+    "sms_tool/upi_link -> sms_tool/transport": 10
   },
-  "total_module_edges": 628,
+  "total_module_edges": 687,
   "type_only_edges": 13
 }

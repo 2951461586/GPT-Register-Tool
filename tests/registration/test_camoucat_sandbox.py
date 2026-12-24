@@ -17,7 +17,6 @@ process-wide variable would be an unnecessary side effect for the other drivers.
 """
 
 import os
-import unittest
 from unittest.mock import MagicMock, patch
 
 from sms_tool.registration_drivers import external_sessions as es
@@ -46,7 +45,7 @@ class _RecordingCamoucat:
         return False
 
 
-class CamoucatContentSandboxTests(unittest.TestCase):
+class TestCamoucatContentSandboxTests:
     def _launch(self, **driver_cfg):
         session = es.CamoucatBrowserSession(
             config={"registration": {"drivers": {"camoucat": driver_cfg}}},
@@ -66,40 +65,40 @@ class CamoucatContentSandboxTests(unittest.TestCase):
             "after": os.environ.get(ENV),
         }
 
-    def setUp(self):
+    def setup_method(self, method):
         self._saved = os.environ.get(ENV)
         os.environ.pop(ENV, None)
 
-    def tearDown(self):
+    def teardown_method(self, method):
         os.environ.pop(ENV, None)
         if self._saved is not None:
             os.environ[ENV] = self._saved
 
     def test_workaround_applied_by_default_and_env_restored(self):
         result = self._launch()
-        self.assertEqual(result["during"], "1")
+        assert result["during"] == "1"
         # Must not leak a process-wide variable to the other drivers.
-        self.assertIsNone(result["after"])
+        assert result["after"] is None
 
     def test_blank_driver_config_still_gets_the_workaround(self):
-        self.assertEqual(self._launch()["during"], "1")
+        assert self._launch()["during"] == "1"
 
     def test_existing_value_is_restored_not_cleared(self):
         os.environ[ENV] = "0"
         result = self._launch()
-        self.assertEqual(result["during"], "1")
-        self.assertEqual(result["after"], "0")
+        assert result["during"] == "1"
+        assert result["after"] == "0"
 
     def test_can_be_disabled_via_config(self):
         result = self._launch(disable_content_sandbox=False)
-        self.assertIsNone(result["during"])
-        self.assertIsNone(result["after"])
+        assert result["during"] is None
+        assert result["after"] is None
 
     def test_disabled_workaround_preserves_existing_environment(self):
         os.environ[ENV] = "0"
         result = self._launch(disable_content_sandbox=False)
-        self.assertEqual(result["during"], "0")
-        self.assertEqual(result["after"], "0")
+        assert result["during"] == "0"
+        assert result["after"] == "0"
 
     def test_screen_argument_uses_camoucat_screen_with_as_conditions(self):
         """Regression for issue #32: Camoucat 0.5+ requires Screen.as_conditions().
@@ -116,10 +115,10 @@ class CamoucatContentSandboxTests(unittest.TestCase):
         conditions = as_conditions()
         assert isinstance(conditions, dict)
         within = conditions["screen"]
-        self.assertTrue(within({"width": 1366, "height": 768}))
-        self.assertFalse(within({"width": 1600, "height": 768}))
-        self.assertFalse(within({"width": 1366, "height": 900}))
+        assert within({"width": 1366, "height": 768})
+        assert not within({"width": 1600, "height": 768})
+        assert not within({"width": 1366, "height": 900})
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

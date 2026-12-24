@@ -1,7 +1,8 @@
 """CLI boundary for direct payment-link commands driven by an Access Token.
 
 All payment-link generation routes through ``sms_tool.payment.link_manager``
-(backed by the external Paylink Extraction Server).
+(backed by the external Paylink Extraction Server, except ``upi`` which runs
+in-process through the ``native_upi`` adapter / ``sms_tool.upi_link``).
 """
 
 from __future__ import annotations
@@ -33,6 +34,38 @@ def _clamped_int(value: Any) -> int:
         return max(0, int(value or 0))
     except (TypeError, ValueError):
         return 0
+
+
+def _upi_stored_auth_context(args: Any) -> dict[str, str] | None:
+    """The stored account's own identity (device id + cookie header) for one UPI run.
+
+    A Checkout is a same-site action: the access token must be presented with the
+    cookies it was issued with (``payment/upi_identity.py`` records the measured
+    ``400 Our systems have detected unusual activity`` for a cookie-less run).
+    The account row in the pool already holds them, so an operator who passes
+    ``--email`` (plus ``--at``) does not also have to copy ``--device-id`` /
+    ``--session-token`` by hand. Returns ``None`` when nothing is stored -- the
+    pipeline then falls back to its own device id, which is the old behaviour.
+    """
+    email = str(getattr(args, "email", None) or "").strip()
+    if not email:
+        return None
+    from ..store.accounts import get_account_payload
+
+    account = get_account_payload(email)
+    if not isinstance(account, Mapping):
+        return None
+    cookie = str(account.get("cookie_header") or "").strip()
+    device_id = str(account.get("device_id") or "").strip()
+    if not cookie and not device_id:
+        return None
+    context: dict[str, str] = {}
+    if device_id:
+        context["device_id"] = device_id
+        context["oai_did"] = device_id
+    if cookie:
+        context["cookie_header"] = cookie
+    return context
 
 
 def _reverse_pay_adapter() -> Callable[..., dict[str, Any]]:
@@ -99,7 +132,7 @@ def generate_ba_link(args: Any, ctx: PaymentLinkCommandContext) -> None:
 
 
 def generate_upi_qr(args: Any, ctx: PaymentLinkCommandContext) -> None:
-    """Generate UPI payment link / QR from Access Token via the unified extraction server."""
+    """Generate UPI payment link / QR from Access Token (``native_upi``, in-process)."""
     at = (getattr(args, "at", None) or "").strip()
     if not at:
         safe_print(json.dumps({"ok": False, "error": "missing --at (Access Token)"}))
@@ -135,10 +168,17 @@ def generate_upi_qr(args: Any, ctx: PaymentLinkCommandContext) -> None:
     )
     proxy, checkout_proxy, provider_proxy, approve_proxy = ctx.payment_stage_args(args, "upi")
     require_zero = not getattr(args, "no_require_zero", False)
+    # 账号身份：``--device-id`` / ``--session-token`` 可选，但给了就必须进流程。
+    # 不给时 pipeline 回落到自洽的 uuid4 设备；给了却丢在 CLI 这一层，Checkout
+    # 就拿不到 AT 签发时的 Cookie（identity.py: 400 unusual activity）。
+    device_id = str(getattr(args, "device_id", None) or "").strip()
+    session_token = str(getattr(args, "session_token", None) or "").strip()
+    auth_context = _upi_stored_auth_context(args)
     result = generate_payment_link(
         access_token=at,
         proxy=proxy,
         payment_method="upi",
+        auth_context=auth_context,
         runtime_config=ctx.runtime_config,
         checkout_proxy=checkout_proxy,
         provider_proxy=provider_proxy,
@@ -147,6 +187,11 @@ def generate_upi_qr(args: Any, ctx: PaymentLinkCommandContext) -> None:
         checkout_country=checkout_country,
         payment_country=payment_country,
         require_zero=require_zero,
+        device_id=device_id or None,
+        session_token=session_token or None,
+        wait_paid=bool(getattr(args, "wait_paid", False)),
+        paid_timeout=float(getattr(args, "paid_timeout", 900.0) or 900.0),
+        require_server_upi_mandate=bool(getattr(args, "require_server_upi_mandate", False)),
     )
 
     safe_print(json.dumps(result, ensure_ascii=False, indent=2))

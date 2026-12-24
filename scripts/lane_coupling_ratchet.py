@@ -86,6 +86,7 @@ PAYMENT_PREFIXES = (
     "payment_",
     "pay_link",
     "paypal",
+    "upi_link",
     "pp_link_helpers",
     "checkout_contract",
     "promotion_states",

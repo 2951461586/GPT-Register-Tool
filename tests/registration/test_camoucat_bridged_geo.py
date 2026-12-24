@@ -10,7 +10,6 @@ and would silently launch ``en-US`` on any egress, which is exactly the
 
 from __future__ import annotations
 
-import unittest
 
 from sms_tool import geo
 from sms_tool.geo import ProxyGeo
@@ -22,27 +21,27 @@ from sms_tool.registration_drivers.external_sessions.managed import (
 _BRIDGED = CamoucatBrowserSession._bridged_geo_locale_timezone
 
 
-class BridgedGeoLocaleTimezoneTests(unittest.TestCase):
-    def setUp(self):
+class TestBridgedGeoLocaleTimezoneTests:
+    def setup_method(self, method):
         reset_shared_geo_resolver()
 
-    def tearDown(self):
+    def teardown_method(self, method):
         reset_shared_geo_resolver()
 
     def test_no_measurement_leaves_the_callers_values_alone(self):
         # Nothing cached: "we do not know" must not be answered with "the US".
         out = _BRIDGED("http://u:p@egress.example:8080", "", "", "pt-BR", "America/Sao_Paulo")
-        self.assertEqual(out, ("pt-BR", "America/Sao_Paulo"))
+        assert out == ("pt-BR", "America/Sao_Paulo")
 
     def test_no_proxy_leaves_the_callers_values_alone(self):
         out = _BRIDGED("", "", "", "en-US", "America/New_York")
-        self.assertEqual(out, ("en-US", "America/New_York"))
+        assert out == ("en-US", "America/New_York")
 
     def test_measured_egress_overrides_the_session_defaults(self):
         proxy = "http://u:p@egress.example:8080"
         geo.remember_proxy_geo(proxy, ProxyGeo(country="JP", timezone="Asia/Tokyo"))
         out = _BRIDGED(proxy, "", "", "en-US", "America/New_York")
-        self.assertEqual(out, ("ja-JP", "Asia/Tokyo"))
+        assert out == ("ja-JP", "Asia/Tokyo")
 
     def test_explicit_driver_config_wins(self):
         # ``configured_*`` is what the operator pinned in the driver config;
@@ -52,14 +51,11 @@ class BridgedGeoLocaleTimezoneTests(unittest.TestCase):
         proxy = "http://u:p@egress.example:8080"
         geo.remember_proxy_geo(proxy, ProxyGeo(country="JP", timezone="Asia/Tokyo"))
         # Both pinned -> nothing is replaced.
-        self.assertEqual(
-            _BRIDGED(proxy, "ja-JP", "Asia/Tokyo", "ja-JP", "Asia/Tokyo"),
-            ("ja-JP", "Asia/Tokyo"),
-        )
+        assert _BRIDGED(proxy, "ja-JP", "Asia/Tokyo", "ja-JP", "Asia/Tokyo") == ("ja-JP", "Asia/Tokyo")
         # An operator deliberately keeping en-US on a Japanese egress is their
         # call; only the unpinned timezone gets the measurement.
         out = _BRIDGED(proxy, "en-US", "", "en-US", "America/New_York")
-        self.assertEqual(out, ("en-US", "Asia/Tokyo"))
+        assert out == ("en-US", "Asia/Tokyo")
 
     def test_measured_timezone_wins_over_the_profile_default(self):
         # The locale table only covers a handful of markets; an uncurated
@@ -67,7 +63,7 @@ class BridgedGeoLocaleTimezoneTests(unittest.TestCase):
         proxy = "http://u:p@egress.example:8080"
         geo.remember_proxy_geo(proxy, ProxyGeo(country="BR", timezone="America/Sao_Paulo"))
         _, timezone = _BRIDGED(proxy, "", "", "en-US", "America/New_York")
-        self.assertEqual(timezone, "America/Sao_Paulo")
+        assert timezone == "America/Sao_Paulo"
 
     def test_never_probes_the_network(self):
         # A browser launch must not block on (or fail because of) a geo probe.
@@ -75,8 +71,8 @@ class BridgedGeoLocaleTimezoneTests(unittest.TestCase):
         resolver = geo.shared_geo_resolver()
         resolver.probe = _ExplodingProbe()
         out = _BRIDGED(proxy, "", "", "en-US", "America/New_York")
-        self.assertEqual(out, ("en-US", "America/New_York"))
-        self.assertEqual(resolver._cache.get(resolver._cache_key(proxy)), None)
+        assert out == ("en-US", "America/New_York")
+        assert resolver._cache.get(resolver._cache_key(proxy)) == None
 
 
 class _ExplodingProbe:
@@ -159,4 +155,4 @@ def test_webrtc_blocking_can_be_disabled(fake_camoucat):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

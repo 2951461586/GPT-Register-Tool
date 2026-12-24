@@ -37,6 +37,9 @@ FACADES = (
     # ``pay_link`` imported all seven submodules eagerly (411 ms / 333 modules).
     "sms_tool.registration",
     "sms_tool.pay_link",
+    # 2026-12-23: upi_link re-registered as a layer-4 package; its 160-name
+    # PEP 562 facade was already in sync and is now guarded the same way.
+    "sms_tool.upi_link",
 )
 
 

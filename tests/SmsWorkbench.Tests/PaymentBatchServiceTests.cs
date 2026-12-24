@@ -404,6 +404,72 @@ public sealed class PaymentBatchServiceTests
     }
 
     [Fact]
+    public void LegacyMethodStageRoutesResolveNamedPoolsForMethodsWithoutCanonicalBlock()
+    {
+        using var fixture = new TemporaryDirectory();
+        File.WriteAllText(Path.Combine(fixture.Path, "config.json"), """
+            {
+              "protocol_payments": {
+                "proxy_pools": { "upi_in": ["http://in-one", "http://in-two"] }
+              },
+              "upi": {
+                "checkout_country": "IN",
+                "stage_routes": {
+                  "auth_gate": { "pool": "upi_in" },
+                  "checkout": { "pool": "upi_in" },
+                  "approve": { "pool": "upi_in" }
+                }
+              }
+            }
+            """, new UTF8Encoding(false));
+        var service = new PaymentBatchService(new TestApplicationPaths(fixture.Path), new BackendTaskCoordinator(new StubBackendClient()));
+
+        PaymentBatchProxyConfiguration loaded = service.LoadProxyConfiguration("upi");
+
+        // The backend routes upi through upi.stage_routes -> proxy_pools.upi_in;
+        // reading only protocol_payments.methods left these boxes empty.
+        Assert.Equal("http://in-one\nhttp://in-two", loaded.CheckoutProxyPool);
+        Assert.Equal("http://in-one\nhttp://in-two", loaded.ApproveProxyPool);
+        Assert.Equal("IN", loaded.CheckoutCountry);
+    }
+
+    [Fact]
+    public void CanonicalStageRoutesWinOverLegacyMethodStageRoutes()
+    {
+        using var fixture = new TemporaryDirectory();
+        File.WriteAllText(Path.Combine(fixture.Path, "config.json"), """
+            {
+              "protocol_payments": {
+                "proxy_pools": {
+                  "upi_in": ["http://legacy-pool"],
+                  "upi_checkout": ["http://canonical-pool"]
+                },
+                "methods": {
+                  "upi": {
+                    "stage_routes": {
+                      "checkout": { "pool": "upi_checkout" },
+                      "approve": { "pool": "upi_checkout" }
+                    }
+                  }
+                }
+              },
+              "upi": {
+                "stage_routes": {
+                  "checkout": { "pool": "upi_in" },
+                  "approve": { "pool": "upi_in" }
+                }
+              }
+            }
+            """, new UTF8Encoding(false));
+        var service = new PaymentBatchService(new TestApplicationPaths(fixture.Path), new BackendTaskCoordinator(new StubBackendClient()));
+
+        PaymentBatchProxyConfiguration loaded = service.LoadProxyConfiguration("upi");
+
+        Assert.Equal("http://canonical-pool", loaded.CheckoutProxyPool);
+        Assert.Equal("http://canonical-pool", loaded.ApproveProxyPool);
+    }
+
+    [Fact]
     public void LegacyGlobalPoolIsParsedAsEntriesWhenMethodPoolIsAbsent()
     {
         using var fixture = new TemporaryDirectory();

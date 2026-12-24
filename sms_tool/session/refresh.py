@@ -6,6 +6,7 @@ from pathlib import Path
 from curl_cffi import requests as curl_requests
 
 from ..config import CFG
+from ..kernel import cookie_header as cookie_header_owner
 from ..kernel.paths import output_dir
 from ..storage import get_account_record, list_paypal_accounts, upsert_account
 from ..transport.http_client import _retry_after_seconds
@@ -365,12 +366,7 @@ def _ensure_session_cookie(cookie_header, data):
 def _has_session_cookie(cookie_header):
     if _NATIVE_HAS_SESSION_COOKIE is not None and (cookie_header is None or isinstance(cookie_header, str)):
         return _NATIVE_HAS_SESSION_COOKIE(cookie_header)
-    prefix = "__Secure-next-auth.session-token"
-    return any(
-        ((name := item.strip().split("=", 1)[0].strip()) == prefix or name.startswith(prefix + "."))
-        for item in str(cookie_header or "").split(";")
-        if "=" in item
-    )
+    return cookie_header_owner.has_session_cookie(cookie_header)
 
 
 def _read_json(path):

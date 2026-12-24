@@ -1,10 +1,10 @@
-import unittest
+import pytest
 from unittest.mock import patch
 
 from sms_tool.transport import http_client
 
 
-class HttpClientRetryTests(unittest.TestCase):
+class TestHttpClientRetryTests:
     def test_transient_retry_forces_fresh_connection(self):
         calls = []
 
@@ -25,10 +25,10 @@ class HttpClientRetryTests(unittest.TestCase):
                 headers={"Accept": "application/json"},
             )
 
-        self.assertEqual(result, "ok")
-        self.assertNotIn("Connection", calls[0]["headers"])
-        self.assertEqual(calls[1]["headers"]["Connection"], "close")
-        self.assertEqual(calls[1]["headers"]["Accept"], "application/json")
+        assert result == "ok"
+        assert "Connection" not in calls[0]["headers"]
+        assert calls[1]["headers"]["Connection"] == "close"
+        assert calls[1]["headers"]["Accept"] == "application/json"
 
     def test_403_opens_session_circuit_for_following_requests(self):
         class Response:
@@ -41,13 +41,11 @@ class HttpClientRetryTests(unittest.TestCase):
 
         session = FakeSession()
         first = http_client.request_with_retry(session, "get", "https://example.test", attempts=1)
-        self.assertEqual(first.status_code, 403)
-        with self.assertRaises(http_client.SessionCircuitOpen):
+        assert first.status_code == 403
+        with pytest.raises(http_client.SessionCircuitOpen):
             http_client.request_with_retry(session, "get", "https://example.test", attempts=1)
         http_client.clear_session_circuit(session)
-        self.assertEqual(
-            http_client.request_with_retry(session, "get", "https://example.test", attempts=1).status_code, 403
-        )
+        assert http_client.request_with_retry(session, "get", "https://example.test", attempts=1).status_code == 403
 
     def test_curl35_socket_reset_rebuilds_curl_handle_and_uses_subsecond_fast_retry(self):
         from curl_cffi import requests as curl_requests
@@ -81,15 +79,15 @@ class HttpClientRetryTests(unittest.TestCase):
                     retry_delay=2.0,
                 )
 
-            self.assertEqual(out, "recovered")
-            self.assertEqual(len(seen_curls), 2)
-            self.assertIs(seen_curls[0], initial_curl)
-            self.assertIsNot(seen_curls[1], initial_curl)
-            self.assertEqual(sleeps, [http_client.SOCKET_RESET_FAST_RETRY_DELAY])
-            self.assertLess(sleeps[0], 1.0)
-            self.assertEqual(session.cookies.get("oai-did", domain="auth.openai.com"), "device-keep")
-            self.assertEqual(session.proxies["https"], "socks5://127.0.0.1:1080")
-            self.assertEqual(session.curl_options[CurlOpt.FORBID_REUSE], 0)
+            assert out == "recovered"
+            assert len(seen_curls) == 2
+            assert seen_curls[0] is initial_curl
+            assert seen_curls[1] is not initial_curl
+            assert sleeps == [http_client.SOCKET_RESET_FAST_RETRY_DELAY]
+            assert sleeps[0] < 1.0
+            assert session.cookies.get("oai-did", domain="auth.openai.com") == "device-keep"
+            assert session.proxies["https"] == "socks5://127.0.0.1:1080"
+            assert session.curl_options[CurlOpt.FORBID_REUSE] == 0
         finally:
             session.close()
 
@@ -114,9 +112,9 @@ class HttpClientRetryTests(unittest.TestCase):
                 retry_delay=2.0,
             )
 
-        self.assertEqual(out, "ok")
-        self.assertEqual(sleeps, [2.0])
+        assert out == "ok"
+        assert sleeps == [2.0]
 
 
 if __name__ == "__main__":
-    unittest.main()
+    raise SystemExit(__import__("pytest").main([__file__, "-q"]))

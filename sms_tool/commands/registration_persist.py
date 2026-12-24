@@ -238,6 +238,173 @@ def _audit_pending_on_persist_failure(
         pass
 
 
+def _persist_failure_result(data, marker, *, batch_id, ctx, record_registration_audit):
+    """Early-return persistence for a run that did not register."""
+    failed_email = data.get("email") or data.get("phone") or "unknown"
+    failed_error = str(data.get("error") or "registration_failed")
+    if not marker.get("failure_reported"):
+        safe_print(f"[!] Registration failed for {mask_account(failed_email)}: {failed_error[:500]}")
+        marker["failure_reported"] = True
+    if not marker.get("failure_audited"):
+        record_registration_audit(
+            data,
+            batch_id=batch_id,
+            state="terminal" if "account_deactivated" in failed_error.lower() else "failed",
+            runtime_config=ctx.runtime_config,
+        )
+        marker["failure_audited"] = True
+    if "account_deactivated" in failed_error.lower() and not marker.get("dead_remail_recorded"):
+        try:
+            from ..providers.mailbox_remail import record_dead_remail_account
+
+            record_dead_remail_account(data, reason="account_deactivated")
+        except Exception:
+            pass
+        marker["dead_remail_recorded"] = True
+    if failed_error == "phone_already_registered_or_login_redirect" and not marker.get("skip_reported"):
+        safe_print("    Skipped: phone number already registered, not saving to database")
+        marker["skip_reported"] = True
+    marker["status"] = "complete"
+    marker.pop("error_type", None)
+    return marker
+
+
+def _persist_partial_registration(session_data, marker, *, batch_id, ctx):
+    """``partial_registered`` without a token: persist the row, keep ``json_path`` empty.
+
+    No session exists to save, but the account row must still land: that row is
+    exactly what the UI's "半注册" guard reads. ``build_session_file`` does not
+    emit ``batch_id`` and the normal path sets it after the early return, so it
+    is set here too -- measured 2026-09-15: all 71 ``partial_registered`` rows
+    carried an empty ``batch_id`` and could not be grouped with their run.
+    """
+    session_data["registration_state"] = "partial_registered"
+    session_data["batch_id"] = batch_id
+    marker["db_saved"] = 1 if ctx.upsert_account(session_data, json_path="") else 0
+    marker["db_completed"] = True
+    marker["import_email"] = str(session_data.get("email") or "")
+    marker["status"] = "complete"
+    marker.pop("error_type", None)
+    if not marker.get("partial_reported"):
+        safe_print(
+            "[*] Partial registration recorded (address already exists): "
+            f"{mask_account(session_data.get('email') or '')}"
+        )
+        marker["partial_reported"] = True
+    return marker
+
+
+def _persist_unsaved_session(
+    record_registration_audit,
+    data,
+    marker,
+    session_data,
+    *,
+    batch_id,
+    partial_registered,
+    ctx,
+):
+    """No access token: either a partial row or an audit-only early return."""
+    _audit_registration_once(
+        record_registration_audit,
+        data,
+        marker,
+        key="pending_audited",
+        batch_id=batch_id,
+        state="partial_registered" if partial_registered else "pending",
+        runtime_config=ctx.runtime_config,
+    )
+    if partial_registered:
+        return _persist_partial_registration(session_data, marker, batch_id=batch_id, ctx=ctx)
+    if not marker.get("missing_token_reported"):
+        safe_print("[!] Successful registration has no access_token; session file was not saved")
+        marker["missing_token_reported"] = True
+    marker["status"] = "complete"
+    marker.pop("error_type", None)
+    return marker
+
+
+def _persist_saved_session(
+    args,
+    data,
+    session_data,
+    marker,
+    *,
+    base_dir,
+    batch_id,
+    deferred_probe,
+    partial_registered,
+    ctx,
+    promotion_queue,
+    record_registration_audit,
+):
+    """Save the session file, upsert the row, queue follow-ups, then audit."""
+    session_data["batch_id"] = batch_id
+    session_data["registration_state"] = (
+        "at_probe_pending" if deferred_probe else ("partial_registered" if partial_registered else "active")
+    )
+    out_pattern = ctx.runtime_config.get("output", {}).get("filename_pattern", "session_{email}_{timestamp}.json")
+    if not marker.get("session_path"):
+        identifier = (session_data.get("email") or session_data.get("phone") or "unknown").replace("+", "")
+        safe_identifier = re.sub(r"[^a-zA-Z0-9_.@-]+", "_", identifier)
+        fname = out_pattern.format(
+            email=safe_identifier,
+            phone=safe_identifier,
+            timestamp=int(time.time()),
+        )
+        marker["session_path"] = os.path.join(base_dir, fname)
+    out_path = marker["session_path"]
+
+    if not marker.get("session_written"):
+        _write_session_file_atomic(out_path, session_data)
+        marker["session_written"] = True
+        marker["session_saved"] = 1
+
+    if not marker.get("db_completed"):
+        marker["db_saved"] = 1 if ctx.upsert_account(session_data, json_path=out_path) else 0
+        marker["db_completed"] = True
+    if marker.get("db_saved") and not deferred_probe and not marker.get("account_health_enqueued"):
+        try:
+            from ..accounts.account_health_queue import enqueue_post_registration_checks
+
+            # Skip duplicate plan/deep_liveness probes when already run in this registration.
+            at_probe_ok = _result_at_probe_ok(data)
+            health_jobs = enqueue_post_registration_checks(
+                session_data,
+                source="registration",
+                config=ctx.runtime_config,
+                include_plan=not bool(getattr(args, "check_promotion_after_registration", False)),
+                include_deep_liveness=False if at_probe_ok else None,
+            )
+            marker["account_health_jobs"] = [str(item.get("id") or "") for item in health_jobs if item.get("id")]
+            marker["account_health_enqueued"] = True
+        except Exception as exc:
+            safe_print(f"[!] Post-registration health queue warning: {type(exc).__name__}")
+    if (
+        marker.get("db_saved")
+        and not deferred_probe
+        and getattr(args, "check_promotion_after_registration", False)
+        and not marker.get("promotion_checked")
+    ):
+        _dispatch_post_save_promotion(args, ctx, str(session_data.get("email") or ""), marker, promotion_queue)
+    _audit_registration_once(
+        record_registration_audit,
+        data,
+        marker,
+        key="active_audited",
+        batch_id=batch_id,
+        state="partial_registered" if partial_registered else ("at_probe_pending" if deferred_probe else "active"),
+        runtime_config=ctx.runtime_config,
+    )
+    marker["import_email"] = str(session_data.get("email") or "")
+    if not marker.get("saved_reported"):
+        safe_print(f"[*] {SAVED_SESSION_MARKER} {out_path}")
+        marker["saved_reported"] = True
+    marker["status"] = "complete"
+    marker.pop("error_type", None)
+    return marker
+
+
 def _persist_registration_result_core(
     args,
     data,
@@ -265,6 +432,8 @@ def _persist_registration_result_core(
     marker.setdefault("import_email", "")
     data[_PERSISTENCE_KEY] = marker
 
+    deferred_probe = False
+    partial_registered = False
     try:
         deferred_probe = str(data.get("registration_state") or "").strip().lower() in {
             "at_probe_pending",
@@ -282,33 +451,13 @@ def _persist_registration_result_core(
         # another email code.
         partial_registered = str(data.get("registration_state") or "").strip().lower() == "partial_registered"
         if not data.get("success", False) and not deferred_probe and not partial_registered:
-            failed_email = data.get("email") or data.get("phone") or "unknown"
-            failed_error = str(data.get("error") or "registration_failed")
-            if not marker.get("failure_reported"):
-                safe_print(f"[!] Registration failed for {mask_account(failed_email)}: {failed_error[:500]}")
-                marker["failure_reported"] = True
-            if not marker.get("failure_audited"):
-                record_registration_audit(
-                    data,
-                    batch_id=batch_id,
-                    state="terminal" if "account_deactivated" in failed_error.lower() else "failed",
-                    runtime_config=ctx.runtime_config,
-                )
-                marker["failure_audited"] = True
-            if "account_deactivated" in failed_error.lower() and not marker.get("dead_remail_recorded"):
-                try:
-                    from ..providers.mailbox_remail import record_dead_remail_account
-
-                    record_dead_remail_account(data, reason="account_deactivated")
-                except Exception:
-                    pass
-                marker["dead_remail_recorded"] = True
-            if failed_error == "phone_already_registered_or_login_redirect" and not marker.get("skip_reported"):
-                safe_print("    Skipped: phone number already registered, not saving to database")
-                marker["skip_reported"] = True
-            marker["status"] = "complete"
-            marker.pop("error_type", None)
-            return marker
+            return _persist_failure_result(
+                data,
+                marker,
+                batch_id=batch_id,
+                ctx=ctx,
+                record_registration_audit=record_registration_audit,
+            )
 
         # Keep transport-unknown AT probes resumable. The account already has
         # an auth session, so persisting it is safer than replaying signup.
@@ -317,120 +466,36 @@ def _persist_registration_result_core(
         )
         session_data = ctx.build_session_file(data)
         if not session_data.get("access_token"):
-            _audit_registration_once(
+            return _persist_unsaved_session(
                 record_registration_audit,
                 data,
                 marker,
-                key="pending_audited",
+                session_data,
                 batch_id=batch_id,
-                state="partial_registered" if partial_registered else "pending",
-                runtime_config=ctx.runtime_config,
+                partial_registered=partial_registered,
+                ctx=ctx,
             )
-            if partial_registered:
-                # No session exists to save, but the account row must still land:
-                # that row is exactly what the UI's "半注册" guard reads.
-                # Persist it with an empty ``json_path`` (the parameter default)
-                # instead of returning early, and set ``db_saved`` so the caller
-                # finalizes this persistence attempt as completed.
-                session_data["registration_state"] = "partial_registered"
-                # ``build_session_file`` does not emit ``batch_id``, and the
-                # normal path sets it *after* this early return -- so without
-                # this line every partial row lands unattributed.  Measured
-                # 2026-09-15: all 71 ``partial_registered`` rows carried an
-                # empty ``batch_id`` and could not be grouped with the run
-                # that produced them.
-                session_data["batch_id"] = batch_id
-                marker["db_saved"] = 1 if ctx.upsert_account(session_data, json_path="") else 0
-                marker["db_completed"] = True
-                marker["import_email"] = str(session_data.get("email") or "")
-                marker["status"] = "complete"
-                marker.pop("error_type", None)
-                if not marker.get("partial_reported"):
-                    safe_print(
-                        "[*] Partial registration recorded (address already exists): "
-                        f"{mask_account(session_data.get('email') or '')}"
-                    )
-                    marker["partial_reported"] = True
-                return marker
-            if not marker.get("missing_token_reported"):
-                safe_print("[!] Successful registration has no access_token; session file was not saved")
-                marker["missing_token_reported"] = True
-            marker["status"] = "complete"
-            marker.pop("error_type", None)
-            return marker
-
-        session_data["batch_id"] = batch_id
-        session_data["registration_state"] = (
-            "at_probe_pending" if deferred_probe else ("partial_registered" if partial_registered else "active")
-        )
-        out_pattern = ctx.runtime_config.get("output", {}).get("filename_pattern", "session_{email}_{timestamp}.json")
         os.makedirs(base_dir, exist_ok=True)
-        if not marker.get("session_path"):
-            identifier = (session_data.get("email") or session_data.get("phone") or "unknown").replace("+", "")
-            safe_identifier = re.sub(r"[^a-zA-Z0-9_.@-]+", "_", identifier)
-            fname = out_pattern.format(
-                email=safe_identifier,
-                phone=safe_identifier,
-                timestamp=int(time.time()),
-            )
-            marker["session_path"] = os.path.join(base_dir, fname)
-        out_path = marker["session_path"]
-
-        if not marker.get("session_written"):
-            _write_session_file_atomic(out_path, session_data)
-            marker["session_written"] = True
-            marker["session_saved"] = 1
-
-        if not marker.get("db_completed"):
-            marker["db_saved"] = 1 if ctx.upsert_account(session_data, json_path=out_path) else 0
-            marker["db_completed"] = True
-        if marker.get("db_saved") and not deferred_probe and not marker.get("account_health_enqueued"):
-            try:
-                from ..accounts.account_health_queue import enqueue_post_registration_checks
-
-                # Skip duplicate plan/deep_liveness probes when already run in this registration.
-                at_probe_ok = _result_at_probe_ok(data)
-                health_jobs = enqueue_post_registration_checks(
-                    session_data,
-                    source="registration",
-                    config=ctx.runtime_config,
-                    include_plan=not bool(getattr(args, "check_promotion_after_registration", False)),
-                    include_deep_liveness=False if at_probe_ok else None,
-                )
-                marker["account_health_jobs"] = [str(item.get("id") or "") for item in health_jobs if item.get("id")]
-                marker["account_health_enqueued"] = True
-            except Exception as exc:
-                safe_print(f"[!] Post-registration health queue warning: {type(exc).__name__}")
-        if (
-            marker.get("db_saved")
-            and not deferred_probe
-            and getattr(args, "check_promotion_after_registration", False)
-            and not marker.get("promotion_checked")
-        ):
-            _dispatch_post_save_promotion(args, ctx, str(session_data.get("email") or ""), marker, promotion_queue)
-        _audit_registration_once(
-            record_registration_audit,
+        return _persist_saved_session(
+            args,
             data,
+            session_data,
             marker,
-            key="active_audited",
+            base_dir=base_dir,
             batch_id=batch_id,
-            state="partial_registered" if partial_registered else ("at_probe_pending" if deferred_probe else "active"),
-            runtime_config=ctx.runtime_config,
+            deferred_probe=deferred_probe,
+            partial_registered=partial_registered,
+            ctx=ctx,
+            promotion_queue=promotion_queue,
+            record_registration_audit=record_registration_audit,
         )
-        marker["import_email"] = str(session_data.get("email") or "")
-        if not marker.get("saved_reported"):
-            safe_print(f"[*] {SAVED_SESSION_MARKER} {out_path}")
-            marker["saved_reported"] = True
-        marker["status"] = "complete"
-        marker.pop("error_type", None)
-        return marker
     except Exception as exc:
         _audit_pending_on_persist_failure(
             record_registration_audit,
             data,
             marker,
             batch_id=batch_id,
-            partial_registered=bool(locals().get("partial_registered")),
+            partial_registered=partial_registered,
             runtime_config=ctx.runtime_config,
         )
         marker["status"] = "failed"
