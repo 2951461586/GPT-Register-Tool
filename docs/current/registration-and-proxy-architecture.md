@@ -48,8 +48,8 @@ class RegistrationDriver(str, Enum):
 > `adspower` 已于 2026-09-09 移除（前后端模块、配置、CLI/UI 选项同步删除）。
 > 现存 5 个浏览器驱动：playwright / camoucat / cloak / roxy / browser302。
 
-关键切分在 `BROWSER_REGISTRATION_DRIVERS`（`kernel/driver_env.py:120`）—— 除 `protocol` 之外的全部成员。
-`normalize_registration_driver()`（`kernel/driver_env.py:129`）负责把 `None` / 字符串 / 配置值归一化，**默认落回 `protocol`**。
+关键切分在 `BROWSER_REGISTRATION_DRIVERS`（`kernel/driver_env.py:124`）—— 除 `protocol` 之外的全部成员。
+`normalize_registration_driver()`（`kernel/driver_env.py:133`）负责把 `None` / 字符串 / 配置值归一化，**默认落回 `protocol`**。
 
 ### 两条路径的异同
 
@@ -241,7 +241,7 @@ Sentinel 不是纯 Python 简化实现，而是通过进程内纯 Rust `cdylib`�
 
 注册真正开始前，先跑网络边界预检（在认领邮箱之前）：
 
-- `registration_network_preflight()`（`registration/preflight.py:471`）探测 chatgpt / auth / sentinel 边界，使用 `impersonate` 模拟。
+- `registration_network_preflight()`（`registration/preflight.py:488`）探测 chatgpt / auth / sentinel 边界，使用 `impersonate` 模拟。
 - `_resolve_proxy_scheme()`（`registration/preflight.py:170`）纠正被标错的 socks5↔http；并可用 `proxy_scheme_fallback=off` **钉死** scheme，避免运行时被自动回退到错误协议。
 
 ---
@@ -266,8 +266,8 @@ WPF 桌面端（`SmsWorkbench/`）通过 `PythonBackendClient` 启动 `python -m
 | 符号 | 位置 | 作用 |
 | --- | --- | --- |
 | `RegistrationDriver` | `kernel/driver_env.py:38` | 驱动枚举 |
-| `BROWSER_REGISTRATION_DRIVERS` | `kernel/driver_env.py:120` | browser vs protocol 切分 |
-| `normalize_registration_driver` | `kernel/driver_env.py:129` | 归一化，默认 protocol |
+| `BROWSER_REGISTRATION_DRIVERS` | `kernel/driver_env.py:124` | browser vs protocol 切分 |
+| `normalize_registration_driver` | `kernel/driver_env.py:133` | 归一化，默认 protocol |
 | `BrowserRegistrationError` | `registration_drivers/base.py:30` | 浏览器层错误封装 |
 | `AUTH_FINGERPRINT_PROFILES` | `transport/auth_headers.py:81` | Chrome 124–152 / Firefox 133–155 / Safari 17–27 设备档案 |
 | `sentinel_fingerprint` | `transport/auth_headers.py:595` | 确定性指纹派生 |
@@ -283,7 +283,7 @@ WPF 桌面端（`SmsWorkbench/`）通过 `PythonBackendClient` 启动 `python -m
 | `retarget_region` | `proxy/entry.py:588` | 地区重定 |
 | `rotate_session` | `proxy/entry.py:636` | 会话轮换 |
 | `load_proxy_pool` / `choose_proxy_entry` | `proxy/entry.py:812` / `:867` | 选池 |
-| `registration_network_preflight` | `registration/preflight.py:471` | 边界探活 |
+| `registration_network_preflight` | `registration/preflight.py:488` | 边界探活 |
 | `_resolve_proxy_scheme` | `registration/preflight.py:170` | socks5↔http 纠错 |
 | `shared_fingerprint_pool` | `transport/fingerprint_pool.py:428` | 协议路径指纹池单例 |
 | `FingerprintPool` / `ProtocolEnvironmentProfile` | `transport/fingerprint_pool.py:130` / `:39` | 协议路径 TLS/UA 档案 |

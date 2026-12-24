@@ -365,6 +365,20 @@ def _extract_cf_country(headers: object) -> str:
     return code if len(code) == 2 and code.isalpha() and code not in {"XX", "T1"} else ""
 
 
+def _preflight_timeout_seconds(cfg=None) -> float:
+    """Per-request preflight timeout in seconds (default 8, range 1..120)."""
+    source = cfg if isinstance(cfg, Mapping) else CFG
+    _raw_registration: object = source.get("registration")
+    registration = _raw_registration if isinstance(_raw_registration, Mapping) else {}
+    raw = registration.get("preflight_timeout_seconds")
+    if raw is None:
+        return float(_PREFLIGHT_CHECK_TIMEOUT_SECONDS)
+    try:
+        return max(1.0, min(120.0, float(raw)))
+    except (TypeError, ValueError):
+        return float(_PREFLIGHT_CHECK_TIMEOUT_SECONDS)
+
+
 def _run_single_preflight_check(
     *,
     candidate: str | None,
@@ -374,6 +388,7 @@ def _run_single_preflight_check(
     url: str,
     allow_http_error: bool,
     headers: dict[str, str],
+    timeout: float = _PREFLIGHT_CHECK_TIMEOUT_SECONDS,
 ) -> tuple[int, str, Any, str]:
     if profile_name:
         set_auth_fingerprint(profile_name)
@@ -390,7 +405,7 @@ def _run_single_preflight_check(
             "get",
             url,
             headers=headers,
-            timeout=_PREFLIGHT_CHECK_TIMEOUT_SECONDS,
+            timeout=timeout,
             attempts=1,
             impersonate=impersonate,
             label=f"preflight {label}",
@@ -409,6 +424,7 @@ def _run_single_preflight_check(
 def _run_preflight_attempt(
     checks: tuple[tuple[str, str, str, bool], ...],
     candidate: str | None,
+    timeout: float = _PREFLIGHT_CHECK_TIMEOUT_SECONDS,
 ) -> tuple[dict[str, Any], str]:
     active_profile = current_auth_fingerprint()
     profile_name = str(active_profile.get("name") or active_profile.get("impersonate") or "")
@@ -447,6 +463,7 @@ def _run_preflight_attempt(
                     url=url,
                     allow_http_error=allow_http_error,
                     headers=headers,
+                    timeout=timeout,
                 ),
             )
             for label, url, allow_http_error, headers in prepared_checks
@@ -530,10 +547,11 @@ def registration_network_preflight(proxy=None, *, proxy_attempts: int = 2, use_c
         if cached_verdict is not None:
             return cached_verdict
     last_error = None
+    check_timeout = _preflight_timeout_seconds()
     try:
         for attempt in range(_proxy_attempts_bounded(proxy_attempts)):
             try:
-                active_profile, measured_country = _run_preflight_attempt(checks, candidate)
+                active_profile, measured_country = _run_preflight_attempt(checks, candidate, timeout=check_timeout)
                 result: dict[str, object] = {"ok": True, "profile": active_profile["impersonate"]}
                 if measured_country:
                     result["country_code"] = measured_country

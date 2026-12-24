@@ -20,6 +20,7 @@ from ..kernel.driver_env import (
     KNOWN_DRIVER_ALIASES,
     LEGACY_DRIVER_NAMES,
     driver_config,
+    is_remote_browser_driver as is_remote_browser_driver,
     normalize_registration_driver as normalize_registration_driver,
 )
 from ..kernel.payment_contract import load_payment_catalog, normalize_payment_method, normalize_payment_stage
@@ -349,6 +350,12 @@ def _validate_registration_subblocks(registration: Mapping[str, Any], errors: li
     _validate_tls_fingerprint_block(registration, errors)
 
 
+def _valid_preflight_host_cap(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() == "auto"
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
 def _validate_registration_section(config: Mapping[str, Any], errors: list[str]) -> None:
     registration = config.get("registration", {})
     if registration is not None and not isinstance(registration, Mapping):
@@ -370,10 +377,14 @@ def _validate_registration_section(config: Mapping[str, Any], errors: list[str])
             "at_probe_timeout_seconds",
             "browser_timeout_seconds",
             "browser_worker_limit",
+            "preflight_timeout_seconds",
         ),
         "registration",
         errors,
     )
+    cap_value = registration.get("preflight_max_consecutive_failures_per_host")
+    if cap_value is not None and not _valid_preflight_host_cap(cap_value):
+        errors.append("registration.preflight_max_consecutive_failures_per_host must be 'auto' or a positive integer")
     if "browser_headless" in registration and not isinstance(registration.get("browser_headless"), bool):
         errors.append("registration.browser_headless must be a boolean")
     for key in (

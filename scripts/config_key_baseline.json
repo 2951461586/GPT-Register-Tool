@@ -37,6 +37,8 @@
     "passwordless_explicit_send_otp",
     "post_registration_dwell_seconds_range",
     "preflight_login_page",
+    "preflight_max_consecutive_failures_per_host",
+    "preflight_timeout_seconds",
     "prime_about_you_page",
     "prime_create_account_password",
     "prime_navigation_headers",

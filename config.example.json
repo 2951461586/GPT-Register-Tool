@@ -72,6 +72,8 @@
     "protocol_proxy_pool_bridge": false,
     "reference_lane": false,
     "browser_headless": true,
+    "preflight_timeout_seconds": 8,
+    "preflight_max_consecutive_failures_per_host": "auto",
     "browser_data_saver": {
       "enabled": false,
       "blocked_proxy_hosts": [

@@ -62,6 +62,9 @@ class BrowserDriverSpec:
     supports_browser_fetch: bool = True
     supports_profile_persistence: bool = True
     supports_crash_recovery: bool = True
+    # Browser runs in a provider's cloud container, so a probe from this host
+    # through the proxy does not measure the browser's actual egress path.
+    remote_browser: bool = False
 
 
 # Canonical driver registry. This is the only place the driver vocabulary and
@@ -112,6 +115,7 @@ DRIVERS: dict[str, BrowserDriverSpec] = {
         # Each cloud container is opened for one account and torn down on close.
         supports_profile_persistence=False,
         supports_context_reuse=False,
+        remote_browser=True,
     ),
 }
 
@@ -140,6 +144,16 @@ def normalize_registration_driver(value: Any = None, config: Mapping[str, Any] |
     if not raw:
         return RegistrationDriver.PROTOCOL.value
     raise ValueError(f"unsupported registration driver: {raw}")
+
+
+def is_remote_browser_driver(value: Any = None) -> bool:
+    """Whether the driver renders pages in a remote cloud browser, not locally."""
+    try:
+        key = normalize_registration_driver(value)
+    except ValueError:
+        return False
+    spec = DRIVERS.get(key)
+    return bool(spec is not None and spec.remote_browser)
 
 
 def driver_choices() -> list[str]:
