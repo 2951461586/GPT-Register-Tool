@@ -34,6 +34,24 @@ def test_goto_tunnel_failure_does_not_retry_in_place():
     assert page.goto.call_count == 1  # tunnel failure must not retry wait_until
 
 
+def test_goto_net_timed_out_does_not_retry_in_place():
+    page = MagicMock()
+    page.goto.side_effect = RuntimeError(
+        'Page.goto: net::ERR_TIMED_OUT at https://chatgpt.com/auth/login\nCall log:\n  - navigating, waiting until "commit"'
+    )
+    with pytest.raises(RuntimeError, match="ERR_TIMED_OUT"):
+        orchestrator._goto_with_retry(page, "https://chatgpt.com/auth/login", timeout_ms=30000, attempts=2)
+    assert page.goto.call_count == 1
+
+
+def test_goto_connection_timed_out_does_not_retry_in_place():
+    page = MagicMock()
+    page.goto.side_effect = RuntimeError("Page.goto: net::ERR_CONNECTION_TIMED_OUT at https://chatgpt.com/auth/login")
+    with pytest.raises(RuntimeError, match="ERR_CONNECTION_TIMED_OUT"):
+        orchestrator._goto_with_retry(page, "https://chatgpt.com/auth/login", timeout_ms=30000, attempts=2)
+    assert page.goto.call_count == 1
+
+
 def test_goto_non_tunnel_transient_still_retries():
     page = MagicMock()
     page.goto.side_effect = [RuntimeError("navigation aborted timeout"), 1]
@@ -127,3 +145,14 @@ def test_finalize_browser_registration_has_length_headroom():
             assert (node.end_lineno or 0) - node.lineno + 1 < 140
             return
     raise AssertionError("_finalize_browser_registration not found")
+
+
+def test_resolve_registration_country_priority_and_tag_fallback():
+    from sms_tool.proxy.entry import resolve_registration_country
+
+    proxy_no_tag = "http://gwbc-abc-session-xyz:pw@proxy.proxy302.com:2222"
+    assert resolve_registration_country(proxy_no_tag, measured_country="in", affinity_country="US") == "IN"
+    assert resolve_registration_country(proxy_no_tag, measured_country="", affinity_country="us") == "US"
+    assert resolve_registration_country(proxy_no_tag, measured_country="not-a-code", affinity_country="") == ""
+    tagged = "http://user-country-JP-session-abc:pw@proxy.example.com:8080"
+    assert resolve_registration_country(tagged, measured_country="", affinity_country="") == "JP"

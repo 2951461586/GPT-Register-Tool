@@ -174,6 +174,19 @@ class TestRegistrationProgressTests:
             assert stored["fingerprint_geo_audit"]["status"] == "mismatch"
             assert "secret" not in repr(stored["fingerprint_geo_audit"])
 
+    def test_failed_row_falls_back_to_pinned_failure_class_for_retry_metadata(self):
+        progress = registration_progress.RegistrationProgress("user@example.com")
+        row = progress._progress_row(
+            {"success": False, "error": "Error: Page.goto: net::ERR_TIMED_OUT"},
+            success=False,
+            final_error="Error: Page.goto: net::ERR_TIMED_OUT",
+            failure_class="network",
+        )
+        assert row["failure_class"] == "network"
+        assert row["retryable"] is True
+        assert row["future_batch_eligible"] is True
+        assert row["retry_disposition"] == "cooldown"
+
     def test_constructor_preserves_batch_and_attempt_when_result_omits_them(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "progress.jsonl"

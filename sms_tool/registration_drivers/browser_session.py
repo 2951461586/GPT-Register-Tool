@@ -320,11 +320,14 @@ class PlaywrightBrowserSession:
                 return 40
             return 0
 
-        self.page = max(reversed(candidates), key=score)
-        try:
-            self.page.bring_to_front()
-        except Exception as exc:
-            _LOGGER.debug("browser session probe/cleanup ignored: %s", exc)
+        chosen = max(reversed(candidates), key=score)
+        changed = chosen is not self.page
+        self.page = chosen
+        if changed:
+            try:
+                self.page.bring_to_front()
+            except Exception as exc:
+                _LOGGER.debug("browser session probe/cleanup ignored: %s", exc)
         return self.page
 
     @staticmethod

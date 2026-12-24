@@ -6,7 +6,6 @@ import logging
 import os
 import random
 import time
-from dataclasses import asdict, is_dataclass
 
 from . import dom_fields
 
@@ -293,6 +292,85 @@ def _session_payload(
     raise BrowserRegistrationError(_session_failure_code(last_error_marker, last_status, last_fetch_error), details)
 
 
+def _session_payload_in_page(
+    page: Any,
+    chat_base: str,
+    email: str,
+    *,
+    timeout_seconds: int = 30,
+) -> dict[str, Any]:
+    """Poll ``/api/auth/session`` through the browser page's own fetch.
+
+    Post-2FA token refresh must originate from the cloud browser, not the
+    local Playwright request context or curl.
+    """
+    deadline = time.monotonic() + max(1, int(timeout_seconds or 30))
+    attempts = 0
+    last_status = 0
+    last_error = ""
+    last_body_keys: list[str] = []
+    error_marker = ""
+    while time.monotonic() < deadline:
+        attempts += 1
+        remaining_ms = max(1_000, min(5_000, int(max(0.1, deadline - time.monotonic()) * 1_000)))
+        try:
+            raw = page.evaluate(
+                """async ({url, timeoutMs}) => {
+                  const controller = new AbortController();
+                  const timer = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
+                  try {
+                    const response = await fetch(url, {
+                      credentials: "include", cache: "no-store",
+                      headers: {accept: "application/json"}, signal: controller.signal,
+                    });
+                    const text = await response.text();
+                    let body;
+                    try { body = JSON.parse(text); } catch (_) { body = {raw: text.slice(0, 500)}; }
+                    return {status: response.status, body};
+                  } catch (error) {
+                    return {status: 0, body: {}, error: String((error && error.name) || error || "fetch_failed")};
+                  } finally { clearTimeout(timer); }
+                }""",
+                {"url": f"{chat_base.rstrip('/')}/api/auth/session", "timeoutMs": remaining_ms},
+            )
+        except (OSError, RuntimeError, TimeoutError, TypeError, ValueError) as exc:
+            last_error = type(exc).__name__
+            if dom_fields._session_context_closed(f"{type(exc).__name__}: {exc}"):
+                raise BrowserRegistrationError("browser_session_context_closed", last_error) from exc
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(1, remaining))
+            continue
+        payload: Mapping[str, Any] = raw if isinstance(raw, Mapping) else {}
+        last_status = int(payload.get("status") or 0)
+        _raw_body: object = payload.get("body")
+        body: dict[str, Any] = dict(_raw_body) if isinstance(_raw_body, Mapping) else {}
+        last_body_keys = sorted(str(key) for key in body.keys())[:30]
+        last_error = str(payload.get("error") or "")
+        error_marker = dom_fields._session_error_marker(body)
+        if dom_fields._session_context_closed(error_marker):
+            raise BrowserRegistrationError("browser_session_context_closed", f"http_{last_status or 'unknown'}")
+        terminal_error = dom_fields._terminal_session_error(last_status, error_marker)
+        if terminal_error:
+            raise BrowserRegistrationError(terminal_error, f"http_{last_status or 'unknown'}")
+        access_token, id_token, user = _session_token_candidate(body, email)
+        if access_token:
+            return {
+                "body": body,
+                "access_token": access_token,
+                "id_token": id_token,
+                "user": user,
+                "status_code": last_status,
+            }
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(1, remaining))
+    details = f"http_{last_status or 'unknown'}:keys={','.join(last_body_keys)}:attempts={attempts}"
+    if last_error:
+        details += f":error={last_error}"
+    raise BrowserRegistrationError(_session_failure_code(error_marker, last_status, last_error), details)
+
+
 def _browser_diagnostics(page: Any, driver: str) -> dict[str, Any]:
     diagnostics = {"driver": driver, "url_host": "", "url_path": "", "title": ""}
     try:
@@ -448,76 +526,13 @@ def _browser_failure_class(code: str) -> str:
 _TOTP_FETCH_BUDGET_MS = 20_000
 
 
-def _refresh_post_totp_session(
-    *,
-    email: str,
-    mailbox: Any,
-    totp_secret: str,
-    password: str,
-    previous_access_token: str,
-    device_id: str,
-    proxy: str | None,
-    timeout_seconds: int = 120,
-) -> dict[str, Any]:
-    """Mint and verify a post-2FA AT via relogin with TOTP (turb callback pattern).
+def _totp_now(secret: str) -> str:
+    """Generate the current TOTP code with the shared lazy ``pyotp`` import."""
+    import pyotp
 
-    MFA activation can invalidate the pre-MFA OAuth token, while the old NextAuth
-    cookie's ``/api/auth/session`` echoes that revoked token from cache. Reuse
-    ``relogin_chatgpt_email_account`` (fresh email-OTP + TOTP login -> OAuth
-    callback -> transport-verified AT) without persisting twice. Never raises.
-    """
-    from ...accounts.account_recovery import relogin_chatgpt_email_account
-
-    if isinstance(mailbox, Mapping):
-        mailbox_dict: dict[str, Any] = dict(mailbox)
-    elif is_dataclass(mailbox) and not isinstance(mailbox, type):
-        mailbox_dict = asdict(mailbox)
-    else:
-        fields = (
-            "email",
-            "password",
-            "login_password",
-            "refresh_token",
-            "access_token",
-            "token",
-            "client_secret",
-            "auth_mode",
-            "provider",
-            "source",
-            "order_no",
-            "purchase_id",
-        )
-        mailbox_dict = {k: getattr(mailbox, k) for k in fields if getattr(mailbox, k, None) is not None}
-    account_payload: dict[str, Any] = {
-        "email": email,
-        "device_id": device_id,
-        "totp_secret": totp_secret,
-        "mailbox": mailbox_dict,
-        "access_token": previous_access_token,
-        "password_unknown": not bool(password),
-        "registration_mode": "passwordless" if not password else "browser",
-    }
-    try:
-        res = relogin_chatgpt_email_account(
-            account_payload,
-            proxy=proxy,
-            timeout=max(90, int(timeout_seconds or 120)),
-            persist=False,
-        )
-    except (OSError, RuntimeError, ValueError) as exc:
-        return {"ok": False, "error": f"twofa_refresh_error:{type(exc).__name__}"}
-    if not isinstance(res, dict) or not res.get("ok"):
-        err = str(res.get("error") or "relogin_failed")[:120] if isinstance(res, dict) else "relogin_failed"
-        return {"ok": False, "error": err}
-    verified_raw: Any = res.get("_verified_data")
-    verified: dict[str, Any] = verified_raw if isinstance(verified_raw, dict) else {}
-    new_at = str(verified.get("access_token") or "").strip()
-    raw_auth: Any = verified.get("auth_session")
-    body: dict[str, Any] = raw_auth if isinstance(raw_auth, dict) else {}
-    cookie_header = str(verified.get("cookie_header") or "")
-    if not new_at or new_at == previous_access_token:
-        return {"ok": False, "error": "twofa_refresh_stale_token"}
-    return {"ok": True, "access_token": new_at, "body": body, "cookie_header": cookie_header}
+    # PyOTP 2.12+ ships py.typed without listing TOTP in __all__; lookup via
+    # getattr keeps pyright clean and preserves patch("pyotp.TOTP") test seams.
+    return str(getattr(pyotp, "TOTP")(secret).now())
 
 
 def _bind_totp_in_browser(

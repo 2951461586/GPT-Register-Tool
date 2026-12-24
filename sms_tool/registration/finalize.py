@@ -259,6 +259,7 @@ def finalize(workflow: RegistrationWorkflow) -> dict[str, Any]:
         device_id=s.device_id,
         auth_session_logging_id=s.session_logging_id,
     )
+    geo_meta = workflow._fingerprint_geo_metadata()
     result = build_registration_result(
         success=s.success,
         registration_mode=s.registration_mode,
@@ -295,12 +296,20 @@ def finalize(workflow: RegistrationWorkflow) -> dict[str, Any]:
         totp_secret=s.totp_secret or "",
         twofa_enrollment=s.twofa_result or {"ok": False, "reason": "skipped"},
         registration_success_basis="at_http_200" if s.success else "",
-        registration_country=_proxy_entry.infer_proxy_country(s.proxy),
+        registration_country=_proxy_entry.resolve_registration_country(
+            s.proxy,
+            measured_country=str(geo_meta.get("exit_country") or ""),
+            affinity_country=str(
+                identity_context.get("geo_country")
+                or (identity_context.get("proxy_affinity") or {}).get("country")
+                or ""
+            ),
+        ),
         registration_warning=s.registration_warning,
         post_registration_ready=s.post_registration_ready,
         mailbox_snapshot=r._mailbox_snapshot(s.mailbox),
         proxy_audit=workflow.proxy_metadata,
-        fingerprint_geo_audit=workflow._fingerprint_geo_metadata(),
+        fingerprint_geo_audit=geo_meta,
         device_identity=getattr(workflow, "device_identity", {}),
         extra={
             "registration_driver": "protocol",

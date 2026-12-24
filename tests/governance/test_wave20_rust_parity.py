@@ -363,3 +363,26 @@ def test_registration_funnel_summarize_and_combine_parity(monkeypatch: pytest.Mo
     assert rs_f2 == py_f2
     assert rs_comb == py_comb
     assert rs_comb_empty == py_comb_empty
+
+
+def test_registration_funnel_browser_fingerprint_profile_parity(monkeypatch: pytest.MonkeyPatch) -> None:
+    if funnel._NATIVE_SUMMARIZE_REGISTRATION_FUNNEL is None:
+        pytest.skip("sms_registration_rs.registration_funnel not built")
+
+    rows = [
+        {
+            "success": True,
+            "device_id": "d1",
+            "auth_fingerprint_profile": "desktop-1800x1169-hw10",
+            "identity_context": {
+                "device_id": "d1",
+                "fingerprint_key": "firefox147",
+                "browser_fingerprint_profile": "desktop-1800x1169-hw10",
+            },
+        }
+    ]
+    rs = funnel.summarize_registration_funnel(rows, attempted=1)
+    monkeypatch.setattr(funnel, "_NATIVE_SUMMARIZE_REGISTRATION_FUNNEL", None)
+    py = funnel.summarize_registration_funnel(rows, attempted=1)
+    assert rs == py
+    assert rs["fingerprint_consistency"] == {"matched": 1}

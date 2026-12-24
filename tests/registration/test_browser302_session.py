@@ -191,3 +191,47 @@ def test_keep_browser_open_skips_session_delete():
         session.close()
         assert req.call_count == 1
         session._close_connection.assert_called_once_with(keep_browser_open=True)
+
+
+def test_slow_cloud_session_create_logs_warning_without_secrets(caplog):
+    from sms_tool.registration_drivers.external_sessions import managed
+
+    session, _ = _make_session()
+    created = _Resp({"sessionId": "sess-slow", "cdpUrl": CdpUrl}, status_code=201)
+    with (
+        patch.object(curl_requests, "request", return_value=created),
+        patch.object(managed.time, "monotonic", side_effect=[0.0, 35.0]),
+        caplog.at_level(logging.WARNING),
+    ):
+        session.__enter__()
+    assert "Browser302 cloud session create slow" in caplog.text
+    assert "sess-slow" in caplog.text
+    assert "test-api-key" not in caplog.text
+
+
+def test_session_delete_failure_is_logged_and_not_raised(caplog):
+    session, _ = _make_session()
+    session.api_base = "https://app.browser302.com"
+    session.api_key = "test-api-key"
+    session.session_id = "sess-delete-fail"
+    with (
+        patch.object(curl_requests, "request", side_effect=RuntimeError("network down")),
+        caplog.at_level(logging.WARNING),
+    ):
+        session.close()
+    assert "Browser302 cloud session delete failed (sess-delete-fail): RuntimeError" in caplog.text
+    assert session.session_id == ""
+    assert "test-api-key" not in caplog.text
+
+
+def test_session_delete_http_error_is_logged(caplog):
+    session, _ = _make_session()
+    session.api_base = "https://app.browser302.com"
+    session.api_key = "test-api-key"
+    session.session_id = "sess-delete-500"
+    with (
+        patch.object(curl_requests, "request", return_value=_Resp({"ok": False}, status_code=500)),
+        caplog.at_level(logging.WARNING),
+    ):
+        session.close()
+    assert "Browser302 cloud session delete failed (sess-delete-500): http_500" in caplog.text

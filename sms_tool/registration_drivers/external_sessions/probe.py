@@ -36,7 +36,12 @@ def verify_browser_proxy_country(
         page.goto(trace_url, wait_until="domcontentloaded", timeout=budget_ms)
         text = str(page.inner_text("body", timeout=budget_ms) or "")
     except Exception as exc:
-        return {"ok": False, "error": type(exc).__name__, "actual_country": ""}
+        # Strip URLs (a CDP WSS URL can embed API keys) and collapse whitespace
+        # so operators see timeout vs closed context instead of bare "Error".
+        clean = re.sub(r"\S+://\S+", "<url>", str(exc or ""))
+        clean = re.sub(r"\s+", " ", clean).strip()[:100]
+        label = f"{type(exc).__name__}: {clean}" if clean else type(exc).__name__
+        return {"ok": False, "error": label, "actual_country": ""}
     match = _TRACE_LOC_RE.search(text)
     actual = match.group(1).upper() if match else ""
     expected = str(expected_country or "").strip().upper()

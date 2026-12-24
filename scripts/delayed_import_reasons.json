@@ -340,10 +340,6 @@
       "reason": "deferred",
       "why": "Result assembly records a failed run's purchased mailbox on demand. A module-level registration->mailbox edge would widen the frozen import-layer count for a failure-only path."
     },
-    "sms_tool/registration_drivers/browser_flow/session.py -> sms_tool.accounts.account_recovery": {
-      "reason": "deferred",
-      "why": "Post-2FA OAuth token refresh (turb reference pattern): only runs once at browser registration finalize after TOTP activation, and reuses relogin_chatgpt_email_account (already delayed-importing the auth_flow/registration/codex login stack). Function-local keeps the frozen registration_drivers -> accounts module-level pair and keeps browser startup imports unchanged."
-    },
     "sms_tool/registration_drivers/browser_session.py -> sms_tool.proxy.bridge": {
       "reason": "deferred",
       "why": "Two-hop proxy chaining (2026-11-24): open_browser_proxy_bridge is imported only when a browser session is configured with a hop proxy, keeping standard browser startup free of the asyncio bridge module."

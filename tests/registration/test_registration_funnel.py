@@ -70,6 +70,36 @@ def test_failure_stage_is_allowlisted_even_when_machine_has_unknown_state():
     assert "secret" not in str(report)
 
 
+def test_browser_fingerprint_profile_counts_as_matched_fingerprint():
+    report = summarize_registration_funnel(
+        [
+            {
+                "success": True,
+                "device_id": "private-device",
+                "auth_fingerprint_profile": "desktop-1800x1169-hw10",
+                "identity_context": {
+                    "device_id": "private-device",
+                    "fingerprint_key": "firefox147",
+                    "browser_fingerprint_profile": "desktop-1800x1169-hw10",
+                },
+                "proxy_audit": {"expected_country": "IN", "actual_country": "IN"},
+            }
+        ],
+        attempted=1,
+    )
+    assert report["fingerprint_consistency"] == {"matched": 1}
+    assert report["device_consistency"] == {"matched": 1}
+    assert report["egress_country_consistency"] == {"matched": 1}
+
+
+def test_egress_consistency_without_expected_country_stays_unknown():
+    report = summarize_registration_funnel(
+        [{"success": True, "proxy_audit": {"expected_country": "", "actual_country": "IN"}}],
+        attempted=1,
+    )
+    assert report["egress_country_consistency"] == {"unknown": 1}
+
+
 def test_identity_and_egress_diagnostics_report_only_allowlisted_verdicts():
     report = summarize_registration_funnel(
         [

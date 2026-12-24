@@ -34,10 +34,14 @@ from ..base import DRIVERS, BrowserRegistrationError, driver_capabilities, norma
 from collections.abc import Mapping
 from typing import Any
 
-_PROXY_TUNNEL_ERROR_MARKERS = (
+_GOTO_FAIL_FAST_MARKERS = (
     "err_tunnel_connection_failed",
     "err_proxy_connection_failed",
     "connect tunnel failed",
+    # Chromium's own connect timeout on the cloud container/proxy leg; an
+    # in-place wait_until retry keeps the same dead exit (21:01 batch 0/4).
+    "err_timed_out",
+    "err_connection_timed_out",
 )
 
 
@@ -56,10 +60,11 @@ def _goto_with_retry(page: Any, url: str, *, timeout_ms: int, attempts: int = 2)
             return attempt
         except Exception as exc:
             last_error = exc
-            # Proxy tunnel failure means CONNECT itself failed: retrying the
-            # same proxy with another wait_until cannot succeed. Fail fast so
-            # the outer attempt can draw a fresh proxy session.
-            if any(m in str(exc).lower() for m in _PROXY_TUNNEL_ERROR_MARKERS):
+            # Tunnel failure or Chromium's connect timeout means the proxy/cloud
+            # leg did not answer: retrying the same exit with another wait_until
+            # cannot succeed. Fail fast so the outer attempt can draw a fresh
+            # session instead of burning another 30s.
+            if any(m in str(exc).lower() for m in _GOTO_FAIL_FAST_MARKERS):
                 raise
             if attempt >= attempts or not recovery.is_navigation_retryable(exc):
                 raise
@@ -188,6 +193,7 @@ def run_browser_registration(
                 browser_geo_enabled=_browser_geo_enabled,
                 geo_audit=geo_audit,
                 chat_base=chat_base,
+                auth_base=auth_base,
                 timeout=timeout,
                 otp_timeout=otp_timeout,
                 started=started,
@@ -245,6 +251,7 @@ def _execute_post_email_browser_stages(
     browser_geo_enabled: bool,
     geo_audit: dict[str, Any],
     chat_base: str,
+    auth_base: str,
     timeout: int,
     otp_timeout: int,
     started: int,
@@ -306,13 +313,17 @@ def _execute_post_email_browser_stages(
         browser_geo_enabled=browser_geo_enabled,
         geo_audit=geo_audit,
         chat_base=chat_base,
+        auth_base=auth_base,
+        start_url=start_url,
         timeout=timeout,
+        otp_timeout=otp_timeout,
         proxy=proxy,
         proxy_metadata=proxy_metadata,
         config=config,
         enroll_2fa=enroll_2fa,
         probe_fn=probe_fn,
         mailbox=mailbox,
+        mailbox_service=mailbox_service,
     )
 
 
@@ -404,17 +415,26 @@ def _verify_browser_egress_country(
     proxy_metadata: Mapping[str, Any] | None,
     geo_audit: dict[str, Any],
 ) -> Mapping[str, Any] | None:
+    # Non-blocking audit: pre-browser geo probe already measured exit_country;
+    # do not spend another ~6s browser navigation re-measuring the same exit.
+    known_exit = str(geo_audit.get("exit_country") or "").strip()
+    if country_check != "blocking" and known_exit:
+        if proxy_metadata is not None and not str(proxy_metadata.get("actual_country") or "").strip():
+            proxy_metadata = {**proxy_metadata, "actual_country": known_exit}
+        return proxy_metadata
     verification = external_sessions.verify_browser_proxy_country(
         browser,
         expected_country=str((proxy_metadata or {}).get("expected_country") or ""),
         timeout_seconds=min(20, timeout),
     )
+    actual_measured = str(verification.get("actual_country") or "").strip()
     if proxy_metadata is not None:
         updated = dict(proxy_metadata)
-        updated["actual_country"] = verification.get("actual_country", "")
+        updated["actual_country"] = actual_measured or str(updated.get("actual_country") or "")
         proxy_metadata = updated
-    geo_audit["exit_country"] = str(verification.get("actual_country") or "")
-    geo_audit["source"] = "browser_probe"
+    if actual_measured:
+        geo_audit["exit_country"] = actual_measured
+        geo_audit["source"] = "browser_probe"
     if not verification.get("ok"):
         country_error = str(verification.get("error") or "unknown")
         if country_check == "blocking":
@@ -647,10 +667,12 @@ def _complete_post_otp_profile_and_navigate(
             except Exception:
                 pass
         page = getattr(browser, "page", None) or page
+        # Each reload gets the same bounded 30s probe budget as the first check;
+        # two 45s rounds made a genuinely stuck route burn ~140s before failing.
         state = page_state._post_otp_registration_state(
             page,
             browser=browser,
-            timeout_seconds=recovery.stage_timeout(config, "create_account", min(45, max(10, timeout)), maximum=180),
+            timeout_seconds=recovery.stage_timeout(config, "create_account", min(30, max(10, timeout)), maximum=180),
             config=config,
         )
     page = getattr(browser, "page", None) or page
@@ -702,13 +724,28 @@ def _enroll_browser_totp_and_warmup(
                 totp_secret = str(twofa_result.get("totp_secret") or "")
             elif not twofa_result.get("error"):
                 twofa_result = {"ok": False, "reason": "browser_driver_deferred"}
-        except Exception as exc:
+        except (BrowserRegistrationError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
             twofa_result = {"ok": False, "reason": f"browser_totp_exception: {type(exc).__name__}"}
     elif enroll_2fa:
         twofa_result = {"ok": False, "reason": "registration_not_successful"}
-    if success:
-        chatgpt_bootstrap.run_authenticated_bootstrap(page, access_token, device_id=device_id, config=config)
     return twofa_result, totp_secret
+
+
+def _browser_registration_country(
+    proxy: str | None,
+    geo_audit: Mapping[str, Any],
+    browser_geo: Mapping[str, Any] | None,
+    identity_context: Mapping[str, Any],
+) -> str:
+    measured = str(geo_audit.get("exit_country") or "") or str((browser_geo or {}).get("country") or "")
+    affinity_raw = identity_context.get("proxy_affinity")
+    affinity = affinity_raw.get("country") if isinstance(affinity_raw, Mapping) else ""
+    aff_country = str(identity_context.get("geo_country") or affinity or "")
+    return proxy_entry.resolve_registration_country(
+        proxy,
+        measured_country=measured,
+        affinity_country=aff_country,
+    )
 
 
 def _build_browser_identity_context(
@@ -751,6 +788,246 @@ def _build_browser_identity_context(
     return identity_context, auth_fingerprint_profile
 
 
+def _safe_browser_cookie_header(browser: Any) -> str:
+    """Read fallback cookies without letting a dead context crash finalize."""
+    from playwright.sync_api import Error as PlaywrightError
+
+    try:
+        return str(browser.cookie_header() or "")
+    except (PlaywrightError, OSError, RuntimeError):
+        return ""
+
+
+def _pre_totp_probe_cfg(config: Mapping[str, Any], enroll_2fa: bool) -> Mapping[str, Any]:
+    """When post-2FA relogin will mint a fresh verified AT, do not multi-probe the AT that 2FA revokes."""
+    if not enroll_2fa:
+        return config
+    reg_raw = config.get("registration")
+    reg = dict(reg_raw) if isinstance(reg_raw, Mapping) else {}
+    reg["at_stability_probe_count"] = 1
+    reg["at_stability_probe_delay_seconds"] = 0
+    return {**config, "registration": reg}
+
+
+def _is_totp_challenge(page: Any) -> bool:
+    """True when the auth page is asking for the authenticator code (not email OTP)."""
+    result = page.evaluate(
+        """() => {
+          const href = String(location.href || '');
+          const path = String(location.pathname || '').toLowerCase();
+          const body = String(document.body?.innerText || '').toLowerCase().slice(0, 4000);
+          if (/mfa[-_]?challenge|\\/mfa\\b|\\/totp\\b|two[-_]?factor|authenticator|\\/2fa\\b/.test(path + ' ' + href.toLowerCase())) {
+            return true;
+          }
+          return /authenticator|authentication app|two-factor authentication|two factor authentication|验证器|身份验证器|双重验证|两步验证/.test(body);
+        }"""
+    )
+    return bool(result)
+
+
+def _wait_for_relogin_landing(
+    page: Any,
+    browser: Any,
+    *,
+    timeout_seconds: int,
+    want_totp: bool,
+    config: Mapping[str, Any],
+) -> str:
+    """Wait after an OTP submit for TOTP challenge, authenticated, or rejection."""
+    deadline = time.monotonic() + max(1, int(timeout_seconds or 20))
+    while time.monotonic() < deadline:
+        page = dom_fields._browser_heartbeat(browser, page)
+        if page_state._manual_challenge(page):
+            return "challenge"
+        if want_totp and _is_totp_challenge(page):
+            return "totp"
+        if page_state._quick_auth_state(page) == "authenticated":
+            return "authenticated"
+        if page_state._email_verification_route(page):
+            page_state._advance_email_verification(page)
+        snapshot = dom_fields._otp_page_state(page)
+        if isinstance(snapshot, Mapping):
+            _raw_inputs: object = snapshot.get("inputs")
+            inputs: list[Any] = list(_raw_inputs) if isinstance(_raw_inputs, list) else []
+            invalid = any(
+                isinstance(item, Mapping) and str(item.get("aria_invalid") or "").lower() == "true" for item in inputs
+            )
+            if invalid or snapshot.get("errors"):
+                return "invalid"
+        try:
+            page.wait_for_timeout(600)
+        except (AttributeError, OSError, RuntimeError, TypeError):
+            time.sleep(0.6)
+    return "unknown"
+
+
+def _submit_browser_totp_challenge(
+    page: Any,
+    browser: Any,
+    totp_secret: str,
+    timeout_seconds: int,
+    config: Mapping[str, Any],
+) -> str:
+    for attempt in range(2):
+        try:
+            code = session._totp_now(totp_secret)
+        except (ImportError, AttributeError, TypeError, ValueError) as exc:
+            return f"totp_code_failed:{type(exc).__name__}"
+        form_steps._fill_otp(page, code)
+        outcome = _wait_for_relogin_landing(
+            page,
+            browser,
+            timeout_seconds=min(20, max(5, int(timeout_seconds))),
+            want_totp=False,
+            config=config,
+        )
+        if outcome != "invalid" or attempt:
+            return outcome
+        # A stale 30s TOTP window needs the next code; retry once after rollover.
+        wait_ms = int(min(30.0, max(0.5, 30.5 - (time.time() % 30.0))) * 1000)
+        try:
+            page.wait_for_timeout(wait_ms)
+        except (AttributeError, OSError, RuntimeError, TypeError):
+            time.sleep(wait_ms / 1000.0)
+    return "invalid"
+
+
+def _relogin_failure(page: Any, browser: Any, driver_name: str, error: str) -> dict[str, Any]:
+    diagnostics = session._browser_diagnostics(page, driver_name) if page is not None else {}
+    return {"ok": False, "error": error, "browser_diagnostics": diagnostics}
+
+
+def _refresh_post_totp_in_browser(
+    *,
+    browser: Any,
+    page: Any,
+    email: str,
+    mailbox: Any,
+    mailbox_service: Any,
+    totp_secret: str,
+    previous_access_token: str,
+    device_id: str,
+    password: str,
+    proxy: str | None,
+    driver_name: str,
+    chat_base: str,
+    auth_base: str,
+    start_url: str,
+    timeout: int,
+    otp_timeout: int,
+    config: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Re-login inside the connected browser and mint a fresh post-2FA AT."""
+    try:
+        if page is None or not callable(getattr(page, "goto", None)):
+            return _relogin_failure(page, browser, driver_name, "twofa_refresh_browser_page_missing")
+        if mailbox_service is None:
+            return _relogin_failure(page, browser, driver_name, "twofa_refresh_mailbox_service_missing")
+        clear_cookies = getattr(getattr(browser, "context", None), "clear_cookies", None)
+        if callable(clear_cookies):
+            clear_cookies()
+        add_cookie = getattr(browser, "add_device_cookie", None)
+        if callable(add_cookie):
+            add_cookie(device_id, chat_base, auth_base)
+        page = getattr(browser, "page", None) or page
+        # Mark the signup OTP (and any older mail) as seen before the login OTP
+        # is requested; remail's 90s issuer grace would otherwise return the
+        # stale signup code and the login verification would reject it.
+        mailbox_pkg.snapshot_mailbox_message(mailbox, proxy=proxy)
+        otp_issued_after = int(time.time()) - 5
+        _goto_with_retry(page, start_url, timeout_ms=max(5_000, int(timeout) * 1_000))
+        form_steps._maybe_accept_cookies(page)
+        if page_state._manual_challenge(page) and not page_state._wait_for_challenge_clear(page, max_wait_seconds=30):
+            return _relogin_failure(page, browser, driver_name, "twofa_refresh_manual_challenge")
+        form_steps._fill_email(page, email, config=config)
+        state = page_state._wait_for_registration_state(
+            page, min(30, max(5, int(timeout))), browser=browser, config=config
+        )
+        if state == "challenge":
+            if not page_state._wait_for_challenge_clear(page, max_wait_seconds=30):
+                return _relogin_failure(page, browser, driver_name, "twofa_refresh_manual_challenge")
+            state = page_state._wait_for_registration_state(
+                page, min(30, max(5, int(timeout))), browser=browser, config=config
+            )
+        if state == "identity_provider":
+            return _relogin_failure(page, browser, driver_name, "twofa_refresh_identity_provider")
+        if state in {"password", "login_password"}:
+            if dom_fields._click_passwordless_otp(page):
+                state = page_state._wait_for_registration_state(page, 20, browser=browser, config=config)
+            elif password:
+                form_steps._fill_password_if_present(page, password, config=config)
+                state = page_state._wait_for_registration_state(
+                    page, min(30, max(5, int(timeout))), browser=browser, config=config
+                )
+            else:
+                return _relogin_failure(page, browser, driver_name, "twofa_refresh_passwordless_unavailable")
+        if _is_totp_challenge(page):
+            outcome = "totp"
+        elif state in {"otp", "email"}:
+            code = flow_steps._poll_browser_otp(
+                mailbox_service,
+                mailbox,
+                browser=browser,
+                page=page,
+                driver_name=driver_name,
+                subject_keyword="verification code|login code",
+                timeout=max(30, min(int(otp_timeout or 90), 120)),
+                issued_after_unix=otp_issued_after,
+                proxy=proxy,
+                excluded_otps=set(),
+            )
+            if not code:
+                return _relogin_failure(page, browser, driver_name, "twofa_refresh_otp_timeout")
+            form_steps._fill_otp(page, str(code))
+            outcome = _wait_for_relogin_landing(
+                page,
+                browser,
+                timeout_seconds=min(30, max(5, int(timeout))),
+                want_totp=True,
+                config=config,
+            )
+        elif state == "authenticated":
+            outcome = "authenticated"
+        else:
+            return _relogin_failure(page, browser, driver_name, f"twofa_refresh_login_state_{state}")
+        if outcome == "totp":
+            outcome = _submit_browser_totp_challenge(page, browser, totp_secret, max(20, min(45, int(timeout))), config)
+        if outcome != "authenticated":
+            return _relogin_failure(page, browser, driver_name, f"twofa_refresh_totp_phase_{outcome}")
+        ensure = getattr(browser, "ensure_chatgpt_context", None)
+        if callable(ensure):
+            ensure(auto_jump_wait=10)
+        page = getattr(browser, "page", None) or page
+        if decisions.needs_chat_base_navigation(chat_base, str(getattr(page, "url", "") or "")):
+            _goto_with_retry(page, chat_base, timeout_ms=max(5_000, int(timeout) * 1_000))
+        session_info = session._session_payload_in_page(
+            page, chat_base, email, timeout_seconds=max(10, min(30, int(timeout)))
+        )
+        access_token = str(session_info.get("access_token") or "").strip()
+        if not access_token or access_token == previous_access_token:
+            return _relogin_failure(page, browser, driver_name, "twofa_refresh_stale_token")
+        probe = session._browser_access_token_probe(
+            browser, {"email": email, "access_token": access_token}, timeout=max(10, min(30, int(timeout)))
+        )
+        if int((probe or {}).get("status_code") or 0) != 200:
+            return _relogin_failure(
+                page,
+                browser,
+                driver_name,
+                f"twofa_refresh_probe_failed_{(probe or {}).get('status_code') or 'unknown'}",
+            )
+        return {
+            "ok": True,
+            "access_token": access_token,
+            "body": session_info.get("body") or {},
+            "cookie_header": _safe_browser_cookie_header(browser),
+        }
+    except BrowserRegistrationError as exc:
+        return _relogin_failure(page, browser, driver_name, f"twofa_refresh_{exc.code}")
+    except Exception as exc:
+        return _relogin_failure(page, browser, driver_name, f"twofa_refresh_error_{type(exc).__name__}")
+
+
 def _apply_post_totp_token_refresh(
     *,
     browser: Any,
@@ -768,20 +1045,34 @@ def _apply_post_totp_token_refresh(
     chat_base: str,
     config: Mapping[str, Any],
     timeout: int,
+    page: Any = None,
+    mailbox_service: Any = None,
+    driver_name: str = "",
+    auth_base: str = "",
+    start_url: str = "",
+    otp_timeout: int = 90,
 ) -> tuple[str, Any, str, str]:
-    """Mint and verify a post-2FA AT (turb OAuth callback refresh); never fatal."""
-    cookie_header = browser.cookie_header()
+    """Mint and verify a post-2FA AT inside the browser; never fatal."""
     if not (success and totp_secret):
-        return access_token, auth_body, cookie_header, warning
-    refreshed = session._refresh_post_totp_session(
+        return access_token, auth_body, browser.cookie_header(), warning
+    refreshed = _refresh_post_totp_in_browser(
+        browser=browser,
+        page=page if page is not None else getattr(browser, "page", None),
         email=email,
         mailbox=mailbox,
+        mailbox_service=mailbox_service,
         totp_secret=totp_secret,
-        password=(password or "") if password_used else "",
         previous_access_token=access_token,
         device_id=device_id,
+        password=(password or "") if password_used else "",
         proxy=proxy,
-        timeout_seconds=timeout,
+        driver_name=driver_name,
+        chat_base=chat_base,
+        auth_base=auth_base,
+        start_url=start_url or f"{chat_base.rstrip('/')}/auth/login",
+        timeout=timeout,
+        otp_timeout=otp_timeout,
+        config=config,
     )
     if refreshed.get("ok"):
         return (
@@ -790,8 +1081,113 @@ def _apply_post_totp_token_refresh(
             str(refreshed["cookie_header"]),
             warning,
         )
+    logger.warning(
+        "post-2FA browser relogin failed: %s page=%s",
+        str(refreshed.get("error") or "unknown")[:120],
+        str(refreshed.get("browser_diagnostics") or {})[:300],
+    )
     merged_warning = f"{warning};twofa_post_token_refresh_failed" if warning else "twofa_post_token_refresh_failed"
-    return access_token, auth_body, cookie_header, merged_warning
+    return access_token, auth_body, _safe_browser_cookie_header(browser), merged_warning
+
+
+def _enroll_and_refresh_post_totp(
+    *,
+    page: Any,
+    browser: Any,
+    machine: RegistrationStateMachine,
+    driver_name: str,
+    email: str,
+    mailbox: Any,
+    mailbox_service: Any,
+    password: str | None,
+    password_used: bool,
+    device_id: str,
+    proxy: str | None,
+    chat_base: str,
+    auth_base: str,
+    start_url: str,
+    timeout: int,
+    otp_timeout: int,
+    config: Mapping[str, Any],
+    enroll_2fa: bool,
+    success: bool,
+    access_token: str,
+    auth_body: Any,
+    warning: str,
+) -> tuple[str, Any, str, str, dict[str, Any], str]:
+    # 2FA activation revokes this AT and post-2FA relogin adds human-paced OAuth
+    # latency anyway; reserve the long dwell for the non-2FA path.
+    if success and not enroll_2fa:
+        session._post_registration_dwell(config)
+    machine.transition(RegistrationState.TOTP_ENROLL)
+    twofa_result, totp_secret = _enroll_browser_totp_and_warmup(
+        page,
+        access_token=access_token,
+        device_id=device_id,
+        chat_base=chat_base,
+        success=success,
+        enroll_2fa=enroll_2fa,
+        config=config,
+    )
+    # turb reference: MFA activation can revoke the pre-2FA AT; store post-2FA token.
+    access_token, auth_body, cookie_header, warning = _apply_post_totp_token_refresh(
+        browser=browser,
+        page=page,
+        success=success,
+        totp_secret=totp_secret,
+        access_token=access_token,
+        auth_body=auth_body,
+        warning=warning,
+        email=email,
+        mailbox=mailbox,
+        mailbox_service=mailbox_service,
+        password=password,
+        password_used=password_used,
+        device_id=device_id,
+        proxy=proxy,
+        driver_name=driver_name,
+        chat_base=chat_base,
+        auth_base=auth_base,
+        start_url=start_url,
+        config=config,
+        timeout=timeout,
+        otp_timeout=otp_timeout,
+    )
+    if success:
+        page = getattr(browser, "page", None) or page
+        chatgpt_bootstrap.run_authenticated_bootstrap(page, access_token, device_id=device_id, config=config)
+    return access_token, auth_body, cookie_header, warning, twofa_result, totp_secret
+
+
+def _probe_browser_registration_token(
+    browser: Any,
+    access_token: str,
+    auth_body: Any,
+    *,
+    proxy: str | None,
+    config: Mapping[str, Any],
+    enroll_2fa: bool,
+    probe_fn: Any,
+    timeout: int,
+) -> tuple[bool, str, str, dict[str, Any]]:
+    effective_probe_fn = probe_fn
+    if effective_probe_fn is None:
+        effective_probe_fn = lambda account, **kwargs: session._browser_access_token_probe(
+            browser,
+            account,
+            timeout=int(kwargs.get("timeout") or timeout),
+        )
+    probe = registration_outcome._probe_registration_access_token(
+        access_token,
+        auth_body,
+        proxy=(None if effective_probe_fn is not None else proxy),
+        cfg=_pre_totp_probe_cfg(config, enroll_2fa),
+        probe_fn=effective_probe_fn,
+        stage_fn=registration_progress.registration_stage,
+        sleep_fn=time.sleep,
+    )
+    success, error, warning = registration_outcome._registration_outcome(True, {}, access_token, probe)
+    return success, str(error), str(warning), probe if isinstance(probe, dict) else {}
 
 
 def _finalize_browser_registration(
@@ -813,13 +1209,17 @@ def _finalize_browser_registration(
     browser_geo_enabled: bool,
     geo_audit: dict[str, Any],
     chat_base: str,
+    auth_base: str,
+    start_url: str,
     timeout: int,
+    otp_timeout: int,
     proxy: str | None,
     proxy_metadata: Mapping[str, Any] | None,
     config: Mapping[str, Any],
     enroll_2fa: bool,
     probe_fn: Any,
     mailbox: Any,
+    mailbox_service: Any,
 ) -> dict[str, Any]:
     machine.transition(RegistrationState.AUTH_SESSION)
     session_info = session._session_payload(
@@ -831,53 +1231,40 @@ def _finalize_browser_registration(
     auth_body = session_info["body"]
     access_token = session_info["access_token"]
     machine.transition(RegistrationState.ACCESS_TOKEN_PROBE)
-    effective_probe_fn = probe_fn
-    if effective_probe_fn is None:
-        effective_probe_fn = lambda account, **kwargs: session._browser_access_token_probe(
-            browser,
-            account,
-            timeout=int(kwargs.get("timeout") or timeout),
-        )
-    probe = registration_outcome._probe_registration_access_token(
+    success, error, warning, probe = _probe_browser_registration_token(
+        browser,
         access_token,
         auth_body,
-        proxy=(None if effective_probe_fn is not None else proxy),
-        cfg=config,
-        probe_fn=effective_probe_fn,
-        stage_fn=registration_progress.registration_stage,
-        sleep_fn=time.sleep,
-    )
-    success, error, warning = registration_outcome._registration_outcome(True, {}, access_token, probe)
-    at_probe_pending = recovery.probe_pending(access_token, probe, success)
-    if success:
-        session._post_registration_dwell(config)
-    machine.transition(RegistrationState.TOTP_ENROLL)
-    twofa_result, totp_secret = _enroll_browser_totp_and_warmup(
-        page,
-        access_token=access_token,
-        device_id=device_id,
-        chat_base=chat_base,
-        success=success,
-        enroll_2fa=enroll_2fa,
+        proxy=proxy,
         config=config,
+        enroll_2fa=enroll_2fa,
+        probe_fn=probe_fn,
+        timeout=timeout,
     )
-    # turb reference: MFA activation can revoke the pre-2FA AT; store post-2FA token.
-    access_token, auth_body, cookie_header, warning = _apply_post_totp_token_refresh(
+    at_probe_pending = recovery.probe_pending(access_token, probe, success)
+    access_token, auth_body, cookie_header, warning, twofa_result, totp_secret = _enroll_and_refresh_post_totp(
+        page=page,
         browser=browser,
-        success=success,
-        totp_secret=totp_secret,
-        access_token=access_token,
-        auth_body=auth_body,
-        warning=warning,
+        machine=machine,
+        driver_name=driver_name,
         email=email,
         mailbox=mailbox,
+        mailbox_service=mailbox_service,
         password=password,
         password_used=password_used,
         device_id=device_id,
         proxy=proxy,
         chat_base=chat_base,
-        config=config,
+        auth_base=auth_base,
+        start_url=start_url,
         timeout=timeout,
+        otp_timeout=otp_timeout,
+        config=config,
+        enroll_2fa=enroll_2fa,
+        success=success,
+        access_token=access_token,
+        auth_body=auth_body,
+        warning=warning,
     )
     machine.transition(RegistrationState.FINALIZE)
     identity_context, auth_fingerprint_profile = _build_browser_identity_context(
@@ -909,11 +1296,11 @@ def _finalize_browser_registration(
         identity_context=identity_context,
         auth_fingerprint_profile=auth_fingerprint_profile,
         response={"auth_session": auth_body, "access_token_probe": probe},
-        quota_status=probe.get("quota_status", "") if isinstance(probe, dict) else "",
+        quota_status=probe.get("quota_status", ""),
         totp_secret=totp_secret,
         twofa_enrollment=twofa_result,
         registration_success_basis=registration_success_basis,
-        registration_country=proxy_entry.infer_proxy_country(proxy or ""),
+        registration_country=_browser_registration_country(proxy, geo_audit, browser_geo, identity_context),
         registration_warning=dom_fields._safe_text(warning),
         post_registration_ready=success,
         mailbox_snapshot=registration_outcome._mailbox_snapshot(mailbox),

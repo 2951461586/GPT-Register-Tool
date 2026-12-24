@@ -809,6 +809,25 @@ def infer_proxy_country(proxy: str) -> str:
     return infer_region(entry.url if entry is not None else value)
 
 
+def resolve_registration_country(
+    proxy: str | None,
+    *,
+    measured_country: str = "",
+    affinity_country: str = "",
+) -> str:
+    """Registration country column: measured exit geo first, credential tag last.
+
+    Sticky-session gateways like Proxy302 encode only ``-session-xxx`` with no
+    ``country-XX`` tag, so ``infer_proxy_country`` alone yields ``""`` and the
+    desktop 注册区 column stays blank despite measured exit geo being present.
+    """
+    for candidate in (measured_country, affinity_country):
+        code = str(candidate or "").strip().upper()
+        if len(code) == 2 and code.isalpha():
+            return code
+    return infer_proxy_country(proxy or "") or ""
+
+
 def load_proxy_pool(
     config: Mapping[str, Any] | None = None,
     *,

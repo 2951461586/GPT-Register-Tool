@@ -860,6 +860,7 @@ class Browser302BrowserSession(ConnectedPlaywrightSession):
 
     def _create_cloud_session(self, create_payload: dict[str, Any]) -> str:
         req_timeout = min(60, max(15, self.timeout_ms // 1000))
+        started = time.monotonic()
         try:
             resp = curl_requests.request(  # pyright: ignore[reportArgumentType]
                 "POST",
@@ -886,6 +887,13 @@ class Browser302BrowserSession(ConnectedPlaywrightSession):
         self.session_id = str(data.get("sessionId") or "").strip()
         self.owner_takeover_url = str(data.get("ownerTakeoverUrl") or "").strip()
         self.live_view_url = str(data.get("liveViewUrl") or "").strip()
+        elapsed = time.monotonic() - started
+        if elapsed >= 30.0:
+            logger.warning(
+                "Browser302 cloud session create slow (%.1fs, session=%s)",
+                elapsed,
+                self.session_id or "?",
+            )
         return cdp_url
 
     def __enter__(self):
@@ -920,10 +928,15 @@ class Browser302BrowserSession(ConnectedPlaywrightSession):
         if not session_id or not self.api_base or not self.api_key or keep_open:
             return
         delete_flag = "1" if bool(self.driver_config.get("delete_session_after_run", True)) else "0"
-        with contextlib.suppress(Exception):
-            curl_requests.request(  # pyright: ignore[reportArgumentType]
+        try:
+            resp = curl_requests.request(  # pyright: ignore[reportArgumentType]
                 "DELETE",
                 f"{self.api_base}/api/v1/sessions/{session_id}?delete={delete_flag}",
                 headers=self._headers(),
                 timeout=12,
             )
+            status = int(resp.status_code or 0)
+            if status >= 400:
+                logger.warning("Browser302 cloud session delete failed (%s): http_%s", session_id, status)
+        except (curl_requests.RequestsError, OSError, RuntimeError, ValueError) as exc:
+            logger.warning("Browser302 cloud session delete failed (%s): %s", session_id, type(exc).__name__)

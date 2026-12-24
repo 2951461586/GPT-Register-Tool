@@ -59,6 +59,8 @@ def _ensure_signup_page_ready(page, *, timeout_seconds: int = 45, config: Mappin
         return
     deadline = time.monotonic() + max(5, int(timeout_seconds or 45))
     selector = dom_fields.EDITABLE_EMAIL_SELECTOR
+    all_selector = ", ".join(dom_fields.EMAIL_SELECTORS)
+    not_editable_since: float | None = None
     while time.monotonic() < deadline:
         _raise_if_registration_cancelled()
         if dom_fields._hard_proxy_block(page):
@@ -74,21 +76,42 @@ def _ensure_signup_page_ready(page, *, timeout_seconds: int = 45, config: Mappin
             field = page.locator(selector).first
             if field.is_visible() and field.is_editable():
                 return
+            any_field = page.locator(all_selector).first
+            if any_field.is_visible():
+                if not_editable_since is None:
+                    not_editable_since = time.monotonic()
+            else:
+                not_editable_since = None
         except Exception as exc:
             _LOGGER.debug("browser page state probe ignored: %s", exc)
+        # A locked/disabled prefill control rarely becomes editable after ~10s;
+        # break early instead of burning the full 30-45s navigation timeout.
+        if not_editable_since is not None and time.monotonic() - not_editable_since >= 10.0:
+            break
         # P3: randomize the settle interval so every account in a batch does
         # not share one identical timing signature.
         _settle = humanize_delay("page_settle", config=config, sleep=False)
         try:
-            page.wait_for_timeout(int(_settle * 1000))
+            page.wait_for_timeout(int(min(_settle, 1.2) * 1000))
         except Exception:
-            time.sleep(_settle)
+            time.sleep(min(_settle, 1.2))
     if dom_fields._hard_proxy_block(page):
         raise BrowserRegistrationError("browser_proxy_blocked")
     if _manual_challenge(page):
         raise BrowserRegistrationError("manual_challenge_required")
     try:
-        if page.locator(", ".join(dom_fields.EMAIL_SELECTORS)).first.is_visible():
+        if page.locator(all_selector).first.is_visible():
+            url_info = urlsplit(str(page.url or ""))
+            field = page.locator(all_selector).first
+            disabled = field.get_attribute("disabled")
+            readonly = field.get_attribute("readonly")
+            _LOGGER.warning(
+                "email input visible but not editable at %s%s (disabled=%s readonly=%s); failing early",
+                url_info.hostname or "",
+                url_info.path or "",
+                disabled is not None,
+                readonly is not None,
+            )
             raise BrowserRegistrationError("browser_email_field_not_editable")
     except BrowserRegistrationError:
         raise

@@ -54,6 +54,22 @@ class BuildRegistrationFailureResultTests(unittest.TestCase):
         result = build_registration_failure_result(error="unsupported_registration_driver:x")
         self.assertEqual(result["failure_class"], "configuration")
 
+    def test_pinned_failure_class_drives_retry_decision_for_raw_browser_errors(self):
+        for error, pinned in (
+            ("Error: Page.goto: net::ERR_TIMED_OUT at https://chatgpt.com/auth/login", "network"),
+            ("browser_session_context_closed: TargetClosedError", "network"),
+            ("browser_email_field_missing", "auth_state"),
+        ):
+            with self.subTest(error=error):
+                result = build_registration_failure_result(
+                    error=error,
+                    failure_class=pinned,
+                )
+                self.assertEqual(result["failure_class"], pinned)
+                self.assertTrue(result["retryable"])
+                self.assertTrue(result["future_batch_eligible"])
+                self.assertEqual(result["retry_disposition"], "cooldown")
+
     def test_extra_keys_merge_last(self):
         result = build_registration_failure_result(
             error="registration_cancelled",

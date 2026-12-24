@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from ...kernel.native_loader import load_native_module
 from ...kernel.sanitizer import sanitize_text
 from ..base import BrowserRegistrationError
@@ -328,34 +329,34 @@ def _terminal_session_error(status: int, error_marker: str) -> str:
 
 
 def _browser_heartbeat(browser: Any, page: Any) -> Any:
-    """Keep cloud sessions active and recover a replacement page target."""
+    """Keep cloud sessions active and recover a replacement page target.
+
+    Cross-origin navigation commits briefly tear down execution contexts, so a
+    single TargetClosedError during navigation is not proof of a dead browser:
+    give target selection/evaluate a short grace window before failing.
+    """
     select_page = getattr(browser, "select_live_page", None)
-    if callable(select_page):
+    last_exc: Exception | None = None
+    candidate: Any = page
+    for attempt in range(4):
+        if attempt:
+            time.sleep(0.6)
         try:
-            page = select_page() or page
+            if callable(select_page):
+                candidate = select_page() or candidate
+            if candidate is None:
+                continue
+            candidate.evaluate("() => ({host: location.hostname, ready: document.readyState})")
+            return candidate
         except Exception as exc:
-            _LOGGER.debug("dom probe ignored: %s", exc)
-    if page is None:
-        raise BrowserRegistrationError("browser_session_context_closed", "page_missing")
-    try:
-        page.evaluate("() => ({host: location.hostname, ready: document.readyState})")
-    except Exception as exc:
-        if not _session_context_closed(f"{type(exc).__name__}: {exc}"):
-            return page
-        replacement: Any = None
-        if callable(select_page):
-            try:
-                replacement = select_page()
-            except Exception:
-                replacement = None
-        if replacement is not None and replacement is not page:
-            try:
-                getattr(replacement, "evaluate")("() => ({host: location.hostname, ready: document.readyState})")
-                return replacement
-            except Exception as probe_exc:
-                _LOGGER.debug("dom probe ignored: %s", probe_exc)
-        raise BrowserRegistrationError("browser_session_context_closed", type(exc).__name__) from exc
-    return page
+            last_exc = exc
+            if not _session_context_closed(f"{type(exc).__name__}: {exc}") and candidate is not None:
+                return candidate
+            _LOGGER.debug("dom heartbeat probe %s/4 ignored: %s", attempt + 1, exc)
+    raise BrowserRegistrationError(
+        "browser_session_context_closed",
+        type(last_exc).__name__ if last_exc is not None else "page_missing",
+    ) from last_exc
 
 
 def _page_is_alive(page: Any) -> bool:

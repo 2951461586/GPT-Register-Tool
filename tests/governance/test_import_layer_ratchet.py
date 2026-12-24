@@ -856,7 +856,7 @@ def test_summary_facts_are_pinned():
         # finalize function-locally reuses accounts.account_recovery
         # (relogin_chatgpt_email_account) so the frozen module-level pair is
         # unchanged; reason recorded in delayed_import_reasons.json.
-        "delayed_cross_dir_edges": 335,
+        "delayed_cross_dir_edges": 334,
         # Imports under `if TYPE_CHECKING:` never run, so they are not runtime
         # edges. 1 here since 2026-10-23: `payment/link_manager.py` declares its
         # `pay_link` re-exports type-only (the module is not a package, so the

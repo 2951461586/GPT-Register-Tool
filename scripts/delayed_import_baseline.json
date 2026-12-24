@@ -316,11 +316,11 @@
     "sms_tool/registration_drivers/browser_flow/__init__.py -> sms_tool.registration_drivers.browser_flow.orchestrator": "provider",
     "sms_tool/registration_drivers/browser_flow/flow_steps.py -> sms_tool.browser.pool": "provider",
     "sms_tool/registration_drivers/browser_flow/flow_steps.py -> sms_tool.registration.cancel": "deferred",
+    "sms_tool/registration_drivers/browser_flow/orchestrator.py -> playwright.sync_api": "startup",
     "sms_tool/registration_drivers/browser_flow/orchestrator.py -> sms_tool.session.builder": "deferred",
     "sms_tool/registration_drivers/browser_flow/orchestrator.py -> sms_tool.storage": "deferred",
     "sms_tool/registration_drivers/browser_flow/page_state.py -> sms_tool.registration.cancel": "deferred",
     "sms_tool/registration_drivers/browser_flow/session.py -> pyotp": "deferred",
-    "sms_tool/registration_drivers/browser_flow/session.py -> sms_tool.accounts.account_recovery": "deferred",
     "sms_tool/registration_drivers/browser_session.py -> pathlib": "deferred",
     "sms_tool/registration_drivers/browser_session.py -> playwright.sync_api": "startup",
     "sms_tool/registration_drivers/browser_session.py -> sms_tool.proxy.bridge": "deferred",
@@ -485,7 +485,7 @@
     "sms_tool/registration/state.py": 1,
     "sms_tool/registration_drivers/browser_flow/__init__.py": 1,
     "sms_tool/registration_drivers/browser_flow/flow_steps.py": 2,
-    "sms_tool/registration_drivers/browser_flow/orchestrator.py": 2,
+    "sms_tool/registration_drivers/browser_flow/orchestrator.py": 3,
     "sms_tool/registration_drivers/browser_flow/page_state.py": 1,
     "sms_tool/registration_drivers/browser_flow/session.py": 2,
     "sms_tool/registration_drivers/browser_session.py": 3,
@@ -509,10 +509,10 @@
   },
   "reasons": {
     "cycle": 4,
-    "deferred": 224,
+    "deferred": 223,
     "provider": 34,
-    "startup": 112,
+    "startup": 113,
     "test-seam": 0
   },
-  "total": 479
+  "total": 480
 }

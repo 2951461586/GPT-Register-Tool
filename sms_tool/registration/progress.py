@@ -192,7 +192,7 @@ class RegistrationProgress:
         from .result import safe_device_identity, safe_fingerprint_geo_audit, safe_proxy_audit
 
         data = result or {}
-        retry_decision = registration_retry_decision(final_error)
+        retry_decision = registration_retry_decision(final_error, failure_class=failure_class)
         proxy_audit = safe_proxy_audit(data.get("proxy_audit"))
         fingerprint_geo_audit = safe_fingerprint_geo_audit(data.get("fingerprint_geo_audit"))
         pool_index = -1

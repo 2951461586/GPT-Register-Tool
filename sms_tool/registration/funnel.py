@@ -69,7 +69,13 @@ def _identity_checks(row: Mapping[str, Any]) -> tuple[str, str]:
     _raw_identity: object = row.get("identity_context")
     identity = _raw_identity if isinstance(_raw_identity, Mapping) else {}
     fingerprint = str(row.get("auth_fingerprint_profile") or "").strip().lower()
-    saved_fingerprint = str(identity.get("fingerprint_key") or "").strip().lower()
+    # Browser drivers set ``browser_fingerprint_profile`` equal to
+    # ``auth_fingerprint_profile``; ``fingerprint_key`` is the unrelated
+    # protocol-pool key.  Comparing across the two made every browser success
+    # report ``mismatch`` (19:32 Browser302 round: 7/7 false mismatches).
+    saved_fingerprint = (
+        str(identity.get("browser_fingerprint_profile") or identity.get("fingerprint_key") or "").strip().lower()
+    )
     device = str(row.get("device_id") or "").strip()
     saved_device = str(identity.get("device_id") or "").strip()
     fingerprint_match = (
