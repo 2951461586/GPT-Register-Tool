@@ -216,7 +216,7 @@ above.
 | Delayed cross-directory edges | 332 |
 | Delayed imports in the package | 475 (baseline 475) |
 | Functions at or above 150 lines | 0 (frozen, `scripts/function_length_ratchet.py`) |
-| Claimed tracked `sms_tool` modules | 368 of 368 (0 unclaimed, 38 directory-map groups) |
+| Claimed tracked `sms_tool` modules | 376 of 376 (0 unclaimed, 38 directory-map groups) |
 <!-- ratchet-numbers:end architecture -->
 
 `tests/config/test_pilens_scope_config.py` pins the scope and the formatting
