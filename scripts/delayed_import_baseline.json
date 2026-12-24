@@ -333,6 +333,7 @@
     "sms_tool/registration_drivers/external_sessions/managed.py -> sms_tool.proxy.bridge": "deferred",
     "sms_tool/registration_drivers/external_sessions/managed.py -> tempfile": "deferred",
     "sms_tool/registration_drivers/external_sessions/managed.py -> urllib.parse": "deferred",
+    "sms_tool/registration_drivers/external_sessions/probe.py -> sms_tool.transport": "deferred",
     "sms_tool/registration_drivers/stealth.py -> inspect": "deferred",
     "sms_tool/registration_drivers/stealth.py -> playwright_stealth": "deferred",
     "sms_tool/sentinel/bundle.py -> sms_tool.config": "deferred",
@@ -393,7 +394,7 @@
     "sms_tool/auth_flow/signup.py": 1,
     "sms_tool/auth_flow/totp.py": 1,
     "sms_tool/browser/captcha_solver.py": 3,
-    "sms_tool/browser/fingerprint_pool.py": 1,
+    "sms_tool/browser/fingerprint_pool.py": 2,
     "sms_tool/browser/nodriver_captcha.py": 2,
     "sms_tool/browser/nodriver_paypal.py": 4,
     "sms_tool/cli.py": 22,
@@ -489,6 +490,7 @@
     "sms_tool/registration_drivers/browser_flow/session.py": 2,
     "sms_tool/registration_drivers/browser_session.py": 3,
     "sms_tool/registration_drivers/external_sessions/managed.py": 10,
+    "sms_tool/registration_drivers/external_sessions/probe.py": 1,
     "sms_tool/registration_drivers/stealth.py": 2,
     "sms_tool/sentinel/bundle.py": 7,
     "sms_tool/sentinel/client.py": 3,
@@ -507,10 +509,10 @@
   },
   "reasons": {
     "cycle": 4,
-    "deferred": 223,
+    "deferred": 224,
     "provider": 34,
     "startup": 112,
     "test-seam": 0
   },
-  "total": 477
+  "total": 479
 }

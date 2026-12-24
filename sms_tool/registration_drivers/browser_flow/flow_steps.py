@@ -12,7 +12,7 @@ from . import dom_fields, form_steps, page_state
 
 from ...mailbox.service import MailboxService
 from ...kernel.error_classification import is_terminal_registration_error
-from ..base import BrowserRegistrationError
+from ..base import DRIVERS, BrowserRegistrationError
 from collections.abc import Mapping
 from contextlib import contextmanager
 from typing import Any
@@ -186,6 +186,24 @@ def _browser_session_scope(
     from ...browser.pool import BrowserProcessPool, PoolConfig
 
     pool_config = PoolConfig.from_config(config)
+    spec = DRIVERS.get(driver_name)
+    if spec is not None and spec.remote_browser:
+        # Cloud containers are per-account and never context-reused; routing
+        # them through the local process pool only adds slot/memory machinery.
+        session = session_factory(
+            driver_name,
+            config=config,
+            proxy=proxy,
+            headless=headless,
+            timeout_ms=timeout_ms,
+            locale=locale,
+            timezone_id=timezone_id,
+            browser_identity=browser_identity,
+            viewport=viewport,
+        )
+        with session as browser:
+            yield browser
+        return
     if not pool_config.enabled:
         close_browser_process_pool()
         session = session_factory(

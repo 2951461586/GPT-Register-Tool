@@ -224,15 +224,16 @@ PH_PROXY = "http://SYNTHACCT7tbr_1-country-PH:synth%5E%23B@gate.rola.vip:2000"
 
 @pytest.fixture
 def browser_geo(monkeypatch):
-    """隔离浏览器 lane 的**两层**缓存：模块级 `_GEO_CACHE` + 共享 resolver。
+    """隔离浏览器 lane 的三层缓存：`_GEO_CACHE` + 网关 memo + 共享 resolver。
 
-    只清 `_GEO_CACHE` 是不够的 —— 共享 resolver 自带 30min 正向缓存，
-    上一条用例测到的国家会被下一条读到（实测踩过，第二行结果直接是错的）。
+    只清 `_GEO_CACHE` 是不够的 —— 共享 resolver 自带 30min 正向缓存、网关
+    memo 跨随机 session 复用结果，上一条用例测到的国家会被下一条读到。
     """
     from sms_tool.browser import fingerprint_pool as bfp
     from sms_tool.geo import reset_shared_geo_resolver
 
     monkeypatch.setattr(bfp, "_GEO_CACHE", {})
+    monkeypatch.setattr(bfp, "_GATEWAY_GEO_CACHE", {})
     reset_shared_geo_resolver()
     yield bfp
     reset_shared_geo_resolver()

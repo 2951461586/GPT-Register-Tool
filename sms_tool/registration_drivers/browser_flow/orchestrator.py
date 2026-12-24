@@ -30,9 +30,15 @@ from ...proxy.entry import redact_proxy_text
 from ...registration.state import RegistrationState, RegistrationStateMachine
 from ...utils import generate_password, random_birthdate, random_name
 from .. import external_sessions
-from ..base import BrowserRegistrationError, driver_capabilities, normalize_registration_driver
+from ..base import DRIVERS, BrowserRegistrationError, driver_capabilities, normalize_registration_driver
 from collections.abc import Mapping
 from typing import Any
+
+_PROXY_TUNNEL_ERROR_MARKERS = (
+    "err_tunnel_connection_failed",
+    "err_proxy_connection_failed",
+    "connect tunnel failed",
+)
 
 
 def _goto_with_retry(page: Any, url: str, *, timeout_ms: int, attempts: int = 2) -> int:
@@ -50,6 +56,11 @@ def _goto_with_retry(page: Any, url: str, *, timeout_ms: int, attempts: int = 2)
             return attempt
         except Exception as exc:
             last_error = exc
+            # Proxy tunnel failure means CONNECT itself failed: retrying the
+            # same proxy with another wait_until cannot succeed. Fail fast so
+            # the outer attempt can draw a fresh proxy session.
+            if any(m in str(exc).lower() for m in _PROXY_TUNNEL_ERROR_MARKERS):
+                raise
             if attempt >= attempts or not recovery.is_navigation_retryable(exc):
                 raise
             registration_progress.registration_stage(
@@ -373,8 +384,10 @@ def _resolve_browser_geo_and_profile(
     locale, timezone_id = decisions.aligned_locale_timezone(browser_profile, locale, timezone_id)
     locale_parts = str(locale or "").replace("_", "-").split("-")
     locale_country = locale_parts[-1] if len(locale_parts) > 1 else ""
+    spec = DRIVERS.get(driver_name)
+    locale_managed = driver_name in decisions.SCREEN_MANAGED_DRIVERS or bool(spec is not None and spec.remote_browser)
     geo_audit = {
-        "fingerprint_country": (locale_country if driver_name in decisions.SCREEN_MANAGED_DRIVERS else ""),
+        "fingerprint_country": (locale_country if locale_managed else ""),
         "exit_country": str((browser_geo or {}).get("country") or (proxy_metadata or {}).get("actual_country") or ""),
         "source": ("geo_probe" if (browser_geo or {}).get("country") else "preflight"),
     }
@@ -406,13 +419,12 @@ def _verify_browser_egress_country(
         country_error = str(verification.get("error") or "unknown")
         if country_check == "blocking":
             raise BrowserRegistrationError(f"{driver_name}_proxy_country_mismatch", country_error)
-        logger.warning(
-            "egress country probe (%s, non-fatal): %s (expected=%s actual=%s)",
-            driver_name,
-            country_error,
-            str((proxy_metadata or {}).get("expected_country") or ""),
-            str(verification.get("actual_country") or ""),
-        )
+        country_detail = str(country_error)
+        expected_c = str((proxy_metadata or {}).get("expected_country") or "")
+        actual_c = str(verification.get("actual_country") or "")
+        if expected_c or actual_c:
+            country_detail += f" (expected={expected_c} actual={actual_c})"
+        logger.warning("egress country probe (%s, non-fatal): %s", driver_name, country_detail)
     return proxy_metadata
 
 
@@ -699,6 +711,46 @@ def _enroll_browser_totp_and_warmup(
     return twofa_result, totp_secret
 
 
+def _build_browser_identity_context(
+    *,
+    proxy: str | None,
+    proxy_metadata: Mapping[str, Any] | None,
+    device_id: str,
+    account_key: str,
+    browser_identity: Mapping[str, Any],
+    browser_profile: Mapping[str, Any],
+    browser_geo: Mapping[str, Any] | None,
+    browser_geo_enabled: bool,
+    config: Mapping[str, Any],
+) -> tuple[dict[str, Any], str]:
+    raw_index = (proxy_metadata or {}).get("pool_index")
+    identity_context: dict[str, Any] = dict(
+        account_identity.create_registration_identity(
+            proxy,
+            pool_index=-1 if raw_index in (None, "") else int(raw_index),
+            device_id=str(device_id),
+            account_key=account_key,
+            browser_identity=browser_identity,
+            config=config,
+        )
+    )
+    identity_context["browser_fingerprint_profile"] = str(browser_profile.get("browser_fingerprint_profile") or "")
+    identity_context["browser_profile_index"] = int(browser_profile.get("browser_profile_index", 0))
+    identity_context["fingerprint_seed"] = str(browser_profile.get("fingerprint_seed") or device_id)
+    identity_context["geo_country"] = str((browser_geo or {}).get("country") or "")
+    identity_context["geo_timezone"] = str((browser_geo or {}).get("timezone") or "")
+    identity_context["geo_ip"] = str((browser_geo or {}).get("ip") or "")
+    geo_cc = decisions.geo_affinity_country(browser_geo, browser_geo_enabled)
+    if geo_cc:
+        affinity = dict(identity_context.get("proxy_affinity") or {})
+        affinity["country"] = geo_cc
+        identity_context["proxy_affinity"] = affinity
+    auth_fingerprint_profile = str(
+        identity_context.get("browser_fingerprint_profile") or identity_context.get("fingerprint_key") or ""
+    )
+    return identity_context, auth_fingerprint_profile
+
+
 def _apply_post_totp_token_refresh(
     *,
     browser: Any,
@@ -828,30 +880,16 @@ def _finalize_browser_registration(
         timeout=timeout,
     )
     machine.transition(RegistrationState.FINALIZE)
-    _raw_pool_index = (proxy_metadata or {}).get("pool_index")
-    identity_context = dict(
-        account_identity.create_registration_identity(
-            proxy,
-            pool_index=-1 if _raw_pool_index in (None, "") else int(_raw_pool_index),
-            device_id=str(device_id),
-            account_key=account_key,
-            browser_identity=browser_identity,
-            config=config,
-        )
-    )
-    identity_context["browser_fingerprint_profile"] = str(browser_profile.get("browser_fingerprint_profile") or "")
-    identity_context["browser_profile_index"] = int(browser_profile.get("browser_profile_index", 0))
-    identity_context["fingerprint_seed"] = str(browser_profile.get("fingerprint_seed") or device_id)
-    identity_context["geo_country"] = str((browser_geo or {}).get("country") or "")
-    identity_context["geo_timezone"] = str((browser_geo or {}).get("timezone") or "")
-    identity_context["geo_ip"] = str((browser_geo or {}).get("ip") or "")
-    geo_cc = decisions.geo_affinity_country(browser_geo, browser_geo_enabled)
-    if geo_cc:
-        affinity = dict(identity_context.get("proxy_affinity") or {})
-        affinity["country"] = geo_cc
-        identity_context["proxy_affinity"] = affinity
-    auth_fingerprint_profile = str(
-        identity_context.get("browser_fingerprint_profile") or identity_context.get("fingerprint_key") or ""
+    identity_context, auth_fingerprint_profile = _build_browser_identity_context(
+        proxy=proxy,
+        proxy_metadata=proxy_metadata,
+        device_id=device_id,
+        account_key=account_key,
+        browser_identity=browser_identity,
+        browser_profile=browser_profile,
+        browser_geo=browser_geo,
+        browser_geo_enabled=browser_geo_enabled,
+        config=config,
     )
     registration_state, registration_success_basis = decisions.registration_state_and_basis(success, at_probe_pending)
     result = registration_result.build_registration_result(

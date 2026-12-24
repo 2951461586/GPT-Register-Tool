@@ -352,6 +352,10 @@
       "reason": "deferred",
       "why": "Browser process-pool adapter (2026-11-20): the managed external-session driver imports BrowserProcessPool only when the configured browser pool is requested. Keeping it local prevents an ordinary external-session import from pulling the browser process/driver stack; the package move changes only the owning path."
     },
+    "sms_tool/registration_drivers/external_sessions/probe.py -> sms_tool.transport": {
+      "reason": "deferred",
+      "why": "Browser country probe via /cdn-cgi/trace navigation (2026-12-24): resolves endpoints.CHATGPT_BASE from the single endpoint authority without inlining the host literal (endpoints_literal_ratchet). Function-local keeps module-level edge pairs unchanged."
+    },
     "sms_tool/sentinel/bundle.py -> sms_tool.kernel.paths": {
       "reason": "deferred",
       "why": "Sentinel SDK 在线刷新 (2026-11-19): the download cache lives under the configured runtime directory, which only the refresh path needs. Deferring keeps `import sms_tool.sentinel.bundle` free of the config/kernel stack so the offline selfcheck and the pinned-hash guard stay cheap."

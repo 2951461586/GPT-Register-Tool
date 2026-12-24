@@ -184,7 +184,7 @@ class ExternalRegistrationDriverTests(unittest.TestCase):
 
     def test_browser_proxy_country_audit_is_country_only(self):
         page = MagicMock()
-        page.evaluate.return_value = {"country": "US", "status": 200}
+        page.inner_text.return_value = "fl=abc\nloc=US\ntls=TLSv1.3\n"
         browser = SimpleNamespace(page=page)
         result = verify_browser_proxy_country(
             browser,
@@ -207,7 +207,7 @@ class ExternalRegistrationDriverTests(unittest.TestCase):
 
     def test_browser_proxy_country_audit_rejects_mismatch_without_ip(self):
         page = MagicMock()
-        page.evaluate.return_value = {"country": "DE", "status": 200}
+        page.inner_text.return_value = "fl=abc\nloc=DE\n"
         result = verify_browser_proxy_country(
             SimpleNamespace(page=page),
             expected_country="US",
@@ -1991,23 +1991,20 @@ class TestExitCountryProbeCoversAllDrivers(unittest.TestCase):
 
     # ── the probe now runs on every registration, so it must be bounded ──
 
-    def test_probe_bounds_its_fetch_with_the_timeout(self):
-        # timeout_seconds used to be accepted and ignored. page.evaluate is not
-        # governed by Playwright's default timeout, so an unresponsive geo
-        # endpoint would hang the registration.
+    def test_probe_bounds_navigation_and_body_read_with_timeout(self):
+        # Both page.goto and inner_text take explicit Playwright ms timeouts.
         page = MagicMock()
-        page.evaluate.return_value = {"country": "US", "status": 200}
+        page.inner_text.return_value = "loc=US\n"
         verify_browser_proxy_country(SimpleNamespace(page=page), timeout_seconds=7)
-        script = page.evaluate.call_args[0][0]
-        self.assertIn("7000", script)
-        self.assertIn("AbortController", script)
-        self.assertIn("signal: controller.signal", script)
+        self.assertEqual(page.goto.call_args.kwargs["timeout"], 7000)
+        self.assertIn("/cdn-cgi/trace", page.goto.call_args.args[0])
+        self.assertEqual(page.inner_text.call_args.kwargs["timeout"], 7000)
 
     def test_probe_survives_a_junk_timeout(self):
         page = MagicMock()
-        page.evaluate.return_value = {"country": "US", "status": 200}
+        page.inner_text.return_value = "loc=US\n"
         verify_browser_proxy_country(SimpleNamespace(page=page), timeout_seconds=cast("int", "abc"))
-        self.assertIn("20000", page.evaluate.call_args[0][0])
+        self.assertEqual(page.goto.call_args.kwargs["timeout"], 20000)
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ from .account_identity import (
 )
 from .wham_usage import format_wham_usage_label, parse_wham_usage
 from ..transport.auth_headers import auth_impersonate, chatgpt_headers
-from ..config import CFG
+from ..config import CFG, is_remote_browser_driver
 from ..proxy.entry import normalize_proxy_url, redact_proxy_url as _redact_proxy_url
 from ..proxy.routing import (
     proxy_pool_for,
@@ -80,6 +80,12 @@ def browser_fetch_for_account(
     driver = str(browser_identity.get("driver") or "").strip().lower()
 
     if not driver:
+        yield None
+        return
+    if is_remote_browser_driver(driver):
+        # Cloud browser containers are per-account compute; opening a fresh
+        # cloud browser just to run HTTP probes wastes ~25s and container
+        # budget (and can shift exit IP). Yield None so callers use HTTP.
         yield None
         return
 
