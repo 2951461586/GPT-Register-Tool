@@ -13,7 +13,7 @@ class TestRegistrationDriverCliChoicesTests:
 
     def test_all_expected_drivers_are_present(self):
         choices = self._driver_choices()
-        for expected in ["protocol", "playwright", "roxy", "cloak", "camoucat"]:
+        for expected in ["protocol", "playwright", "roxy", "cloak", "camoucat", "browser302"]:
             assert expected in choices
 
     def test_unknown_driver_is_rejected(self):

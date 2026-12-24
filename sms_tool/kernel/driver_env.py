@@ -41,6 +41,7 @@ class RegistrationDriver(str, Enum):
     ROXY = "roxy"
     CLOAK = "cloak"
     CAMOUCAT = "camoucat"
+    BROWSER302 = "browser302"
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,13 @@ DRIVERS: dict[str, BrowserDriverSpec] = {
         # "camoufox" is the pre-0.5.10 name (renamed after a Mozilla trademark
         # notice); kept so a config written by an older build still resolves.
         frozenset({"camoucat", "camoufox", "camou", "fox", "cf"}),
+    ),
+    RegistrationDriver.BROWSER302.value: BrowserDriverSpec(
+        "browser302",
+        frozenset({"browser302", "b302"}),
+        # Each cloud container is opened for one account and torn down on close.
+        supports_profile_persistence=False,
+        supports_context_reuse=False,
     ),
 }
 
@@ -204,6 +212,16 @@ DRIVER_ENV_OVERRIDES: dict[str, dict[str, tuple[str, str]]] = {
         "start_url": ("CAMOUCAT_START_URL", "str"),
         "max_width": ("CAMOUCAT_MAX_WIDTH", "int"),
         "max_height": ("CAMOUCAT_MAX_HEIGHT", "int"),
+    },
+    "browser302": {
+        "api_key": ("BROWSER302_API_KEY", "str"),
+        "api_base": ("BROWSER302_API_BASE", "str"),
+        "country": ("BROWSER302_COUNTRY", "str"),
+        "proxy_mode": ("BROWSER302_PROXY_MODE", "str"),
+        "humanize_mode": ("BROWSER302_HUMANIZE_MODE", "str"),
+        "use_lane_proxy": ("BROWSER302_USE_LANE_PROXY", "bool"),
+        "keep_browser_open": ("BROWSER302_KEEP_BROWSER_OPEN", "bool"),
+        "delete_session_after_run": ("BROWSER302_DELETE_SESSION_AFTER_RUN", "bool"),
     },
 }
 

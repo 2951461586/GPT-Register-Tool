@@ -98,7 +98,7 @@ public sealed class SettingsServiceTests
         SettingDefinition driver = SettingsCatalog.AllFields.Single(field => field.Key == "registration_driver");
         Assert.Equal(SettingFieldKind.Options, driver.Kind);
         Assert.Equal(
-            new[] { "protocol", "playwright", "roxy", "cloak", "camoucat" },
+            new[] { "protocol", "playwright", "roxy", "cloak", "camoucat", "browser302" },
             driver.Options);
 
         Assert.Equal(SettingFieldKind.Secret, SettingsCatalog.AllFields.Single(field => field.Key == "roxy_api_token").Kind);

@@ -266,6 +266,7 @@ class RegistrationDriverTests(unittest.TestCase):
         mailbox = type("Mailbox", (), {"email": "user@example.com"})()
         expected = {
             "roxy": "roxy_workspace_id_missing",
+            "browser302": "browser302_api_key_missing",
         }
         for driver, error_code in expected.items():
             with self.subTest(driver=driver):

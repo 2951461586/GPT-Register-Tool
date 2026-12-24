@@ -43,7 +43,7 @@ DEFAULT_VIEWPORT_HEIGHT = 900
 # - roxy/cloak: the anti-detect provider owns the whole fingerprint;
 #   screen size is set in the provider profile and cannot be overridden here.
 SCREEN_MANAGED_DRIVERS = frozenset({"playwright", "camoucat"})
-PROVIDER_MANAGED_DRIVERS = frozenset({"roxy", "cloak"})
+PROVIDER_MANAGED_DRIVERS = frozenset({"roxy", "cloak", "browser302"})
 
 
 def attempt_number(proxy_metadata: Mapping[str, Any] | None) -> int:

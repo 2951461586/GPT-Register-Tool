@@ -198,6 +198,7 @@ def test_screen_and_provider_driver_sets_are_disjoint_and_complete():
         "camoucat",
         "roxy",
         "cloak",
+        "browser302",
     }
 
 

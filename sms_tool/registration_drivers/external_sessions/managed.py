@@ -794,3 +794,136 @@ class RoxyBrowserSession(ConnectedPlaywrightSession):
                 )
         self.profile_id = ""
         self.user_id = ""
+
+
+class Browser302BrowserSession(ConnectedPlaywrightSession):
+    """Browser302 cloud Chromium container connected over Stealth CDP.
+
+    Uses the account's bound lane proxy (``proxyUrl``) when available so exit IP
+    stays on the account's proxy slot; otherwise asks Browser302 for a country
+    sticky residential exit (requires Proxy302 dynamic traffic balance).
+    """
+
+    # Remote CDP contexts belong to the cloud container; do not let the browser
+    # pool close/recreate them via Browser.new_context(). Relaunch per account.
+    release_account_context = None  # type: ignore[assignment]
+    renew_account_context = None  # type: ignore[assignment]
+
+    def __init__(self, *, config: Mapping[str, Any], **kwargs: Any) -> None:
+        super().__init__(data_saver_config=config, **kwargs)
+        self.driver_config = _driver_config(config, "browser302")
+        self._persistent = False
+        self.api_base = ""
+        self.api_key = ""
+        self.session_id = ""
+        self.owner_takeover_url = ""
+        self.live_view_url = ""
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self.api_key}",
+        }
+
+    def _lane_proxy_url(self) -> str:
+        if not bool(self.driver_config.get("use_lane_proxy", True)) or not self.proxy:
+            return ""
+        return normalize_proxy_url(str(self.proxy).strip())
+
+    def _build_create_payload(self) -> dict[str, Any]:
+        country = str(self.driver_config.get("country") or "US").strip().upper()[:2] or "US"
+        proxy_mode = str(self.driver_config.get("proxy_mode") or "residential").strip().lower() or "residential"
+        humanize_mode = str(self.driver_config.get("humanize_mode") or "").strip().lower()
+        lane_proxy = self._lane_proxy_url()
+
+        create_payload: dict[str, Any] = {
+            "country": country,
+            "platform": "ai",
+            "group": "GPT-Register-Tool",
+        }
+        if lane_proxy:
+            create_payload["proxyUrl"] = lane_proxy
+        else:
+            create_payload["proxy"] = proxy_mode
+        # humanize_mode is opt-in: "guard" pauses on password/payment actions
+        # until someone approves via ownerTakeoverUrl.
+        if humanize_mode and humanize_mode != "off":
+            create_payload["humanize"] = humanize_mode
+        locale = str(self.driver_config.get("locale") or self.locale or "").strip()
+        timezone_id = str(self.driver_config.get("timezone") or self.timezone_id or "").strip()
+        if locale:
+            create_payload["locale"] = locale
+        if timezone_id:
+            create_payload["timezone"] = timezone_id
+        return create_payload
+
+    def _create_cloud_session(self, create_payload: dict[str, Any]) -> str:
+        req_timeout = min(60, max(15, self.timeout_ms // 1000))
+        try:
+            resp = curl_requests.request(  # pyright: ignore[reportArgumentType]
+                "POST",
+                f"{self.api_base}/api/v1/sessions",
+                headers=self._headers(),
+                json=create_payload,
+                timeout=req_timeout,
+            )
+            try:
+                data = resp.json() if resp.content else {}
+            except ValueError:
+                data = {}
+        except (curl_requests.RequestsError, OSError, ValueError) as exc:
+            raise BrowserRegistrationError("browser302_api_error", type(exc).__name__) from exc
+
+        status_code = int(resp.status_code or 0)
+        cdp_url = str(data.get("cdpUrl") or "").strip() if isinstance(data, Mapping) else ""
+        if status_code >= 400 or not cdp_url:
+            detail = (
+                str(data.get("code") or f"http_{status_code}") if isinstance(data, Mapping) else f"http_{status_code}"
+            )
+            raise BrowserRegistrationError("browser302_session_create_failed", detail)
+
+        self.session_id = str(data.get("sessionId") or "").strip()
+        self.owner_takeover_url = str(data.get("ownerTakeoverUrl") or "").strip()
+        self.live_view_url = str(data.get("liveViewUrl") or "").strip()
+        return cdp_url
+
+    def __enter__(self):
+        from playwright.sync_api import Error as PlaywrightError
+
+        self.api_base = str(self.driver_config.get("api_base") or "https://app.browser302.com").rstrip("/")
+        self.api_key = _require(self.driver_config.get("api_key"), "browser302_api_key_missing")
+        cdp_url = self._create_cloud_session(self._build_create_payload())
+        try:
+            self._start_playwright()
+            assert self._playwright is not None
+            # Never log cdp_url: Browser302 embeds the API key in its WSS path.
+            browser = self._playwright.chromium.connect_over_cdp(cdp_url, timeout=self.timeout_ms)
+            self._adopt_browser(browser)
+        except (PlaywrightError, OSError, RuntimeError) as exc:
+            self.close()
+            if isinstance(exc, BrowserRegistrationError):
+                raise
+            raise BrowserRegistrationError("browser302_connect_failed", type(exc).__name__) from exc
+        logger.info(
+            "Browser302 cloud session ready (%s); manual takeover URL: %s",
+            self.session_id,
+            self.owner_takeover_url or "unavailable",
+        )
+        return self
+
+    def close(self) -> None:
+        keep_open = bool(self.driver_config.get("keep_browser_open", False))
+        self._close_connection(keep_browser_open=keep_open)
+        session_id = self.session_id
+        self.session_id = ""
+        if not session_id or not self.api_base or not self.api_key or keep_open:
+            return
+        delete_flag = "1" if bool(self.driver_config.get("delete_session_after_run", True)) else "0"
+        with contextlib.suppress(Exception):
+            curl_requests.request(  # pyright: ignore[reportArgumentType]
+                "DELETE",
+                f"{self.api_base}/api/v1/sessions/{session_id}?delete={delete_flag}",
+                headers=self._headers(),
+                timeout=12,
+            )

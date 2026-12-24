@@ -8,6 +8,7 @@ from ..base import BROWSER_REGISTRATION_DRIVERS, BrowserRegistrationError, norma
 from ..browser_session import PlaywrightBrowserSession
 from ..platform_patches import MOZ_DISABLE_CONTENT_SANDBOX as MOZ_DISABLE_CONTENT_SANDBOX
 from .managed import (
+    Browser302BrowserSession,
     CamoucatBrowserSession,
     CloakBrowserSession,
     RoxyBrowserSession,
@@ -21,6 +22,7 @@ _BROWSER_SESSION_FACTORIES: dict[str, Callable[..., PlaywrightBrowserSession]] =
     "cloak": CloakBrowserSession,
     "camoucat": CamoucatBrowserSession,
     "roxy": RoxyBrowserSession,
+    "browser302": Browser302BrowserSession,
 }
 assert set(_BROWSER_SESSION_FACTORIES) == BROWSER_REGISTRATION_DRIVERS - {"playwright"}
 
@@ -69,6 +71,7 @@ def create_browser_session(
 
 
 __all__ = [
+    "Browser302BrowserSession",
     "CamoucatBrowserSession",
     "CloakBrowserSession",
     "RoxyBrowserSession",

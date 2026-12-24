@@ -46,10 +46,10 @@ class RegistrationDriver(str, Enum):
 ```
 
 > `adspower` 已于 2026-09-09 移除（前后端模块、配置、CLI/UI 选项同步删除）。
-> 现存 4 个浏览器驱动：playwright / camoucat / cloak / roxy。
+> 现存 5 个浏览器驱动：playwright / camoucat / cloak / roxy / browser302。
 
-关键切分在 `BROWSER_REGISTRATION_DRIVERS`（`kernel/driver_env.py:112`）—— 除 `protocol` 之外的全部成员。
-`normalize_registration_driver()`（`kernel/driver_env.py:121`）负责把 `None` / 字符串 / 配置值归一化，**默认落回 `protocol`**。
+关键切分在 `BROWSER_REGISTRATION_DRIVERS`（`kernel/driver_env.py:120`）—— 除 `protocol` 之外的全部成员。
+`normalize_registration_driver()`（`kernel/driver_env.py:129`）负责把 `None` / 字符串 / 配置值归一化，**默认落回 `protocol`**。
 
 ### 两条路径的异同
 
@@ -266,8 +266,8 @@ WPF 桌面端（`SmsWorkbench/`）通过 `PythonBackendClient` 启动 `python -m
 | 符号 | 位置 | 作用 |
 | --- | --- | --- |
 | `RegistrationDriver` | `kernel/driver_env.py:38` | 驱动枚举 |
-| `BROWSER_REGISTRATION_DRIVERS` | `kernel/driver_env.py:112` | browser vs protocol 切分 |
-| `normalize_registration_driver` | `kernel/driver_env.py:121` | 归一化，默认 protocol |
+| `BROWSER_REGISTRATION_DRIVERS` | `kernel/driver_env.py:120` | browser vs protocol 切分 |
+| `normalize_registration_driver` | `kernel/driver_env.py:129` | 归一化，默认 protocol |
 | `BrowserRegistrationError` | `registration_drivers/base.py:30` | 浏览器层错误封装 |
 | `AUTH_FINGERPRINT_PROFILES` | `transport/auth_headers.py:81` | Chrome 124–152 / Firefox 133–155 / Safari 17–27 设备档案 |
 | `sentinel_fingerprint` | `transport/auth_headers.py:595` | 确定性指纹派生 |

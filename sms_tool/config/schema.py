@@ -110,6 +110,7 @@ def validate_registration_driver_config(
     # persisted JSON configuration.
     requirements = {
         "roxy": (("workspace_id", "roxy_workspace_id_missing"),),
+        "browser302": (("api_key", "browser302_api_key_missing"),),
     }
     for key, error_code in requirements.get(selected, ()):
         configured = selected_config.get(key)

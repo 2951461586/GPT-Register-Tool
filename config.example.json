@@ -158,6 +158,17 @@
         "disable_content_sandbox": true,
         "keep_browser_open": false,
         "start_url": "https://chatgpt.com/auth/login"
+      },
+      "browser302": {
+        "api_base": "https://app.browser302.com",
+        "api_key": "",
+        "country": "US",
+        "proxy_mode": "residential",
+        "humanize_mode": "",
+        "use_lane_proxy": true,
+        "keep_browser_open": false,
+        "delete_session_after_run": true,
+        "start_url": "https://chatgpt.com/auth/login"
       }
     },
     "password_random_length": 12,
