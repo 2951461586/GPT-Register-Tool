@@ -75,3 +75,16 @@
 - `proxy/pool.py` 1072 + `bridge.py` relay 半未删。
 - 剩余 84 个 unittest 文件未迁（含 `subTest`/继承/`super`/`setUpClass` 等，需逐个手工拆成 `pytest.mark.parametrize` 或 fixture）。
 - `desktop_read_batch` Rust 批处理组装未开始（Python 侧已完成 249 ms）。
+
+## 3d. 2026-12-24 收尾轮（Item 7 已落地；Item 10 原型实测不落地）
+
+- **Item 7（Python proxy relay 删除）已落地并在 CI 全绿**（提交 `27f3c2a6`，CI run `51486379317` `test` + `secrets` success）：
+  - 删除 Python SOCKS5 池服务端模块 `proxy/pool`（原 1,072 行）及其 1,308 行直接单测，改写为 `tests/proxy/test_proxy_pool_script.py`（pytest 风格，只测存活的 `start_proxy_pool` 配置/payload 助手与原生二进制 `/stats` 存活检查）。
+  - 本地桥模块 `sms_tool/proxy/bridge.py` **1165 → 633 行**：删去全部 asyncio 中继/上游握手/双跳 Python 转发方法（`_on_client`/`_handle_client`/`_relay`/`_connect_http_upstream` 等），`LocalProxyBridge` 同步与异步生命周期（`async_start`/`async_stop` 走 `asyncio.to_thread`）均只驱动 `proxy-pool-rs` 子进程。缺二进制时明确抛 `RuntimeError` 并给出 `cargo build --release` 命令；兼容值 `engine="python"` / `GPT_PROXY_BRIDGE_ENGINE=python` 归一为 `auto`（原生）；`ProtocolProxyPoolBridge` 同步去掉 `engine="python"` 分支；`scripts/start_proxy_pool.py` `--engine` 只保留 `auto|rust`，本地 `_Upstream` 数据类替代被删模块导入。
+  - CI 前置条件已补齐并实测通过：在 `test` job 的 `pytest --collect-only` 之前加 `cargo build --release --manifest-path native/proxy_pool_rs/Cargo.toml`（原先 pytest 在 105 行跑、crate 的 `cargo test` 在 156 行跑，导致跑 pytest 时根本没有 `proxy-pool-rs.exe`；同 job 后续的 `cargo test` 复用该 build 产物）。CI 带原生二进制跑全量 pytest 首次全绿。
+  - 棘轮同步：broad_except **707 → 691**（silent **69 → 64**），unittest 文件基线 **84 → 82**（删旧池测试 + 桥测试转 pytest）。本地全量 pytest **7429 passed / 9 skipped**。
+- **Item 10（`desktop_read_batch` Rust 批组装）结论：按实测决定不落地**。本轮完整写出了 Rust `_record_payload_batch` 原型（`include_session=False` 列读路径，含 `_bundle_from_columns`/`promotion_marker_is_stale`/`_identity_payload`/`account_identity`/`_canonical_fingerprint_key` 精确移植，直接操作 `PyDict` 保留原值类型）并重新编译了 `_native.pyd`：
+  - **正确性已验证**：本地真实 1,970 行差分 **0 不一致**，外加 10,000 行覆盖全部指纹画像后缀、`proxy_affinity` 异常形态、stale promotion 时间戳、trial eligible 边界的随机模糊测试 **0 不一致**。
+  - **性能实测无收益（因此未合入、原型已回滚）**：1970 行 warm `read_accounts(include_session=False)` 分阶段中位数为：`list_account_records` SQLite 读取 **~141 ms**、`_warm_desktop_read_caches` **~21.5 ms**、纯 Python `_record_payload` 行组装 **~30.8 ms**、Rust 原型批组装 **~31.3–32.7 ms**（比值 1.0×，甚至略慢）；端到端 total 原生 **203.1 ms** vs 纯 Python **196.1 ms**（同进程交错测量）。原因是组装主要耗时在创建 ~10 万个 Python dict 键值槽位（`PyDict_SetItem` 边界开销与 CPython 本身相同），且本机 session 文件状态走列物化与缓存后 Python 组装本就只有 ~31 ms。再维护 41 列名 + 24 指纹名双份常量、录制 cases 与六份文档计数却换不来加速，违反 ponytail 原则。
+  - 后续若要继续压桌面列表读耗时，应针对 **SQLite 列读取/物化 `list_account_records`（~141 ms）** 或 `identity` 字段懒加载/精简返回列做优化，而不是逐行 dict 组装。
+- **依赖与 PR 处理**：`.venv` 的 `curl_cffi` 实测已是 `0.17.1`（与 `constraints.txt` 一致）；`runtime/python` 内嵌 Python 3.12 运行时的 `curl_cffi` 原为 `0.16.0`，已升级到 `0.17.1`。远端 PR #43（文档交叉引用）将其有效指引吸收进 `paypal-zero-due-link.md` 后关闭；PR #45（dependabot 捆绑升级 `wreq` 0.13.1 默认开系统代理 + `ruff` 0.17.7 钉死变更）已带理由关闭。
