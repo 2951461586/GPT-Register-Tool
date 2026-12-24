@@ -34,6 +34,13 @@
 
 ## 赞助商
 
+### B2Proxy
+
+<a href="https://www.b2proxy.com/?utm_t=1&utm_i=276"><img width="1024" height="120" alt="B2Proxy" src="./docs/sponsors/b2proxy.png" /></a>
+
+[B2Proxy](https://www.b2proxy.com/?utm_t=1&utm_i=276) 覆盖 195+ 国家，拥有 8000 万+ 真实住宅 IP，提供动态住宅代理（$0.7/GB 起、流量永久有效）、原生静态住宅 IP（$0.12/IP/天起）及不限量住宅代理（$10/小时起）。<br>
+支持 GEO & ASN 定向，全系支持 HTTP/SOCKS5、账密/白名单认证，适配 SEO、市场调研、广告验证与 QA 测试。[渠道链接](https://www.b2proxy.com/?utm_t=1&utm_i=276)
+
 ### VMcard
 
 <a href="https://vmcardio.com/zh/register?code=341051"><img width="1024" height="120" alt="VMcard · AI 代开专用虚拟卡" src="./docs/sponsors/vmcard.png" /></a>
