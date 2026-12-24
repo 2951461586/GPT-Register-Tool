@@ -699,6 +699,49 @@ def _enroll_browser_totp_and_warmup(
     return twofa_result, totp_secret
 
 
+def _apply_post_totp_token_refresh(
+    *,
+    browser: Any,
+    success: bool,
+    totp_secret: str,
+    access_token: str,
+    auth_body: Any,
+    warning: str,
+    email: str,
+    mailbox: Any,
+    password: str | None,
+    password_used: bool,
+    device_id: str,
+    proxy: str | None,
+    chat_base: str,
+    config: Mapping[str, Any],
+    timeout: int,
+) -> tuple[str, Any, str, str]:
+    """Mint and verify a post-2FA AT (turb OAuth callback refresh); never fatal."""
+    cookie_header = browser.cookie_header()
+    if not (success and totp_secret):
+        return access_token, auth_body, cookie_header, warning
+    refreshed = session._refresh_post_totp_session(
+        email=email,
+        mailbox=mailbox,
+        totp_secret=totp_secret,
+        password=(password or "") if password_used else "",
+        previous_access_token=access_token,
+        device_id=device_id,
+        proxy=proxy,
+        timeout_seconds=timeout,
+    )
+    if refreshed.get("ok"):
+        return (
+            str(refreshed["access_token"]),
+            refreshed["body"],
+            str(refreshed["cookie_header"]),
+            warning,
+        )
+    merged_warning = f"{warning};twofa_post_token_refresh_failed" if warning else "twofa_post_token_refresh_failed"
+    return access_token, auth_body, cookie_header, merged_warning
+
+
 def _finalize_browser_registration(
     *,
     page: Any,
@@ -766,6 +809,24 @@ def _finalize_browser_registration(
         enroll_2fa=enroll_2fa,
         config=config,
     )
+    # turb reference: MFA activation can revoke the pre-2FA AT; store post-2FA token.
+    access_token, auth_body, cookie_header, warning = _apply_post_totp_token_refresh(
+        browser=browser,
+        success=success,
+        totp_secret=totp_secret,
+        access_token=access_token,
+        auth_body=auth_body,
+        warning=warning,
+        email=email,
+        mailbox=mailbox,
+        password=password,
+        password_used=password_used,
+        device_id=device_id,
+        proxy=proxy,
+        chat_base=chat_base,
+        config=config,
+        timeout=timeout,
+    )
     machine.transition(RegistrationState.FINALIZE)
     _raw_pool_index = (proxy_metadata or {}).get("pool_index")
     identity_context = dict(
@@ -805,7 +866,7 @@ def _finalize_browser_registration(
         access_token=access_token,
         id_token=session_info.get("id_token", ""),
         auth_session=auth_body,
-        cookie_header=browser.cookie_header(),
+        cookie_header=cookie_header,
         device_id=device_id,
         identity_context=identity_context,
         auth_fingerprint_profile=auth_fingerprint_profile,

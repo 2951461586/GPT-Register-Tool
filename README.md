@@ -57,7 +57,7 @@
 
 | 模块 | 核心能力 |
 | --- | --- |
-| **双泳道注册与接码** | 协议直连 + 多浏览器驱动（Playwright / Camoucat / Roxy / Cloak），接入 ReMail、Smailr、CFWorker、Graph/IMAP、Gmail、iCloud 邮箱池与 SMSBower / HeroSMS / Grizzly / NexSMS 手机接码；支持并发脉冲调度、断点续跑与 AT HTTP 200 验真 |
+| **双泳道注册与接码** | 协议直连 + 多浏览器驱动（Playwright / Camoucat / Roxy / Cloak / Browser302 云端浏览器），接入 ReMail、Smailr、CFWorker、Graph/IMAP、Gmail、iCloud 邮箱池与 SMSBower / HeroSMS / Grizzly / NexSMS 手机接码；支持并发脉冲调度、断点续跑与 AT HTTP 200 验真 |
 | **协议一致性与风控隔离** | 账号 ↔ 代理会话槽绑定，指纹语言与时区随出口 GeoIP 自动对齐；内置进程内 Sentinel Token 签发、网络三段预检与 403/429 熔断保护，避免无效消耗邮箱或 OTP |
 | **存量测活与账号治理** | Session JSON + SQLite 双层索引；支持并发测活、离线 JWT 快速巡检（`--inspect-accounts`）、401 分层重登恢复、2FA 自动登记、Plus 与 GPT Team 5 席位试用资格探测，以及 Codex / CPA / SUB2API 一键导入导出 |
 | **16 种提链与协议卡付** | 14 种支付方式经 `sms_tool/pay_link/extract_server.py` 对接外部提链服务；`upi` 走进程内原生提取（`native_upi`，`sms_tool/upi_link`）；另内置 GPT Team 5 席位试用托管提链（`team_trial`）与非验证码 Stripe `cs_` / ChatGPT `oaics_` 协议直付引擎，遇 3DS 挑战自动中止并交还链接 |

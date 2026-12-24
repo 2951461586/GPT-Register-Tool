@@ -6,6 +6,7 @@ import logging
 import os
 import random
 import time
+from dataclasses import asdict, is_dataclass
 
 from . import dom_fields
 
@@ -445,6 +446,78 @@ def _browser_failure_class(code: str) -> str:
 # worker forever -- the same trap ``external_sessions.probe`` fell into before
 # P2-3 gave it an in-page deadline.
 _TOTP_FETCH_BUDGET_MS = 20_000
+
+
+def _refresh_post_totp_session(
+    *,
+    email: str,
+    mailbox: Any,
+    totp_secret: str,
+    password: str,
+    previous_access_token: str,
+    device_id: str,
+    proxy: str | None,
+    timeout_seconds: int = 120,
+) -> dict[str, Any]:
+    """Mint and verify a post-2FA AT via relogin with TOTP (turb callback pattern).
+
+    MFA activation can invalidate the pre-MFA OAuth token, while the old NextAuth
+    cookie's ``/api/auth/session`` echoes that revoked token from cache. Reuse
+    ``relogin_chatgpt_email_account`` (fresh email-OTP + TOTP login -> OAuth
+    callback -> transport-verified AT) without persisting twice. Never raises.
+    """
+    from ...accounts.account_recovery import relogin_chatgpt_email_account
+
+    if isinstance(mailbox, Mapping):
+        mailbox_dict: dict[str, Any] = dict(mailbox)
+    elif is_dataclass(mailbox) and not isinstance(mailbox, type):
+        mailbox_dict = asdict(mailbox)
+    else:
+        fields = (
+            "email",
+            "password",
+            "login_password",
+            "refresh_token",
+            "access_token",
+            "token",
+            "client_secret",
+            "auth_mode",
+            "provider",
+            "source",
+            "order_no",
+            "purchase_id",
+        )
+        mailbox_dict = {k: getattr(mailbox, k) for k in fields if getattr(mailbox, k, None) is not None}
+    account_payload: dict[str, Any] = {
+        "email": email,
+        "device_id": device_id,
+        "totp_secret": totp_secret,
+        "mailbox": mailbox_dict,
+        "access_token": previous_access_token,
+        "password_unknown": not bool(password),
+        "registration_mode": "passwordless" if not password else "browser",
+    }
+    try:
+        res = relogin_chatgpt_email_account(
+            account_payload,
+            proxy=proxy,
+            timeout=max(90, int(timeout_seconds or 120)),
+            persist=False,
+        )
+    except (OSError, RuntimeError, ValueError) as exc:
+        return {"ok": False, "error": f"twofa_refresh_error:{type(exc).__name__}"}
+    if not isinstance(res, dict) or not res.get("ok"):
+        err = str(res.get("error") or "relogin_failed")[:120] if isinstance(res, dict) else "relogin_failed"
+        return {"ok": False, "error": err}
+    verified_raw: Any = res.get("_verified_data")
+    verified: dict[str, Any] = verified_raw if isinstance(verified_raw, dict) else {}
+    new_at = str(verified.get("access_token") or "").strip()
+    raw_auth: Any = verified.get("auth_session")
+    body: dict[str, Any] = raw_auth if isinstance(raw_auth, dict) else {}
+    cookie_header = str(verified.get("cookie_header") or "")
+    if not new_at or new_at == previous_access_token:
+        return {"ok": False, "error": "twofa_refresh_stale_token"}
+    return {"ok": True, "access_token": new_at, "body": body, "cookie_header": cookie_header}
 
 
 def _bind_totp_in_browser(

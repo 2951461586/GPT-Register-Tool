@@ -24,6 +24,30 @@
       "reason": "deferred",
       "why": "2026-12-20 scan P1-3: broke the module-level cycle `transport.auth_headers <-> transport.tls_fingerprint` by moving the session wrapper to tls_fingerprint (with which it belongs). Importing it inside `_promotion_http_session` keeps the frozen `accounts -> transport` module-level pair count at 14, and the per-account TLS extension order is only needed when this module creates its own keep-alive session."
     },
+    "sms_tool/accounts/password_set.py -> sms_tool.auth_flow": {
+      "reason": "deferred",
+      "why": "密码补设 (2026-12-13): the batch password-set workflow is a leaf reached only from --set-password; keeping its cross-package protocol, mailbox, storage and operator-output dependencies function-local preserves the frozen accounts module-level edge counts."
+    },
+    "sms_tool/accounts/password_set.py -> sms_tool.codex": {
+      "reason": "deferred",
+      "why": "密码补设 (2026-12-13): the batch password-set workflow is a leaf reached only from --set-password; keeping its cross-package protocol, mailbox, storage and operator-output dependencies function-local preserves the frozen accounts module-level edge counts."
+    },
+    "sms_tool/accounts/password_set.py -> sms_tool.mailbox": {
+      "reason": "deferred",
+      "why": "密码补设 (2026-12-13): mailbox pool fallback is only used when the stored account row has no inbox credentials; imported inside the lookup so the frozen accounts module-level edge count is preserved."
+    },
+    "sms_tool/accounts/password_set.py -> sms_tool.observability": {
+      "reason": "deferred",
+      "why": "密码补设 (2026-12-13): the batch password-set workflow is a leaf reached only from --set-password; keeping its cross-package protocol, mailbox, storage and operator-output dependencies function-local preserves the frozen accounts module-level edge counts."
+    },
+    "sms_tool/accounts/password_set.py -> sms_tool.storage": {
+      "reason": "deferred",
+      "why": "密码补设 (2026-12-13): the batch password-set workflow is a leaf reached only from --set-password; keeping its cross-package protocol, mailbox, storage and operator-output dependencies function-local preserves the frozen accounts module-level edge counts."
+    },
+    "sms_tool/accounts/password_set.py -> sms_tool.transport": {
+      "reason": "deferred",
+      "why": "密码补设 (2026-12-13): the batch password-set workflow is a leaf reached only from --set-password; keeping its cross-package protocol, mailbox, storage and operator-output dependencies function-local preserves the frozen accounts module-level edge counts."
+    },
     "sms_tool/browser/fingerprint_pool.py -> sms_tool.proxy.entry": {
       "reason": "deferred",
       "why": "Proxy authority consolidation (2026-11-24): replaces the retired phone_proxy delayed import with proxy.entry.infer_proxy_country inside the helper so importing browser.fingerprint_pool does not grow browser -> proxy at module scope."
@@ -60,6 +84,18 @@
       "reason": "deferred",
       "why": "Credential rotation (2026-12-03): the SUB2API login password may now arrive from SUB2API_PASSWORD, so `secret_or_env` is imported at the resolution site instead of module scope. This credential was once the same string as cfworker_admin_token; the whole point is to rotate it alone."
     },
+    "sms_tool/kernel/session_derived.py -> decimal": {
+      "reason": "deferred",
+      "why": "2026-12-20 deep scan D10: decimal is only needed when paypal_amount formats a non-empty amount; keeping it function-local avoids paying its import cost on the desktop read startup path."
+    },
+    "sms_tool/mailbox/config.py -> sms_tool.proxy.routing": {
+      "reason": "deferred",
+      "why": "2026-12-20 deep scan D7: mailbox_proxy_candidates moved from mailbox/router.py into mailbox/config.py; the canonical-lane lookup was already function-local there to keep the mailbox->proxy edge out of the module-level count."
+    },
+    "sms_tool/mailbox/mail_otp.py -> sms_tool.mailbox_vocab": {
+      "reason": "deferred",
+      "why": "2026-12-20 deep scan D8: the mail_otp shim re-exports from the neutral mailbox_vocab leaf lazily (__getattr__) so the shim is not a private consumer of the watched mail_otp hub; the public names are imported eagerly at module scope and this edge is the lazy fallback path."
+    },
     "sms_tool/mailbox/reclaim.py -> sms_tool.kernel.cross_process_gate": {
       "reason": "deferred",
       "why": "The reclaim ledger append must hold the same cross-process write lock as the pool writer, but cross_process_gate is a root module and scripts/import_layer_ratchet.py freezes mailbox->root edges at module scope. The import is function-local so the cost lands in this baseline instead of widening the architecture ceiling."
@@ -80,9 +116,17 @@
       "reason": "deferred",
       "why": "Capability browser fallback (2026-11-20): the seam existed since 2026-10-21 with zero production readers. It is wired here behind PP_CAPABILITY_BROWSER_FALLBACK and imported inside the branch so a default probe neither pays for playwright nor pulls the browser driver stack into every `import sms_tool.pay_link.core`."
     },
+    "sms_tool/pay_link/registry.py -> sms_tool.upi_link": {
+      "reason": "deferred",
+      "why": "2026-12-23 upi_link re-registration: the `native_upi` adapter resolves `generate_upi_qr_link` inside `upi_runner` so the ~9k-line UPI pipeline is not imported on every `--generate-paypal-ba-link`/batch run, and so the frozen `pay_link -> upi_link` module-level pair count stays at 0."
+    },
     "sms_tool/payment/batch.py -> sms_tool.kernel.error_classification": {
       "reason": "deferred",
       "why": "P2-3: the shared failure classifier is a leaf utility with one call site in this module (_worker_exception_row). A module-level edge would grow the layer ratchet for one use, so the import runs inside the per-row fallback."
+    },
+    "sms_tool/payment/capability_paypal.py -> sms_tool.paypal.extract": {
+      "reason": "deferred",
+      "why": "2026-12-20 deep scan D2: moved out of payment/capability.py into the payment-owned capability_paypal seam so payment->paypal stays one delayed edge; the PayPal probe constructs the extractor only when the method is paypal."
     },
     "sms_tool/payment/qualification.py -> sms_tool.config": {
       "reason": "deferred",
@@ -152,6 +196,10 @@
       "reason": "deferred",
       "why": "proxy fingerprint attribution imports urlsplit/unquote inside the helper so the batch module keeps its existing startup edge count"
     },
+    "sms_tool/payment/routing.py -> sms_tool.payment.upi_exit_lease": {
+      "reason": "deferred",
+      "why": "2026-12-23: the exclusive per-exit lease is opt-in (`payment.proxy_lease.enabled`), so the planner resolves the lease module only when it is deciding a proxy; a module-level import would put the lease (and its filesystem helpers) on every payment route plan."
+    },
     "sms_tool/payment/routing.py -> sms_tool.paypal.proxy": {
       "reason": "deferred",
       "why": "Stage-proxy decoupling (2026-11-28): the former payment.routing <-> paypal.proxy cycle was broken when paypal.proxy switched to Layer-5 kernel.payment_contract and stage-proxy health moved to proxy.stage_health. select_proxy_from_pool and rotate_proxy_session stay function-local so importing payment.routing never pulls requests/curl_cffi, while preserving the test patch seams on sms_tool.paypal.proxy."
@@ -168,9 +216,29 @@
       "reason": "deferred",
       "why": "Stage-proxy decoupling (2026-11-28): proxy_state_from_config moved out of paypal.proxy into neutral proxy.stage_health and is imported only when a caller does not inject proxy_state, keeping payment.routing module-scope imports unchanged."
     },
+    "sms_tool/payment/upi_exit_lease.py -> sms_tool.kernel.cross_process_gate": {
+      "reason": "deferred",
+      "why": "2026-12-23 cross-process lock convergence: the lease reuses `cross_process_write_lock` instead of hand-rolling an O_EXCL file, and imports it at call time so a single lease operation pays the import only once (and the kernel import list for `payment` is unchanged in the module-level ratchet)."
+    },
+    "sms_tool/payment/upi_exit_lease.py -> sms_tool.kernel.paths": {
+      "reason": "deferred",
+      "why": "2026-12-23 upi_link re-registration: runtime_file resolves the lease directory only when a lease is actually taken. A module-level import would grow the frozen payment -> kernel pair for one path helper, so the import stays inside _runtime_file."
+    },
+    "sms_tool/payment/upi_identity_store.py -> sms_tool.kernel.cross_process_gate": {
+      "reason": "deferred",
+      "why": "2026-12-23 upi_link re-registration: the identity ledger append holds the same cross-process write lock as the other runtime state files, but only when a write actually runs. Importing cross_process_write_lock at module scope would grow the frozen payment -> kernel pair."
+    },
+    "sms_tool/payment/upi_identity_store.py -> sms_tool.kernel.paths": {
+      "reason": "deferred",
+      "why": "2026-12-23 upi_link re-registration: runtime_file resolves the identity ledger path only when the store is opened. A module-level import would grow the frozen payment -> kernel pair for one path helper, so the import stays inside _runtime_file."
+    },
     "sms_tool/payment/wire.py -> sms_tool.transport.tls_fingerprint": {
       "reason": "deferred",
       "why": "Phase 2 checkout fingerprint parity (2026-12-07): _apply_checkout_tls_fingerprint installs per-account TLS extension order permutation when a device seed is present while keeping the frozen module-scope payment -> transport edge count unchanged."
+    },
+    "sms_tool/phone/phone_proxy.py -> sms_tool.geo.resolver": {
+      "reason": "deferred",
+      "why": "Live proxy preflight delegates to geo.resolver.probe_exit_geo (cloudflare.com/cdn-cgi/trace) instead of cleartext ip-api.com; kept function-local inside _probe_proxy_live so importing phone_proxy for URL normalization/cache helpers does not add a module-level phone -> geo edge."
     },
     "sms_tool/providers/mailbox_cfworker.py -> sms_tool.kernel.env_loader": {
       "reason": "deferred",
@@ -188,13 +256,13 @@
       "reason": "deferred",
       "why": "the account-record lookup is imported inside the function for the same reason as the remail adapter"
     },
-    "sms_tool/providers/ports.py -> sms_tool.observability.operator_output": {
-      "reason": "deferred",
-      "why": "provider port wires lazily to the Layer-5 observability helper so provider adapters never import progress-dot configuration at module scope (Rule 3)"
-    },
     "sms_tool/providers/ports.py -> sms_tool.mailbox.pool_writer": {
       "reason": "deferred",
       "why": "provider port wires lazily so provider adapters never import pool persistence at module scope (Rule 3)"
+    },
+    "sms_tool/providers/ports.py -> sms_tool.observability.operator_output": {
+      "reason": "deferred",
+      "why": "provider port wires lazily to the Layer-5 observability helper so provider adapters never import progress-dot configuration at module scope (Rule 3)"
     },
     "sms_tool/providers/ports.py -> sms_tool.transport.http_client": {
       "reason": "deferred",
@@ -272,6 +340,10 @@
       "reason": "deferred",
       "why": "Result assembly records a failed run's purchased mailbox on demand. A module-level registration->mailbox edge would widen the frozen import-layer count for a failure-only path."
     },
+    "sms_tool/registration_drivers/browser_flow/session.py -> sms_tool.accounts.account_recovery": {
+      "reason": "deferred",
+      "why": "Post-2FA OAuth token refresh (turb reference pattern): only runs once at browser registration finalize after TOTP activation, and reuses relogin_chatgpt_email_account (already delayed-importing the auth_flow/registration/codex login stack). Function-local keeps the frozen registration_drivers -> accounts module-level pair and keeps browser startup imports unchanged."
+    },
     "sms_tool/registration_drivers/browser_session.py -> sms_tool.proxy.bridge": {
       "reason": "deferred",
       "why": "Two-hop proxy chaining (2026-11-24): open_browser_proxy_bridge is imported only when a browser session is configured with a hop proxy, keeping standard browser startup free of the asyncio bridge module."
@@ -308,10 +380,6 @@
       "reason": "deferred",
       "why": "the refresh/decode helpers import the stdlib helper where the token body is parsed, so account-health callers that only probe a token never pay for the decode path"
     },
-    "sms_tool/phone/phone_proxy.py -> sms_tool.geo.resolver": {
-      "reason": "deferred",
-      "why": "Live proxy preflight delegates to geo.resolver.probe_exit_geo (cloudflare.com/cdn-cgi/trace) instead of cleartext ip-api.com; kept function-local inside _probe_proxy_live so importing phone_proxy for URL normalization/cache helpers does not add a module-level phone -> geo edge."
-    },
     "sms_tool/transport/fingerprint_pool.py -> sms_tool.proxy.entry": {
       "reason": "deferred",
       "why": "Cycle A break (2026-11-24): infer_proxy_country moved from phone_proxy (Layer 4) to proxy.entry (Layer 3), kept function-local so transport.fingerprint_pool stays transport-only at import time."
@@ -332,58 +400,6 @@
       "reason": "deferred",
       "why": "``_section`` falls back to the live ``CFG`` only when a caller passes no config; importing ``sms_tool.config`` at module scope would resolve the config shards while ``sms_tool.transport.tls_fingerprint`` is imported by the registration package itself"
     },
-    "sms_tool/accounts/password_set.py -> sms_tool.auth_flow": {
-      "reason": "deferred",
-      "why": "密码补设 (2026-12-13): the batch password-set workflow is a leaf reached only from --set-password; keeping its cross-package protocol, mailbox, storage and operator-output dependencies function-local preserves the frozen accounts module-level edge counts."
-    },
-    "sms_tool/accounts/password_set.py -> sms_tool.codex": {
-      "reason": "deferred",
-      "why": "密码补设 (2026-12-13): the batch password-set workflow is a leaf reached only from --set-password; keeping its cross-package protocol, mailbox, storage and operator-output dependencies function-local preserves the frozen accounts module-level edge counts."
-    },
-    "sms_tool/accounts/password_set.py -> sms_tool.observability": {
-      "reason": "deferred",
-      "why": "密码补设 (2026-12-13): the batch password-set workflow is a leaf reached only from --set-password; keeping its cross-package protocol, mailbox, storage and operator-output dependencies function-local preserves the frozen accounts module-level edge counts."
-    },
-    "sms_tool/accounts/password_set.py -> sms_tool.storage": {
-      "reason": "deferred",
-      "why": "密码补设 (2026-12-13): the batch password-set workflow is a leaf reached only from --set-password; keeping its cross-package protocol, mailbox, storage and operator-output dependencies function-local preserves the frozen accounts module-level edge counts."
-    },
-    "sms_tool/accounts/password_set.py -> sms_tool.transport": {
-      "reason": "deferred",
-      "why": "密码补设 (2026-12-13): the batch password-set workflow is a leaf reached only from --set-password; keeping its cross-package protocol, mailbox, storage and operator-output dependencies function-local preserves the frozen accounts module-level edge counts."
-    },
-    "sms_tool/accounts/password_set.py -> sms_tool.mailbox": {
-      "reason": "deferred",
-      "why": "密码补设 (2026-12-13): mailbox pool fallback is only used when the stored account row has no inbox credentials; imported inside the lookup so the frozen accounts module-level edge count is preserved."
-    },
-    "sms_tool/payment/capability_paypal.py -> sms_tool.paypal.extract": {
-      "reason": "deferred",
-      "why": "2026-12-20 deep scan D2: moved out of payment/capability.py into the payment-owned capability_paypal seam so payment->paypal stays one delayed edge; the PayPal probe constructs the extractor only when the method is paypal."
-    },
-    "sms_tool/mailbox/config.py -> sms_tool.proxy.routing": {
-      "reason": "deferred",
-      "why": "2026-12-20 deep scan D7: mailbox_proxy_candidates moved from mailbox/router.py into mailbox/config.py; the canonical-lane lookup was already function-local there to keep the mailbox->proxy edge out of the module-level count."
-    },
-    "sms_tool/mailbox/mail_otp.py -> sms_tool.mailbox_vocab": {
-      "reason": "deferred",
-      "why": "2026-12-20 deep scan D8: the mail_otp shim re-exports from the neutral mailbox_vocab leaf lazily (__getattr__) so the shim is not a private consumer of the watched mail_otp hub; the public names are imported eagerly at module scope and this edge is the lazy fallback path."
-    },
-    "sms_tool/kernel/session_derived.py -> decimal": {
-      "reason": "deferred",
-      "why": "2026-12-20 deep scan D10: decimal is only needed when paypal_amount formats a non-empty amount; keeping it function-local avoids paying its import cost on the desktop read startup path."
-    },
-    "sms_tool/payment/upi_exit_lease.py -> sms_tool.kernel.paths": {
-      "reason": "deferred",
-      "why": "2026-12-23 upi_link re-registration: runtime_file resolves the lease directory only when a lease is actually taken. A module-level import would grow the frozen payment -> kernel pair for one path helper, so the import stays inside _runtime_file."
-    },
-    "sms_tool/payment/upi_identity_store.py -> sms_tool.kernel.cross_process_gate": {
-      "reason": "deferred",
-      "why": "2026-12-23 upi_link re-registration: the identity ledger append holds the same cross-process write lock as the other runtime state files, but only when a write actually runs. Importing cross_process_write_lock at module scope would grow the frozen payment -> kernel pair."
-    },
-    "sms_tool/payment/upi_identity_store.py -> sms_tool.kernel.paths": {
-      "reason": "deferred",
-      "why": "2026-12-23 upi_link re-registration: runtime_file resolves the identity ledger path only when the store is opened. A module-level import would grow the frozen payment -> kernel pair for one path helper, so the import stays inside _runtime_file."
-    },
     "sms_tool/upi_link/config.py -> sms_tool.config": {
       "reason": "deferred",
       "why": "2026-12-23 upi_link re-registration: load_merged_config is only needed when the default config path is requested. Importing sms_tool.config at module scope would pull the merged-config stack into every upi_link.config consumer, so the import stays inside _load_json."
@@ -391,18 +407,6 @@
     "sms_tool/upi_link/config.py -> sms_tool.proxy.entry": {
       "reason": "deferred",
       "why": "2026-12-23 upi_link re-registration: retarget_region is the proxy-string authority, but it is only needed when a known region-tagged proxy is rewritten. The module docstring already keeps proxy.entry off the module-level import surface; the import stays inside _upi_retarget_region."
-    },
-    "sms_tool/pay_link/registry.py -> sms_tool.upi_link": {
-      "reason": "deferred",
-      "why": "2026-12-23 upi_link re-registration: the `native_upi` adapter resolves `generate_upi_qr_link` inside `upi_runner` so the ~9k-line UPI pipeline is not imported on every `--generate-paypal-ba-link`/batch run, and so the frozen `pay_link -> upi_link` module-level pair count stays at 0."
-    },
-    "sms_tool/payment/routing.py -> sms_tool.payment.upi_exit_lease": {
-      "reason": "deferred",
-      "why": "2026-12-23: the exclusive per-exit lease is opt-in (`payment.proxy_lease.enabled`), so the planner resolves the lease module only when it is deciding a proxy; a module-level import would put the lease (and its filesystem helpers) on every payment route plan."
-    },
-    "sms_tool/payment/upi_exit_lease.py -> sms_tool.kernel.cross_process_gate": {
-      "reason": "deferred",
-      "why": "2026-12-23 cross-process lock convergence: the lease reuses `cross_process_write_lock` instead of hand-rolling an O_EXCL file, and imports it at call time so a single lease operation pays the import only once (and the kernel import list for `payment` is unchanged in the module-level ratchet)."
     }
   }
 }

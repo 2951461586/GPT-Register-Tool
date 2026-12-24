@@ -102,6 +102,7 @@ Sentinel 不是纯 Python 简化实现，而是通过进程内纯 Rust `cdylib`�
 - `registration_outcome._probe_registration_access_token`（经 `registration/orchestrator.py` 门面暴露）做**多轮稳定性探测**，`--target-at200` 即以稳定 200 成功数作为目标；`registration/warmup.py` 复用该热连接顺带完成 `accounts/check`、Plus 与 Team `check_coupon` 预取（经 `AccountSessionModel.safe_snapshot()` 写入 `accounts.raw_json` 供入库后零网络开销复用）及单模板旋转池的 `cdn-cgi/trace` 真实 `exit_ip` 回填，且单账号成功落库仅向 `registration_audit` 写一行 `active` 记录。
 - **可恢复检查点**：post-create AT 探测前写原子 checkpoint，transport-unknown 的探测可 resume，不会重放账号创建。
 - 每个账号保留一个 proxy-bound HTTP session；只有被归类为网络/鉴权态的重试才会新建 session 并换新鲜代理出口。
+- **浏览器 TOTP 激活后的 AT 刷新（参考 `turb-gpt-free-register` 回调换 token 模式）**：激活 MFA 会使激活前签发的 OAuth AT 被服务端吊销（401 `token_revoked`），而旧 NextAuth Cookie 读 `/api/auth/session` 只会回显缓存的旧 token。因此浏览器流程在 `totp_enroll` 拿到非空 `totp_secret` 后，会复用 `relogin_chatgpt_email_account(..., persist=False)` 做一次完整邮箱 OTP + TOTP 登录并跟完 OAuth 回调，拿到新会话 Cookie 后拉取新 AT 并实测接口 HTTP 200；拒绝与旧 AT 相同的回显。验证通过才整套覆盖 `access_token` / `auth_session` / `cookie_header`；失败不影响注册成功结果，仅在 `registration_warning` 追加 `twofa_post_token_refresh_failed`。
 - `http_client` 持有每会话 403/429 熔断；HTTP 429 单独归类为 `rate_limit`，不立即重试，首个 429 打开进程内认证流冷却电路，阻止同批次等待账号继续冲击上游。
 
 ---
@@ -231,9 +232,10 @@ Sentinel 不是纯 Python 简化实现，而是通过进程内纯 Rust `cdylib`�
 | `roxy` | 浏览器（Roxy CDP） | `registration.drivers.roxy.api_base`=50000 / `api_token` / `workspace_id` / `project_id`（`:229`） |
 | `cloak` | 浏览器 | `registration.drivers.cloak.humanize` / `geoip` / `use_proxy` / `license_key`（`:243`） |
 | `camoucat` | 浏览器（默认 `registration.driver`） | `registration.drivers.camoucat.humanize` / `geoip` / `max_width` / `max_height` / `locale` / `timezone`（`:253`） |
+| `browser302` | 浏览器（云端容器 Stealth CDP） | `registration.drivers.browser302.api_key`（或环境变量 `BROWSER302_API_KEY`）/ `api_base` / `country` / `use_lane_proxy`（默认 true，把号槽代理以 `proxyUrl` 透传进云容器）/ `proxy_mode`（无号槽代理时用）/ `humanize_mode`（默认空，不开 guard 刹车） |
 | 全部浏览器 | — | `registration.browser_process_pool`（`:293`）、`registration.browser_headless` / `browser_timeout_seconds` / `browser_locale` / `browser_timezone`（`:219`） |
 
-> 实战含义：改指纹/代理行为先判明驱动走协议池还是浏览器池——协议池改 `fingerprint_pool` + `_GEO_PROFILES`，浏览器池改 `browser_fingerprint_pool` 的 `BROWSER_PROFILE_POOL` / `BROWSER_LOCALE_PROFILES`，且改动影响**全部 4 个浏览器驱动**（单例共享）。代理出口严格按 lane 隔离，注册/邮箱/支付/健康四路互不复用同一 session。
+> 实战含义：改指纹/代理行为先判明驱动走协议池还是浏览器池——协议池改 `fingerprint_pool` + `_GEO_PROFILES`，浏览器池改 `browser_fingerprint_pool` 的 `BROWSER_PROFILE_POOL` / `BROWSER_LOCALE_PROFILES`，且改动影响**全部 5 个浏览器驱动**（单例共享）。`browser302` 为云端容器会话：每账号独立容器、结束自动 `DELETE` 回收，`ownerTakeoverUrl` 人工接管链接输出到运行日志（`cdpUrl` 内含密钥不落日志）。代理出口严格按 lane 隔离，注册/邮箱/支付/健康四路互不复用同一 session。
 
 ---
 
@@ -243,6 +245,8 @@ Sentinel 不是纯 Python 简化实现，而是通过进程内纯 Rust `cdylib`�
 
 - `registration_network_preflight()`（`registration/preflight.py:488`）探测 chatgpt / auth / sentinel 边界，使用 `impersonate` 模拟。
 - `_resolve_proxy_scheme()`（`registration/preflight.py:170`）纠正被标错的 socks5↔http；并可用 `proxy_scheme_fallback=off` **钉死** scheme，避免运行时被自动回退到错误协议。
+- **云端浏览器跳过本机网络预检**：`remote_browser=True` 的驱动（当前 `browser302`）仍执行 API Key 凭据预检与 Sentinel 就绪检查，但跳过本机 `curl` 网络预检（本机出口与带宽不代表云端容器出口），且不会用本机探测结果裁剪 `args.proxy_pool`。
+- **预检参数可调**：`registration.preflight_max_consecutive_failures_per_host` 支持 `"auto"`（每主机有效上限取当前池中该主机的实际候选数，不写死条数；不写仍默认 `3`）；`registration.preflight_timeout_seconds` 控制单请求超时（默认 `8`，1–120s）；`registration.preflight_cache_ttl_seconds=0` 可关闭按去 session 网关合并的 singleflight 锁，避免同网关不同粘性 session 被串行排队。
 
 ---
 
