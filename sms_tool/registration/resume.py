@@ -31,7 +31,7 @@ from . import checkpoint as registration_checkpoint
 from ..transport.auth_headers import current_auth_fingerprint, set_auth_fingerprint
 from ..observability.operator_output import emit as _emit
 from .protocol_helpers import _new_registration_session
-from .state import RegistrationState
+from .state import run_protocol_pipeline
 from ..kernel.sanitizer import describe_exception
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle guard for type checkers only
@@ -67,6 +67,10 @@ def persist_checkpoint(workflow: RegistrationWorkflow, state: str) -> None:
             s,
             checkpoint_payload(workflow),
             state,
+            # Only checkpoints that introduce a recoverable session row need to
+            # upsert the account table; later probe checkpoints are superseded
+            # by final persistence seconds later.
+            upsert_with_access_token=state in (registration_checkpoint.SESSION_PENDING_STATE, "at_probe_pending"),
         )
     except Exception as exc:  # broad-except: compat
         # ``emit`` rather than a bare ``print``: the line must reach both the
@@ -87,9 +91,12 @@ def resume_post_create(workflow: RegistrationWorkflow) -> dict[str, Any] | None:
     mailbox_email = str(getattr(workflow.runtime.mailbox, "email", "") or "").strip()
     if not mailbox_email or workflow.input_mailbox is None:
         return None
-    payload = workflow.runtime.resume_checkpoint or registration_checkpoint.load_resumable_checkpoint(
-        workflow.persistence, mailbox_email, workflow.config
-    )
+    if getattr(workflow.runtime, "resume_checkpoint_loaded", False):
+        payload = workflow.runtime.resume_checkpoint or None
+    else:
+        payload = workflow.runtime.resume_checkpoint or registration_checkpoint.load_resumable_checkpoint(
+            workflow.persistence, mailbox_email, workflow.config
+        )
     if payload is None:
         return None
     if not payload.get("access_token"):
@@ -112,47 +119,38 @@ def resume_post_create(workflow: RegistrationWorkflow) -> dict[str, Any] | None:
             "seeded": "none",
         }
     _emit(_LOGGER, "[*] Resuming saved registration checkpoint for %s", mailbox_email)
-    if not workflow.runtime.access_token:
+
+    def _prepare_step(method: str) -> None:
         s = workflow.runtime
-        s.session = _new_registration_session(s.proxy)
-        workflow._install_edge_challenge_hook(s.session)
-        registration_checkpoint.restore_session_cookies(s.session, payload)
-        s.base_headers = (
-            dict(payload["auth_headers"])
-            if isinstance(payload.get("auth_headers"), dict)
-            else (workflow.r.openai_auth_headers(s.device_id, accept="application/json", include_trace=True))
-        )
-        s.session_recovery_attempts += 1
-        persist_checkpoint(workflow, registration_checkpoint.SESSION_PENDING_STATE)
-        _LOGGER.info(
-            "Resuming created-account session attempt=%s; signup and OTP remain disabled",
-            s.session_recovery_attempts,
-            extra={"event": "auth_session_recovery"},
-        )
-        workflow._run_stage(RegistrationState.AUTH_SESSION, "8-Resume auth session", workflow.fetch_auth_session)
-    workflow._run_stage(RegistrationState.ACCESS_TOKEN_PROBE, "8d-Resume AT probe", workflow.probe_access_token)
-    workflow._set_outcome()
-    workflow.post_signup_warmup()
-    workflow.obtain_oauth_refresh_token()
-    if (
-        workflow.runtime.success
-        and getattr(workflow, "enroll_2fa", False)
-        and not workflow.runtime.totp_secret
-        and callable(getattr(workflow, "enroll_totp", None))
-    ):
-        s = workflow.runtime
-        if s.session is None:
+        if method == "fetch_auth_session":
             s.session = _new_registration_session(s.proxy)
             workflow._install_edge_challenge_hook(s.session)
             registration_checkpoint.restore_session_cookies(s.session, payload)
-        if not s.base_headers:
             s.base_headers = (
                 dict(payload["auth_headers"])
                 if isinstance(payload.get("auth_headers"), dict)
-                else workflow.r.openai_auth_headers(s.device_id, accept="application/json", include_trace=True)
+                else (workflow.r.openai_auth_headers(s.device_id, accept="application/json", include_trace=True))
             )
-        workflow._run_stage(RegistrationState.TOTP_ENROLL, "9-Resume TOTP enroll", workflow.enroll_totp)
-    return workflow._run_stage(RegistrationState.FINALIZE, "10-Finalize resumed registration", workflow.finalize)
+            s.session_recovery_attempts += 1
+            persist_checkpoint(workflow, registration_checkpoint.SESSION_PENDING_STATE)
+            _LOGGER.info(
+                "Resuming created-account session attempt=%s; signup and OTP remain disabled",
+                s.session_recovery_attempts,
+                extra={"event": "auth_session_recovery"},
+            )
+        elif method == "enroll_totp":
+            if s.session is None:
+                s.session = _new_registration_session(s.proxy)
+                workflow._install_edge_challenge_hook(s.session)
+                registration_checkpoint.restore_session_cookies(s.session, payload)
+            if not s.base_headers:
+                s.base_headers = (
+                    dict(payload["auth_headers"])
+                    if isinstance(payload.get("auth_headers"), dict)
+                    else workflow.r.openai_auth_headers(s.device_id, accept="application/json", include_trace=True)
+                )
+
+    return run_protocol_pipeline(workflow, resume=True, prepare_step=_prepare_step)
 
 
 def has_resume_checkpoint(workflow: RegistrationWorkflow) -> bool:

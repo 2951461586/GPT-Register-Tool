@@ -4,8 +4,11 @@ Designed to reduce residential proxy traffic for local browser registration
 drivers (Playwright, CloakBrowser, Camoucat, RoxyBrowser) without interfering
 with authentication, OTP forms, Sentinel proofs, or CAPTCHA challenges.
 
-Three composable layers, all off by default (opt in via
-``registration.browser_data_saver.enabled = true`` or ``BROWSER_DATA_SAVER=1``):
+Three composable layers, off by default for local drivers (opt in via
+``registration.browser_data_saver.enabled = true`` or ``BROWSER_DATA_SAVER=1``).
+Browser302 cloud sessions pass ``default_enabled=True, default_asset_cache=False``
+(layer 2 filter only, no ``route.fetch`` static cache) so ``enabled: false`` or
+``BROWSER_DATA_SAVER=0`` explicitly turns it off for A/B comparisons:
 
 1. **Proxy-bridge host blocking** (``blocked_proxy_hosts``) — rejects browser
    background downloads such as ``dl.google.com`` and ``gvt1.com`` inside
@@ -216,13 +219,21 @@ class BrowserDataSaverConfig:
     proxy_connect_retries: int = 3
 
     @classmethod
-    def from_config(cls, config: Mapping[str, Any] | None = None) -> "BrowserDataSaverConfig":
+    def from_config(
+        cls,
+        config: Mapping[str, Any] | None = None,
+        *,
+        default_enabled: bool = False,
+        default_asset_cache: bool = True,
+    ) -> "BrowserDataSaverConfig":
         reg = config.get("registration") if isinstance(config, Mapping) else None
         section = reg.get("browser_data_saver") if isinstance(reg, Mapping) else None
         if not isinstance(section, Mapping):
             section = {}
         env_raw = str(os.environ.get("BROWSER_DATA_SAVER") or "").strip()
-        enabled = _bool_flag(env_raw, False) if env_raw else _bool_flag(section.get("enabled"), False)
+        enabled = (
+            _bool_flag(env_raw, default_enabled) if env_raw else _bool_flag(section.get("enabled"), default_enabled)
+        )
         try:
             max_age = max(0, int(section.get("asset_cache_max_age_seconds", 86400) or 0))
         except (TypeError, ValueError):
@@ -242,7 +253,7 @@ class BrowserDataSaverConfig:
             ),
             blocked_resource_types=_normalize_resource_types(section.get("blocked_resource_types")),
             blocked_url_patterns=_string_tuple(section.get("blocked_url_patterns"), DEFAULT_BLOCKED_URL_PATTERNS),
-            asset_cache_enabled=_bool_flag(section.get("asset_cache_enabled"), True),
+            asset_cache_enabled=_bool_flag(section.get("asset_cache_enabled"), default_asset_cache),
             asset_cache_dir=str(section.get("asset_cache_dir") or "").strip(),
             asset_cache_max_age_seconds=max_age,
             asset_cache_max_item_bytes=max_bytes,

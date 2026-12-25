@@ -41,7 +41,9 @@ _BOOTSTRAP_STAGES = PROJECT_ROOT / "sms_tool" / "registration/bootstrap_stages.p
 # 浏览器 lane：同一语义的第二份实现。它**本来就写对了**（快照在 `_fill_email`
 # 之前），但没人看守 —— 将来有人"顺手改"就会踩和协议 lane 同一个坑。
 _ORCHESTRATOR = PROJECT_ROOT / "sms_tool" / "registration_drivers" / "browser_flow" / "orchestrator.py"
-_ORCHESTRATOR_FUNC = "run_browser_registration"
+# 2026-12-25: signup navigate + snapshot + _fill_email moved into a small helper
+# (run_browser_registration exceeded the 150-line ratchet); guard follows the owner.
+_ORCHESTRATOR_FUNC = "_navigate_and_fill_signup_email"
 _FILL_EMAIL_ATTR = "_fill_email"
 
 

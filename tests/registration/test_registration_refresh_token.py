@@ -227,26 +227,24 @@ class BothOrchestrationsAreWiredTests(unittest.TestCase):
     """
 
     def test_every_set_outcome_is_followed_by_the_exchange(self):
-        # The two orchestrations live in two modules since the 2026-10-08 split:
-        # the fresh path stays in ``registration_handlers``, the resumed path
-        # moved to ``registration_resume``.  Scanning only one would leave the
-        # other unchecked -- exactly the "wired into one path only" failure this
-        # class exists to catch.
-        source = inspect.getsource(registration_handlers) + inspect.getsource(registration_resume)
-        # The resumed path's stage functions take the workflow instance as a
-        # ``workflow`` parameter (2026-10-18 de-self rename); the fresh path is
-        # still a method on the class, so both spellings count.
-        settled = source.count("self._set_outcome()") + source.count("workflow._set_outcome()")
-        exchanged = source.count("self.obtain_oauth_refresh_token()") + source.count(
-            "workflow.obtain_oauth_refresh_token()"
-        )
+        # Fresh and resumed paths now share one sequence table
+        # (``state.PROTOCOL_PIPELINE`` via ``run_protocol_pipeline``); pinning
+        # the table plus both call sites checks both paths at once.
+        from sms_tool.registration.state import PROTOCOL_PIPELINE
 
-        self.assertEqual(settled, 2)
+        methods = [step.method for step in PROTOCOL_PIPELINE]
+        self.assertEqual(methods.count("_set_outcome"), 1)
+        self.assertEqual(methods.count("obtain_oauth_refresh_token"), 1)
+        idx = methods.index("_set_outcome")
         self.assertEqual(
-            exchanged,
-            settled,
-            "every orchestration that settles the outcome must also offer the opt-in refresh-token exchange",
+            methods[idx + 1],
+            "obtain_oauth_refresh_token",
+            "settling the outcome must be immediately followed by offering the refresh-token exchange",
         )
+        fresh_source = inspect.getsource(registration_handlers.RegistrationEmailWorkflow.run)
+        resume_source = inspect.getsource(registration_resume.resume_post_create)
+        self.assertIn("run_protocol_pipeline(self)", fresh_source)
+        self.assertIn("run_protocol_pipeline(workflow, resume=True", resume_source)
 
 
 class TheExchangeIsImportedAtModuleScopeTests(unittest.TestCase):

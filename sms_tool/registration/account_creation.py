@@ -1,20 +1,19 @@
-import json
 import logging
 import time
 
-from ..codex.sentinel import load_cached_sentinel, with_sentinel
-from ..transport.auth_headers import auth_impersonate, openai_auth_headers
+from ..transport.auth_headers import auth_impersonate
 from ..config import CFG
 from ..transport.http_client import request_with_retry
 from ..transport.http_utils import (
-    absolute_url,
     cookie_header as _cookie_header,
     cookie_presence,
     create_account_continue_url,
     is_user_already_exists,
     json_or_raw,
+    validate_email_otp,
 )
 
+_validate_email_otp = validate_email_otp
 _create_account_continue_url = create_account_continue_url
 _is_user_already_exists = is_user_already_exists
 
@@ -47,92 +46,6 @@ def _email_otp_send_url(reg_data):
     if not isinstance(reg_data, dict):
         return ""
     return str(reg_data.get("continue_url") or "").strip()
-
-
-def _validate_email_otp(
-    session,
-    auth_base,
-    base_headers,
-    code,
-    sentinel_data=None,
-    use_sentinel=True,
-    flow_invocation_id="",
-    document_navigation_id="",
-):
-    # Primary endpoint: same as codex_oauth (proven working)
-    primary_endpoint = "/api/accounts/email-otp/validate"
-    fallback_endpoints = [
-        "/api/accounts/email-verification/validate",
-        "/api/accounts/email-verification/verify",
-        "/api/accounts/verify-email",
-    ]
-    did = str((base_headers or {}).get("oai-device-id") or (base_headers or {}).get("Oai-Device-Id") or "").strip()
-    extra = {"content-type": "application/json"}
-    if document_navigation_id:
-        extra["x-openai-document-navigation-id"] = str(document_navigation_id)
-    cleaned_base = {
-        k: v
-        for k, v in (base_headers or {}).items()
-        if str(k).strip().lower() not in {"oai-device-id", "oai-session-id"}
-    }
-    validate_headers = {
-        **cleaned_base,
-        **openai_auth_headers(
-            did,
-            referer=f"{auth_base}/email-verification",
-            origin=auth_base,
-            flow_invocation_id=str(flow_invocation_id or ""),
-            extra=extra,
-        ),
-    }
-    if use_sentinel:
-        sentinel = sentinel_data or load_cached_sentinel()
-        validate_headers = with_sentinel(validate_headers, sentinel)
-    # Try primary endpoint first with {"code": payload (matches codex_oauth)
-    url = absolute_url(auth_base, primary_endpoint)
-    r = request_with_retry(
-        session,
-        "post",
-        url,
-        label=f"Email OTP validate {primary_endpoint}",
-        json={"code": code},
-        headers=validate_headers,
-        impersonate=auth_impersonate(),
-    )
-    body = json_or_raw(r)
-    if r.status_code == 200:
-        print(f"  Email OTP validate: {primary_endpoint} {r.status_code}")
-        return True, body
-    last_error = {"endpoint": primary_endpoint, "status": r.status_code, "body": body}
-    print(
-        f"  Email OTP validate: {primary_endpoint} {r.status_code} {json.dumps(body, ensure_ascii=False, default=str)[:200]}"
-    )
-    # If primary returns 404/405, try fallback endpoints
-    if r.status_code in (404, 405):
-        for endpoint in fallback_endpoints:
-            url = absolute_url(auth_base, endpoint)
-            for payload in ({"code": code}, {"otp": code}):
-                r = request_with_retry(
-                    session,
-                    "post",
-                    url,
-                    label=f"Email OTP validate {endpoint}",
-                    json=payload,
-                    headers=validate_headers,
-                    impersonate=auth_impersonate(),
-                )
-                body = json_or_raw(r)
-                if r.status_code == 200:
-                    print(f"  Email OTP validate: {endpoint} {r.status_code}")
-                    return True, body
-                if r.status_code not in (404, 405):
-                    last_error = {"endpoint": endpoint, "status": r.status_code, "body": body}
-                    print(
-                        f"  Email OTP validate failed: {endpoint} {r.status_code} {json.dumps(body, ensure_ascii=False, default=str)[:200]}"
-                    )
-                    break
-                last_error = {"endpoint": endpoint, "status": r.status_code, "body": body}
-    return False, last_error
 
 
 def _is_wrong_email_otp_code(data):

@@ -81,7 +81,7 @@ namespace SmsWorkbench.Services
                 pool.UpdateOverview();
                 pool.RefreshPagedRows();
                 statusBar.Text = pool.SummaryText;
-                log("邮箱池和 session 状态已刷新。");
+                log(Localization.Loc.T("邮箱池和 session 状态已刷新。"));
             }
             finally
             {

@@ -1,3 +1,4 @@
+import contextlib
 import json
 import logging
 import os
@@ -312,9 +313,18 @@ def extract_sentinel_http(proxy=None, persist=True, device_id=None):
     worker is relying on.
     """
     did = str(device_id or uuid.uuid4())
-    email_flow_name = _sentinel_client.EMAIL_OTP_VALIDATE_FLOW
-
     session = curl_requests.Session()
+    try:
+        return _extract_sentinel_http_body(session, proxy=proxy, did=did, persist=persist)
+    finally:
+        with contextlib.suppress(Exception):
+            close = getattr(session, "close", None)
+            if callable(close):
+                close()
+
+
+def _extract_sentinel_http_body(session, *, proxy, did: str, persist: bool):
+    email_flow_name = _sentinel_client.EMAIL_OTP_VALIDATE_FLOW
     if proxy:
         session.proxies = {"http": proxy, "https": proxy}
 

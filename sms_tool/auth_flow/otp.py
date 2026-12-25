@@ -8,12 +8,24 @@ import time
 
 from ..kernel.transport import TRANSPORT_ERRORS
 from . import deps, steps, totp
-from ..registration.protocol_helpers import _safe_int
-
 
 from .signup import _emit_operator_line
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _safe_int(value, default: int = 0) -> int:
+    """Deliberate local copy of ``protocol_helpers._safe_int``.
+
+    Importing from ``registration`` here created the `auth_flow -> registration`
+    package back-edge; parity with that owner is pinned by test.
+    """
+    if isinstance(value, bool):
+        return 1 if value else 0
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
 
 def _otp_challenge_established(body):

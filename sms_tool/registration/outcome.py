@@ -125,12 +125,14 @@ def _probe_registration_access_token(
         timeout = max(5, min(int(registration_cfg.get("at_probe_timeout_seconds") or 30), 120))
     except (TypeError, ValueError):
         timeout = 30
+    raw_count = registration_cfg.get("at_stability_probe_count")
     try:
-        count = max(1, min(int(registration_cfg.get("at_stability_probe_count") or 2), 3))
+        count = max(1, min(int(2 if raw_count is None else raw_count), 3))
     except (TypeError, ValueError):
         count = 2
+    raw_delay = registration_cfg.get("at_stability_probe_delay_seconds")
     try:
-        delay = max(0.0, min(float(registration_cfg.get("at_stability_probe_delay_seconds") or 10), 60.0))
+        delay = max(0.0, min(float(10.0 if raw_delay is None else raw_delay), 60.0))
     except (TypeError, ValueError):
         delay = 10.0
     probes = []

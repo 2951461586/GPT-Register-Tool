@@ -23,7 +23,7 @@ skips acquisition, silently disabling the cap. See
 
 from __future__ import annotations
 
-import json
+import copy
 import logging
 import threading
 import time
@@ -32,12 +32,14 @@ from typing import Any
 from ..config import CFG
 from ..kernel.cross_process_gate import CrossProcessSemaphore, GateTimeoutError
 from ..kernel.paths import runtime_file
+from .flags import coerce_flag
 
 
 _LOGGER = logging.getLogger(__name__)
 
 
 _STAGE_GROUPS = {
+    "browser_slot": "browser_slot",
     "auth_flow": "auth",
     "user_register": "network",
     "email_otp_send": "network",
@@ -49,8 +51,9 @@ _STAGE_GROUPS = {
     "access_token_probe": "at_probe",
     "payment_link": "payment",
 }
-_DEFAULT_CAPS = {"auth": 1, "network": 4, "at_probe": 4, "payment": 2}
+_DEFAULT_CAPS = {"browser_slot": 4, "auth": 1, "network": 4, "at_probe": 4, "payment": 2}
 _CROSS_GATE_TIMEOUT_SECONDS = 600.0
+_LOCAL_GATE_TIMEOUT_SECONDS = 600.0
 #: How long a failed cross-process gate stays remembered before it is retried.
 #:
 #: The failure used to be cached as ``None`` for the rest of the process, which
@@ -66,12 +69,9 @@ _cross_gates: dict[tuple[str, int], CrossProcessSemaphore | None] = {}
 _cross_gate_retry_at: dict[tuple[str, int], float] = {}
 _metrics_lock = threading.Lock()
 _metrics: dict[str, dict[str, float]] = {}
-_rate_limit_lock = threading.Lock()
-# Deliberately process-wide: an upstream HTTP 429 throttles the *egress IP*,
-# and every account in this process shares the same proxy pool, so one account
-# being rate limited means all of them are. Scoping this per account would
-# hammer the same throttled egress instead of backing off.
-_rate_limit_blocked_until = 0.0
+# Rate-limit cooldown state lives in ``transport.backoff`` so ``auth_flow.deps``
+# can share it without importing ``registration`` (process-wide on purpose: an
+# HTTP 429 throttles the egress IP shared by every account in the process).
 
 
 class RegistrationStageLease:
@@ -84,7 +84,7 @@ class RegistrationStageLease:
     process lifetime.
     """
 
-    __slots__ = ("group", "waited_ms", "_gate", "_cross", "_released")
+    __slots__ = ("group", "waited_ms", "_gate", "_cross", "_cross_handle", "_released")
 
     def __init__(
         self,
@@ -92,11 +92,13 @@ class RegistrationStageLease:
         gate: threading.BoundedSemaphore,
         cross: CrossProcessSemaphore | None,
         waited_ms: float,
+        cross_handle: Any = None,
     ) -> None:
         self.group = group
         self.waited_ms = waited_ms
         self._gate = gate
         self._cross = cross
+        self._cross_handle = cross_handle
         self._released = False
 
     @property
@@ -109,7 +111,7 @@ class RegistrationStageLease:
         self._released = True
         if self._cross is not None:
             try:
-                self._cross.release()
+                self._cross.release(self._cross_handle)
             except OSError:
                 # A lost lock file must not stop the in-process gate from being
                 # returned; the cross-process layer re-creates it on next use.
@@ -135,24 +137,21 @@ class RegistrationStageLease:
 
 def mark_registration_rate_limited(retry_after_seconds: float = 300.0) -> float:
     """Pause new auth-flow admissions after an upstream HTTP 429."""
-    global _rate_limit_blocked_until
-    from ..transport.backoff import bounded_cooldown
+    from ..transport.backoff import mark_rate_limited
 
-    delay = bounded_cooldown(retry_after_seconds or 300.0)
-    with _rate_limit_lock:
-        _rate_limit_blocked_until = max(_rate_limit_blocked_until, time.time() + delay)
-        return _rate_limit_blocked_until
+    return mark_rate_limited(retry_after_seconds)
 
 
 def clear_registration_rate_limit() -> None:
-    global _rate_limit_blocked_until
-    with _rate_limit_lock:
-        _rate_limit_blocked_until = 0.0
+    from ..transport.backoff import clear_rate_limit
+
+    clear_rate_limit()
 
 
 def registration_rate_limit_remaining() -> float:
-    with _rate_limit_lock:
-        return max(0.0, _rate_limit_blocked_until - time.time())
+    from ..transport.backoff import rate_limit_remaining
+
+    return rate_limit_remaining()
 
 
 def _raise_if_registration_rate_limited(group: str) -> None:
@@ -194,15 +193,19 @@ def acquire_registration_stage(stage: str) -> RegistrationStageLease | None:
     gate = _gate_for(group)
     cross = _cross_gate_for(group)
     started = time.perf_counter()
-    gate.acquire()
+    if not gate.acquire(timeout=_LOCAL_GATE_TIMEOUT_SECONDS):
+        raise RuntimeError(
+            f"registration stage gate '{group}' stayed saturated locally for over {_LOCAL_GATE_TIMEOUT_SECONDS}s"
+        )
     try:
         _raise_if_registration_rate_limited(group)
     except Exception:  # broad-except: compat
         gate.release()
         raise
+    cross_handle = None
     if cross is not None:
         try:
-            cross.acquire(timeout=_CROSS_GATE_TIMEOUT_SECONDS)
+            cross_handle = cross.acquire(timeout=_CROSS_GATE_TIMEOUT_SECONDS)
         except GateTimeoutError as exc:
             gate.release()
             raise RuntimeError(
@@ -216,12 +219,13 @@ def acquire_registration_stage(stage: str) -> RegistrationStageLease | None:
             raise
     waited_ms = (time.perf_counter() - started) * 1000
     _record_transition(group, waited_ms)
-    return RegistrationStageLease(group, gate, cross, waited_ms)
+    return RegistrationStageLease(group, gate, cross, waited_ms, cross_handle)
 
 
 def registration_stage_metrics(reset: bool = False) -> dict[str, dict[str, float]]:
+    """Return a copy of cumulative stage-gate wait metrics (cleared when ``reset``)."""
     with _metrics_lock:
-        snapshot = json.loads(json.dumps(_metrics))
+        snapshot = copy.deepcopy(_metrics)
         if reset:
             _metrics.clear()
         return snapshot
@@ -258,7 +262,7 @@ def _gate_for(group: str) -> threading.BoundedSemaphore:
 
 
 def _cross_gate_for(group: str) -> CrossProcessSemaphore | None:
-    if not bool(_stage_concurrency_cfg().get("cross_process", True)):
+    if not coerce_flag(_stage_concurrency_cfg().get("cross_process", True), True):
         return None
     key = (group, _stage_cap(group))
     with _gate_lock:

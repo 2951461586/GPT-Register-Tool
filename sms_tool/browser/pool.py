@@ -22,8 +22,9 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, ClassVar
 
-from ..registration_drivers.base import BrowserRegistrationError
-from ..registration_drivers.external_sessions import create_browser_session
+# ``registration_drivers`` imports this pool (caller -> capability direction).
+# Keeping those imports function-local avoids module-level back-edges that made
+# `browser` and `registration_drivers` a mutual directory pair.
 
 try:  # Declared in requirements.txt; the watchdog stays advisory if an install is broken.
     import psutil as _psutil
@@ -167,9 +168,13 @@ class BrowserProcessPool:
         timeout_ms: int = 90_000,
         locale: str = "en-US",
         timezone_id: str = "America/New_York",
-        session_factory: Callable[..., Any] = create_browser_session,
+        session_factory: Callable[..., Any] | None = None,
         rss_sampler: Callable[[], float] | None = None,
     ) -> None:
+        if session_factory is None:
+            from ..registration_drivers.external_sessions import create_browser_session as default_session_factory
+
+            session_factory = default_session_factory
         self.pool_config = PoolConfig.from_config(config)
         self.rss_sampler = rss_sampler or _browser_footprint_mb
         self.driver = driver
@@ -207,24 +212,22 @@ class BrowserProcessPool:
         # (preserving per-account proxy isolation).
         self._residents: dict[int, Any] = {}
         self._resident_proxy: dict[int, str | None] = {}
-        # Per-account browser identity (profile_id etc.) the resident was
-        # launched with. Reuse must not silently drop it: a new attempt's
-        # profile_id exists to isolate failed attempts from stale auth pages,
-        # so an identity change forces a clean relaunch exactly like a proxy
-        # change does.
+        # Last launched per-account browser identity, recorded for diagnostics.
+        # Identity belongs to the renewed per-account context, not process relaunch.
         self._resident_identity: dict[int, Mapping[str, Any] | None] = {}
         self._log = logging.getLogger("browser_pool")
 
     def _close_resident(self, slot: Any, label: str) -> None:
         """Close and forget the resident browser for one slot (best effort)."""
-        old = self._residents.pop(slot.slot_id, None)
+        with self._lock:
+            old = self._residents.pop(slot.slot_id, None)
+            self._resident_proxy.pop(slot.slot_id, None)
+            self._resident_identity.pop(slot.slot_id, None)
         if old is not None:
             try:
                 old.close()
             except Exception as exc:
                 self._log.warning("resident close failed %s slot=%s: %s", label, slot.slot_id, exc)
-        self._resident_proxy.pop(slot.slot_id, None)
-        self._resident_identity.pop(slot.slot_id, None)
 
     def _launch_resident(
         self,
@@ -278,6 +281,8 @@ class BrowserProcessPool:
         and relaunched when it reaches ``max_uses_per_process``, errors (if
         ``recycle_on_error``), or the proxy changes.
         """
+        from ..registration_drivers.base import BrowserRegistrationError
+
         if self._closed:
             raise BrowserRegistrationError("browser_pool_closed")
 
@@ -288,20 +293,24 @@ class BrowserProcessPool:
                 f"no slot available within {_SLOT_TIMEOUT_SECONDS}s",
             )
 
+        if self._closed:
+            self._semaphore.release()
+            raise BrowserRegistrationError("browser_pool_closed")
+
         requested_proxy = session_overrides.get("proxy", self.proxy)
         slot = self._acquire_slot(requested_proxy)
         self._enforce_memory_cap(slot)
         requested_identity = session_overrides.get("browser_identity") or None
         try:
-            resident = self._residents.get(slot.slot_id)
-            relaunch = (
-                resident is None
-                or self._resident_proxy.get(slot.slot_id) != requested_proxy
-                or self._resident_identity.get(slot.slot_id) != requested_identity
-            )
+            with self._lock:
+                resident = self._residents.get(slot.slot_id)
+                resident_proxy = self._resident_proxy.get(slot.slot_id)
+            # Identity belongs to the per-account context (renewed below), not
+            # the browser process: relaunching on a new email defeats pooling.
+            relaunch = resident is None or resident_proxy != requested_proxy
             if relaunch:
                 # Tear down any prior resident before launching a fresh process
-                # (proxy/identity change or first use of this slot generation).
+                # (proxy change or first use of this slot generation).
                 self._close_resident(slot, "during relaunch")
                 resident = self._launch_resident(slot, session_overrides, requested_proxy, requested_identity)
             else:
@@ -348,11 +357,14 @@ class BrowserProcessPool:
         finally:
             slot.uses += 1
             slot.last_used = time.time()
-            resident = self._residents.get(slot.slot_id)
-            if slot.needs_recycle(self.pool_config.max_uses_per_process):
-                # Browser reached its use limit or was flagged failed: tear the
-                # process down fully so the next acquire relaunches clean.
-                self._close_resident(slot, "during recycle")
+            with self._lock:
+                resident = self._residents.get(slot.slot_id)
+                closed = self._closed
+            if closed or slot.needs_recycle(self.pool_config.max_uses_per_process):
+                # Browser reached its use limit, was flagged failed, or belongs
+                # to a closed pool: tear the process down fully so a closed pool
+                # never keeps residents alive.
+                self._close_resident(slot, "after pool close" if closed else "during recycle")
             elif resident is not None:
                 self._release_account_context(slot, resident)
             self._release_slot(slot)
@@ -375,6 +387,8 @@ class BrowserProcessPool:
 
             available = [slot for slot in self._slots if not slot.in_use]
             if not available:
+                from ..registration_drivers.base import BrowserRegistrationError
+
                 # The semaphore should make this unreachable, but retaining the
                 # guard prevents accidental resident sharing if callers misuse
                 # the pool or a future synchronization change races here.
@@ -482,20 +496,18 @@ class BrowserProcessPool:
             }
 
     def close(self) -> None:
-        """Mark the pool as closed and tear down every resident browser."""
+        """Mark the pool closed and close idle residents immediately.
+
+        Residents still checked out by another thread stay open until that
+        thread's ``session()`` exits (its ``finally`` sees ``_closed`` and closes
+        the resident), so closing/rebuilding a shared pool never kills a live
+        registration mid-flight.
+        """
         with self._lock:
             self._closed = True
-            residents = list(self._residents.values())
-            self._residents.clear()
-            self._resident_proxy.clear()
-            self._resident_identity.clear()
-            for slot in self._slots:
-                slot.in_use = False
-        for resident in residents:
-            try:
-                resident.close()
-            except Exception as exc:
-                self._log.warning("resident close failed during pool close: %s", exc)
+            idle_slots = [slot for slot in self._slots if not slot.in_use]
+        for slot in idle_slots:
+            self._close_resident(slot, "during pool close")
 
 
 __all__ = [

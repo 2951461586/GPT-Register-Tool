@@ -131,6 +131,7 @@ def bootstrap(workflow: RegistrationWorkflow) -> None:
     s.resume_checkpoint = (
         registration_checkpoint.load_resumable_checkpoint(workflow.persistence, s.username, workflow.config) or {}
     )
+    s.resume_checkpoint_loaded = True
     if not s.resume_checkpoint:
         workflow._persist_checkpoint("mailbox_ready")
     s.mailbox_service = _mailbox_service.MailboxService.create(config)

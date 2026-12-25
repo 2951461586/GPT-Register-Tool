@@ -16,7 +16,11 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
-_SKIPPED_PROVIDERS = frozenset({"camoucat"})
+# ``browser302`` ships C++ native fingerprint patches and 0 Runtime.enable:
+# layering JS ``playwright-stealth`` hooks (and context+page double injection)
+# on top adds JS wrapper surfaces and costs ~1s per session. A/B re-enable via
+# ``registration.drivers.browser302.playwright_stealth: true``.
+_SKIPPED_PROVIDERS = frozenset({"camoucat", "browser302"})
 
 
 def build_playwright_stealth(*, label: str = "browser", provider_prefix: str = "playwright") -> Any | None:

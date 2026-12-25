@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import os
 import random
 import shutil
+import threading
 import time
 import warnings
+from pathlib import Path
 from typing import Any, Callable, Mapping
 from urllib.parse import unquote, urljoin, urlsplit
 
@@ -20,7 +23,9 @@ from ...proxy.entry import normalize_proxy_url
 from ..base import BrowserRegistrationError
 from ..browser_flow.decisions import DEFAULT_VIEWPORT_HEIGHT, DEFAULT_VIEWPORT_WIDTH
 from ..browser_session import PlaywrightBrowserSession
+from ..data_saver import BrowserDataSaverConfig
 from ..stealth import apply_playwright_stealth
+from .profiles import runtime_dir
 from ..platform_patches import camoucat_launch_env
 
 logger = logging.getLogger(__name__)
@@ -796,6 +801,13 @@ class RoxyBrowserSession(ConnectedPlaywrightSession):
         self.user_id = ""
 
 
+_B302_DELETE_TIMEOUT_SECONDS = 6.0
+_B302_PENDING_RETRY_TIMEOUT_SECONDS = 4.0
+_B302_PENDING_MAX = 32
+_B302_PENDING_LOCK = threading.Lock()
+_B302_HUMANIZE_MODES = frozenset({"guard", "turbo"})
+
+
 class Browser302BrowserSession(ConnectedPlaywrightSession):
     """Browser302 cloud Chromium container connected over Stealth CDP.
 
@@ -810,7 +822,17 @@ class Browser302BrowserSession(ConnectedPlaywrightSession):
     renew_account_context = None  # type: ignore[assignment]
 
     def __init__(self, *, config: Mapping[str, Any], **kwargs: Any) -> None:
-        super().__init__(data_saver_config=config, **kwargs)
+        # Light page-level filter (image/media only) defaults ON for browser302,
+        # with route.fetch static cache OFF by default (cold cache route.fetch was
+        # slower and caused in-flight TargetClosedError on close). Explicit
+        # browser_data_saver.enabled / asset_cache_enabled / BROWSER_DATA_SAVER wins.
+        super().__init__(
+            data_saver_config=BrowserDataSaverConfig.from_config(
+                config, default_enabled=True, default_asset_cache=False
+            ),
+            **kwargs,
+        )
+        self._config = config
         self.driver_config = _driver_config(config, "browser302")
         self._persistent = False
         self.api_base = ""
@@ -847,9 +869,15 @@ class Browser302BrowserSession(ConnectedPlaywrightSession):
         else:
             create_payload["proxy"] = proxy_mode
         # humanize_mode is opt-in: "guard" pauses on password/payment actions
-        # until someone approves via ownerTakeoverUrl.
+        # until someone approves via ownerTakeoverUrl. Reject typos instead of
+        # forwarding unknown strings silently.
         if humanize_mode and humanize_mode != "off":
-            create_payload["humanize"] = humanize_mode
+            if humanize_mode in _B302_HUMANIZE_MODES:
+                create_payload["humanize"] = humanize_mode
+            else:
+                logger.warning(
+                    "Browser302 invalid humanize_mode %r ignored (allowed: guard, turbo, off)", humanize_mode
+                )
         locale = str(self.driver_config.get("locale") or self.locale or "").strip()
         timezone_id = str(self.driver_config.get("timezone") or self.timezone_id or "").strip()
         if locale:
@@ -896,11 +924,100 @@ class Browser302BrowserSession(ConnectedPlaywrightSession):
             )
         return cdp_url
 
+    def _adopt_browser(self, browser: Any) -> None:
+        super()._adopt_browser(browser)
+        # Browser302 skips JS stealth by default (_SKIPPED_PROVIDERS). A/B re-enable
+        # via registration.drivers.browser302.playwright_stealth: true.
+        if (
+            self.driver_config.get("playwright_stealth") is True
+            and self.stealth_status.get("reason") == "skipped_for_provider"
+        ):
+            self.stealth_status = apply_playwright_stealth(
+                self.context,
+                self.page,
+                label="browser302-a-b",
+                provider_prefix="browser302_opt_in",
+            )
+
+    def _pending_queue_path(self) -> Path:
+        return runtime_dir(self._config) / "browser302_pending_deletes.json"
+
+    def _read_pending_deletes(self) -> list[dict[str, str]]:
+        try:
+            raw = json.loads(self._pending_queue_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return []
+        if not isinstance(raw, list):
+            return []
+        return [
+            {"api_base": str(item["api_base"]), "session_id": str(item["session_id"])}
+            for item in raw
+            if isinstance(item, Mapping) and item.get("api_base") and item.get("session_id")
+        ]
+
+    def _write_pending_deletes(self, items: list[dict[str, str]]) -> None:
+        path = self._pending_queue_path()
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        with contextlib.suppress(OSError):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(items, ensure_ascii=True), encoding="utf-8")
+            tmp.replace(path)
+
+    def _record_pending_delete(self, api_base: str, session_id: str) -> None:
+        # Store only non-secret identifiers; never persist api_key or proxy URLs.
+        with _B302_PENDING_LOCK:
+            items = [
+                item
+                for item in self._read_pending_deletes()
+                if not (item["api_base"] == api_base and item["session_id"] == session_id)
+            ]
+            items.append({"api_base": api_base, "session_id": session_id})
+            self._write_pending_deletes(items[-_B302_PENDING_MAX:])
+
+    def _delete_session_request(self, api_base: str, session_id: str, timeout_seconds: float) -> tuple[bool, str]:
+        delete_flag = "1" if bool(self.driver_config.get("delete_session_after_run", True)) else "0"
+        try:
+            resp = curl_requests.request(  # pyright: ignore[reportArgumentType]
+                "DELETE",
+                f"{api_base}/api/v1/sessions/{session_id}?delete={delete_flag}",
+                headers=self._headers(),
+                timeout=timeout_seconds,
+            )
+            status = int(resp.status_code or 0)
+            if status < 400 or status == 404:
+                return True, "ok"
+            return False, f"http_{status}"
+        except (curl_requests.RequestsError, OSError, RuntimeError, ValueError) as exc:
+            return False, type(exc).__name__
+
+    def _retry_pending_deletes(self, limit: int = 2) -> None:
+        """Best-effort retry of at most ``limit`` stale DELETEs for this API host."""
+        with _B302_PENDING_LOCK:
+            pending = [item for item in self._read_pending_deletes() if item["api_base"] == self.api_base][
+                : max(0, int(limit))
+            ]
+        if not pending:
+            return
+        done: set[tuple[str, str]] = set()
+        for item in pending:
+            ok, _detail = self._delete_session_request(
+                item["api_base"], item["session_id"], _B302_PENDING_RETRY_TIMEOUT_SECONDS
+            )
+            if ok:
+                done.add((item["api_base"], item["session_id"]))
+        if done:
+            with _B302_PENDING_LOCK:
+                remaining = [
+                    item for item in self._read_pending_deletes() if (item["api_base"], item["session_id"]) not in done
+                ]
+                self._write_pending_deletes(remaining)
+
     def __enter__(self):
         from playwright.sync_api import Error as PlaywrightError
 
         self.api_base = str(self.driver_config.get("api_base") or "https://app.browser302.com").rstrip("/")
         self.api_key = _require(self.driver_config.get("api_key"), "browser302_api_key_missing")
+        self._retry_pending_deletes()
         cdp_url = self._create_cloud_session(self._build_create_payload())
         try:
             self._start_playwright()
@@ -927,16 +1044,7 @@ class Browser302BrowserSession(ConnectedPlaywrightSession):
         self.session_id = ""
         if not session_id or not self.api_base or not self.api_key or keep_open:
             return
-        delete_flag = "1" if bool(self.driver_config.get("delete_session_after_run", True)) else "0"
-        try:
-            resp = curl_requests.request(  # pyright: ignore[reportArgumentType]
-                "DELETE",
-                f"{self.api_base}/api/v1/sessions/{session_id}?delete={delete_flag}",
-                headers=self._headers(),
-                timeout=12,
-            )
-            status = int(resp.status_code or 0)
-            if status >= 400:
-                logger.warning("Browser302 cloud session delete failed (%s): http_%s", session_id, status)
-        except (curl_requests.RequestsError, OSError, RuntimeError, ValueError) as exc:
-            logger.warning("Browser302 cloud session delete failed (%s): %s", session_id, type(exc).__name__)
+        ok, detail = self._delete_session_request(self.api_base, session_id, _B302_DELETE_TIMEOUT_SECONDS)
+        if not ok:
+            logger.warning("Browser302 cloud session delete failed (%s): %s", session_id, detail)
+            self._record_pending_delete(self.api_base, session_id)

@@ -8,6 +8,7 @@ apart from proxy preflight and top-level batch orchestration.
 from __future__ import annotations
 
 import logging
+import sqlite3
 import threading
 from collections.abc import Mapping
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait as futures_wait
@@ -32,6 +33,7 @@ from ..kernel.failure_registry import (
 from ..kernel.sanitizer import account_reference, mask_account, sanitize_text as sanitize_text
 from ..observability.diagnostics import safe_print
 from ..sentinel.runner import SentinelRunnerError, check_node_runner_readiness
+from .flags import coerce_flag
 from .policy import registration_retry_decision
 from .protocol_helpers import protocol_batch_proxy_bridge_scope
 from .retry_guard import RegistrationRetryGuard
@@ -294,14 +296,7 @@ def _resolve_batch_workers_and_breaker(
         breaker_threshold = max(1, int(registration_cfg.get("batch_circuit_breaker_threshold") or 3))
     except (TypeError, ValueError):
         breaker_threshold = 3
-    breaker_enabled = registration_cfg.get("batch_circuit_breaker_enabled", True) not in (
-        False,
-        0,
-        "0",
-        "false",
-        "False",
-        "no",
-    )
+    breaker_enabled = coerce_flag(registration_cfg.get("batch_circuit_breaker_enabled", True), True)
     try:
         mailbox_no_code_threshold = max(
             0, int(registration_cfg.get("batch_mailbox_no_code_threshold", DEFAULT_MAILBOX_NO_CODE_THRESHOLD))
@@ -474,6 +469,16 @@ def _evaluate_batch_attempt_verdict(
     return False, result
 
 
+def _account_timing_ms(result: Mapping[str, Any]) -> int:
+    timing = result.get("timing")
+    if isinstance(timing, Mapping):
+        try:
+            return max(0, int(round(float(timing.get("total_seconds") or 0.0) * 1000)))
+        except (TypeError, ValueError):
+            return 0
+    return 0
+
+
 def _emit_account_completion_events(
     emit_event: Any,
     *,
@@ -495,6 +500,9 @@ def _emit_account_completion_events(
                     "stage": "account_completed",
                     "status": "success" if result.get("success") else "failed",
                     "attempt": int(result.get("registration_attempts") or 0),
+                    "email_masked": mask_account(str(result.get("email") or "")),
+                    "detail": str(result.get("error") or "")[:120],
+                    "duration_ms": _account_timing_ms(result),
                 }
             )
             emit_event(
@@ -520,6 +528,46 @@ def _emit_account_completion_events(
         on_result(index, result)
     except Exception as exc:
         safe_print(f"[!] Result callback failed for account {index + 1}: {type(exc).__name__}; batch continues.")
+
+
+# Successful-attempt leases are held until on_result has persisted the account
+# (session JSON + AT + TOTP secret). Failed attempts release immediately.
+_DEFERRED_LEASES_LOCK = threading.Lock()
+_DEFERRED_SUCCESS_LEASES: dict[str, list[tuple[Any, Any, dict[str, Any], str | None]]] = {}
+
+
+def defer_success_lease_release(
+    batch_id: str,
+    release_fn: Any,
+    lease: dict[str, Any],
+    result: dict[str, Any],
+    worker_proxy: str | None,
+) -> None:
+    key = str(batch_id or "")
+    with _DEFERRED_LEASES_LOCK:
+        _DEFERRED_SUCCESS_LEASES.setdefault(key, []).append((release_fn, lease, result, worker_proxy))
+
+
+def drain_deferred_leases(batch_id: str, only_result: Any = None) -> None:
+    key = str(batch_id or "")
+    with _DEFERRED_LEASES_LOCK:
+        items = _DEFERRED_SUCCESS_LEASES.get(key, [])
+        if only_result is None:
+            keep: list = []
+            release_items = items
+            _DEFERRED_SUCCESS_LEASES.pop(key, None)
+        else:
+            release_items = [it for it in items if it[2] is only_result]
+            keep = [it for it in items if it[2] is not only_result]
+            if keep:
+                _DEFERRED_SUCCESS_LEASES[key] = keep
+            else:
+                _DEFERRED_SUCCESS_LEASES.pop(key, None)
+    for release_fn, lease, res, worker_proxy in release_items:
+        try:
+            release_fn(lease, res, worker_proxy)
+        except (sqlite3.Error, OSError, RuntimeError, ValueError, TypeError) as exc:
+            logging.getLogger(__name__).debug("deferred lease release failed: %s", exc)
 
 
 def _close_batch_browser_pool(registration_driver: str) -> None:
@@ -577,6 +625,7 @@ def _dispatch_batch_execution(
                 _emit_batch_completed(len(results))
                 return results
             finally:
+                drain_deferred_leases(batch_id)
                 if prewarm_executor is not None:
                     prewarm_executor.shutdown(wait=True)
                 _close_batch_browser_pool(registration_driver)
@@ -599,6 +648,7 @@ def _dispatch_batch_execution(
                 _emit_batch_completed(len(pulse_results))
                 return pulse_results
             finally:
+                drain_deferred_leases(batch_id)
                 if prewarm_executor is not None:
                     prewarm_executor.shutdown(wait=True)
                 _close_batch_browser_pool(registration_driver)
@@ -619,6 +669,7 @@ def _dispatch_batch_execution(
             _emit_batch_completed(len(results))
             return results
         finally:
+            drain_deferred_leases(batch_id)
             if prewarm_executor is not None:
                 prewarm_executor.shutdown(wait=True)
             _close_batch_browser_pool(registration_driver)

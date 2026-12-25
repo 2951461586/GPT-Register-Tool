@@ -1,4 +1,5 @@
 using System.Text.Json;
+using SmsWorkbench.Localization;
 
 namespace SmsWorkbench.Tests;
 
@@ -157,15 +158,179 @@ public class BackendLogPresenterTests
         Assert.Equal("timeout", BackendLogPresenter.FormatLine("................... timeout"));
     }
 
-    [Theory]
-    [InlineData("[*] Account 3/50 user@example.com: registered")]
-    [InlineData("[!] Registration failed for user@example.com: browser_email_verification_stuck")]
-    public void StagedPrintsPassThroughUnchanged(string raw)
+    [Fact]
+    public void KnownPythonSummariesFollowUiLanguageInsteadOfPassingEnglishThroughInZhUi()
     {
-        Assert.Equal(raw, BackendLogPresenter.FormatLine(raw));
+        try
+        {
+            Loc.Instance.SetLanguage(AppLanguage.Zh);
+            Assert.Equal("[*] 账号 3/50 user@example.com：注册成功", BackendLogPresenter.FormatLine("[*] Account 3/50 user@example.com: registered"));
+            Assert.Equal("[!] 账号 user@example.com 注册失败：browser_email_verification_stuck", BackendLogPresenter.FormatLine("[!] Registration failed for user@example.com: browser_email_verification_stuck"));
+        }
+        finally
+        {
+            Loc.Instance.SetLanguage(AppLanguage.Zh);
+        }
     }
 
     // ── Structured progress events → panel stage lines ──────────────────
+
+    [Fact]
+    public void RegistrationStageLabels_AllHaveEnglishTranslations()
+    {
+        try
+        {
+            Loc.Instance.SetLanguage(AppLanguage.En);
+            foreach (string key in BackendLogPresenter.RegistrationStageKeys.Values)
+            {
+                string translated = Loc.T(key);
+                Assert.False(string.IsNullOrWhiteSpace(translated));
+                Assert.NotEqual(key, translated);
+            }
+        }
+        finally
+        {
+            Loc.Instance.SetLanguage(AppLanguage.Zh);
+        }
+    }
+
+    [Fact]
+    public void PromotionProxyAttempt_RendersBilinguallyWithoutChineseInEnglishUi()
+    {
+        var evt = new BackendProgressEvent("account_promotion", "run-1", "a@outlook.com", "", "proxy_attempt", "running", "代理 2/3", Total: 1);
+        try
+        {
+            Loc.Instance.SetLanguage(AppLanguage.Zh);
+            Assert.Equal("优惠检测 · a@outlook.com · 正在尝试代理 2/3", BackendLogPresenter.ProgressEventLine(evt));
+            Loc.Instance.SetLanguage(AppLanguage.En);
+            string? en = BackendLogPresenter.ProgressEventLine(evt);
+            Assert.Equal("Promotion · a@outlook.com · Trying proxy 2/3", en);
+            Assert.DoesNotContain("代理", en!);
+        }
+        finally
+        {
+            Loc.Instance.SetLanguage(AppLanguage.Zh);
+        }
+    }
+
+    [Fact]
+    public void RegistrationEvents_RenderBilingualStageLinesWithMaskedEmailAndDuration()
+    {
+        var evt = new BackendProgressEvent(
+            "registration", "run-1", "hash123", "", "auth_flow", "running", "",
+            AccountLabel: "je***@outlook.com", PreviousStage: "browser_email_fill", PreviousStageDurationMs: 3200);
+        try
+        {
+            Loc.Instance.SetLanguage(AppLanguage.Zh);
+            Assert.Equal("注册 · je***@outlook.com · 授权登录流（上步 3.2s）", BackendLogPresenter.ProgressEventLine(evt));
+
+            Loc.Instance.SetLanguage(AppLanguage.En);
+            string? en = BackendLogPresenter.ProgressEventLine(evt);
+            Assert.Equal("Reg · je***@outlook.com · Auth flow (prev 3.2s)", en);
+            Assert.DoesNotContain("注册", en!);
+            Assert.DoesNotContain("授权", en);
+        }
+        finally
+        {
+            Loc.Instance.SetLanguage(AppLanguage.Zh);
+        }
+    }
+
+    [Fact]
+    public void RegistrationPost2FaSplitStages_RenderBilingually()
+    {
+        var cases = new (string Stage, string Zh, string En)[]
+        {
+            ("twofa_relogin_nav", "注册 · a***@outlook.com · 2FA 后打开重登页面", "Reg · a***@outlook.com · Opening post-2FA login page"),
+            ("twofa_relogin_email_fill", "注册 · a***@outlook.com · 2FA 后填写重登邮箱", "Reg · a***@outlook.com · Submitting relogin email"),
+            ("twofa_relogin_email_wait", "注册 · a***@outlook.com · 2FA 后等待邮箱提交响应", "Reg · a***@outlook.com · Waiting for email submit response"),
+        };
+        try
+        {
+            foreach (var (stage, zh, en) in cases)
+            {
+                var evt = new BackendProgressEvent("registration", "run-1", "h", "", stage, "running", "", AccountLabel: "a***@outlook.com");
+                Loc.Instance.SetLanguage(AppLanguage.Zh);
+                Assert.Equal(zh, BackendLogPresenter.ProgressEventLine(evt));
+                Loc.Instance.SetLanguage(AppLanguage.En);
+                Assert.Equal(en, BackendLogPresenter.ProgressEventLine(evt));
+            }
+        }
+        finally
+        {
+            Loc.Instance.SetLanguage(AppLanguage.Zh);
+        }
+    }
+
+    [Fact]
+    public void RegistrationAccountCompletedAndBatchCompleted_AreBilingual()
+    {
+        var ok = new BackendProgressEvent(
+            "registration", "run-1", "hash", "", "account_completed", "success", "",
+            DurationMs: 214000, AccountLabel: "a***@outlook.com");
+        var failed = new BackendProgressEvent(
+            "registration", "run-1", "hash2", "", "account_completed", "failed", "browser_email_verification_stuck",
+            AccountLabel: "b***@outlook.com", FailureClass: "auth_state");
+        var batchEnd = new BackendProgressEvent("registration", "run-1", "", "", "batch_completed", "completed", "", Total: 3);
+        try
+        {
+            Loc.Instance.SetLanguage(AppLanguage.Zh);
+            Assert.Equal("注册 · a***@outlook.com · 成功（耗时 214s）", BackendLogPresenter.ProgressEventLine(ok));
+            Assert.Equal("注册 · b***@outlook.com · 失败：browser_email_verification_stuck", BackendLogPresenter.ProgressEventLine(failed));
+            Assert.Equal("── 批量注册结束 · 共 3 个账号 ──", BackendLogPresenter.ProgressEventLine(batchEnd));
+
+            Loc.Instance.SetLanguage(AppLanguage.En);
+            Assert.Equal("Reg · a***@outlook.com · Success (214s)", BackendLogPresenter.ProgressEventLine(ok));
+            Assert.Equal("Reg · b***@outlook.com · Failed: browser_email_verification_stuck", BackendLogPresenter.ProgressEventLine(failed));
+            Assert.Equal("── Batch registration finished · 3 accounts ──", BackendLogPresenter.ProgressEventLine(batchEnd));
+            Assert.Equal("=========== Startup: Task1 ==========", BackendLogPresenter.TaskStartLine("Task1"));
+        }
+        finally
+        {
+            Loc.Instance.SetLanguage(AppLanguage.Zh);
+        }
+    }
+
+    [Fact]
+    public void StructuredEventsActive_SuppressesLegacyTickHeadersAndTimingTablesOnly()
+    {
+        var folder = new BackendLogFolder { StructuredEventsActive = true };
+        Assert.Empty(folder.Feed("[2-Auth flow]"));
+        Assert.Empty(folder.Feed("Account 2/3"));
+        Assert.Empty(folder.Feed("Step                                      Time (s)"));
+        Assert.Empty(folder.Feed("2-Auth flow                                 12.34"));
+        Assert.Empty(folder.Feed("TOTAL                                       45.67"));
+        Assert.NotNull(folder.Feed(" timeout").Count == 1 ? "timeout" : null);
+
+        var shown = folder.Feed("[Error] registration_preflight_failed:no_healthy_route");
+        Assert.Single(shown);
+        Assert.Contains("[Error]", shown[0]);
+
+        // Default (non-event mode) keeps legacy bracketed markers and Account headers.
+        var legacy = new BackendLogFolder();
+        Assert.Single(legacy.Feed("[2-Auth flow]"));
+        Assert.Single(legacy.Feed("Account 2/3"));
+    }
+
+    [Fact]
+    public void KnownPythonSummaries_RenderInUiLanguage()
+    {
+        try
+        {
+            Loc.Instance.SetLanguage(AppLanguage.Zh);
+            Assert.Equal("[!] 2FA 后新令牌刷新失败（twofa_refresh_otp_timeout），已保留 2FA 前令牌", BackendLogPresenter.FormatLine("[!] Post-2FA token refresh failed (twofa_refresh_otp_timeout); kept pre-2FA AT"));
+            Assert.Equal("[*] 账号 1/3 a***@outlook.com：注册成功", BackendLogPresenter.FormatLine("[*] Account 1/3 a***@outlook.com: registered"));
+            Assert.Equal("[*] 完成：3/3 注册成功，已保存 3 个会话文件", BackendLogPresenter.FormatLine("[*] Done. 3/3 registered successfully, 3 session file(s) saved."));
+
+            Loc.Instance.SetLanguage(AppLanguage.En);
+            Assert.Equal("[*] Account 1/3 a***@outlook.com: registered", BackendLogPresenter.FormatLine("[*] Account 1/3 a***@outlook.com: registered"));
+            Assert.Equal("[*] Done: 3/3 registered, 3 session file(s) saved", BackendLogPresenter.FormatLine("[*] Done. 3/3 registered successfully, 3 session file(s) saved."));
+        }
+        finally
+        {
+            Loc.Instance.SetLanguage(AppLanguage.Zh);
+        }
+    }
 
     private static BackendProgressEvent ScanEvent(
         string domain, string stage, string status = "running", int total = 0, string detail = "")
@@ -327,7 +492,7 @@ public class BackendLogPresenterTests
 
         Assert.Equal(2, lines.Count);
         Assert.Contains("折叠", lines[0]);
-        Assert.Equal("[*] Account 1/50 user@example.com: registered", lines[1]);
+        Assert.Equal("[*] 账号 1/50 user@example.com：注册成功", lines[1]);
     }
 
     [Theory]

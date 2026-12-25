@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
 from ..config import CFG
-from .auth_headers import auth_impersonate
+from .auth_headers import auth_impersonate, openai_auth_headers
 from .http_client import request_with_retry
 from ..observability.operator_output import emit
 from . import endpoints
@@ -528,6 +528,109 @@ _cookie_presence = cookie_presence
 
 
 # ── email OTP validation ──────────────────────────────────────────────────────
+
+
+def validate_email_otp(
+    session,
+    auth_base: str,
+    base_headers: dict,
+    code: str,
+    sentinel_data=None,
+    use_sentinel: bool = True,
+    flow_invocation_id: str = "",
+    document_navigation_id: str = "",
+):
+    """Validate an email OTP code against primary + fallback endpoints.
+
+    Single wire owner shared by ``registration.account_creation`` and
+    ``auth_flow`` (which imports it through ``auth_flow.deps``) so the two lanes
+    no longer maintain two OTP-validate implementations or a cross-package
+    back-edge. Returns ``(ok: bool, body: dict)``.
+    """
+    # Function-local: ``transport`` (layer 5) must not import ``codex`` (layer 3)
+    # at module level, and cached sentinel is only needed when ``use_sentinel``
+    # and no explicit ``sentinel_data`` is supplied.
+    from ..codex.sentinel import load_cached_sentinel, with_sentinel
+
+    primary_endpoint = "/api/accounts/email-otp/validate"
+    fallback_endpoints = [
+        "/api/accounts/email-verification/validate",
+        "/api/accounts/email-verification/verify",
+        "/api/accounts/verify-email",
+    ]
+    did = str((base_headers or {}).get("oai-device-id") or (base_headers or {}).get("Oai-Device-Id") or "").strip()
+    extra = {"content-type": "application/json"}
+    if document_navigation_id:
+        extra["x-openai-document-navigation-id"] = str(document_navigation_id)
+    cleaned_base = {
+        k: v
+        for k, v in (base_headers or {}).items()
+        if str(k).strip().lower() not in {"oai-device-id", "oai-session-id"}
+    }
+    validate_headers = {
+        **cleaned_base,
+        **openai_auth_headers(
+            did,
+            referer=f"{auth_base}/email-verification",
+            origin=auth_base,
+            flow_invocation_id=str(flow_invocation_id or ""),
+            extra=extra,
+        ),
+    }
+    if use_sentinel:
+        sentinel = sentinel_data or load_cached_sentinel()
+        validate_headers = with_sentinel(validate_headers, sentinel)
+    url = absolute_url(auth_base, primary_endpoint)
+    r = request_with_retry(
+        session,
+        "post",
+        url,
+        label=f"Email OTP validate {primary_endpoint}",
+        json={"code": code},
+        headers=validate_headers,
+        impersonate=auth_impersonate(),
+    )
+    body = json_or_raw(r)
+    if r.status_code == 200:
+        emit(_LOGGER, "  Email OTP validate: %s %s", primary_endpoint, r.status_code)
+        return True, body
+    last_error = {"endpoint": primary_endpoint, "status": r.status_code, "body": body}
+    emit(
+        _LOGGER,
+        "  Email OTP validate: %s %s %s",
+        primary_endpoint,
+        r.status_code,
+        json.dumps(body, ensure_ascii=False, default=str)[:200],
+    )
+    if r.status_code in (404, 405):
+        for endpoint in fallback_endpoints:
+            url = absolute_url(auth_base, endpoint)
+            for payload in ({"code": code}, {"otp": code}):
+                r = request_with_retry(
+                    session,
+                    "post",
+                    url,
+                    label=f"Email OTP validate {endpoint}",
+                    json=payload,
+                    headers=validate_headers,
+                    impersonate=auth_impersonate(),
+                )
+                body = json_or_raw(r)
+                if r.status_code == 200:
+                    emit(_LOGGER, "  Email OTP validate: %s %s", endpoint, r.status_code)
+                    return True, body
+                if r.status_code not in (404, 405):
+                    last_error = {"endpoint": endpoint, "status": r.status_code, "body": body}
+                    emit(
+                        _LOGGER,
+                        "  Email OTP validate failed: %s %s %s",
+                        endpoint,
+                        r.status_code,
+                        json.dumps(body, ensure_ascii=False, default=str)[:200],
+                    )
+                    break
+                last_error = {"endpoint": endpoint, "status": r.status_code, "body": body}
+    return False, last_error
 
 
 def _validate_email_otp(

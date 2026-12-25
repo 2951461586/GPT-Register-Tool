@@ -53,16 +53,22 @@ DEFAULT_BOOTSTRAP_CONFIG: dict[str, Any] = {
 
 _GET_SCRIPT = """
 async ([url, headers]) => {
+    // page.evaluate is not bounded by Playwright's default timeout: abort stalled fetches.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
     try {
         const r = await fetch(url, {
             method: "GET",
             headers: headers || {},
             credentials: "include",
+            signal: controller.signal,
         });
         const text = await r.text().catch(() => "");
         return {status: r.status, ok: r.ok, body: text.slice(0, 200)};
     } catch (e) {
         return {status: 0, ok: false, error: String(e)};
+    } finally {
+        clearTimeout(timer);
     }
 }
 """

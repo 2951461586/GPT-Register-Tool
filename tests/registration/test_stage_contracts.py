@@ -95,7 +95,9 @@ def test_inputs_and_outputs_are_frozen_dataclass_snapshots():
 
 def test_runner_records_the_stage_io_around_the_handler():
     runtime = RegistrationRuntimeState(username="before@example.test")
-    runner = RegistrationStageRunner(runtime, RegistrationStateMachine(lambda *_: None), runtime=runtime)
+    runner = RegistrationStageRunner(
+        runtime, RegistrationStateMachine(lambda *_: None), runtime=runtime, record_stage_io=True
+    )
     calls: list[str] = []
 
     def handler() -> None:

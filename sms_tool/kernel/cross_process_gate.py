@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -59,14 +60,19 @@ class CrossProcessSemaphore:
         self.limit = max(1, int(limit))
         self.gate_dir = Path(base_dir) / "gates" / _safe_name(self.name)
         self.gate_dir.mkdir(parents=True, exist_ok=True)
-        self._local_lock = __import__("threading").RLock()
+        self._local_lock = threading.RLock()
         self._handles: list = []
+        self._ctx_local = threading.local()
 
     def _slot_path(self, slot: int) -> Path:
         return self.gate_dir / f"slot-{slot}.lock"
 
-    def acquire(self, timeout: float = 600.0, *, poll_interval: float = 0.1) -> None:
-        """Block until a slot is free, up to ``timeout`` seconds."""
+    def acquire(self, timeout: float = 600.0, *, poll_interval: float = 0.1):
+        """Block until a slot is free, up to ``timeout`` seconds, and return its handle.
+
+        Callers sharing one instance across threads must pass this exact handle
+        back to ``release(handle)`` so one thread never unlocks another's slot.
+        """
         deadline = time.monotonic() + max(0.0, float(timeout))
         while True:
             with self._local_lock:
@@ -76,7 +82,7 @@ class CrossProcessSemaphore:
                     handle = self._try_acquire_any_slot()
                     if handle is not None:
                         self._handles.append(handle)
-                        return
+                        return handle
             if time.monotonic() >= deadline:
                 raise GateTimeoutError(f"cross-process gate '{self.name}' did not free a slot within {timeout}s")
             time.sleep(poll_interval)
@@ -85,7 +91,7 @@ class CrossProcessSemaphore:
         for slot in range(self.limit):
             path = self._slot_path(slot)
             try:
-                handle = open(path, "a+b")
+                handle = open(path, "ab+")
             except OSError:
                 # The gate directory can disappear underneath a waiter: the
                 # owner calls ``discard()`` after releasing.  Without this
@@ -96,7 +102,7 @@ class CrossProcessSemaphore:
                 except OSError:
                     continue
                 try:
-                    handle = open(path, "a+b")
+                    handle = open(path, "ab+")
                 except OSError:
                     continue
             try:
@@ -107,11 +113,19 @@ class CrossProcessSemaphore:
             return handle
         return None
 
-    def release(self) -> None:
+    def release(self, handle=None) -> None:
         with self._local_lock:
-            if not self._handles:
-                return
-            handle = self._handles.pop()
+            if handle is None:
+                if not self._handles:
+                    return
+                handle = self._handles.pop()
+            else:
+                try:
+                    self._handles.remove(handle)
+                except ValueError:
+                    # Not held by this gate (or already released): never touch
+                    # another holder's file handle.
+                    return
             try:
                 _unlock_byte(handle)
             finally:
@@ -153,11 +167,16 @@ class CrossProcessSemaphore:
             self.gate_dir.rmdir()
 
     def __enter__(self) -> "CrossProcessSemaphore":
-        self.acquire()
+        handle = self.acquire()
+        stack = getattr(self._ctx_local, "stack", None)
+        if stack is None:
+            stack = self._ctx_local.stack = []
+        stack.append(handle)
         return self
 
     def __exit__(self, *exc_info) -> None:
-        self.release()
+        stack = getattr(self._ctx_local, "stack", None)
+        self.release(stack.pop() if stack else None)
 
 
 def _safe_name(name: str) -> str:
@@ -175,8 +194,15 @@ def cross_process_write_lock(lock_path: str | Path, *, timeout: float = 30.0, po
     acquire the lock in time (never silently proceeds with a torn write).
     """
     lock_path = Path(lock_path)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    handle = open(lock_path, "a+b")
+    try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(lock_path, "ab+")
+    except OSError as exc:
+        # GateTimeoutError subclasses OSError, so existing ``except OSError``
+        # callers still catch lock-file creation/open failures.
+        raise GateTimeoutError(
+            f"cross-process write lock {lock_path} file cannot be opened ({type(exc).__name__})"
+        ) from exc
     deadline = time.monotonic() + max(0.0, float(timeout))
     acquired = False
     try:

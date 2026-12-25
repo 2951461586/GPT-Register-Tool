@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+from sms_tool.registration_drivers.base import BrowserRegistrationError
 from sms_tool.registration_drivers.browser_flow import orchestrator, session as session_mod
 
 
@@ -251,3 +252,324 @@ def test_apply_post_totp_token_refresh_falls_back_without_reading_closed_cookies
             timeout=60,
         )
     assert at == "old-at" and ch == "" and "twofa_post_token_refresh_failed" in warn
+
+
+def test_post_totp_otp_resends_and_recovers_after_first_round_timeout():
+    kw = _relogin_kwargs()
+    # Round 0 poll -> None (triggers resend), resend + round 1 poll -> code.
+    with (
+        patch.object(orchestrator, "_goto_with_retry"),
+        patch.object(orchestrator.form_steps, "_maybe_accept_cookies"),
+        patch.object(orchestrator.form_steps, "_fill_email"),
+        patch.object(orchestrator.page_state, "_manual_challenge", return_value=False),
+        patch.object(orchestrator.page_state, "_wait_for_registration_state", return_value="otp"),
+        patch.object(orchestrator.flow_steps, "_poll_browser_otp", side_effect=[None, "654321"]) as poll,
+        patch.object(orchestrator, "_try_restart_or_resend_otp", return_value=(kw["page"], True)) as resend,
+        patch.object(orchestrator.form_steps, "_fill_otp"),
+        patch.object(orchestrator, "_is_totp_challenge", return_value=False),
+        patch.object(orchestrator, "_wait_for_relogin_landing", return_value="authenticated"),
+        patch.object(orchestrator.decisions, "needs_chat_base_navigation", return_value=False),
+        patch.object(
+            orchestrator.session,
+            "_session_payload_in_page",
+            return_value={"body": {"accessToken": "fresh-at"}, "access_token": "fresh-at"},
+        ),
+        patch.object(orchestrator.session, "_browser_access_token_probe", return_value={"status_code": 200}),
+        patch.object(orchestrator, "_safe_browser_cookie_header", return_value="c"),
+        patch.object(orchestrator.mailbox_pkg, "snapshot_mailbox_message"),
+    ):
+        out = orchestrator._refresh_post_totp_in_browser(**kw)
+    assert out["ok"] is True and out["access_token"] == "fresh-at"
+    resend.assert_called_once()
+    assert poll.call_count == 2
+
+
+def test_post_totp_otp_timeout_falls_back_with_warning_and_emits_operator_notice():
+    browser = MagicMock()
+    browser.cookie_header.return_value = "old-cookie"
+    with (
+        patch.object(
+            orchestrator,
+            "_refresh_post_totp_in_browser",
+            return_value={"ok": False, "error": "twofa_refresh_otp_timeout"},
+        ),
+        patch.object(orchestrator, "_safe_browser_cookie_header", return_value=""),
+        patch("sms_tool.observability.operator_output.emit") as emit_op,
+    ):
+        at, _body, _ch, warn = orchestrator._apply_post_totp_token_refresh(
+            browser=browser,
+            success=True,
+            totp_secret="S",
+            access_token="old-at",
+            auth_body={},
+            warning="",
+            email="a@example.com",
+            mailbox=object(),
+            mailbox_service=MagicMock(),
+            password=None,
+            password_used=False,
+            device_id="d",
+            proxy=None,
+            chat_base="https://chatgpt.com",
+            auth_base="https://auth.openai.com",
+            start_url="https://chatgpt.com/auth/login",
+            config={},
+            timeout=60,
+        )
+    assert at == "old-at" and "twofa_post_token_refresh_failed" in warn
+    emit_op.assert_called_once()
+
+
+def test_signup_ready_reload_uses_early_default_and_bounded_reload_timeout():
+    page = MagicMock()
+    with (
+        patch.object(
+            orchestrator.page_state,
+            "_ensure_signup_page_ready",
+            side_effect=[BrowserRegistrationError("browser_email_field_missing"), None],
+        ) as ready,
+    ):
+        orchestrator._ensure_signup_ready_with_reload(page, timeout=90, config={"registration": {}})
+    assert ready.call_args_list[0].kwargs["timeout_seconds"] == 22
+    assert ready.call_args_list[1].kwargs["timeout_seconds"] == 25
+    assert page.reload.call_args.kwargs["timeout"] == 20_000
+
+
+def _make_jwt(iat: float) -> str:
+    import base64
+    import json
+
+    def seg(obj: dict) -> str:
+        raw = json.dumps(obj).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+    return f"{seg({'alg': 'none', 'typ': 'JWT'})}.{seg({'iat': iat, 'sub': 'u1'})}.sig"
+
+
+def test_relogin_landing_single_evaluate_and_cookie_session_proof():
+    page = MagicMock()
+    page.evaluate.return_value = {
+        "url": "https://chatgpt.com/",
+        "host": "chatgpt.com",
+        "path": "/",
+        "otp": False,
+        "totp": False,
+        "challenge": False,
+        "invalid": False,
+    }
+    browser = MagicMock()
+    browser.context.cookies.return_value = [{"name": "__Secure-next-auth.session-token", "value": "tok"}]
+    with (
+        patch.object(orchestrator.time, "sleep", return_value=None),
+        patch.object(orchestrator.page_state, "_quick_auth_state", side_effect=AssertionError("no extra DOM probes")),
+        patch.object(orchestrator, "_is_totp_challenge", side_effect=AssertionError("no extra DOM probes")),
+    ):
+        out = orchestrator._wait_for_relogin_landing(
+            page, browser, timeout_seconds=5, want_totp=True, config={}, grace_seconds=0
+        )
+    assert out == "authenticated"
+    assert page.evaluate.call_count == 1
+
+
+def test_relogin_landing_timeout_grace_recovers_boundary_redirect():
+    clock = {"t": 0.0}
+
+    def _sleep(sec: float) -> None:
+        clock["t"] += sec
+
+    def _evaluate(script: str, *args: Any) -> dict[str, Any]:
+        if clock["t"] < 1.0:
+            return {"url": "https://chatgpt.com/auth/callback?code=x", "host": "chatgpt.com", "path": "/auth/callback"}
+        return {"url": "https://chatgpt.com/", "host": "chatgpt.com", "path": "/"}
+
+    page = MagicMock()
+    page.evaluate.side_effect = _evaluate
+    browser = MagicMock()
+    browser.context.cookies.return_value = [{"name": "__Secure-next-auth.session-token"}]
+    with (
+        patch.object(orchestrator.time, "monotonic", side_effect=lambda: clock["t"]),
+        patch.object(orchestrator.time, "sleep", side_effect=_sleep),
+    ):
+        out = orchestrator._wait_for_relogin_landing(
+            page, browser, timeout_seconds=1, want_totp=True, config={}, grace_seconds=15.0
+        )
+    assert out == "authenticated"
+    assert clock["t"] < 4.0  # recovered early inside grace instead of waiting full 15s
+
+
+def test_relogin_landing_chat_url_without_session_proof_is_not_authenticated():
+    page = MagicMock()
+    page.evaluate.return_value = {"url": "https://chatgpt.com/", "host": "chatgpt.com", "path": "/"}
+    browser = MagicMock()
+    browser.context.cookies.return_value = []
+    clock = {"t": 0.0}
+    with (
+        patch.object(orchestrator.time, "monotonic", side_effect=lambda: clock["t"]),
+        patch.object(orchestrator.time, "sleep", side_effect=lambda s: clock.__setitem__("t", clock["t"] + s)),
+        patch.object(orchestrator.session, "_fetch_session_in_page", return_value={"status": 401, "body": {}}),
+    ):
+        out = orchestrator._wait_for_relogin_landing(
+            page, browser, timeout_seconds=1, want_totp=False, config={}, grace_seconds=0.5
+        )
+    assert out == "unknown"
+
+
+def test_poll_session_min_token_iat_skips_cached_old_at():
+    import time as _time
+
+    now = _time.time()
+    old_at = _make_jwt(now - 120)
+    fresh_at = _make_jwt(now + 5)
+    bodies = [
+        {"status": 200, "body": {"accessToken": old_at, "user": {"email": "a@example.com"}}},
+        {"status": 200, "body": {"accessToken": fresh_at, "user": {"email": "a@example.com"}}},
+    ]
+    clock = {"t": 0.0}
+    with (
+        patch.object(
+            session_mod, "_fetch_session_in_page", side_effect=lambda _pg, _url, _ms: bodies.pop(0)
+        ) as fetch_mock,
+        patch.object(session_mod.time, "monotonic", side_effect=lambda: clock["t"]),
+        patch.object(session_mod.time, "sleep", side_effect=lambda s: clock.__setitem__("t", clock["t"] + s)),
+    ):
+        out = session_mod._session_payload_in_page(
+            MagicMock(), "https://chatgpt.com", "a@example.com", timeout_seconds=5, min_token_iat=now - 10
+        )
+    assert out["access_token"] == fresh_at
+    assert fetch_mock.call_count == 2
+
+
+def test_post_totp_mint_reloads_when_first_pull_returns_pre_landing_iat():
+    import time as _time
+
+    now = _time.time()
+    old_at = _make_jwt(now - 120)
+    fresh_at = _make_jwt(now + 10)
+    page = MagicMock()
+    page.url = "https://chatgpt.com/"
+    browser = MagicMock()
+    browser.page = page
+    with (
+        patch.object(
+            orchestrator.session,
+            "_session_payload_in_page",
+            side_effect=[
+                {"access_token": old_at, "body": {}},
+                {"access_token": fresh_at, "body": {"accessToken": fresh_at}},
+            ],
+        ) as pull,
+        patch.object(orchestrator.session, "_browser_access_token_probe", return_value={"status_code": 200}),
+        patch.object(orchestrator, "_safe_browser_cookie_header", return_value="new-c"),
+        patch.object(orchestrator.decisions, "needs_chat_base_navigation", return_value=False),
+    ):
+        out = orchestrator._mint_fresh_post_totp_session_token(
+            page,
+            browser,
+            chat_base="https://chatgpt.com",
+            email="a@example.com",
+            driver_name="browser302",
+            timeout=60,
+            previous_access_token="pre-2fa-at",
+        )
+    assert out["ok"] is True and out["access_token"] == fresh_at
+    assert pull.call_count == 2
+    assert pull.call_args_list[0].kwargs["min_token_iat"] >= now - 30
+    page.reload.assert_called_once()
+
+
+def test_post_totp_mint_never_falls_back_to_previous_pre_2fa_at():
+    page = MagicMock()
+    page.url = "https://chatgpt.com/"
+    with (
+        patch.object(
+            orchestrator.session,
+            "_session_payload_in_page",
+            return_value={"access_token": "old-pre-2fa-at", "body": {}},
+        ),
+        patch.object(orchestrator.decisions, "needs_chat_base_navigation", return_value=False),
+    ):
+        out = orchestrator._mint_fresh_post_totp_session_token(
+            page,
+            MagicMock(),
+            chat_base="https://chatgpt.com",
+            email="a@example.com",
+            driver_name="browser302",
+            timeout=60,
+            previous_access_token="old-pre-2fa-at",
+        )
+    assert out["ok"] is False and out["error"] == "twofa_refresh_stale_token"
+
+
+def test_final_browser_at_gate_marks_401_at_as_at_invalid_in_db_and_session():
+    from sms_tool.session.builder import build_session_file
+    from sms_tool.store.normalize import _status
+
+    with patch.object(
+        orchestrator,
+        "_probe_browser_registration_token",
+        return_value=(False, "unauthorized", "", {"status_code": 401}),
+    ):
+        final_probe, warn, pending, overrides = orchestrator._final_browser_at_gate(
+            MagicMock(),
+            "dead-pre-2fa-at",
+            {},
+            proxy=None,
+            config={},
+            probe_fn=None,
+            timeout=30,
+            pre_refresh_at="dead-pre-2fa-at",
+            totp_secret="TOTPSECRET",
+            success=True,
+            warning="twofa_post_token_refresh_failed",
+            probe={"status_code": 200},  # stale pre-2FA probe must NOT survive
+            at_probe_pending=False,
+        )
+    assert final_probe["status_code"] == 401 and pending is False
+    assert overrides["status"] == "at_invalid" and overrides["post_registration_ready"] is False
+    assert "at_invalid_relogin_required" in warn and "at_invalid_relogin_required" in overrides["registration_warning"]
+
+    result = {
+        "success": True,
+        "email": "a@example.com",
+        "access_token": "dead-pre-2fa-at",
+        "cookie_header": "cookie=1",
+        "mailbox": {},
+        **overrides,
+    }
+    session_file = build_session_file(result)
+    assert session_file["status"] == "at_invalid" and session_file["success"] is True
+    assert session_file["access_token"]  # row still persists so cookies/TOTP aren't lost
+    assert _status(session_file, {}, session_file["access_token"]) == "at_invalid"
+
+
+def test_post_totp_relogin_emits_split_stage_labels():
+    stages: list[str] = []
+    kw = _relogin_kwargs()
+    page = kw["page"]
+    browser = kw["browser"]
+    with (
+        patch.object(
+            orchestrator.registration_progress, "registration_stage", side_effect=lambda s, **k: stages.append(s)
+        ),
+        patch.object(orchestrator, "_goto_with_retry"),
+        patch.object(orchestrator.form_steps, "_maybe_accept_cookies"),
+        patch.object(orchestrator.form_steps, "_fill_email"),
+        patch.object(orchestrator.page_state, "_manual_challenge", return_value=False),
+        patch.object(orchestrator.page_state, "_wait_for_registration_state", side_effect=["otp"]),
+        patch.object(orchestrator.flow_steps, "_poll_browser_otp", return_value="123456"),
+        patch.object(orchestrator.form_steps, "_fill_otp"),
+        patch.object(orchestrator, "_is_totp_challenge", return_value=False),
+        patch.object(orchestrator, "_wait_for_relogin_landing", return_value="authenticated"),
+        patch.object(orchestrator.decisions, "needs_chat_base_navigation", return_value=False),
+        patch.object(orchestrator.mailbox_pkg, "snapshot_mailbox_message"),
+        patch.object(
+            orchestrator.session, "_session_payload_in_page", return_value={"access_token": "fresh-at", "body": {}}
+        ),
+        patch.object(orchestrator.session, "_browser_access_token_probe", return_value={"status_code": 200}),
+        patch.object(orchestrator, "_safe_browser_cookie_header", return_value="ck"),
+    ):
+        out = orchestrator._refresh_post_totp_in_browser(**kw)
+    assert out["ok"] is True
+    relogin_stages = [s for s in stages if s.startswith("twofa_relogin_")]
+    assert relogin_stages[:3] == ["twofa_relogin_nav", "twofa_relogin_email_fill", "twofa_relogin_email_wait"]
+    assert "twofa_relogin_start" not in relogin_stages

@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import sqlite3
+import threading
 import time
 from collections.abc import Mapping
 from contextlib import contextmanager
@@ -32,6 +33,12 @@ from typing import Any, cast
 #: addresses cannot grow the file unboundedly across months.
 _STALE_EXPIRED_TTL_SECONDS = 7 * 86_400
 _STALE_DEAD_END_TTL_SECONDS = 90 * 86_400
+#: Schema/meta/legacy-import init and stale-row pruning run once per DB per window,
+#: not on every hot-path connection / failed-attempt write.
+_SQLITE_PRUNE_INTERVAL_SECONDS = 3600.0
+_SQLITE_CACHE_LOCK = threading.Lock()
+_SQLITE_INITIALIZED_PATHS: set[str] = set()
+_SQLITE_LAST_PRUNE_AT: dict[str, float] = {}
 _SQLITE_MAGIC = b"SQLite format 3\x00"
 
 _SQLITE_SCHEMA = """
@@ -89,6 +96,9 @@ def _is_sqlite_file(path: Path) -> bool:
 
 
 def _unlink_sqlite_bundle(path: Path) -> None:
+    with _SQLITE_CACHE_LOCK:
+        _SQLITE_INITIALIZED_PATHS.discard(str(path.resolve()))
+        _SQLITE_LAST_PRUNE_AT.pop(str(path.resolve()), None)
     for candidate in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):
         with contextlib.suppress(OSError):
             candidate.unlink()
@@ -307,7 +317,7 @@ class RegistrationRetryGuard:
             _unlink_sqlite_bundle(self.path)
             conn = sqlite3.connect(str(self.path), timeout=10.0)
         try:
-            self._init_sqlite_conn(conn, inline_seed=inline_seed)
+            self._ensure_sqlite_initialized(conn, inline_seed=inline_seed)
             yield conn
         except sqlite3.DatabaseError:
             conn.close()
@@ -317,12 +327,37 @@ class RegistrationRetryGuard:
             _unlink_sqlite_bundle(self.path)
             conn = sqlite3.connect(str(self.path), timeout=10.0)
             try:
-                self._init_sqlite_conn(conn, inline_seed=inline_seed)
+                self._ensure_sqlite_initialized(conn, inline_seed=inline_seed)
                 yield conn
             finally:
                 conn.close()
         else:
             conn.close()
+
+    def _ensure_sqlite_initialized(
+        self, conn: sqlite3.Connection, inline_seed: Mapping[str, object] | None = None
+    ) -> None:
+        # Per-connection settings must always run on a fresh connection; only
+        # the schema/meta/legacy-import queries are memoized per DB path.
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 5000")
+        key = str(self.path.resolve())
+        with _SQLITE_CACHE_LOCK:
+            already = inline_seed is None and key in _SQLITE_INITIALIZED_PATHS
+        if already:
+            return
+        self._init_sqlite_conn(conn, inline_seed=inline_seed)
+        with _SQLITE_CACHE_LOCK:
+            _SQLITE_INITIALIZED_PATHS.add(key)
+
+    def _prune_stale_sqlite_throttled(self, conn: sqlite3.Connection, now: float) -> None:
+        key = str(self.path.resolve())
+        with _SQLITE_CACHE_LOCK:
+            last = _SQLITE_LAST_PRUNE_AT.get(key, 0.0)
+            if now - last < _SQLITE_PRUNE_INTERVAL_SECONDS:
+                return
+            _SQLITE_LAST_PRUNE_AT[key] = now
+        self._prune_stale_sqlite(conn, now)
 
     def _prune_stale_sqlite(self, conn: sqlite3.Connection, now: float) -> None:
         cutoff = now - _STALE_EXPIRED_TTL_SECONDS
@@ -418,8 +453,13 @@ class RegistrationRetryGuard:
         key = self._email(email)
         if not key:
             return {"deferred": False, "consecutive": 0, "remaining_seconds": 0}
-        with self._locked():
+        # SQLite reads run under WAL and need no exclusive cross-process write
+        # lock (only the legacy JSON file path still serializes readers).
+        if self._use_sqlite:
             row = self._read_single_row(key)
+        else:
+            with self._locked():
+                row = self._read_single_row(key)
         now = time.time()
         until = _as_float(row.get("cooldown_until")) if isinstance(row, Mapping) else 0
         remaining = max(0, int(until - now))
@@ -532,7 +572,7 @@ class RegistrationRetryGuard:
                             conn.execute("DELETE FROM registration_retry_guard WHERE email = ?", (key,))
                         elif next_row is not None:
                             conn.execute(_UPSERT_ROW_SQL, _row_to_sql_params(key, next_row))
-                        self._prune_stale_sqlite(conn, now)
+                        self._prune_stale_sqlite_throttled(conn, now)
                 return
 
             data = self._read()
@@ -670,7 +710,7 @@ class RegistrationRetryGuard:
                     }
                     with conn:
                         conn.execute(_UPSERT_ROW_SQL, _row_to_sql_params(key, next_row))
-                        self._prune_stale_sqlite(conn, now)
+                        self._prune_stale_sqlite_throttled(conn, now)
                 return
 
             data = self._read()

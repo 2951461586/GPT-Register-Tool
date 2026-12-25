@@ -33,3 +33,20 @@ OTP 派发侧失败聚集。默认第一波只运行一个 canary；整波受阻
   池化对它退化为每次全量重启（已知能力缺口）。
 - "池禁用"路径每次注册调用 `close_browser_process_pool()`，进程级单例
   在配置翻转时正确重建。
+
+## 2026-12-25 修订：按 context 复用能力准入池，池关闭不伤在途会话
+
+- 进程池只用于 `DRIVERS[driver].supports_context_reuse=True` 的驱动（当前仅
+  `playwright`）；Camoucat、Cloak、Browser302 等不支持 context 续建的驱动与
+  云端容器一样直接走每会话独立生命周期，不再在池里抛异常退化重启。Camoucat
+  默认使用自动清理的临时 profile（除非显式配置 `user_data_dir` 或
+  `persist_profile_per_account: true`），不再默认落 `<email>` 持久目录。
+- `browser_identity`（每账号邮箱/重试序号）不再触发进程重launch——隔离由每
+  账号全新 context 承担；代理变化仍会重launch以隔离出口。池 key 只哈希该驱动
+  的 `registration.drivers.<driver>` 段，不再哈希整份 config。
+- `BrowserProcessPool.close()` 立即关闭空闲 resident，仍在被线程使用的
+  resident 等该次 `session()` 退出时再关闭，共享池重建不再误关其他线程的活浏览器。
+- Roxy 自建 profile 恢复 `delete_profile_after_run=True` 默认清理（`_inject_browser_profile`
+  不再默认覆盖为 `False`）。
+- 浏览器启动前准入改走独立 `browser_slot` 门闩组（默认跨进程 cap=4），
+  `AUTH_FLOW` 转换时再切换为 `auth` 组，浏览器冷启动不再占用协议 `auth` 单槽。

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..kernel.flags import section_flag
+from ..kernel.flags import coerce_flag as coerce_flag, section_flag
 
 
 def registration_flag(config: Any, key: str, default: bool) -> bool:
@@ -36,4 +36,4 @@ def registration_flag(config: Any, key: str, default: bool) -> bool:
     return section_flag(config, "registration", key, default)
 
 
-__all__ = ["registration_flag"]
+__all__ = ["coerce_flag", "registration_flag"]

@@ -124,6 +124,8 @@ def test_sqlite_quarantine_ttl_expiry_restarts_count_and_prunes_stale_rows(tmp_p
     assert "q@example.com" not in guard.quarantined_emails()
 
     # Next stuck observation after TTL expiry must cool down (count=1), not re-quarantine immediately.
+    # Prune is throttled per DB path per hour: force the window open for this assertion.
+    registration_retry_guard._SQLITE_LAST_PRUNE_AT.clear()
     guard.record("q@example.com", failure_class="mailbox", error="email_otp_send_stuck")
     state = guard.check("q@example.com")
     assert state["otp_pending_count"] == 1

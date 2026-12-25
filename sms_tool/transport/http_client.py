@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Mapping
 
 from ..config import CFG
-from .backoff import bounded_cooldown, transport_backoff
+from .backoff import bounded_cooldown, mark_rate_limited as mark_rate_limited, transport_backoff
 from ..kernel.error_classification import (
     EDGE_CHALLENGE,
     EDGE_UNKNOWN,

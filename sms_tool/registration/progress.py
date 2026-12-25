@@ -19,7 +19,7 @@ from .concurrency import (
 )
 from ..kernel.cross_process_gate import cross_process_write_lock
 from ..kernel.sanitizer import sanitize as _sanitize, sanitize_text as _sanitize_text
-from ..kernel.sanitizer import account_reference
+from ..kernel.sanitizer import account_reference, mask_account
 from ..kernel.native_loader import load_native_module
 from .policy import registration_retry_decision
 from ..observability.telemetry import correlation_fields, current_run_id
@@ -75,16 +75,22 @@ class RegistrationProgress:
         self.stage("started")
 
     def enter_stage_gate(self, name: str) -> float:
-        """Take the concurrency gate for ``name``, releasing the previous one.
+        """Take the concurrency gate for ``name`` when the gate group changes.
+
+        Unmapped progress labels (``access_token_stability_wait``, ``auth_flow_retry``)
+        are not gate transitions: they keep the active lease instead of dropping
+        it and re-acquiring it later. On a real group change the previous lease
+        is released *before* blocking on the next group.
 
         Returns the queue wait in milliseconds so callers can report it.
         """
         next_group = registration_stage_group(name)
-        if self._lease is not None and self._lease.group == next_group:
+        if not next_group or (self._lease is not None and self._lease.group == next_group):
             return 0.0
-        previous, self._lease = self._lease, acquire_registration_stage(name)
+        previous, self._lease = self._lease, None
         if previous is not None:
             previous.release()
+        self._lease = acquire_registration_stage(name)
         return self._lease.waited_ms if self._lease is not None else 0.0
 
     def release_stage_gate(self) -> None:
@@ -162,6 +168,7 @@ class RegistrationProgress:
                     "domain": "registration",
                     "run_id": self.run_id,
                     "account_ref": self.account_ref,
+                    "email_masked": mask_account(self.email),
                     **event,
                 }
             )

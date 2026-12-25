@@ -717,7 +717,7 @@
   },
   "whitelist": {
     "sms_tool/browser/pool.py": {
-      "broad": 9,
+      "broad": 8,
       "reason": "Browser/process teardown shared by four drivers: killing a wedged child, closing a context, or recycling a slot is best effort by definition.",
       "silent": 0
     },

@@ -18,11 +18,21 @@ from contextlib import contextmanager
 from typing import Any
 
 
-def _browser_pool_config_identity(config: Mapping[str, Any] | None) -> str:
-    """Return a credential-safe identity for process-shaping configuration."""
+def _browser_pool_config_identity(config: Mapping[str, Any] | None, driver_name: str = "") -> str:
+    """Return a credential-safe identity for one driver's process-shaping config.
+
+    Only ``registration.drivers.<driver>`` shapes browser launch; unrelated
+    config changes (mailboxes, endpoints, proxy lists) must not rebuild the pool.
+    """
+    section: dict[str, Any] = {}
+    registration = (config or {}).get("registration") if isinstance(config, Mapping) else None
+    drivers = registration.get("drivers") if isinstance(registration, Mapping) else None
+    driver_cfg = drivers.get(driver_name) if isinstance(drivers, Mapping) and driver_name else None
+    if isinstance(driver_cfg, Mapping):
+        section = dict(driver_cfg)
     try:
         payload = json.dumps(
-            dict(config or {}),
+            section,
             sort_keys=True,
             separators=(",", ":"),
             default=str,
@@ -187,9 +197,11 @@ def _browser_session_scope(
 
     pool_config = PoolConfig.from_config(config)
     spec = DRIVERS.get(driver_name)
-    if spec is not None and spec.remote_browser:
-        # Cloud containers are per-account and never context-reused; routing
-        # them through the local process pool only adds slot/memory machinery.
+    if spec is None or spec.remote_browser or not spec.supports_context_reuse:
+        # Pool only drivers that can renew an isolated context on a resident
+        # process. Cloud containers are per-account, and Camoucat sets
+        # ``renew_account_context = None`` -- routing them through the pool only
+        # adds exception churn and double-close while never reusing a process.
         session = session_factory(
             driver_name,
             config=config,
@@ -228,7 +240,7 @@ def _browser_session_scope(
         driver_name,
         headless,
         timeout_ms,
-        _browser_pool_config_identity(config),
+        _browser_pool_config_identity(config, driver_name),
         pool_config.max_concurrent,
         pool_config.max_uses_per_process,
         pool_config.recycle_on_error,

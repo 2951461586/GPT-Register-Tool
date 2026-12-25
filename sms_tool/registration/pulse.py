@@ -33,6 +33,7 @@ from ..kernel.failure_registry import (
     OTP_UNDISPATCHED_MARKER as _OTP_UNDISPATCHED_MARKER,
 )
 from .cancel import cancellable_sleep
+from .flags import coerce_flag
 
 # Failure signatures that indicate OTP delivery was blocked, most likely
 # by an IP-level ban rather than per-account issues. 词汇在 failure_registry
@@ -74,7 +75,7 @@ class PulseConfig:
         if not isinstance(pulse, Mapping):
             return cls()
         return cls(
-            enabled=bool(pulse.get("enabled", False)),
+            enabled=coerce_flag(pulse.get("enabled", False), False),
             # ``or`` would swallow legitimate zeros: wave_size=0 must clamp to
             # 1 (PulseConfig's floor), not silently fall back to the default.
             wave_size=_coerce_number(pulse.get("wave_size"), 4, int),
@@ -82,7 +83,7 @@ class PulseConfig:
             ban_threshold=_coerce_number(pulse.get("ban_threshold"), 2, int),
             ban_pause_seconds=_coerce_number(pulse.get("ban_pause_seconds"), 60.0, float),
             max_waves=_coerce_number(pulse.get("max_waves"), 0, int),
-            canary_enabled=bool(pulse.get("canary_enabled", True)),
+            canary_enabled=coerce_flag(pulse.get("canary_enabled", True), True),
             mailbox_no_code_threshold=_coerce_number(pulse.get("mailbox_no_code_threshold"), 5, int),
         )
 

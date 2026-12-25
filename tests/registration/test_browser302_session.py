@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from pathlib import Path
@@ -18,9 +19,15 @@ from sms_tool.registration_drivers.external_sessions import (
     Browser302BrowserSession,
     create_browser_session,
 )
+from sms_tool.registration_drivers.external_sessions import managed as managed_mod
 from sms_tool.registration_drivers.external_sessions.managed import curl_requests
 
 CdpUrl = "wss://app.browser302.com/cdp/test-api-key/sess-1"
+
+
+@pytest.fixture(autouse=True)
+def _isolate_pending_delete_queue(monkeypatch, tmp_path):
+    monkeypatch.setattr(managed_mod, "runtime_dir", lambda _cfg: tmp_path)
 
 
 class _Resp:
@@ -235,3 +242,89 @@ def test_session_delete_http_error_is_logged(caplog):
     ):
         session.close()
     assert "Browser302 cloud session delete failed (sess-delete-500): http_500" in caplog.text
+
+
+def test_data_saver_defaults_on_for_browser302_and_explicit_false_wins():
+    s1, _ = _make_session()
+    assert s1.data_saver_config.enabled is True
+    assert s1.data_saver_config.asset_cache_enabled is False  # no route.fetch static cache by default
+    cfg_cache_on: dict[str, Any] = _config()
+    cfg_cache_on["registration"]["browser_data_saver"] = {"asset_cache_enabled": True}
+    s_cache = Browser302BrowserSession(
+        config=cfg_cache_on, proxy=None, headless=True, timeout_ms=60000, locale="en-US", timezone_id="America/New_York"
+    )
+    assert s_cache.data_saver_config.asset_cache_enabled is True
+    cfg_off: dict[str, Any] = _config()
+    cfg_off["registration"]["browser_data_saver"] = {"enabled": False}
+    s2 = Browser302BrowserSession(
+        config=cfg_off, proxy=None, headless=True, timeout_ms=60000, locale="en-US", timezone_id="America/New_York"
+    )
+    assert s2.data_saver_config.enabled is False
+
+
+def test_browser302_skips_js_stealth_by_default_and_allows_ab_opt_in():
+    from sms_tool.registration_drivers.stealth import apply_playwright_stealth as real_apply
+
+    res = real_apply(SimpleNamespace(), None, label="t", provider_prefix="browser302")
+    assert res == {"playwright_stealth": False, "reason": "skipped_for_provider"}
+
+    # Default session _adopt_browser path keeps skip result; opt-in re-applies.
+    s_default, _ = _make_session()
+    ctx = MagicMock()
+    page = MagicMock()
+    browser = MagicMock(contexts=[ctx])
+    ctx.pages = [page]
+    with patch.object(
+        managed_mod,
+        "apply_playwright_stealth",
+        return_value={"playwright_stealth": False, "reason": "skipped_for_provider"},
+    ) as pw_s:
+        Browser302BrowserSession._adopt_browser(s_default, browser)
+    assert pw_s.call_count == 1  # default keeps base skipped result, no opt-in re-apply
+
+    # When stealth layer returns skipped_for_provider and opt-in is true, second apply fires.
+    s_opt, _ = _make_session(playwright_stealth=True)
+    ctx2 = MagicMock()
+    ctx2.pages = [MagicMock()]
+    browser2 = MagicMock(contexts=[ctx2])
+    with patch.object(
+        managed_mod,
+        "apply_playwright_stealth",
+        side_effect=[
+            {"playwright_stealth": False, "reason": "skipped_for_provider"},
+            {"playwright_stealth": True},
+        ],
+    ) as pw2:
+        Browser302BrowserSession._adopt_browser(s_opt, browser2)
+    assert pw2.call_count == 2
+    assert s_opt.stealth_status == {"playwright_stealth": True}
+
+
+def test_humanize_mode_whitelist_rejects_typos_and_allows_turbo():
+    s_typo, _ = _make_session(humanize_mode="guad")
+    assert "humanize" not in s_typo._build_create_payload()
+    s_turbo, _ = _make_session(humanize_mode="turbo")
+    assert s_turbo._build_create_payload()["humanize"] == "turbo"
+
+
+def test_delete_timeout_and_orphan_queue_retry_without_persisting_secrets():
+    session, _ = _make_session()
+    session.api_base = "https://app.browser302.com"
+    session.api_key = "test-api-key"
+    session.session_id = "sess-orphan"
+    with patch.object(curl_requests, "request", side_effect=RuntimeError("network down")) as req:
+        session.close()
+    assert req.call_args.kwargs["timeout"] == 6.0
+    qpath = session._pending_queue_path()
+    raw = qpath.read_text(encoding="utf-8")
+    assert "sess-orphan" in raw and "test-api-key" not in raw and "proxy" not in raw.lower()
+
+    # Next session open retries the stale DELETE once (succeeds -> queue cleared), then creates a new session.
+    s2, _ = _make_session()
+    created = _Resp({"sessionId": "sess-new", "cdpUrl": CdpUrl}, status_code=201)
+    with patch.object(curl_requests, "request", side_effect=[_Resp({"ok": True}), created]) as req2:
+        s2.__enter__()
+    methods = [(c.args[0], c.kwargs.get("timeout")) for c in req2.call_args_list]
+    assert methods[0] == ("DELETE", 4.0)
+    assert methods[1][0] == "POST"
+    assert json.loads(qpath.read_text(encoding="utf-8")) == []

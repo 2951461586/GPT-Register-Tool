@@ -530,3 +530,94 @@ def test_single_template_sticky_pool_backfills_exit_ip_from_warm_trace_and_light
     hit_labels.clear()
     auth_stages._prime_and_fetch_csrf(wf_prime)
     assert hit_labels == ["Auth csrf"]
+
+
+def test_release_survives_sqlite_operational_error_everywhere():
+    import sqlite3
+
+    with _TempDb():
+        lease = _hold_environment_lease(POOL_A, account_ref="a@x.test", batch_id="b1")
+        # Lock errors on both inner ledger writes must not escape.
+        with (
+            patch(
+                "sms_tool.registration.batch_runner.record_environment_observations",
+                side_effect=sqlite3.OperationalError("database is locked"),
+            ),
+            patch(
+                "sms_tool.registration.batch_runner.release_environment_lease",
+                side_effect=sqlite3.OperationalError("database is locked"),
+            ),
+        ):
+            _release_environment_lease(lease, {"success": True}, POOL_A)
+        # Lock error in pre-observation IP lookup (outside inner try blocks) must not escape either.
+        with patch(
+            "sms_tool.registration.batch_runner._cached_exit_ip",
+            side_effect=sqlite3.OperationalError("database is locked"),
+        ):
+            _release_environment_lease(lease, {"success": True}, POOL_A)
+
+
+def _run_batch_with_on_result(*, run_email, on_result, workers=1, count=1):
+    from sms_tool.registration.batch_runner import run_batch_impl
+
+    with (
+        patch(
+            "sms_tool.registration.batch_runner.CFG", {"email_registration": {}, "registration": {"driver": "protocol"}}
+        ),
+        patch("sms_tool.registration.batch_runner.RegistrationRetryGuard", _NoopGuard),
+        patch("sms_tool.registration.batch_runner.ProxyHealthTracker"),
+        patch("sms_tool.registration.batch_runner.get_account_records", return_value={}),
+        patch("sms_tool.registration.batch_runner.list_account_records", return_value=[]),
+        patch("sms_tool.registration.batch_runner.get_registration_checkpoints", return_value={}),
+    ):
+        return run_batch_impl(
+            count=count,
+            proxy_pool=[POOL_A],
+            mailboxes=[type("MB", (), {"email": f"u{i}@x.test"})() for i in range(count)],
+            workers=workers,
+            max_attempts=1,
+            retry_delay_seconds=0,
+            run_email_func=run_email,
+            on_result=on_result,
+            registration_driver="protocol",
+        )
+
+
+def test_successful_attempt_releases_lease_only_after_persist_callback():
+    with _TempDb():
+        seen_states = []
+
+        def run_email(**kwargs):
+            return {
+                "success": True,
+                "email": kwargs["mailbox"].email,
+                "access_token": "fresh-at",
+                "totp_secret": "TOTPSECRET",
+                "auth_fingerprint_profile": "chrome136",
+            }
+
+        def persist_cb(index, result):
+            # At persistence time the lease must NOT have been released yet.
+            states = [r["state"] for r in list_environment_leases(state="leased")]
+            seen_states.append((result["totp_secret"] == "TOTPSECRET", len(states) >= 1))
+
+        _run_batch_with_on_result(run_email=run_email, on_result=persist_cb, workers=1, count=1)
+
+        assert seen_states == [(True, True)]
+        rows = list_environment_leases(limit=5)
+        assert rows and all(r["state"] == "released" for r in rows)
+
+
+def test_failed_attempt_still_releases_lease_immediately():
+    with _TempDb():
+        observed = []
+
+        def run_email(**kwargs):
+            return {"success": False, "email": kwargs["mailbox"].email, "failure_class": "network", "error": "connect"}
+
+        def cb(index, result):
+            observed.append(len(list_environment_leases(state="leased")))
+
+        _run_batch_with_on_result(run_email=run_email, on_result=cb, workers=1, count=1)
+        assert observed == [0]
+        assert list_environment_leases(state="leased") == []

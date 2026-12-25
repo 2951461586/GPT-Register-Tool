@@ -143,8 +143,16 @@ def _probe_promotion_account(
     """Run the proxy-candidate promotion probe for one account."""
     used_proxy = proxy
     candidates = _promotion_proxy_candidates(account, proxy, proxy_pool)
+    # Bound total serial probing per account so a slow/dead proxy pool cannot
+    # silently stall batch promotion for minutes (observed 4m07s for 1 account).
+    total_budget = max(25.0, min(55.0, float(timeout or 20) * 2.5))
+    deadline = time.monotonic() + total_budget
     probe: dict[str, Any] | None = None
     for index, candidate in enumerate(candidates):
+        remaining = deadline - time.monotonic()
+        if index > 0 and remaining <= 0:
+            break
+        probe_timeout = max(5, min(int(timeout or 20), int(remaining)))
         emit_if_enabled(
             "proxy_attempt",
             "running",
@@ -155,7 +163,7 @@ def _probe_promotion_account(
         probe = check_account_promotion(
             account,
             proxy=candidate,
-            timeout=timeout,
+            timeout=probe_timeout,
             browser_fetch=browser_fetch,
             coupon_probe=True,
             team_coupon_probe=True,
@@ -165,12 +173,12 @@ def _probe_promotion_account(
             break
         backoff = _promotion_throttle_backoff(probe)
         if backoff is not None:
-            time.sleep(backoff)
+            time.sleep(min(backoff, max(0.0, deadline - time.monotonic())))
             if index >= len(candidates) - 1:
                 probe = check_account_promotion(
                     account,
                     proxy=candidate,
-                    timeout=timeout,
+                    timeout=probe_timeout,
                     browser_fetch=browser_fetch,
                     coupon_probe=True,
                     team_coupon_probe=True,

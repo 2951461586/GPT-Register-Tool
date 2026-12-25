@@ -209,7 +209,7 @@ def test_progress_object_owns_its_gate_and_releases_on_track_exit():
         assert progress._lease is None
 
 
-def test_browser_admission_reuses_auth_lease_at_stage_transition():
+def test_browser_slot_lease_switches_to_auth_at_auth_flow_transition():
     from sms_tool.registration import progress as registration_progress
 
     registration_concurrency.registration_stage_metrics(reset=True)
@@ -220,16 +220,85 @@ def test_browser_admission_reuses_auth_lease_at_stage_transition():
     ):
         progress = registration_progress.RegistrationProgress("a@example.com")
         current.get.return_value = progress
-        waited = registration_progress.admit_registration_stage("auth_flow")
+        waited = registration_progress.admit_registration_stage("browser_slot")
         lease = progress._lease
-        registration_progress.registration_stage("auth_flow")
+        registration_progress.registration_stage("browser_slot")
         try:
             assert waited >= 0
+            assert lease is not None and lease.group == "browser_slot"
             assert progress._lease is lease
+            # AUTH_FLOW transition swaps the browser admission lease for ``auth``.
+            registration_progress.registration_stage("auth_flow")
+            assert lease.released
+            assert progress._lease is not None and progress._lease.group == "auth"
             metrics = registration_concurrency.registration_stage_metrics(reset=True)
+            assert metrics["browser_slot"]["transitions"] == 1
             assert metrics["auth"]["transitions"] == 1
         finally:
             progress.release_stage_gate()
+
+
+def test_unmapped_progress_labels_keep_the_active_lease():
+    """``access_token_stability_wait`` / ``auth_flow_retry`` must not drop held permits."""
+    from sms_tool.registration import progress as registration_progress
+
+    with (
+        patch.object(registration_concurrency, "CFG", STAGE_CFG),
+        patch.object(registration_concurrency, "_stage_gates", {}),
+        patch.object(registration_progress, "_current") as current,
+    ):
+        progress = registration_progress.RegistrationProgress("a@example.com")
+        current.get.return_value = progress
+        try:
+            registration_progress.registration_stage("access_token_probe")
+            lease = progress._lease
+            assert lease is not None
+            registration_progress.registration_stage("access_token_stability_wait")
+            assert progress._lease is lease and not lease.released
+
+            progress.enter_stage_gate("auth_flow")
+            auth_lease = progress._lease
+            assert auth_lease is not None
+            registration_progress.registration_stage("auth_flow_retry")
+            assert progress._lease is auth_lease and not auth_lease.released
+        finally:
+            progress.release_stage_gate()
+
+
+def test_lease_releases_its_own_cross_process_handle(tmp_path):
+    from sms_tool.kernel.cross_process_gate import CrossProcessSemaphore
+
+    cross = CrossProcessSemaphore("lease-owner-test", 2, base_dir=tmp_path)
+    with (
+        patch.object(registration_concurrency, "_cross_gate_for", return_value=cross),
+        patch.object(registration_concurrency, "_stage_gates", {}),
+        patch.object(
+            registration_concurrency,
+            "CFG",
+            {"registration": {"stage_concurrency": {"network": 2}}},
+        ),
+    ):
+        lease_a = registration_concurrency.acquire_registration_stage("email_otp_send")
+        lease_b = registration_concurrency.acquire_registration_stage("email_otp_send")
+        assert lease_a is not None and lease_b is not None
+        assert len(cross._handles) == 2
+        handle_b = lease_b._cross_handle
+        lease_a.release()
+        assert cross._handles == [handle_b]
+        lease_b.release()
+        assert cross._handles == []
+
+
+def test_cross_process_false_string_disables_cross_gate():
+    with (
+        patch.object(
+            registration_concurrency,
+            "CFG",
+            {"registration": {"stage_concurrency": {"auth": 1, "cross_process": "false"}}},
+        ),
+        patch.object(registration_concurrency, "_cross_gates", {}),
+    ):
+        assert registration_concurrency._cross_gate_for("auth") is None
 
 
 def test_browser_orchestrator_admits_before_opening_session():
@@ -237,7 +306,7 @@ def test_browser_orchestrator_admits_before_opening_session():
     from sms_tool.registration_drivers.browser_flow import orchestrator
 
     source = inspect.getsource(orchestrator.run_browser_registration)
-    assert source.index('admit_registration_stage("auth_flow")') < source.index(
+    assert source.index('admit_registration_stage("browser_slot")') < source.index(
         "with flow_steps._browser_session_scope("
     )
 

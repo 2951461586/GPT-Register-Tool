@@ -654,10 +654,19 @@ def test_summary_facts_are_pinned():
         # mutual_pairs=6, minority_edges=11. The three stage slices are new sibling
         # modules inside `upi_link/` importing `payment.pp_link_helpers` and
         # `transport.endpoints` directly (tax +2 payment edges, redirect +1 transport).
-        "total_module_edges": 687,
-        "ordered_pairs": 137,
-        "mutual_pairs": 6,
-        "minority_edges": 11,
+        # 2026-12-25 (registration Batch 5 convergence): 687 -> 681 edges (-6),
+        # ordered_pairs 137 -> 135 (-2), mutual_pairs 6 -> 4 (-2), minority_edges
+        # 11 -> 7 (-4). `auth_flow -> registration` lost all 3 edges (shared
+        # validate_email_otp moved to transport.http_utils; rate-limit cooldown
+        # state moved to transport.backoff; `_safe_int` local copy pinned by a
+        # parity test) and `browser -> registration_drivers` lost both `pool.py`
+        # imports (function-local provider-classified imports instead); the
+        # former also dropped an unused `account_creation -> codex.sentinel`
+        # module import. Both directory mutual pairs disappeared.
+        "total_module_edges": 681,
+        "ordered_pairs": 135,
+        "mutual_pairs": 4,
+        "minority_edges": 7,
         # 2026-10-21: 188 -> 190 when the provider ports seam (providers/ports.py)
         # took over the mailbox_pool_writer and desktop_ipc imports as delayed
         # ones. Before that, 190 -> 188 when store/connection.py stopped
@@ -856,7 +865,12 @@ def test_summary_facts_are_pinned():
         # finalize function-locally reuses accounts.account_recovery
         # (relogin_chatgpt_email_account) so the frozen module-level pair is
         # unchanged; reason recorded in delayed_import_reasons.json.
-        "delayed_cross_dir_edges": 334,
+        # 2026-12-25: 334 -> 340 (+6 distinct cross-dir delayed pairs, module
+        # edges 334 -> 340 in import-layer view). Pool factory/error types lazy
+        # loaded (provider-classified, 2 new edges), `http_utils -> codex.sentinel`
+        # lazy loaded (reasoned entry), plus function-local rate-limit/cooldown
+        # delegates in `concurrency.py` (same existing edge pair).
+        "delayed_cross_dir_edges": 342,
         # Imports under `if TYPE_CHECKING:` never run, so they are not runtime
         # edges. 1 here since 2026-10-23: `payment/link_manager.py` declares its
         # `pay_link` re-exports type-only (the module is not a package, so the

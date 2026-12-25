@@ -170,6 +170,7 @@
         "use_lane_proxy": true,
         "keep_browser_open": false,
         "delete_session_after_run": true,
+        "playwright_stealth": false,
         "start_url": "https://chatgpt.com/auth/login"
       }
     },
@@ -188,6 +189,7 @@
     "batch_circuit_breaker_enabled": true,
     "batch_circuit_breaker_threshold": 3,
     "stage_concurrency": {
+      "browser_slot": 4,
       "auth": 1,
       "network": 4,
       "at_probe": 4

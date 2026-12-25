@@ -1,8 +1,8 @@
 {
-  "delayed_cross_dir_edges": 332,
-  "minority_edges": 11,
-  "mutual_pairs": 6,
-  "ordered_pairs": 137,
+  "delayed_cross_dir_edges": 340,
+  "minority_edges": 7,
+  "mutual_pairs": 4,
+  "ordered_pairs": 135,
   "pairs": {
     "sms_tool -> sms_tool/desktop": 1,
     "sms_tool -> sms_tool/kernel": 16,
@@ -22,13 +22,11 @@
     "sms_tool/auth_flow -> sms_tool/kernel": 7,
     "sms_tool/auth_flow -> sms_tool/mailbox": 1,
     "sms_tool/auth_flow -> sms_tool/proxy": 1,
-    "sms_tool/auth_flow -> sms_tool/registration": 3,
     "sms_tool/auth_flow -> sms_tool/transport": 5,
     "sms_tool/browser -> sms_tool": 1,
     "sms_tool/browser -> sms_tool/geo": 2,
     "sms_tool/browser -> sms_tool/kernel": 2,
     "sms_tool/browser -> sms_tool/phone": 1,
-    "sms_tool/browser -> sms_tool/registration_drivers": 2,
     "sms_tool/cli_parsers -> sms_tool/payment": 1,
     "sms_tool/cli_parsers -> sms_tool/phone": 1,
     "sms_tool/cli_parsers -> sms_tool/registration_drivers": 1,
@@ -100,7 +98,7 @@
     "sms_tool/registration -> sms_tool": 15,
     "sms_tool/registration -> sms_tool/accounts": 4,
     "sms_tool/registration -> sms_tool/auth_flow": 2,
-    "sms_tool/registration -> sms_tool/codex": 4,
+    "sms_tool/registration -> sms_tool/codex": 3,
     "sms_tool/registration -> sms_tool/desktop": 1,
     "sms_tool/registration -> sms_tool/geo": 1,
     "sms_tool/registration -> sms_tool/kernel": 46,
@@ -142,6 +140,6 @@
     "sms_tool/upi_link -> sms_tool/sentinel": 1,
     "sms_tool/upi_link -> sms_tool/transport": 10
   },
-  "total_module_edges": 687,
+  "total_module_edges": 681,
   "type_only_edges": 13
 }

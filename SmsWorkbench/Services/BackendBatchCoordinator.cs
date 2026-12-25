@@ -136,6 +136,7 @@ namespace SmsWorkbench.Services
             }
         }
 
+        /// <summary>Run one backend command and stream folded lines to the panel.</summary>
         public async Task<string> RunForResultAsync(
             IBackendTaskCoordinator backendTasks,
             Serilog.ILogger? logger,
@@ -158,6 +159,7 @@ namespace SmsWorkbench.Services
             {
                 if (BackendProgressEventParser.TryParse(line.Text, out BackendProgressEvent? progressEvent))
                 {
+                    logFolder.StructuredEventsActive = true;
                     string? stageLine = BackendLogPresenter.ProgressEventLine(progressEvent);
                     if (stageLine != null)
                     {

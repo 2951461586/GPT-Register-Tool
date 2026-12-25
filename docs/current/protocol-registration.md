@@ -18,19 +18,23 @@ rate; see [Validation limits](#validation-limits).
 | Concern | Module |
 | --- | --- |
 | Protocol step functions (signin, authorize, continue, OTP, TOTP) | `sms_tool/auth_flow/` (`steps`, `signup`, `login`, `otp`, `totp`) |
-| Stage order, runtime state, persistence | `sms_tool/registration/handlers.py`; bootstrap, identity, auth and register stage bodies live in `registration/bootstrap_stages.py` / `identity_stages.py` / `auth_stages.py` / `register_stages.py` and are reached through thin delegates |
+| Stage order, runtime state, persistence | Post-bootstrap sequence table `sms_tool/registration/state.py::PROTOCOL_PIPELINE` (shared by fresh and resumed runs via `run_protocol_pipeline`); lifecycle/delegates in `sms_tool/registration/handlers.py`, resume glue in `registration/resume.py`; stage bodies live in `registration/bootstrap_stages.py` / `identity_stages.py` / `auth_stages.py` / `register_stages.py` |
 | Persistence seam, stage executor, pure helpers, email-OTP stages, account/session/AT-probe stages, edge-challenge hook, resume stage, Sentinel stages | `sms_tool/registration/persistence.py`, `registration/stage_runner.py`, `registration/protocol_helpers.py`, `registration/otp_stages.py`, `registration/account_stages.py`, `registration/edge_challenge.py`, `registration/resume.py`, `registration/sentinel_stages.py` |
 | `registration.*` boolean toggle parsing (one `Mapping`-safe, two-sided owner) | `sms_tool/registration/flags.py` — `auth_flow.steps._registration_flag` keeps a deliberate copy, because importing the leaf module from `auth_flow` would grow the import-layer ratchet |
-| Account creation and OTP validate wire calls | `sms_tool/registration/account_creation.py` |
+| Account creation wire call; OTP validate wire call | `sms_tool/registration/account_creation.py` (re-exports `validate_email_otp`); OTP validate single wire owner `sms_tool/transport/http_utils.py::validate_email_otp`, shared with `auth_flow.deps` without an `auth_flow -> registration` import edge |
 | Sentinel token issuance | `sms_tool/sentinel/` (facade `sms_tool/registration/sentinel_tokens.py`) |
 | AT probe, warm-session promotion/trace piggyback, result contract, funnel | `sms_tool/registration/outcome.py`, `sms_tool/registration/warmup.py`, `registration/result.py`, `registration/funnel.py` |
 | Protocol entry points: `run_email` / `run_batch` dispatch, runtime-config and driver selection, and the per-invocation `RegistrationOperations` binding | `sms_tool/registration/orchestrator.py` (a module, not a package — stage order and stage bodies live in `registration/handlers.py` and the sibling stage modules) |
 | Optional local `proxy-pool-rs` sticky listener bridge (`registration.protocol_proxy_pool_bridge` / `GPT_PROTOCOL_PROXY_BRIDGE=1`) & `wreq` transport canary (`registration.protocol_http_backend_canary_percent`) | `sms_tool/proxy/bridge.py::ProtocolProxyPoolBridge` (`pin-<idx>.<b64url>` dynamic sticky SID credential override with bounded Tokio connect retries) + `sms_tool/transport/http_backend.py` |
 
-`registration/handlers.py` owns stage order (the bootstrap/identity/auth/register
-bodies sit in their own modules behind delegates); the `auth_flow/` package owns only the step
-functions. A change to endpoint order belongs in the handler, not in a
-step.
+`registration/state.py` `PROTOCOL_PIPELINE` owns post-bootstrap stage order
+(executed through `run_protocol_pipeline` by both `handlers.run` and
+`resume_post_create`, so fresh and resumed tails cannot drift); bootstrap and
+lifecycle stay in `handlers.py`, and stage bodies sit in their sibling modules
+behind delegates. `auth_flow` no longer imports `registration` at module scope
+(shared rate-limit cooldown state lives in `transport/backoff.py`, OTP validate
+in `transport/http_utils.py`, and `auth_flow.otp._safe_int` is a local copy pinned
+by a parity test).
 
 ## Two lanes
 
@@ -588,9 +592,10 @@ challenge reported `so.required=true` for `authorize_continue` / `oauth_create_a
 `transport/auth_headers.py`).
 
 `registration.chatgpt_bootstrap.enabled` (default `false`) now also drives a
-protocol-lane warm-up (`sms_tool/registration/warmup.py`): right after the
-access token is confirmed, 14 read-only bearer GETs (consent, `me`,
-`accounts/check`, models, conversations, ...) plus a dwell taken from
+protocol-lane warm-up (`sms_tool/registration/warmup.py`): once the verdict is
+set and TOTP enrollment has finished (never before 2FA), 14 read-only bearer GETs
+(consent, `me`, `accounts/check`, models, conversations, ...) with cancellable
+pacing sleeps (none after the final GET) plus a dwell taken from
 `registration.post_registration_dwell_seconds_range`, logged as
 `Post-signup warm-up: ok=<n>/<m> dwell=<s>s`. It never raises. Measured
 2026-10-11 (n<=7 per arm): it does **not** stop the access token from being

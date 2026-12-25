@@ -794,3 +794,40 @@ def test_refresh_promotion_statuses_honors_emit_batch_events_and_skip_preflight(
     assert summary["success"] == 1
     assert emitted == []
     assert preflight_calls["n"] == 0
+
+
+def test_probe_promotion_account_enforces_total_budget_and_clamps_timeout():
+    clock = {"t": 0.0}
+    seen_timeouts: list[int] = []
+
+    def slow_probe(*args, **kwargs):
+        timeout = int(kwargs["timeout"])
+        seen_timeouts.append(timeout)
+        # Simulate a probe that consumes far more than one candidate's share.
+        clock["t"] += 28.0
+        return {"ok": False, "status_code": 0, "error": "connect timeout"}
+
+    candidates = ["http://p1:1", "http://p2:1", "http://p3:1", "http://p4:1"]
+    with (
+        patch.object(promotion_batch, "_promotion_proxy_candidates", return_value=candidates),
+        patch.object(promotion_batch, "check_account_promotion", side_effect=slow_probe),
+        patch.object(promotion_batch.time, "monotonic", side_effect=lambda: clock["t"]),
+        patch.object(promotion_batch.time, "sleep", side_effect=lambda s: clock.__setitem__("t", clock["t"] + s)),
+    ):
+        probe, _used = promotion_batch._probe_promotion_account(
+            {"email": "a@example.com"},
+            proxy=None,
+            timeout=20,
+            proxy_pool=None,
+            browser_fetch=None,
+            emit_if_enabled=lambda *a, **kw: None,
+            total=1,
+            email="a@example.com",
+        )
+    # Budget = 50s for timeout=20: candidate 0 runs 0..28, candidate 1 runs 28..56 (clamped timeout),
+    # remaining budget exhausted by t=56 >= 50 so candidates 2 and 3 never start.
+    assert probe["status_code"] == 0
+    assert len(seen_timeouts) == 2
+    assert seen_timeouts[0] == 20
+    assert seen_timeouts[1] == 20  # int(50 - 28) = 22 -> min(20, 22) = 20
+    assert clock["t"] <= 56.0

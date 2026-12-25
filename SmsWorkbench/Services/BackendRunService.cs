@@ -50,7 +50,7 @@ namespace SmsWorkbench.Services
         }
 
         /// <summary>
-        /// Fold one backend output line. A progress envelope goes to
+        /// Fold one backend output line for display. A progress envelope goes to
         /// <paramref name="onEvent"/> (metrics, throttled refresh, progress dialog) and
         /// its operator-facing stage line to <paramref name="onPanelLine"/>; an ordinary
         /// line is captured, folded by the log folder (its display lines go to
@@ -71,6 +71,7 @@ namespace SmsWorkbench.Services
         {
             if (BackendProgressEventParser.TryParse(line.Text, out BackendProgressEvent? progressEvent))
             {
+                logFolder.StructuredEventsActive = true;
                 onEvent(progressEvent);
                 // The event itself never reaches the panel; emit its operator-facing
                 // stage line here so the scan commands read as staged output instead of
@@ -102,7 +103,7 @@ namespace SmsWorkbench.Services
             string cost = ((int)(finished - started).TotalSeconds).ToString(CultureInfo.InvariantCulture);
             string doneAt = finished.ToString("yyyy-MM-dd HH:mm:ss");
             return new BackendRunOutcome(
-                interpreted.IsSuccess ? "完成" : "失败",
+                interpreted.IsSuccess ? Localization.Loc.T("完成") : Localization.Loc.T("失败"),
                 string.IsNullOrEmpty(batchSummary) ? null : batchSummary,
                 cost,
                 doneAt);

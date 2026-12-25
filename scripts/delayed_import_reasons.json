@@ -340,6 +340,14 @@
       "reason": "deferred",
       "why": "Result assembly records a failed run's purchased mailbox on demand. A module-level registration->mailbox edge would widen the frozen import-layer count for a failure-only path."
     },
+    "sms_tool/registration_drivers/browser_flow/orchestrator.py -> sms_tool.observability.operator_output": {
+      "reason": "deferred",
+      "why": "Post-2FA token-refresh failure warning now also emits one operator-visible line to stdout/WPF panel in addition to the logger warning (2026-12-25 P0 fix). registration_drivers importing observability.operator_output at module scope would add a new cross-directory module edge pair (import_layer_ratchet freezes each pair count); importing it inside the failure branch only on the non-fatal refresh-failure path avoids adding a module pair edge and keeps normal runs untouched."
+    },
+    "sms_tool/registration_drivers/browser_flow/orchestrator.py -> sms_tool.registration.cancel": {
+      "reason": "deferred",
+      "why": "Browser AT-probe sleeps switched from uncancellable time.sleep to cancellable_sleep (2026-12-25 P0-1) so batch cancellation interrupts backoff promptly. registration_drivers (layer 4) importing registration (layer 3) at module level is an outward layer violation and would raise the frozen registration_drivers -> registration module edge pair; one function-local import inside the token probe keeps both the layer map and module ratchet intact."
+    },
     "sms_tool/registration_drivers/browser_session.py -> sms_tool.proxy.bridge": {
       "reason": "deferred",
       "why": "Two-hop proxy chaining (2026-11-24): open_browser_proxy_bridge is imported only when a browser session is configured with a hop proxy, keeping standard browser startup free of the asyncio bridge module."
@@ -391,6 +399,10 @@
     "sms_tool/transport/http_backend.py -> wreq": {
       "reason": "deferred",
       "why": "Protocol transport seam (2026-11-19): wreq is the OPTIONAL backend. It must be importable only when the operator selects it -- a module-level import would make the whole package depend on a Rust wheel for the default curl_cffi path."
+    },
+    "sms_tool/transport/http_utils.py -> sms_tool.codex.sentinel": {
+      "reason": "deferred",
+      "why": "Shared OTP validate wire call moved here from registration.account_creation (2026-12-25 Batch 5) so auth_flow.deps and registration.account_creation both import it from transport.http_utils without growing auth_flow -> registration module edges. transport (layer 5) importing codex.sentinel (layer 3) at module level would be an outward layer violation and add a new module pair edge, and cached sentinel is only read on the use_sentinel fallback path. Function-local import keeps both constraints intact."
     },
     "sms_tool/transport/tls_fingerprint.py -> curl_cffi.const": {
       "reason": "startup",

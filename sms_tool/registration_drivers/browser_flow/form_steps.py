@@ -219,7 +219,6 @@ def _fill_email(page, email: str, config: Mapping[str, Any] | None = None) -> No
             raise BrowserRegistrationError("browser_email_value_mismatch")
         if not _safe_submit_email_form(page, email):
             dom_fields._click_continue(page)
-        page.wait_for_timeout(800)
         if is_mock_page:
             if attempt == 0:
                 page.locator(selector).count()

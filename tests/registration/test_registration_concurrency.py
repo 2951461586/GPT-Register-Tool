@@ -546,7 +546,7 @@ class RegistrationConcurrencyTests(unittest.TestCase):
             seen.update(kwargs)
             return response
 
-        with patch("sms_tool.registration.account_creation.request_with_retry", side_effect=fake_request):
+        with patch("sms_tool.transport.http_utils.request_with_retry", side_effect=fake_request):
             ok, _ = _validate_email_otp(
                 Mock(),
                 "https://auth.openai.com",

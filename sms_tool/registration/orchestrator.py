@@ -485,6 +485,10 @@ def run_email(
             # this point creates fingerprint and egress drift on a new account.
             probe_fn=None,
         )
+        # Driver-independent caller hook: protocol applies it in ``finalize``;
+        # browser results get the exact same hook at the driver boundary.
+        if post_process_result is not None and isinstance(result, dict):
+            result = post_process_result(result)
         if isinstance(result, dict) and batch_id:
             result["batch_id"] = str(batch_id)
         return result

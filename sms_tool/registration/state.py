@@ -52,6 +52,102 @@ _STATE_ORDER = {
 
 
 @dataclass(frozen=True)
+class ProtocolPipelineStep:
+    """One post-bootstrap pipeline entry shared by normal and resumed runs.
+
+    ``state is None`` entries call a workflow method directly; other entries run
+    through ``workflow._run_stage``. ``resume`` is ``skip``, ``always``,
+    ``if_no_token`` (``auth_session``) or ``if_totp_due`` (``totp_enroll``).
+    """
+
+    method: str
+    state: RegistrationState | None = None
+    label: str = ""
+    resume_label: str = ""
+    resume: str = "skip"
+
+
+#: Single post-bootstrap sequence owner for ``handlers.run`` and ``resume_post_create``.
+#: New post-create steps belong here so resumed runs never drift from fresh runs.
+PROTOCOL_PIPELINE: tuple[ProtocolPipelineStep, ...] = (
+    ProtocolPipelineStep("auth_flow", RegistrationState.AUTH_FLOW, "2-Auth flow"),
+    ProtocolPipelineStep("user_register", RegistrationState.USER_REGISTER, "3-User register (email+password)"),
+    ProtocolPipelineStep("send_email_otp", RegistrationState.EMAIL_OTP_SEND, "4-Trigger email OTP"),
+    ProtocolPipelineStep("wait_email_otp", RegistrationState.EMAIL_OTP_WAIT, "5-Get email OTP"),
+    ProtocolPipelineStep("validate_email_otp", RegistrationState.EMAIL_OTP_VALIDATE, "6-Validate email OTP"),
+    ProtocolPipelineStep("create_account", RegistrationState.CREATE_ACCOUNT, "7-Create account"),
+    ProtocolPipelineStep(
+        "fetch_auth_session",
+        RegistrationState.AUTH_SESSION,
+        "8-Fetch auth session",
+        "8-Resume auth session",
+        "if_no_token",
+    ),
+    ProtocolPipelineStep(
+        "probe_access_token",
+        RegistrationState.ACCESS_TOKEN_PROBE,
+        "8d-Validate access token",
+        "8d-Resume AT probe",
+        "always",
+    ),
+    ProtocolPipelineStep("_set_outcome", resume="always"),
+    ProtocolPipelineStep("obtain_oauth_refresh_token", resume="always"),
+    ProtocolPipelineStep(
+        "enroll_totp",
+        RegistrationState.TOTP_ENROLL,
+        "9-Enroll TOTP",
+        "9-Resume TOTP enroll",
+        "if_totp_due",
+    ),
+    # Opt-in warm-up decoration runs after TOTP enrollment so its serial
+    # requests and dwell never delay 2FA binding.
+    ProtocolPipelineStep("post_signup_warmup", resume="always"),
+    ProtocolPipelineStep(
+        "finalize",
+        RegistrationState.FINALIZE,
+        "10-Finalize registration",
+        "10-Finalize resumed registration",
+        "always",
+    ),
+)
+
+
+def run_protocol_pipeline(
+    workflow: Any,
+    *,
+    resume: bool = False,
+    prepare_step: Callable[[str], None] | None = None,
+) -> Any:
+    """Execute :data:`PROTOCOL_PIPELINE` against ``workflow`` in declared order."""
+    result: Any = None
+    for step in PROTOCOL_PIPELINE:
+        if not resume:
+            if step.state is not None:
+                result = workflow._run_stage(step.state, step.label, getattr(workflow, step.method))
+            else:
+                getattr(workflow, step.method)()
+            continue
+        if step.resume == "skip":
+            continue
+        if step.resume == "if_no_token" and workflow.runtime.access_token:
+            continue
+        if step.resume == "if_totp_due" and not (
+            workflow.runtime.success
+            and getattr(workflow, "enroll_2fa", False)
+            and not workflow.runtime.totp_secret
+            and callable(getattr(workflow, "enroll_totp", None))
+        ):
+            continue
+        if prepare_step is not None:
+            prepare_step(step.method)
+        if step.state is not None:
+            result = workflow._run_stage(step.state, step.resume_label or step.label, getattr(workflow, step.method))
+        else:
+            getattr(workflow, step.method)()
+    return result
+
+
+@dataclass(frozen=True)
 class RegistrationTransition:
     state: RegistrationState
     detail: str = ""

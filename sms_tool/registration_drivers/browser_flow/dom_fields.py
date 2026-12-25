@@ -52,9 +52,9 @@ def _body_text(page) -> str:
         return ""
 
 
-def _hard_proxy_block(page) -> bool:
+def _hard_proxy_block(page, body_text: str | None = None) -> bool:
     """Detect a terminal proxy/VPN block before waiting for signup controls."""
-    text = _body_text(page)
+    text = _body_text(page) if body_text is None else body_text
     markers = (
         "unable to load site",
         "if you are using a vpn",

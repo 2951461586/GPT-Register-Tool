@@ -71,6 +71,7 @@ from .state import (
     RegistrationStageOverrun,
     RegistrationState,
     RegistrationStateMachine,
+    run_protocol_pipeline,
 )
 
 #: Print budget for the ``user/register`` response line (see
@@ -207,26 +208,7 @@ class RegistrationEmailWorkflow:
                 resumed = self._resume_post_create()
                 if resumed is not None:
                     return resumed
-                self._run_stage(RegistrationState.AUTH_FLOW, "2-Auth flow", self.auth_flow)
-                self._run_stage(RegistrationState.USER_REGISTER, "3-User register (email+password)", self.user_register)
-                self._run_stage(RegistrationState.EMAIL_OTP_SEND, "4-Trigger email OTP", self.send_email_otp)
-                self._run_stage(RegistrationState.EMAIL_OTP_WAIT, "5-Get email OTP", self.wait_email_otp)
-                self._run_stage(RegistrationState.EMAIL_OTP_VALIDATE, "6-Validate email OTP", self.validate_email_otp)
-                self._run_stage(RegistrationState.CREATE_ACCOUNT, "7-Create account", self.create_account)
-                self._run_stage(RegistrationState.AUTH_SESSION, "8-Fetch auth session", self.fetch_auth_session)
-                self._run_stage(
-                    RegistrationState.ACCESS_TOKEN_PROBE, "8d-Validate access token", self.probe_access_token
-                )
-                self._set_outcome()
-                # Opt-in (``registration.chatgpt_bootstrap.enabled``) and, like the
-                # refresh token below, strictly after the verdict: decoration, never
-                # a gate.
-                self.post_signup_warmup()
-                # Opt-in, and deliberately *after* ``_set_outcome``: it must never be
-                # able to change the registration verdict (see the method docstring).
-                self.obtain_oauth_refresh_token()
-                self._run_stage(RegistrationState.TOTP_ENROLL, "9-Enroll TOTP", self.enroll_totp)
-                return self._run_stage(RegistrationState.FINALIZE, "10-Finalize registration", self.finalize)
+                return run_protocol_pipeline(self)
             except RegistrationAbort as exc:
                 return self._abort_result(str(exc))
             except RegistrationCancelled:

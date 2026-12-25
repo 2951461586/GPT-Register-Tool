@@ -18,12 +18,12 @@ the *gate* (per-pair, only-down); this file is the *view*.
 | Measure | Value |
 | --- | ---: |
 | Modules | 375 |
-| Module-level import edges | 1313 |
-| Delayed (function-local) edges | 341 |
+| Module-level import edges | 1314 |
+| Delayed (function-local) edges | 346 |
 | Type-only (`if TYPE_CHECKING`) edges | 78 |
 | Strongly connected components (size > 1) | 0 |
 | Modules inside a cycle | 0 |
-| Mutually dependent directory pairs | 6 |
+| Mutually dependent directory pairs | 4 |
 
 ## Cycles
 
@@ -36,8 +36,6 @@ None.
 | `sms_tool` ↔ `sms_tool/desktop` |
 | `sms_tool` ↔ `sms_tool/store` |
 | `sms_tool/accounts` ↔ `sms_tool/registration` |
-| `sms_tool/auth_flow` ↔ `sms_tool/registration` |
-| `sms_tool/browser` ↔ `sms_tool/registration_drivers` |
 | `sms_tool/phone` ↔ `sms_tool/registration` |
 
 ## Most imported modules
@@ -57,5 +55,5 @@ None.
 | `sms_tool.transport.http_client` | 15 |
 | `sms_tool.payment.wire` | 14 |
 | `sms_tool.upi_link.constants` | 14 |
-| `sms_tool.registration.protocol_helpers` | 13 |
+| `sms_tool.registration.flags` | 13 |
 | `sms_tool.registration.state` | 13 |

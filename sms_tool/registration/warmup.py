@@ -30,6 +30,7 @@ from urllib.parse import quote
 
 from ..transport.auth_headers import auth_impersonate, chatgpt_headers
 from ..observability.operator_output import emit as _emit
+from .cancel import cancellable_sleep
 from .flags import registration_flag
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle guard for type checkers only
@@ -324,7 +325,7 @@ def prefetch_accounts_check_on_warm_session(workflow: RegistrationWorkflow) -> N
 def run_post_signup_warmup(
     workflow: RegistrationWorkflow,
     *,
-    sleep_fn: Callable[[float], None] = time.sleep,
+    sleep_fn: Callable[[float], None] | None = None,
     uniform_fn: Callable[[float, float], float] = random.uniform,
 ) -> dict[str, Any]:
     """Walk :data:`WARMUP_PATHS` with the fresh access token, then dwell. Never raises."""
@@ -341,10 +342,19 @@ def run_post_signup_warmup(
     headers["Authorization"] = f"Bearer {s.access_token}"
     headers["Referer"] = f"{str(s.chat_base).rstrip('/')}/"
 
+    def _pace(seconds: float) -> bool:
+        """Sleep one interval; return True when batch cancellation interrupted it."""
+        if sleep_fn is not None:
+            sleep_fn(seconds)
+            return False
+        return bool(cancellable_sleep(seconds, poll_interval=min(2.0, max(0.1, seconds))))
+
     statuses: list[int] = []
     failures_in_row = 0
+    cancelled_walk = False
+    dwell = 0.0
     try:
-        for path in WARMUP_PATHS:
+        for index, path in enumerate(WARMUP_PATHS):
             status = 0
             try:
                 response = s.session.get(
@@ -363,11 +373,14 @@ def run_post_signup_warmup(
             failures_in_row = 0 if 200 <= status < 400 else failures_in_row + 1
             if failures_in_row >= _MAX_CONSECUTIVE_FAILURES:
                 break
-            sleep_fn(uniform_fn(*_PACE_SECONDS))
-        lo, hi = dwell_range(workflow.config)
-        dwell = min(_MAX_DWELL_SECONDS, uniform_fn(lo, hi) if hi > lo else lo)
-        if dwell > 0:
-            sleep_fn(dwell)
+            if index + 1 < len(WARMUP_PATHS) and _pace(uniform_fn(*_PACE_SECONDS)):
+                cancelled_walk = True
+                break
+        if not cancelled_walk:
+            lo, hi = dwell_range(workflow.config)
+            dwell = min(_MAX_DWELL_SECONDS, uniform_fn(lo, hi) if hi > lo else lo)
+            if dwell > 0:
+                _pace(dwell)
     except Exception:  # broad-except: compat
         dwell = 0.0
     result = {

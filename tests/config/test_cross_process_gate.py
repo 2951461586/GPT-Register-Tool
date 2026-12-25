@@ -37,6 +37,30 @@ class TestCrossProcessGateTests:
             other.acquire(timeout=5)
             other.release()
 
+    def test_out_of_order_token_release_only_unlocks_its_own_handle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gate = CrossProcessSemaphore("shared-multi", 2, base_dir=tmp)
+            h1 = gate.acquire(timeout=5)
+            h2 = gate.acquire(timeout=5)
+            # Thread A finishes first while thread B still holds its lease.
+            gate.release(h1)
+            gate.release(h1)  # double release is a no-op, never touches B's handle
+
+            one_slot = CrossProcessSemaphore("shared-multi", 1, base_dir=tmp)
+            # H1 (slot-0) really was freed...
+            one_slot.acquire(timeout=1)
+            one_slot.release()
+            # ...and a limit=2 outsider can take at most ONE slot while B holds H2.
+            outsider = CrossProcessSemaphore("shared-multi", 2, base_dir=tmp)
+            outsider.acquire(timeout=1)
+            with pytest.raises(GateTimeoutError):
+                outsider.acquire(timeout=0.2, poll_interval=0.05)
+            gate.release(h2)
+            # Now that B released its own handle, the second slot is free too.
+            outsider.acquire(timeout=1)
+            outsider.release()
+            outsider.release()
+
     def test_context_manager_releases_on_exit(self):
         with tempfile.TemporaryDirectory() as tmp:
             gate = CrossProcessSemaphore("ctx", 1, base_dir=tmp)
@@ -142,6 +166,7 @@ _ALLOWED_DISCARD_SITES = {
 # ``set.discard()`` calls that merely share the method name.
 _EXEMPT_DISCARD_SITES = {
     ("sms_tool/proxy/pool.py", "_active_tasks"),
+    ("sms_tool/registration/retry_guard.py", "_SQLITE_INITIALIZED_PATHS"),
 }
 
 

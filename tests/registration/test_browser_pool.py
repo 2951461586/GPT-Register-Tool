@@ -365,6 +365,29 @@ def test_scope_bypasses_pool_when_disabled():
     assert len(factory.calls) == 1
 
 
+def test_scope_bypasses_pool_for_non_context_reuse_drivers():
+    from sms_tool.registration_drivers.browser_flow import flow_steps as pw
+
+    config = {"registration": {"browser_process_pool": {"enabled": True}}}
+    factory = RecordingFactory()
+    for driver in ("camoucat", "cloak", "browser302"):
+        with pw._browser_session_scope(
+            driver_name=driver,
+            config=config,
+            proxy=None,
+            headless=True,
+            timeout_ms=1000,
+            locale="en-US",
+            timezone_id="UTC",
+            browser_identity=None,
+            viewport=None,
+            session_factory=factory,
+        ):
+            pass
+        assert pw._BROWSER_POOL is None
+    assert len(factory.calls) == 3
+
+
 def test_disabling_pool_closes_previous_residents():
     from sms_tool.registration_drivers.browser_flow import flow_steps as pw
 
@@ -372,7 +395,7 @@ def test_disabling_pool_closes_previous_residents():
     disabled = {"registration": {"browser_process_pool": {"enabled": False}}}
     factory = RecordingFactory()
     with pw._browser_session_scope(
-        driver_name="camoucat",
+        driver_name="playwright",
         config=enabled,
         proxy="http://1.1.1.1:1",
         headless=True,
@@ -386,7 +409,7 @@ def test_disabling_pool_closes_previous_residents():
         pass
     resident = factory.browsers[0]
     with pw._browser_session_scope(
-        driver_name="camoucat",
+        driver_name="playwright",
         config=disabled,
         proxy=None,
         headless=True,
@@ -412,7 +435,7 @@ def test_scope_uses_a_process_wide_pool_when_enabled():
     factory = RecordingFactory()
     for proxy in ("http://1.1.1.1:1", "http://2.2.2.2:2"):
         with pw._browser_session_scope(
-            driver_name="camoucat",
+            driver_name="playwright",
             config=config,
             proxy=proxy,
             headless=True,
@@ -430,50 +453,25 @@ def test_scope_uses_a_process_wide_pool_when_enabled():
     assert [call["proxy"] for call in factory.calls] == ["http://1.1.1.1:1", "http://2.2.2.2:2"]
 
 
-def test_scope_rebuilds_pool_when_driver_changes():
-    # 必须指向真正持有这些全局的模块：_BROWSER_POOL / _BROWSER_POOL_KEY 是
-    # flow_steps 的模块级可变状态（由 _browser_session_scope 里的 global 语句改写）。
-    # 拆包后薄壳不再是这些状态的宿主，读写薄壳上的同名属性会拿到导入时的快照。
-    from sms_tool.registration_drivers.browser_flow import flow_steps as pw
-
-    config = {"registration": {"browser_process_pool": {"enabled": True}}}
-    factory = RecordingFactory()
-    for driver in ("camoucat", "playwright"):
-        with pw._browser_session_scope(
-            driver_name=driver,
-            config=config,
-            proxy=None,
-            headless=True,
-            timeout_ms=1000,
-            locale="en-US",
-            timezone_id="UTC",
-            browser_identity=None,
-            viewport=None,
-            session_factory=factory,
-        ):
-            pass
-    assert pw._BROWSER_POOL.driver == "playwright"
-
-
 def test_scope_rebuilds_pool_when_runtime_config_changes():
     from sms_tool.registration_drivers.browser_flow import flow_steps as pw
 
     first = {
         "registration": {
             "browser_process_pool": {"enabled": True},
-            "drivers": {"camoucat": {"api_key": "first"}},
+            "drivers": {"playwright": {"launch_arg": "first"}},
         },
     }
     second = {
         "registration": {
             "browser_process_pool": {"enabled": True},
-            "drivers": {"camoucat": {"api_key": "second"}},
+            "drivers": {"playwright": {"launch_arg": "second"}},
         },
     }
     factory = RecordingFactory()
     for config in (first, second):
         with pw._browser_session_scope(
-            driver_name="camoucat",
+            driver_name="playwright",
             config=config,
             proxy=None,
             headless=True,
@@ -491,24 +489,62 @@ def test_scope_rebuilds_pool_when_runtime_config_changes():
     assert factory.calls[1]["config"] is second
 
 
-def test_pool_relaunches_when_browser_identity_changes():
-    # 复用路径曾静默丢弃 browser_identity（profile_id 只在 relaunch 时生效）。
-    # profile_id 的意义就是把失败尝试与陈旧登录页隔离——身份变化必须触发
-    # 干净重launch，而不是 renew 时把身份留在上一个账号的进程上。
+def test_pool_key_ignores_unrelated_config_changes():
+    from sms_tool.registration_drivers.browser_flow import flow_steps as pw
+
+    factory = RecordingFactory()
+    for mailbox_marker in ("one", "two"):
+        config = {
+            "registration": {
+                "browser_process_pool": {"enabled": True},
+                "drivers": {"playwright": {}},
+            },
+            "email_registration": {"mailbox_marker": mailbox_marker},
+        }
+        with pw._browser_session_scope(
+            driver_name="playwright",
+            config=config,
+            proxy=None,
+            headless=True,
+            timeout_ms=1000,
+            locale="en-US",
+            timezone_id="UTC",
+            browser_identity=None,
+            viewport=None,
+            session_factory=factory,
+        ):
+            pass
+
+    # Pool reused: one browser process launched and renewed across both runs.
+    assert len(factory.calls) == 1
+    assert factory.browsers[0].process_closed is False
+
+
+def test_pool_renews_context_when_browser_identity_changes_on_same_proxy():
+    # 每个新账号的邮箱不同 -> profile_id 不同，但全新隔离 context 已隔离 cookie/
+    # storage，进程本身应复用而不是每个邮箱都冷启动一次。
     factory = RecordingFactory()
     pool = _pool(session_factory=factory)
-    with pool.session(browser_identity={"driver": "camoucat", "profile_id": "a@b.com#1"}):
+    proxy = "http://1.1.1.1:1"
+    with pool.session(proxy=proxy, browser_identity={"driver": "playwright", "profile_id": "a@b.com"}):
         pass
-    with pool.session(browser_identity={"driver": "camoucat", "profile_id": "a@b.com#1"}):
+    with pool.session(proxy=proxy, browser_identity={"driver": "playwright", "profile_id": "c@d.com"}):
         pass
-    # Same identity -> resident reused, single factory call.
     assert len(factory.calls) == 1
+    assert factory.browsers[0].process_closed is False
+    assert factory.browsers[0].context_count >= 2
 
-    with pool.session(browser_identity={"driver": "camoucat", "profile_id": "a@b.com#2"}):
-        pass
-    # Different profile_id -> clean relaunch carrying the new identity.
-    assert len(factory.calls) == 2
-    assert factory.calls[1]["browser_identity"] == {"driver": "camoucat", "profile_id": "a@b.com#2"}
+
+def test_pool_close_does_not_kill_an_in_use_resident():
+    factory = RecordingFactory()
+    pool = _pool(session_factory=factory)
+    with pool.session() as (browser, _slot):
+        assert browser is not None
+        pool.close()
+        # Another thread rebuilding/closing the pool must not close this browser.
+        assert browser.process_closed is False
+    # Released after close -> torn down instead of returned as a reusable context.
+    assert browser is not None and browser.process_closed is True
 
 
 # --------------------------------------------------------------------------

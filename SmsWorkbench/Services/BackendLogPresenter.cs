@@ -1,3 +1,5 @@
+using SmsWorkbench.Localization;
+
 namespace SmsWorkbench.Services
 {
     /// <summary>
@@ -31,6 +33,40 @@ namespace SmsWorkbench.Services
         /// substring: `Email OTP validate: ... 403 {...}` has to survive,
         /// because for some deactivated accounts that line is the only place
         /// the reason is spelled out.</summary>
+        /// <summary>Known registration stage ids mapped to their Chinese display keys.
+        /// Values live in <see cref="StringsEn"/> and are pinned by a unit test.</summary>
+        public static readonly IReadOnlyDictionary<string, string> RegistrationStageKeys =
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["started"] = "开始注册",
+                ["mailbox_ready"] = "邮箱就绪",
+                ["identity_ready"] = "准备身份与设备",
+                ["sentinel"] = "准备 Sentinel 令牌",
+                ["browser_session_open"] = "建立云浏览器会话",
+                ["auth_flow"] = "授权登录流",
+                ["browser_navigate"] = "打开注册页面",
+                ["browser_signup_ready"] = "等待注册表单就绪",
+                ["browser_email_fill"] = "填写邮箱地址",
+                ["auth_flow_retry"] = "重试授权页面加载",
+                ["user_register"] = "提交注册信息",
+                ["email_otp_send"] = "发送邮箱验证码",
+                ["email_otp_wait"] = "等待邮箱验证码",
+                ["email_otp_validate"] = "校验邮箱验证码",
+                ["create_account"] = "创建账号",
+                ["create_account_retry"] = "重试补全资料",
+                ["auth_session"] = "获取登录会话",
+                ["access_token_probe"] = "探测 AT 可用性",
+                ["totp_enroll"] = "绑定 2FA 验证器",
+                ["totp_bind_api"] = "绑定 2FA 密钥",
+                ["twofa_relogin_start"] = "2FA 后重新登录",
+                ["twofa_relogin_nav"] = "2FA 后打开重登页面",
+                ["twofa_relogin_email_fill"] = "2FA 后填写重登邮箱",
+                ["twofa_relogin_email_wait"] = "2FA 后等待邮箱提交响应",
+                ["twofa_relogin_otp"] = "2FA 后获取登录验证码",
+                ["twofa_mint_session"] = "签发 2FA 后新会话",
+                ["finalize"] = "收尾与保存",
+            };
+
         private static readonly string[] NoiseLinePrefixes =
         {
             "Protocol diagnostic[",
@@ -79,13 +115,45 @@ namespace SmsWorkbench.Services
         /// previous one. It is intentionally not a pure `====` bar — those are
         /// dropped by <see cref="IsBannerBar"/>.</summary>
         public static string TaskStartLine(string taskName)
-            => $"=========== 启动：{taskName} ==========";
+            => Loc.F("=========== 启动：{0} ==========", taskName);
+
+        /// <summary>True for legacy text stage headers/timing rows that structured
+        /// stage events already cover (hidden only when events are active).</summary>
+        private static bool IsLegacyStageTextLine(string body)
+            => Regex.IsMatch(body, @"^Account \d+/\d+$")
+                || Regex.IsMatch(body, @"^\[\d+[a-z]?-[^\]]+\]$")
+                || Regex.IsMatch(body, @"^Step\s+Time \(s\)$")
+                || Regex.IsMatch(body, @"^-{5,}$")
+                || Regex.IsMatch(body, @"^TOTAL\s+\d")
+                || Regex.IsMatch(body, @"^\d+[a-z]?-.*\s+\d+\.\d{2}$");
+
+        private static string LocalizePythonSummary(string body)
+        {
+            Match m;
+            if ((m = Regex.Match(body, @"^\[\*\] Account (\d+)/(\d+) (\S+): registered$")).Success)
+                return Loc.F("[*] 账号 {0}/{1} {2}：注册成功", m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Value);
+            if ((m = Regex.Match(body, @"^\[!\] Registration failed for (\S+): (.+)$")).Success)
+                return Loc.F("[!] 账号 {0} 注册失败：{1}", m.Groups[1].Value, m.Groups[2].Value);
+            if ((m = Regex.Match(body, @"^\[!\] Post-2FA token refresh failed \(([^)]+)\); kept pre-2FA AT$")).Success)
+                return Loc.F("[!] 2FA 后新令牌刷新失败（{0}），已保留 2FA 前令牌", m.Groups[1].Value);
+            if ((m = Regex.Match(body, @"^\[\*\] Done\. (\d+)/(\d+) registered successfully, (\d+) session file\(s\) saved\.$")).Success)
+                return Loc.F("[*] 完成：{0}/{1} 注册成功，已保存 {2} 个会话文件", m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Value);
+            if (body.StartsWith("[*] Saved session: ", StringComparison.Ordinal))
+                return Loc.F("[*] 会话已保存：{0}", body["[*] Saved session: ".Length..]);
+            if ((m = Regex.Match(body, @"^\[\*\] SQLite index: (.+) \((\d+) record\(s\) upserted\)$")).Success)
+                return Loc.F("[*] 数据库已入库：{0}（写入 {1} 条记录）", m.Groups[1].Value, m.Groups[2].Value);
+            if ((m = Regex.Match(body, @"^\[\*\] Promotion check: success=(\d+)/(\d+) trial_eligible=(\d+) team_trial_eligible=(\d+)", RegexOptions.None)).Success)
+                return Loc.F("[*] 优惠检测：成功 {0}/{1} · 可试优惠 {2} · Team 试用 {3}", m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Value, m.Groups[4].Value);
+            if ((m = Regex.Match(body, @"^\[\*\] Promotion check: probing (\d+) saved")).Success)
+                return Loc.F("[*] 优惠检测：正在检测 {0} 个已保存的成功账号...", m.Groups[1].Value);
+            return body;
+        }
 
         /// <summary>
         /// Map one raw backend line to its panel form. Returns null when the
         /// line carries no operator value (protocol envelopes, banner bars).
         /// </summary>
-        public static string? FormatLine(string? rawLine)
+        public static string? FormatLine(string? rawLine, bool structuredStageEventsActive = false)
         {
             string line = rawLine ?? "";
             string trimmed = line.Trim();
@@ -113,7 +181,7 @@ namespace SmsWorkbench.Services
             if (body.StartsWith(EnvelopePrefix, StringComparison.Ordinal))
                 return IsTerminalResultFrame(body)
                     ? null
-                    : "[*] 任务返回结构化结果（详情见结果弹窗与任务列表）";
+                    : Loc.T("[*] 任务返回结构化结果（详情见结果弹窗与任务列表）");
 
             if (IsNoiseLine(body))
                 return null;
@@ -121,14 +189,17 @@ namespace SmsWorkbench.Services
             if (IsBannerBar(body))
                 return null;
 
+            if (structuredStageEventsActive && IsLegacyStageTextLine(body))
+                return null;
+
             Match batchHeader = Regex.Match(
                 body, @"^ChatGPT Email Batch Registration - (\d+) accounts?$");
             if (batchHeader.Success)
-                return $"── 批量注册开始 · 共 {batchHeader.Groups[1].Value} 个账号 ──";
+                return Loc.F("── 批量注册开始 · 共 {0} 个账号 ──", batchHeader.Groups[1].Value);
 
             Match accountHeader = Regex.Match(body, @"^Account (\d+)/(\d+)$");
             if (accountHeader.Success)
-                return $"── 账号 {accountHeader.Groups[1].Value}/{accountHeader.Groups[2].Value} ──";
+                return Loc.F("── 账号 {0}/{1} ──", accountHeader.Groups[1].Value, accountHeader.Groups[2].Value);
 
             // Strip the Python-side indent. `print(f"  Protocol ...")` exists
             // to make terminal output readable; in the panel the `[HH:mm:ss]`
@@ -142,7 +213,7 @@ namespace SmsWorkbench.Services
             //
             // Safe for pretty-printed JSON: those lines are captured by
             // BackendLogFolder before they ever reach here.
-            return body;
+            return LocalizePythonSummary(body);
         }
 
         /// <summary>Whether an envelope line carries the terminal `result`
@@ -186,35 +257,47 @@ namespace SmsWorkbench.Services
         {
             if (progressEvent == null) return null;
             string domain = progressEvent.Domain ?? "";
-            if (domain == "registration" && progressEvent.Stage == "registration_status_changed")
-                return $"注册 · {progressEvent.AccountRef} · 半注册";
-            if (domain == "registration" && progressEvent.Stage == "mailboxes_skipped")
-            {
-                string detail = (progressEvent.Detail ?? "").Trim();
-                return detail.Length > 0 ? $"注册 · {detail}" : "注册 · 后端剔除部分邮箱（详见后端日志）";
-            }
+            if (string.Equals(domain, "registration", StringComparison.Ordinal))
+                return RegistrationEventLine(progressEvent);
             if (Array.FindIndex(ScanLikeDomains,
                     d => string.Equals(d, domain, StringComparison.OrdinalIgnoreCase)) < 0)
                 return null;
 
             string label = string.Equals(domain, "account_promotion", StringComparison.OrdinalIgnoreCase)
-                ? "账号优惠检测"
+                ? Loc.T("账号优惠检测")
                 : string.Equals(domain, "one_click_sms", StringComparison.OrdinalIgnoreCase)
-                    ? "一键接码"
-                    : "账号测活";
+                    ? Loc.T("一键接码")
+                    : Loc.T("账号测活");
 
             switch (progressEvent.Stage)
             {
                 case "batch_started":
                     return progressEvent.Total > 0
-                        ? $"── {label}开始 · 共 {progressEvent.Total} 个账号 ──"
-                        : $"── {label}开始 ──";
+                        ? Loc.F("── {0}开始 · 共 {1} 个账号 ──", label, progressEvent.Total)
+                        : Loc.F("── {0}开始 ──", label);
                 case "batch_completed":
                     {
                         string detail = (progressEvent.Detail ?? "").Trim();
                         return detail.Length > 0
-                            ? $"── {label}结束 · {detail} ──"
-                            : $"── {label}结束 ──";
+                            ? Loc.F("── {0}结束 · {1} ──", label, detail)
+                            : Loc.F("── {0}结束 ──", label);
+                    }
+                case "proxy_attempt":
+                    {
+                        if (!string.Equals(domain, "account_promotion", StringComparison.OrdinalIgnoreCase))
+                            return null;
+                        string promoTarget = progressEvent.AccountLabel.Length > 0
+                            ? progressEvent.AccountLabel
+                            : (progressEvent.AccountRef ?? "");
+                        string proxyDetail = (progressEvent.Detail ?? "").Trim();
+                        // Backend detail is the pinned contract "代理 x/y"; render the
+                        // ratio through Loc so English UI never shows raw Chinese.
+                        string ratio = proxyDetail.StartsWith("代理 ", StringComparison.Ordinal)
+                            ? proxyDetail.Substring(3).Trim()
+                            : proxyDetail;
+                        return ratio.Length > 0
+                            ? Loc.F("优惠检测 · {0} · 正在尝试代理 {1}", promoTarget, ratio)
+                            : Loc.F("优惠检测 · {0} · 正在尝试下一代理", promoTarget);
                     }
                 default:
                     // One-click SMS has no other operator-facing stream: retain
@@ -226,21 +309,79 @@ namespace SmsWorkbench.Services
                     string suffix = progressEvent.Detail?.Trim() ?? "";
                     if (suffix.Length == 0 && progressEvent.FailureClass.Length > 0)
                         suffix = progressEvent.FailureClass;
+                    string prefix = Loc.T("一键接码");
                     if (account.Length == 0)
-                        return suffix.Length > 0 ? $"一键接码 · {suffix}" : null;
+                        return suffix.Length > 0 ? $"{prefix} · {suffix}" : null;
                     string state = progressEvent.Status switch
                     {
-                        "success" or "completed" => "成功",
-                        "failed" or "error" => "失败",
-                        "unknown" => "未知",
-                        "cancelled" => "已取消",
-                        "skipped" => "已跳过",
-                        _ => "进行中",
+                        "success" or "completed" => Loc.T("成功"),
+                        "failed" or "error" => Loc.T("失败"),
+                        "unknown" => Loc.T("未知"),
+                        "cancelled" => Loc.T("已取消"),
+                        "skipped" => Loc.T("已跳过"),
+                        _ => Loc.T("进行中"),
                     };
                     return suffix.Length > 0
-                        ? $"一键接码 · {account} · {progressEvent.Stage} · {state} · {suffix}"
-                        : $"一键接码 · {account} · {progressEvent.Stage} · {state}";
+                        ? $"{prefix} · {account} · {progressEvent.Stage} · {state} · {suffix}"
+                        : $"{prefix} · {account} · {progressEvent.Stage} · {state}";
             }
+        }
+
+        private static string? RegistrationEventLine(BackendProgressEvent progressEvent)
+        {
+            string label = progressEvent.AccountLabel.Length > 0
+                ? progressEvent.AccountLabel
+                : progressEvent.AccountRef;
+            string detail = (progressEvent.Detail ?? "").Trim();
+            switch (progressEvent.Stage)
+            {
+                case "registration_status_changed":
+                    return Loc.F("注册 · {0} · 半注册", label);
+                case "mailboxes_skipped":
+                    return detail.Length > 0
+                        ? Loc.F("注册 · {0}", detail)
+                        : Loc.T("注册 · 后端剔除部分邮箱（详见后端日志）");
+                case "batch_started":
+                case "batch_progress":
+                    // batch_started is already rendered from the text banner;
+                    // batch_progress duplicates account_completed per account.
+                    return null;
+                case "batch_completed":
+                    if (detail.Length > 0)
+                        return Loc.F("── 批量注册结束 · {0} ──", detail);
+                    return progressEvent.Total > 0
+                        ? Loc.F("── 批量注册结束 · 共 {0} 个账号 ──", progressEvent.Total)
+                        : Loc.T("── 批量注册结束 ──");
+                case "account_completed":
+                    if (string.Equals(progressEvent.Status, "success", StringComparison.Ordinal))
+                        return progressEvent.DurationMs >= 1000
+                            ? Loc.F("注册 · {0} · 成功（耗时 {1:F0}s）", label, progressEvent.DurationMs / 1000.0)
+                            : Loc.F("注册 · {0} · 成功", label);
+                    if (string.Equals(progressEvent.Status, "cancelled", StringComparison.Ordinal))
+                        return Loc.F("注册 · {0} · 已取消", label);
+                    return detail.Length > 0
+                        ? Loc.F("注册 · {0} · 失败：{1}", label, TrimTo(detail, 110))
+                        : Loc.F("注册 · {0} · 失败", label);
+                default:
+                    // Failed transitions are reported once by account_completed
+                    // with the richer sanitized reason.
+                    if (!string.Equals(progressEvent.Status, "running", StringComparison.Ordinal))
+                        return null;
+                    if (!RegistrationStageKeys.TryGetValue(progressEvent.Stage, out string? key))
+                        return null;
+                    string stageLabel = Loc.T(key);
+                    if (progressEvent.PreviousStageDurationMs >= 1000)
+                        return Loc.F(
+                            "注册 · {0} · {1}（上步 {2:F1}s）",
+                            label, stageLabel, progressEvent.PreviousStageDurationMs / 1000.0);
+                    return Loc.F("注册 · {0} · {1}", label, stageLabel);
+            }
+        }
+
+        private static string TrimTo(string value, int max)
+        {
+            string text = value.Replace("\n", " ").Replace("\r", " ").Trim();
+            return text.Length <= max ? text : text[..max] + "…";
         }
 
         /// <summary>Whether the line is a pure `====`/`####` banner bar.</summary>
@@ -309,6 +450,11 @@ namespace SmsWorkbench.Services
         private const int MaxBlockLines = 2000;
         private readonly List<string> block = new();
 
+        /// <summary>Set once a structured registration progress event is parsed
+        /// for this run: suppresses legacy text tick headers/timing tables that
+        /// structured stage lines already replace.</summary>
+        public bool StructuredEventsActive { get; set; }
+
         /// <summary>Feed one raw backend line; returns 0..n panel lines.</summary>
         public IReadOnlyList<string> Feed(string? rawLine)
         {
@@ -341,7 +487,7 @@ namespace SmsWorkbench.Services
                 return Array.Empty<string>();
             }
 
-            string? formatted = BackendLogPresenter.FormatLine(line);
+            string? formatted = BackendLogPresenter.FormatLine(line, StructuredEventsActive);
             return formatted == null
                 ? Array.Empty<string>()
                 : new[] { formatted };
@@ -377,10 +523,10 @@ namespace SmsWorkbench.Services
         public static string Summarize(JsonDocument? parsed)
         {
             if (parsed == null)
-                return "[*] 后端返回了无法解析的多行输出（已在日志中折叠）";
+                return Loc.T("[*] 后端返回了无法解析的多行输出（已在日志中折叠）");
             JsonElement root = parsed.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
-                return "[*] 后端返回了结构化结果（已在日志中折叠）";
+                return Loc.T("[*] 后端返回了结构化结果（已在日志中折叠）");
 
             bool hasResults = root.TryGetProperty("results", out JsonElement results)
                 && results.ValueKind == JsonValueKind.Array;
@@ -407,21 +553,21 @@ namespace SmsWorkbench.Services
                     if (reason.Contains("account_deactivated", StringComparison.OrdinalIgnoreCase))
                         deactivated++;
                 }
-                var summary = new StringBuilder("[*] 汇总：");
-                summary.Append(CultureInfo.InvariantCulture, $"成功 {ok}/{total}");
+                var summary = new StringBuilder(Loc.T("[*] 汇总："));
+                summary.Append(Loc.F("成功 {0}/{1}", ok, total));
                 if (deactivated > 0)
-                    summary.Append(CultureInfo.InvariantCulture, $" · 注销 {deactivated}");
+                    summary.Append(Loc.F(" · 注销 {0}", deactivated));
                 if (root.TryGetProperty("trial_eligible", out JsonElement trial)
                     && trial.ValueKind == JsonValueKind.Number
                     && trial.TryGetInt32(out int trialCount)
                     && trialCount > 0)
-                    summary.Append(CultureInfo.InvariantCulture, $" · 可试优惠 {trialCount}");
+                    summary.Append(Loc.F(" · 可试优惠 {0}", trialCount));
                 if (root.TryGetProperty("team_trial_eligible", out JsonElement teamTrial)
                     && teamTrial.ValueKind == JsonValueKind.Number
                     && teamTrial.TryGetInt32(out int teamTrialCount)
                     && teamTrialCount > 0)
-                    summary.Append(CultureInfo.InvariantCulture, $" · Team 5席试用 {teamTrialCount}");
-                summary.Append(CultureInfo.InvariantCulture, $"（{failures.Count} 项失败明细已折叠）");
+                    summary.Append(Loc.F(" · Team 5席试用 {0}", teamTrialCount));
+                summary.Append(Loc.F("（{0} 项失败明细已折叠）", failures.Count));
                 return summary.ToString();
             }
 
@@ -431,10 +577,10 @@ namespace SmsWorkbench.Services
                 string error = root.TryGetProperty("error", out JsonElement errorElement)
                     ? errorElement.ToString() ?? ""
                     : "";
-                return $"[!] 后端返回失败：{Trim(error, 160)}";
+                return Loc.F("[!] 后端返回失败：{0}", Trim(error, 160));
             }
 
-            return "[*] 后端返回了结构化结果（已在日志中折叠）";
+            return Loc.T("[*] 后端返回了结构化结果（已在日志中折叠）");
         }
 
         private static string ReasonOf(JsonElement item)

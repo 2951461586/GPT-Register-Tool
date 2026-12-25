@@ -346,7 +346,7 @@ class PlaywrightBrowserSession:
                 continue
         return False
 
-    def ensure_chatgpt_context(self, *, auto_jump_wait: int = 15) -> bool:
+    def ensure_chatgpt_context(self, *, auto_jump_wait: int = 15, goto_timeout_ms: int | None = None) -> bool:
         """Wait for OAuth's callback page/window before opening ChatGPT."""
         if self.page is None:
             return False
@@ -359,11 +359,17 @@ class PlaywrightBrowserSession:
                 _LOGGER.debug("browser session probe/cleanup ignored: %s", exc)
             if self.switch_to_chatgpt_page():
                 return True
-            if time.monotonic() >= deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 break
-            time.sleep(1)
+            time.sleep(min(1.0, remaining))
+        nav_timeout = (
+            self.timeout_ms
+            if goto_timeout_ms is None
+            else max(1000, min(int(self.timeout_ms or 90_000), int(goto_timeout_ms)))
+        )
         try:
-            self.page.goto(endpoints.CHATGPT_ORIGIN, wait_until="domcontentloaded", timeout=self.timeout_ms)
+            self.page.goto(endpoints.CHATGPT_ORIGIN, wait_until="domcontentloaded", timeout=nav_timeout)
         except Exception:
             try:
                 self.page.evaluate("window.stop()")
@@ -393,6 +399,7 @@ class PlaywrightBrowserSession:
         *,
         timeout_ms: int = 20_000,
         headers: Mapping[str, str] | None = None,
+        context_timeout_ms: int | None = None,
     ) -> dict[str, Any]:
         self.select_live_page()
         if self.page is None:
@@ -433,8 +440,17 @@ class PlaywrightBrowserSession:
             # NextAuth error into a misleading empty 200 response.
             if status >= 400 or marker.strip():
                 return request_payload
-        if is_chatgpt_session and not self.ensure_chatgpt_context():
-            return {"status": 0, "body": {"error": "chatgpt_context_unavailable"}}
+        if is_chatgpt_session:
+            ready = (
+                self.ensure_chatgpt_context()
+                if context_timeout_ms is None
+                else self.ensure_chatgpt_context(
+                    auto_jump_wait=max(1, min(15, int(context_timeout_ms) // 1000)),
+                    goto_timeout_ms=max(1000, int(context_timeout_ms)),
+                )
+            )
+            if not ready:
+                return {"status": 0, "body": {"error": "chatgpt_context_unavailable"}}
         # Same-origin requirement for browser-side API calls.  select_live_page()
         # above may have adopted a leftover OTP/verify tab (higher score than the
         # chatgpt.com tab), which makes Firefox-based drivers (camoucat) block the

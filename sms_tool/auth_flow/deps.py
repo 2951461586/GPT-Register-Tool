@@ -10,20 +10,23 @@ same defect ``docs/CONTEXT.md`` records for the payment-capability seam).
 
 from __future__ import annotations
 
-from ..registration.account_creation import _validate_email_otp
 from ..transport.auth_headers import auth_impersonate, nextauth_headers, openai_auth_headers
 from ..transport.auth_state import fetch_client_auth_session_dump as _fetch_client_auth_session_dump
 from ..config import current_config_data
-from ..transport.http_client import _retry_after_seconds, request_with_retry
+from ..transport.http_client import (
+    _retry_after_seconds,
+    mark_rate_limited as mark_registration_rate_limited,
+    request_with_retry,
+)
 from ..transport.http_utils import (
     absolute_url as _absolute_url,
     cookie_presence as _cookie_presence,
     follow_continue_url as _follow_continue_url,
     json_or_raw as _json_or_raw,
+    validate_email_otp as _validate_email_otp,
 )
 from ..mailbox.router import default_otp_timeout_for_provider, poll_email_otp
 from ..proxy.entry import redact_proxy_url
-from ..registration.concurrency import mark_registration_rate_limited
 
 __all__ = [
     "_absolute_url",
@@ -32,12 +35,12 @@ __all__ = [
     "_follow_continue_url",
     "_json_or_raw",
     "default_otp_timeout_for_provider",
+    "mark_registration_rate_limited",
     "poll_email_otp",
     "_retry_after_seconds",
     "_validate_email_otp",
     "auth_impersonate",
     "current_config_data",
-    "mark_registration_rate_limited",
     "nextauth_headers",
     "openai_auth_headers",
     "redact_proxy_url",

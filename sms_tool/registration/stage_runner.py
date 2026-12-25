@@ -41,6 +41,7 @@ class RegistrationStageRunner:
         machine: RegistrationStateMachine,
         *,
         runtime: Any = None,
+        record_stage_io: bool = False,
     ) -> None:
         self.context = context
         self.machine = machine
@@ -48,6 +49,9 @@ class RegistrationStageRunner:
         # separate from ``context`` because ``handlers._run_stage`` swaps
         # ``context`` to the trimmed RegistrationContext once identity is ready.
         self.runtime = runtime
+        # Opt-in: production never reads ``last_stage_io``; snapshotting every
+        # declared field into frozen dataclasses per stage is pure hot-path cost.
+        self.record_stage_io = bool(record_stage_io)
         self.last_stage_io: StageIO | None = None
 
     def run_stage(
@@ -57,8 +61,9 @@ class RegistrationStageRunner:
         *,
         timeout_seconds: float | None = None,
     ) -> Any:
-        contract = STAGE_CONTRACTS.get(state)
-        inputs = contract.capture_inputs(self.runtime) if contract is not None and self.runtime is not None else None
+        capture = self.record_stage_io and self.runtime is not None
+        contract = STAGE_CONTRACTS.get(state) if capture else None
+        inputs = contract.capture_inputs(self.runtime) if contract is not None else None
         try:
             return RegistrationStage(
                 state,
@@ -66,7 +71,7 @@ class RegistrationStageRunner:
                 timeout_seconds=timeout_seconds,
             ).run(self.context, self.machine)
         finally:
-            if contract is not None and self.runtime is not None:
+            if contract is not None:
                 self.last_stage_io = StageIO(
                     stage=state,
                     inputs=inputs,

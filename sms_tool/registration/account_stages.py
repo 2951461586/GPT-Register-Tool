@@ -22,6 +22,7 @@ so the type checker validates every attribute and delegate the stages touch.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import time
@@ -535,6 +536,7 @@ def _recover_created_account_session(workflow: RegistrationWorkflow) -> None:
         setattr(s, "_created_account_relogin_tried", True)
         _emit(_LOGGER, "  Created account still lacks NextAuth cookie; recovering session via email OTP login...")
         login_session = _new_registration_session(proxy=s.proxy or "")
+        adopted = False
         workflow._install_edge_challenge_hook(login_session)
         r._set_oai_did_cookie(login_session, s.device_id)
         try:
@@ -564,21 +566,29 @@ def _recover_created_account_session(workflow: RegistrationWorkflow) -> None:
             TypeError,
         ) as exc:
             _emit(_LOGGER, "  Created-account email OTP recovery warning: %s", describe_exception(exc))
+            with contextlib.suppress(Exception):
+                login_session.close()
             return
-        if isinstance(recovered, dict) and recovered.get("ok"):
-            s.auth_session = r._fetch_auth_session(login_session, s.chat_base, s.base_headers)
-            s.auth_body = s.auth_session.get("body") or {}
-            s.access_token = r._auth_session_access_token(s.auth_body)
-            if s.access_token:
-                s.login_session = s.session
-                s.session = login_session
-                _emit(_LOGGER, "  Recovered created-account session via email OTP login")
-        elif isinstance(recovered, dict) and recovered.get("error"):
-            # Carry the recovery lane's own cause: without it ``_registration_outcome``
-            # reports the generic ``missing_auth_session_access_token``, which the
-            # retry policy reads as retryable and re-runs in the same batch.
-            s.existing_login_error = r._sanitize_text(str(recovered.get("error") or ""))
-            _emit(_LOGGER, "  Created-account session recovery failed: %s", s.existing_login_error)
+        try:
+            if isinstance(recovered, dict) and recovered.get("ok"):
+                s.auth_session = r._fetch_auth_session(login_session, s.chat_base, s.base_headers)
+                s.auth_body = s.auth_session.get("body") or {}
+                s.access_token = r._auth_session_access_token(s.auth_body)
+                if s.access_token:
+                    s.login_session = s.session
+                    s.session = login_session
+                    adopted = True
+                    _emit(_LOGGER, "  Recovered created-account session via email OTP login")
+            elif isinstance(recovered, dict) and recovered.get("error"):
+                # Carry the recovery lane's own cause: without it ``_registration_outcome``
+                # reports the generic ``missing_auth_session_access_token``, which the
+                # retry policy reads as retryable and re-runs in the same batch.
+                s.existing_login_error = r._sanitize_text(str(recovered.get("error") or ""))
+                _emit(_LOGGER, "  Created-account session recovery failed: %s", s.existing_login_error)
+        finally:
+            if not adopted:
+                with contextlib.suppress(Exception):
+                    login_session.close()
 
 
 def fetch_auth_session(

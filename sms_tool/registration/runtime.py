@@ -25,6 +25,7 @@ class RegistrationResources:
     chat_base: str = ""
     base_headers: dict[str, Any] = field(default_factory=dict)
     resume_checkpoint: dict[str, Any] = field(default_factory=dict)
+    resume_checkpoint_loaded: bool = False
 
 
 @dataclass(repr=False)
@@ -169,6 +170,7 @@ class RegistrationRuntimeState:
         chat_base: str
         base_headers: dict[str, Any]
         resume_checkpoint: dict[str, Any]
+        resume_checkpoint_loaded: bool
         username: str
         password: str
         password_unknown: bool
