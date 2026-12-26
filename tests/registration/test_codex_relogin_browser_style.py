@@ -111,11 +111,22 @@ def _stage(force=True, stage_url="https://auth.openai.com/log-in/password", data
     )
 
 
-def test_password_first_is_off_by_default_and_the_forced_lane_is_unchanged():
+def test_password_first_is_on_by_default_and_the_forced_lane_uses_password():
     with (
         _cfg(),
         patch.object(codex_oauth, "_password_login_and_exchange") as password,
         patch.object(codex_oauth, "_passwordless_login_and_exchange", return_value={"ok": False}) as otp,
+    ):
+        _stage()
+    password.assert_called_once()
+    otp.assert_not_called()
+
+
+def test_password_first_parses_string_false_as_disabled():
+    with (
+        _cfg(password_first_relogin="false"),
+        patch.object(codex_oauth, "_password_login_and_exchange") as password,
+        patch.object(codex_oauth, "_passwordless_login_and_exchange", return_value={"ok": True, "tokens": {}}) as otp,
     ):
         _stage()
     password.assert_not_called()

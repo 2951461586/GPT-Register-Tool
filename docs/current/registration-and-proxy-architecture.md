@@ -243,8 +243,8 @@ Sentinel 不是纯 Python 简化实现，而是通过进程内纯 Rust `cdylib`�
 
 注册真正开始前，先跑网络边界预检（在认领邮箱之前）：
 
-- `registration_network_preflight()`（`registration/preflight.py:488`）探测 chatgpt / auth / sentinel 边界，使用 `impersonate` 模拟。
-- `_resolve_proxy_scheme()`（`registration/preflight.py:170`）纠正被标错的 socks5↔http；并可用 `proxy_scheme_fallback=off` **钉死** scheme，避免运行时被自动回退到错误协议。
+- `registration_network_preflight()`（`registration/preflight.py:508`）探测 chatgpt / auth / sentinel 边界，使用 `impersonate` 模拟。
+- `_resolve_proxy_scheme()`（`registration/preflight.py:171`）纠正被标错的 socks5↔http；并可用 `proxy_scheme_fallback=off` **钉死** scheme，避免运行时被自动回退到错误协议。
 - **云端浏览器跳过本机网络预检**：`remote_browser=True` 的驱动（当前 `browser302`）仍执行 API Key 凭据预检与 Sentinel 就绪检查，但跳过本机 `curl` 网络预检（本机出口与带宽不代表云端容器出口），且不会用本机探测结果裁剪 `args.proxy_pool`。
 - **预检参数可调**：`registration.preflight_max_consecutive_failures_per_host` 支持 `"auto"`（每主机有效上限取当前池中该主机的实际候选数，不写死条数；不写仍默认 `3`）；`registration.preflight_timeout_seconds` 控制单请求超时（默认 `8`，1–120s）；`registration.preflight_cache_ttl_seconds=0` 可关闭按去 session 网关合并的 singleflight 锁，避免同网关不同粘性 session 被串行排队。
 - **浏览器流程中的代理/geo 开销收敛**：初始 `goto` 遇到隧道失败（`ERR_TUNNEL_CONNECTION_FAILED` 等）或 Chromium 连接超时（`ERR_TIMED_OUT` / `ERR_CONNECTION_TIMED_OUT`）不在页面内换 `wait_until` 原地重试，直接结束本 attempt 换代理/云会话；启动前 geo 探测结果按去 session 的网关键做 5 分钟 memo（探测仍用真实代理串），避免每次随机 session 都重测 geo；`remote_browser` 驱动跳过本地进程池（不走本地槽位/RSS 逻辑）。页面国家探针通过导航读取同源 `/cdn-cgi/trace` 的 `loc=`（避开 CSP 跨域 `fetch` 与 `ipapi.co` CF 403）；非阻断 `diagnostic` 模式下若启动前 geo 已测到 `exit_country` 则直接复用不再二次导航，失败结果也不覆盖已有 `exit_country`。`remote_browser` 驱动同样计入 `fingerprint_country`。开 2FA 时绑前 AT 探针只跑单轮零间隔快检、跳过绑前长 dwell；页内 MFA 激活后先用 `wham/usage` 探测 AT#1，仍 200 则直接保留 AT#1 并跳过冷重登（`registration.browser_post_2fa_relogin` 默认 `if_revoked`，`always` 可强制二次重登，`never` 不探测直接保留）。认证 bootstrap 在拿到最终 AT 后执行。导航跳转期的瞬时 `TargetClosedError` 心跳给 ~2–3s 宽限恢复窗口（普通非关闭类 DOM 异常仍直接放行），`select_live_page` 只在切换页面时才 `bring_to_front()`。
@@ -294,8 +294,8 @@ WPF 桌面端（`SmsWorkbench/`）通过 `PythonBackendClient` 启动 `python -m
 | `retarget_region` | `proxy/entry.py:588` | 地区重定 |
 | `rotate_session` | `proxy/entry.py:636` | 会话轮换 |
 | `load_proxy_pool` / `choose_proxy_entry` | `proxy/entry.py:831` / `:886` | 选池 |
-| `registration_network_preflight` | `registration/preflight.py:488` | 边界探活 |
-| `_resolve_proxy_scheme` | `registration/preflight.py:170` | socks5↔http 纠错 |
+| `registration_network_preflight` | `registration/preflight.py:508` | 边界探活 |
+| `_resolve_proxy_scheme` | `registration/preflight.py:171` | socks5↔http 纠错 |
 | `shared_fingerprint_pool` | `transport/fingerprint_pool.py:428` | 协议路径指纹池单例 |
 | `FingerprintPool` / `ProtocolEnvironmentProfile` | `transport/fingerprint_pool.py:130` / `:39` | 协议路径 TLS/UA 档案 |
 | `shared_browser_profile_pool` | `browser/fingerprint_pool.py:294` | 浏览器路径内置指纹池单例 |

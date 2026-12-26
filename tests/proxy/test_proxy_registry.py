@@ -306,6 +306,33 @@ def test_proxy_health_tracker_auto_prunes_stale_idle_rows_only(tmp_path):
     assert "fresh.example:8080" in stored
 
 
+def test_proxy_health_tracker_cooldown_isolated_to_sticky_session(tmp_path):
+    import time
+
+    from sms_tool.proxy.health import ProxyHealthTracker
+
+    path = tmp_path / "proxy_health.json"
+    tracker = ProxyHealthTracker({}, path=path)
+    bad = "socks5h://user-sid-bad-country-us:pw@gate.example:2000"
+    good = "socks5h://user-sid-good-country-us:pw@gate.example:2000"
+
+    for _ in range(3):
+        tracker.record(bad, ok=False, error="edge:dead")
+
+    stored = tracker._read()
+    # Isolate the session row to prove the scorer reads the exact cooldown,
+    # rather than merely inheriting the gateway aggregate.
+    stored[tracker.template_key(bad)]["cooldown_until"] = 0
+    stored[tracker._endpoint_key(bad)]["cooldown_until"] = 0
+    tracker._write(stored)
+    ranked = tracker.rank([good, bad])
+    assert ranked[-1] == bad
+    stored = tracker._read()
+    assert tracker.key(bad) in stored
+    assert tracker.key(good) not in stored
+    assert float(stored[tracker.key(bad)]["cooldown_until"]) > time.time()
+
+
 def test_layer5_proxy_and_geo_have_no_domain_inversions():
     import ast
     from pathlib import Path

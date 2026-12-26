@@ -767,8 +767,18 @@ def _browser_style_send_otp_enabled():
 
 
 def _password_first_relogin_enabled():
-    """``codex_oauth.password_first_relogin`` (default **False**)."""
-    return _codex_oauth_cfg().get("password_first_relogin") is True
+    """Prefer password+2FA for accounts that already have a password.
+
+    Email OTP remains the fallback when the password path fails.  The previous
+    opt-in default spent the short-lived OTP session even for passworded
+    accounts and caused avoidable ``invalid_state`` retries.
+    """
+    value = _codex_oauth_cfg().get("password_first_relogin")
+    if value in (False, 0, "0", "false", "False", "no", "No", "off"):
+        return False
+    if value in (True, 1, "1", "true", "True", "yes", "Yes", "on"):
+        return True
+    return True
 
 
 def _browser_style_send_headers(did, sentinel_token):

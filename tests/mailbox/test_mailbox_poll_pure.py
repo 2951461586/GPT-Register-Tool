@@ -23,8 +23,8 @@ Quirks pinned, not fixed:
 * **A candidate with no ``otp`` key still burns a full settle window** before
   being discarded -- the settle loop runs before the "is there actually a code?"
   check.
-* **The settle loop can blow the deadline and still return a code.** The inner
-  loop stops at the deadline, but the ``return`` afterwards does not re-check it.
+    * The poll loop uses a monotonic, total deadline and does not start a final
+      partial interval that cannot complete another poll cycle.
 * ``excluded_otps`` is normalised with ``str(...).strip()``, so ``None`` in that
   list becomes ``""`` and ends up excluding empty-string candidates.
 * ``reraise`` is written ``except reraise or ():`` -- a ``None`` reraise means
@@ -169,8 +169,8 @@ class CandidateShapeTests(_PollCase):
         settles = [s for s in out.clock.sleeps if s == 1.5]
         intervals = [s for s in out.clock.sleeps if s == 2.0]
         self.assertEqual(len(settles), 3)
-        self.assertEqual(len(intervals), 3)
-        self.assertEqual(out.clock.sleeps, [1.5, 2.0] * 3)
+        self.assertEqual(len(intervals), 2)
+        self.assertEqual(out.clock.sleeps, [1.5, 2.0, 1.5, 2.0, 1.5])
 
     def test_an_empty_string_otp_is_not_a_result(self):
         out = self.run_poll([{"otp": "", "received_ts": 1}], **DEFAULTS)
@@ -239,24 +239,21 @@ class SettleStabilityTests(_PollCase):
         self.assertEqual(out.result, "111111")
 
     def test_the_settle_loop_is_bounded_by_the_deadline(self):
-        """⚠️ Pinned: with an always-newer stream the settle window keeps being
-        extended, so the *deadline* is the only thing that ends it."""
+        """A constantly changing stream cannot return a code after the deadline."""
         out = self.run_poll(
             [{"otp": "111111", "received_ts": 1}, {"otp": "222222", "received_ts": 5}],
             is_newer=lambda newer, older: True,
             **DEFAULTS,
         )
-        self.assertEqual(out.result, "222222")
+        self.assertIsNone(out.result)
         self.assertTrue(out.clock.sleeps)
-        self.assertEqual(set(out.clock.sleeps), {1.5})
+        self.assertEqual(set(out.clock.sleeps), {1.5, 1.0})
 
-    def test_code_is_returned_even_when_the_deadline_is_already_blown(self):
-        """⚠️ Pinned: the settle loop stops at the deadline, but the ``return``
-        afterwards does not re-check it -- so a code found just inside the window
-        is still returned after it."""
+    def test_code_is_not_returned_when_the_deadline_is_already_blown(self):
+        """A code discovered after the total deadline is unusable."""
         out = self.run_poll([{"otp": "123456", "received_ts": 1}], timeout=1, interval=2.0, settle_seconds=1.5)
-        self.assertEqual(out.result, "123456")
-        self.assertGreater(out.clock.now, 1001.0, "we are past the deadline")
+        self.assertIsNone(out.result)
+        self.assertEqual(out.clock.now, 1001.0, "the partial settle must be bounded")
 
 
 class ReraiseTests(_PollCase):

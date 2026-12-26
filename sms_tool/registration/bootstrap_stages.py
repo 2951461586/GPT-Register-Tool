@@ -138,7 +138,12 @@ def bootstrap(workflow: RegistrationWorkflow) -> None:
     chatgpt_cfg = config.get("chatgpt", {})
     s.auth_base = chatgpt_cfg.get("auth_base_url", endpoints.AUTH_BASE)
     s.chat_base = chatgpt_cfg.get("chat_base_url", endpoints.CHATGPT_BASE)
-    r.set_fingerprint_geo(_proxy_entry.infer_proxy_country(s.proxy))
+    # Prefer the country measured by the OpenAI-edge preflight.  Falling back
+    # to the credential template keeps offline/legacy callers working, but a
+    # live residential exit must not be rendered with the template's stale or
+    # empty region (for example BR egress + UTC/en-US).
+    measured_country = str(preflight.get("country_code") or "").strip().upper() if isinstance(preflight, dict) else ""
+    r.set_fingerprint_geo(measured_country or _proxy_entry.infer_proxy_country(s.proxy))
     workflow.machine.transition(RegistrationState.MAILBOX_READY)
     if s.resume_checkpoint:
         _emit(_LOGGER, "[*] Resumable post-create checkpoint found; skipping mailbox/OTP stages")

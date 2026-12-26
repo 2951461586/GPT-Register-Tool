@@ -36,7 +36,7 @@ class TestPhoneProxyTests:
 
         def fake_probe(proxy, expected_country="", use_cache=True):
             calls.append(proxy)
-            if proxy.startswith("socks5h://"):
+            if proxy.startswith(("socks5h://", "socks5://")):
                 return {"ok": False, "proxy": proxy, "error": "SOCKS failed"}
             return {"ok": True, "proxy": proxy, "country_code": expected_country, "ip": "1.2.3.4"}
 
@@ -44,7 +44,7 @@ class TestPhoneProxyTests:
             result = phone_proxy.probe_proxy_with_scheme_detection("socks5h://u:p@h:1", "JP")
         assert result["ok"]
         assert result["proxy"] == "http://u:p@h:1"
-        assert calls == ["socks5h://u:p@h:1", "http://u:p@h:1"]
+        assert calls == ["socks5h://u:p@h:1", "socks5://u:p@h:1", "http://u:p@h:1"]
 
     def test_select_phone_proxy_matches_country_refreshes_sid(self):
         with (
@@ -155,6 +155,11 @@ class TestPhoneProxyTests:
 
 
 class TestPhoneReuseProxyGateTests:
+    def test_probe_cache_key_is_session_specific_for_sticky_proxies(self):
+        first = phone_proxy._probe_cache_key("socks5h://acct_aaaaaaaa-country-us:pw@gate.example:2000", "US")
+        second = phone_proxy._probe_cache_key("socks5h://acct_bbbbbbbb-country-us:pw@gate.example:2000", "US")
+        assert first != second
+
     def test_provider_proxy_failure_stops_before_buying_number(self):
         pool = PhonePool(phones=[PhoneSlot(provider="smsbower", api_key="k", country="16", phone="", activation_id="")])
         session = Mock()
@@ -245,15 +250,17 @@ class TestPhoneReuseProxyGateTests:
                 same = phone_proxy.probe_proxy(s1, "US", use_cache=True)
                 other = phone_proxy.probe_proxy(s2, "US", use_cache=True)
 
-            assert trace_mock.call_count == 1
+            # Each sticky session has its own cache identity; sharing the
+            # gateway-level verdict would leak the first session's exit IP.
+            assert trace_mock.call_count == 2
             assert first["ok"]
             assert first["ip"] == "198.51.100.42"
             assert not first["cache"]
             assert same["cache"]
             assert same["ip"] == "198.51.100.42"
             assert other["ok"]
-            assert other["cache"]
-            assert other["ip"] == ""
+            assert not other["cache"]
+            assert other["ip"] == "198.51.100.42"
             assert other["country_code"] == "US"
 
 

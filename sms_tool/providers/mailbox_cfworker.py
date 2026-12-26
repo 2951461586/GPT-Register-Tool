@@ -112,10 +112,22 @@ def _latest_cfworker_otp_candidate(
     proxy=None,
     fetch_messages_func=None,
     excluded_otps=None,
+    limit=8,
 ):
     fetch_messages_func = fetch_messages_func or (lambda mb, **kwargs: [])
     excluded_otps = {str(value or "").strip() for value in (excluded_otps or ())}
-    for msg in fetch_messages_func(mailbox, proxy=proxy):
+    # OTP polling only needs the newest handful of messages. Asking the bridge
+    # for the historical default of 25 makes every poll pay for stale bodies.
+    # Custom/injected callbacks may not accept a ``limit`` keyword -- retry
+    # without it rather than aborting the poll.
+    limit_kwargs = {"limit": max(1, min(int(limit or 8), 25))}
+    try:
+        messages = fetch_messages_func(mailbox, proxy=proxy, **limit_kwargs)
+    except TypeError as exc:
+        if "limit" not in str(exc):
+            raise
+        messages = fetch_messages_func(mailbox, proxy=proxy)
+    for msg in messages:
         candidate = email_otp_candidate(mailbox, msg, keyword=keyword, issued_after_unix=issued_after_unix)
         if seen_message_id and message_id(msg) == seen_message_id:
             received_ts = int((candidate or {}).get("received_ts") or 0)
@@ -142,6 +154,8 @@ def _poll_cfworker_otp(
     seen_message_id = getattr(mailbox, "seen_message_id", "")
 
     def _fetch_candidate():
+        # Never serve a cached candidate here: the settle loop calls this to
+        # detect a newer OTP, and a short cache hides the fresh message.
         return _latest_cfworker_otp_candidate(
             mailbox,
             keyword=keyword,
@@ -150,6 +164,7 @@ def _poll_cfworker_otp(
             proxy=proxy,
             fetch_messages_func=fetch_messages_func,
             excluded_otps=excluded_otps,
+            limit=8,
         )
 
     def _is_newer(a, b):

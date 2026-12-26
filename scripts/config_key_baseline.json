@@ -37,6 +37,7 @@
     "password_suffix",
     "passwordless_explicit_send_otp",
     "post_registration_dwell_seconds_range",
+    "preflight_cache_ttl_seconds",
     "preflight_login_page",
     "preflight_max_consecutive_failures_per_host",
     "preflight_timeout_seconds",
