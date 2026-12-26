@@ -387,8 +387,17 @@ def _materialize_cached_probe(cached: dict[str, Any], proxy: str, gateway: str) 
 
 
 def _probe_cache_key(proxy: str, expected_country: str) -> str:
-    gateway = normalize_proxy_url(proxy, strip_session=True) or proxy
-    raw = json.dumps({"proxy": gateway, "expected": str(expected_country or "").upper()}, sort_keys=True)
+    normalized = normalize_proxy_url(proxy) or proxy
+    gateway = normalize_proxy_url(proxy, strip_session=True) or normalized
+    # Sticky sessions on one gateway can exit through different IPs/countries.
+    # Reusing a gateway-only geo verdict made a newly rotated session inherit
+    # the previous session's country. Keep the gateway key for non-sticky
+    # proxies, but include the normalized session identity when one exists;
+    # credentials never enter the key in plaintext (only its SHA-256 digest).
+    identity = gateway
+    if normalized != gateway:
+        identity = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    raw = json.dumps({"proxy": identity, "expected": str(expected_country or "").upper()}, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
