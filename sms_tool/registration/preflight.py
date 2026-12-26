@@ -1,6 +1,7 @@
 """Registration network preflight: proxy scheme detection and auth-edge checks."""
 
 import logging
+import hashlib
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -262,6 +263,25 @@ def _gateway_cache_key(proxy: str | None) -> str:
     return (strip_session_id(normalized) or normalized) if normalized else ""
 
 
+def _preflight_cache_proxy_key(proxy: str | None) -> str:
+    """Return a credential-free preflight cache key for one proxy identity.
+
+    Static gateways can safely share a short-lived verdict.  Sticky providers
+    are different: two session ids behind the same host:port can exit through
+    different IPs and receive different Cloudflare decisions.  Keep those
+    verdicts isolated while hashing the full URL so credentials never reach
+    the runtime cache or logs.
+    """
+    normalized = normalize_proxy_url(proxy or "")
+    if not normalized:
+        return ""
+    gateway = _gateway_cache_key(normalized) or normalized
+    if normalized == gateway:
+        return gateway
+    digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:24]
+    return f"{gateway}#sid-{digest}"
+
+
 def invalidate_preflight_cache(proxy: str | None = None) -> None:
     """Evict cached preflight entries for ``proxy`` (or all when omitted)."""
     gateway_key = _gateway_cache_key(proxy)
@@ -269,14 +289,18 @@ def invalidate_preflight_cache(proxy: str | None = None) -> None:
         if not gateway_key:
             _PREFLIGHT_CACHE.clear()
         else:
-            for key in [k for k in _PREFLIGHT_CACHE if k[0] == gateway_key]:
+            for key in [
+                k
+                for k in _PREFLIGHT_CACHE
+                if k[0] == gateway_key or k[0].startswith(gateway_key + "#sid-")
+            ]:
                 _PREFLIGHT_CACHE.pop(key, None)
     invalidate_scheme_cache(proxy)
 
 
 def touch_preflight_cache(proxy: str | None, *, cfg=None) -> None:
     """Extend cached gateway preflight TTL after a healthy registration."""
-    gateway_key = _gateway_cache_key(proxy)
+    gateway_key = _preflight_cache_proxy_key(proxy)
     ttl = _preflight_cache_ttl(cfg)
     if not gateway_key or ttl <= 0.0:
         return
@@ -289,7 +313,7 @@ def touch_preflight_cache(proxy: str | None, *, cfg=None) -> None:
 
 def fresh_preflight_verdict(proxy: str | None) -> dict | None:
     """Return an unexpired OpenAI-edge preflight verdict for ``proxy``'s gateway, if present."""
-    gateway_key = _gateway_cache_key(proxy)
+    gateway_key = _preflight_cache_proxy_key(proxy)
     if not gateway_key:
         return None
     now = time.monotonic()
@@ -539,7 +563,7 @@ def registration_network_preflight(proxy=None, *, proxy_attempts: int = 2, use_c
             )
         )
     )
-    cache_proxy_key = _gateway_cache_key(candidate) if candidate else ""
+    cache_proxy_key = _preflight_cache_proxy_key(candidate) if candidate else ""
     cache_key = (cache_proxy_key, chat_base, auth_base, login_page)
     own_event: threading.Event | None = None
     if cache_enabled:
@@ -559,7 +583,7 @@ def registration_network_preflight(proxy=None, *, proxy_attempts: int = 2, use_c
                 if candidate and candidate != original:
                     result["proxy"] = candidate
                 if cache_enabled and candidate:
-                    store_proxy_key = _gateway_cache_key(candidate) or candidate
+                    store_proxy_key = _preflight_cache_proxy_key(candidate) or candidate
                     store_key = (store_proxy_key, chat_base, auth_base, login_page)
                     # Cache the gateway verdict without another account's rotated proxy URL
                     # so subsequent accounts keep their own sticky session id.

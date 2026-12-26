@@ -443,7 +443,11 @@ def probe_proxy(proxy: str, expected_country: str = "", *, use_cache: bool = Tru
     if not proxy:
         return {"ok": True, "proxy": "", "scheme": "direct", "cache": False}
     gateway = normalize_proxy_url(proxy, strip_session=True) or proxy
-    key = _probe_cache_key(gateway, expected_country)
+    # Build the key from the full candidate, not the gateway-only value.  A
+    # sticky provider can rotate the exit IP while keeping host:port stable;
+    # passing ``gateway`` here silently discarded the session-aware keying in
+    # ``_probe_cache_key`` and reintroduced cross-session geo reuse.
+    key = _probe_cache_key(proxy, expected_country)
     redacted = redact_proxy_url(proxy)
     ttl = _cache_ttl_seconds()
     own_event: threading.Event | None = None
@@ -511,8 +515,14 @@ def probe_proxy_with_scheme_detection(proxy: str, expected_country: str = "", *,
     if not proxy:
         return {"ok": True, "proxy": "", "scheme": "direct"}
     candidates = [proxy]
-    if proxy.startswith(("socks5h://", "socks5://")):
-        candidates.append(proxy.replace("socks5h://", "http://", 1).replace("socks5://", "http://", 1))
+    if proxy.startswith("socks5h://"):
+        # Keep remote-DNS semantics first, then try the local-DNS SOCKS variant
+        # before treating a provider's mislabeled endpoint as HTTP CONNECT.
+        candidates.append(proxy.replace("socks5h://", "socks5://", 1))
+        candidates.append(proxy.replace("socks5h://", "http://", 1))
+    elif proxy.startswith("socks5://"):
+        candidates.append(proxy.replace("socks5://", "socks5h://", 1))
+        candidates.append(proxy.replace("socks5://", "http://", 1))
     elif proxy.startswith("http://"):
         candidates.append(proxy.replace("http://", "socks5h://", 1))
     attempts = []

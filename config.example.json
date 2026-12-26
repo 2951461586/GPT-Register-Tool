@@ -45,6 +45,7 @@
     "skip_registered_mailboxes": true,
     "preflight_login_page": "browser",
     "proxy_scheme_fallback": "auto",
+    "preflight_cache_ttl_seconds": 300,
     "deprioritize_base_conflicts": true,
     "edge_challenge_discrimination": true,
     "edge_challenge_rotate_exit": false,
