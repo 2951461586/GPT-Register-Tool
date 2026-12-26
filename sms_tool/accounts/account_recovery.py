@@ -197,6 +197,7 @@ def relogin_chatgpt_email_account(
     timeout: int = 300,
     *,
     persist: bool = True,
+    excluded_email_otps: list[str] | None = None,
 ) -> dict[str, Any]:
     """Acquire a ChatGPT web AT through the passwordless email-OTP protocol."""
     if not isinstance(account, dict):
@@ -255,6 +256,7 @@ def relogin_chatgpt_email_account(
         if not csrf_token:
             return {"ok": False, "mode": "chatgpt_email_otp", "error": "missing_csrf_token"}
 
+        excluded_kw = {"excluded_email_otps": excluded_email_otps} if excluded_email_otps else {}
         login = _login_existing_account_with_email_otp(
             session=session,
             username=email,
@@ -267,29 +269,19 @@ def relogin_chatgpt_email_account(
             csrf_token=csrf_token,
             proxy=proxy,
             totp_secret=str(account.get("totp_secret") or ""),
-            # The lane probes for a password step before spending an email code,
-            # so hand it the password we hold: a positive verdict then becomes a
-            # real login instead of "the account has a password we cannot
-            # submit".  ``_stored_registration_password`` already drops a value
-            # whose stored error says the verify failed.
-            #
-            # A passwordless-registered account holds no server-side password, so
-            # it is handed an empty string on purpose: that is what makes the lane
-            # take its ``allow_passwordless`` branch (True on this entry point) and
-            # spend the email code instead of submitting a password the server
-            # never knew. Measured 2026-10-25: two ``registration_mode:
-            # passwordless`` remail accounts failed every 测活 run at
-            # ``existing_login_password_verify_failed:401`` without ever
-            # requesting a code.
             password="" if _passwordless_registration(account) else _stored_registration_password(email),
             otp_timeout=max(30, int(timeout or 300)),
+            excluded_email_otps=excluded_email_otps,
         )
         if not login.get("ok"):
-            return {
+            failure = {
                 "ok": False,
                 "mode": "chatgpt_email_otp",
                 "error": _redact_recovery_error(login.get("error") or "email_login_failed"),
             }
+            if login.get("tried_email_otps"):
+                failure["tried_email_otps"] = login["tried_email_otps"]
+            return failure
 
         auth_result = _fetch_auth_session(session, chat_base, base_headers)
         _raw_auth_session: object = auth_result.get("body")
@@ -352,18 +344,36 @@ def _run_chatgpt_email_recovery(
     *,
     candidates: list[str | None],
     timeout: int,
+    excluded_email_otps: list[str] | None = None,
+    deadline_monotonic: float | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
     """Run ``chatgpt_email_otp`` with pre-OTP exit rotation and passwordless fallback.
 
-    Field measurements (2026-11-25, 286-account recovery):
-    - Legacy accounts without ``registration_mode`` (139/286) bounce 401 on
-      ``/password/verify``, and password+2FA accounts redirect to
-      ``/email-verification`` without a session; retrying directly with
-      ``password_unknown=True`` recovered 175/189 Outlook accounts (92.6%).
-    - Pre-OTP 429/403/502/CSRF errors spent zero email codes, so rotating to a
-      different exit avoids cascading into ``codex_oauth_pkce`` on the same bad exit.
+    Carries ``excluded_email_otps`` across proxy rotations and passwordless fallback
+    so ReMail's issuer grace cannot hand back the previous attempt's rejected code.
     """
     attempts: list[dict[str, Any]] = []
+    tried: set[str] = {str(v).strip() for v in (excluded_email_otps or ()) if str(v or "").strip()}
+
+    def _run_once(acc: dict[str, Any], px: str | None, timeout_s: int) -> dict[str, Any]:
+        if tried:
+            out = dict(
+                relogin_chatgpt_email_account(acc, proxy=px, timeout=timeout_s, excluded_email_otps=sorted(tried)) or {}
+            )
+        else:
+            out = dict(relogin_chatgpt_email_account(acc, proxy=px, timeout=timeout_s) or {})
+        for code in out.get("tried_email_otps") or ():
+            if str(code or "").strip():
+                tried.add(str(code).strip())
+        return out
+
+    def _attempt_row(res: dict[str, Any], idx: int) -> dict[str, Any]:
+        row = _safe_relogin_result({k: v for k, v in res.items() if k != "tried_email_otps"})
+        row.setdefault("mode", "chatgpt_email_otp")
+        if idx:
+            row["proxy_index"] = idx
+        return row
+
     pool = list(candidates) or [None]
     for extra in proxy_pool_for(CFG, "relogin"):
         if extra and extra not in pool and len(pool) < 3:
@@ -371,95 +381,68 @@ def _run_chatgpt_email_recovery(
     cursor = 0
     result: dict[str, Any] = {}
     while cursor < len(pool):
+        if deadline_monotonic is not None and deadline_monotonic - time.monotonic() < 10:
+            break
+        budget = (
+            timeout if deadline_monotonic is None else max(15, int(min(timeout, deadline_monotonic - time.monotonic())))
+        )
         candidate = pool[cursor]
-        result = dict(relogin_chatgpt_email_account(account, proxy=candidate, timeout=timeout) or {})
+        result = _run_once(account, candidate, budget)
         if result.get("ok"):
             return result, attempts, cursor
         if _needs_passwordless_email_fallback(account, result):
-            attempt = _safe_relogin_result(result)
-            attempt.setdefault("mode", "chatgpt_email_otp")
-            if cursor:
-                attempt["proxy_index"] = cursor
-            attempts.append(attempt)
+            attempts.append(_attempt_row(result, cursor))
             next_index = (cursor + 1) % len(pool) if len(pool) > 1 else cursor
-            fallback_account = {**account, "password_unknown": True}
-            result = dict(
-                relogin_chatgpt_email_account(fallback_account, proxy=pool[next_index], timeout=timeout) or {}
+            fb_budget = (
+                timeout
+                if deadline_monotonic is None
+                else max(15, int(min(timeout, deadline_monotonic - time.monotonic())))
             )
+            if deadline_monotonic is not None and deadline_monotonic - time.monotonic() < 10:
+                return result, attempts, cursor
+            fallback_account = {**account, "password_unknown": True}
+            result = _run_once(fallback_account, pool[next_index], fb_budget)
             if result.get("ok"):
                 return result, attempts, next_index
-            attempt2 = _safe_relogin_result(result)
-            attempt2.setdefault("mode", "chatgpt_email_otp")
+            attempt2 = _attempt_row(result, next_index)
             attempt2["fallback"] = "passwordless_email_otp"
-            if next_index:
-                attempt2["proxy_index"] = next_index
             attempts.append(attempt2)
             return result, attempts, next_index
-        attempt = _safe_relogin_result(result)
-        attempt.setdefault("mode", "chatgpt_email_otp")
-        if cursor:
-            attempt["proxy_index"] = cursor
-        attempts.append(attempt)
+        attempts.append(_attempt_row(result, cursor))
         if not _is_pre_otp_proxy_retryable(result):
             return result, attempts, cursor
         cursor += 1
+    result = dict(result)
+    if tried:
+        result["tried_email_otps"] = sorted(tried)
     return result, attempts, max(0, cursor - 1)
 
 
-def relogin_codex_account(
-    account: dict[str, Any],
-    proxy: str | None = None,
-    timeout: int = 180,
-    mode: str = "auto",
-) -> dict[str, Any]:
-    """Recover an invalid AT through the selected recovery strategy."""
-    if is_permanently_deactivated(account):
-        return {
-            "ok": False,
-            "mode": "codex_oauth_pkce",
-            "error": "account_deactivated",
-            "terminal": True,
-            "skipped": True,
-        }
-    resolved_proxy = resolve_account_proxy(account, fallback_proxy=proxy, config=CFG)
-    normalized_mode = _normalize_relogin_mode(mode)
-    if normalized_mode == "web_session":
-        return relogin_web_session_account(account, proxy=resolved_proxy, timeout=timeout)
-    if normalized_mode == "chatgpt_email_otp":
-        recovery_proxy, _ = _select_recovery_proxy(account, resolved_proxy)
-        candidates = _recovery_proxy_candidates(resolved_proxy, recovery_proxy)
-        result, attempts, proxy_index = _run_chatgpt_email_recovery(account, candidates=candidates, timeout=timeout)
-        if result.get("ok"):
-            success = _safe_relogin_result(result)
-            if attempts:
-                success["attempts"] = attempts
-            if proxy_index:
-                success["proxy_index"] = proxy_index
-            return success
-        if _looks_account_deactivated(result):
-            _persist_permanent_deactivation(account, result)
-            result = {**result, "terminal": True, "error": "account_deactivated"}
-        return result
-    if normalized_mode == "codex_oauth":
-        return relogin_local_codex_account(account, proxy=resolved_proxy, timeout=timeout)
-    if normalized_mode == "browser_session":
-        return relogin_browser_session_account(account, proxy=resolved_proxy, timeout=timeout)
-
+def _run_auto_relogin_chain(account: dict[str, Any], resolved_proxy: str | None, timeout: int) -> dict[str, Any]:
+    """Run the 5-strategy auto chain under one total deadline budget."""
     recovery_proxy, proxy_attempts = _select_recovery_proxy(account, resolved_proxy)
     attempts: list[dict[str, Any]] = []
+    total_budget = max(30, int(timeout or 180))
+    # One caller timeout used to apply to EVERY strategy in auto mode, letting a
+    # single relogin run 45+60+300+300s and keep burning OTPs past batch_timeout.
+    auto_deadline = time.monotonic() + total_budget
+    excluded_email_otps: set[str] = set()
     strategies = (
-        ("oauth_refresh_token", relogin_refresh_token_account, timeout),
+        ("oauth_refresh_token", relogin_refresh_token_account, total_budget),
         # ``web_session`` replays a session cookie and costs nothing, so it keeps
         # a bounded window (45..60s) and rotates across exits on 403/429.
         ("web_session", relogin_web_session_account, min(max(45, int(timeout or 180)), 60)),
-        ("chatgpt_email_otp", relogin_chatgpt_email_account, timeout),
-        ("codex_oauth_pkce", relogin_local_codex_account, timeout),
-        ("browser_session", relogin_browser_session_account, timeout),
+        ("chatgpt_email_otp", relogin_chatgpt_email_account, total_budget),
+        ("codex_oauth_pkce", relogin_local_codex_account, total_budget),
+        ("browser_session", relogin_browser_session_account, total_budget),
     )
     proxy_candidates = _recovery_proxy_candidates(resolved_proxy, recovery_proxy)
     retry_across_proxies = {"oauth_refresh_token", "web_session"}
     skip_strategies: set[str] = set()
     for strategy, handler, strategy_timeout in strategies:
+        remaining = auto_deadline - time.monotonic()
+        if remaining <= 0:
+            break
         if strategy in skip_strategies:
             attempts.append(
                 {
@@ -470,14 +453,25 @@ def relogin_codex_account(
                 }
             )
             continue
+        bounded_timeout = (
+            strategy_timeout if strategy == "web_session" else min(strategy_timeout, max(15, int(remaining)))
+        )
         result: dict[str, Any] = {}
         if strategy == "chatgpt_email_otp":
             result, strategy_attempts, proxy_index = _run_chatgpt_email_recovery(
-                account, candidates=proxy_candidates, timeout=strategy_timeout
+                account,
+                candidates=proxy_candidates,
+                timeout=bounded_timeout,
+                excluded_email_otps=sorted(excluded_email_otps),
+                deadline_monotonic=auto_deadline,
             )
             attempts.extend(strategy_attempts)
+            for code in result.get("tried_email_otps") or ():
+                if str(code or "").strip():
+                    excluded_email_otps.add(str(code).strip())
             if result.get("ok"):
                 success = _safe_relogin_result(result)
+                success.pop("tried_email_otps", None)
                 success["attempts"] = attempts
                 if proxy_attempts:
                     success["proxy_attempts"] = proxy_attempts
@@ -487,7 +481,21 @@ def relogin_codex_account(
         else:
             candidates = proxy_candidates if strategy in retry_across_proxies else [recovery_proxy]
             for proxy_index, candidate in enumerate(candidates):
-                result = dict(handler(account, proxy=candidate, timeout=strategy_timeout) or {})
+                remaining = auto_deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                step_timeout = (
+                    strategy_timeout if strategy == "web_session" else min(strategy_timeout, max(15, int(remaining)))
+                )
+                handler_account = (
+                    {**account, "excluded_email_otps": sorted(excluded_email_otps)}
+                    if excluded_email_otps and strategy == "codex_oauth_pkce"
+                    else account
+                )
+                result = dict(handler(handler_account, proxy=candidate, timeout=step_timeout) or {})
+                for code in result.get("tried_email_otps") or ():
+                    if str(code or "").strip():
+                        excluded_email_otps.add(str(code).strip())
                 if result.get("ok"):
                     success = _safe_relogin_result(result)
                     success["attempts"] = attempts
@@ -529,9 +537,51 @@ def relogin_codex_account(
         "ok": False,
         "mode": "auto",
         "error": "all_relogin_methods_failed",
-        "attempts": attempts,
+        "attempts": [{k: v for k, v in a.items() if k != "tried_email_otps"} for a in attempts],
         **({"proxy_attempts": proxy_attempts} if proxy_attempts else {}),
     }
+
+
+def relogin_codex_account(
+    account: dict[str, Any],
+    proxy: str | None = None,
+    timeout: int = 180,
+    mode: str = "auto",
+) -> dict[str, Any]:
+    """Recover an invalid AT through the selected recovery strategy."""
+    if is_permanently_deactivated(account):
+        return {
+            "ok": False,
+            "mode": "codex_oauth_pkce",
+            "error": "account_deactivated",
+            "terminal": True,
+            "skipped": True,
+        }
+    resolved_proxy = resolve_account_proxy(account, fallback_proxy=proxy, config=CFG)
+    normalized_mode = _normalize_relogin_mode(mode)
+    if normalized_mode == "web_session":
+        return relogin_web_session_account(account, proxy=resolved_proxy, timeout=timeout)
+    if normalized_mode == "chatgpt_email_otp":
+        recovery_proxy, _ = _select_recovery_proxy(account, resolved_proxy)
+        candidates = _recovery_proxy_candidates(resolved_proxy, recovery_proxy)
+        result, attempts, proxy_index = _run_chatgpt_email_recovery(account, candidates=candidates, timeout=timeout)
+        if result.get("ok"):
+            success = _safe_relogin_result(result)
+            if attempts:
+                success["attempts"] = attempts
+            if proxy_index:
+                success["proxy_index"] = proxy_index
+            return success
+        if _looks_account_deactivated(result):
+            _persist_permanent_deactivation(account, result)
+            result = {**result, "terminal": True, "error": "account_deactivated"}
+        return result
+    if normalized_mode == "codex_oauth":
+        return relogin_local_codex_account(account, proxy=resolved_proxy, timeout=timeout)
+    if normalized_mode == "browser_session":
+        return relogin_browser_session_account(account, proxy=resolved_proxy, timeout=timeout)
+
+    return _run_auto_relogin_chain(account, resolved_proxy, timeout)
 
 
 def relogin_local_codex_account(

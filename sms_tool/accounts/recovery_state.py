@@ -374,7 +374,11 @@ def timed_out_health_result(
     *,
     mark_quota: Callable[..., bool],
 ) -> dict[str, Any]:
-    """Return a stable result for an account skipped by a health deadline."""
+    """Return a stable result for an account skipped by a health deadline.
+
+    An unprobed budget timeout is not a quota verdict: do not overwrite the
+    account's stored ``quota_status`` / ``quota.last_result`` or session JSON.
+    """
     probe = {
         "ok": False,
         "mode": "local",
@@ -382,14 +386,14 @@ def timed_out_health_result(
         "quota_status": "health_timeout",
         "error": str(reason or "health_timeout"),
     }
-    persisted = mark_quota(email, probe["quota_status"], quota_result=probe) if email else False
     return {
         "ok": False,
         "email": email,
         "quota_status": probe["quota_status"],
         "probe": probe,
         "probe_ok": False,
-        "persisted": bool(persisted),
+        "persisted": False,
+        "not_attempted": True,
         "health_status": "batch_timeout" if reason == "batch_timeout" else "account_timeout",
         "timed_out": True,
         "timeout_reason": str(reason or "health_timeout"),

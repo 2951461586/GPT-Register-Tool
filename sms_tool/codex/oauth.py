@@ -660,6 +660,7 @@ def _passwordless_login_and_exchange(
         "fallback_from": reason,
         "last_url": _safe_url(current_url),
         "body": last_validate_body,
+        **({"tried_email_otps": sorted(excluded_otps)} if excluded_otps else {}),
         **({"about_you": about_attempt} if about_attempt else {}),
     }
 

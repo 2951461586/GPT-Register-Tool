@@ -23,6 +23,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeGuard
 
@@ -97,12 +98,32 @@ def _probe_is_fresh_definitive(probe: dict[str, Any] | None) -> TypeGuard[dict[s
     return str(probe.get("status") or "").strip().lower() in _FRESH_PROBE_DEFINITIVE_STATUSES
 
 
+def _proxy_pool_items(raw: Any) -> list[str]:
+    """Normalize a list or comma/newline-separated proxy pool string to unique URLs."""
+    parts = raw.split(",") if isinstance(raw, str) else (raw or ())
+    if isinstance(raw, str) and "\n" in raw:
+        parts = raw.replace("\r", "\n").split(",")
+    values: list[str] = []
+    for item in parts:
+        for piece in str(item or "").splitlines():
+            cleaned = piece.strip()
+            if cleaned and cleaned not in values:
+                values.append(cleaned)
+    return values
+
+
 def _relogin_proxy_for_account(
     account: dict[str, Any], *, proxy: str | None, relogin_pool: list[str], index: int
 ) -> str | None:
-    if proxy or len(relogin_pool) <= 1 or (account.get("identity_context") or {}).get("proxy_affinity"):
+    if proxy:
         return proxy
-    return relogin_pool[index % len(relogin_pool)]
+    # No explicit proxy: let relogin_codex_account restore the saved affinity;
+    # only round-robin relogin_pool for accounts without saved affinity.
+    if (account.get("identity_context") or {}).get("proxy_affinity"):
+        return None
+    if relogin_pool:
+        return relogin_pool[index % len(relogin_pool)]
+    return None
 
 
 def _heavy_lane_slots(max_workers: int) -> int:
@@ -145,14 +166,27 @@ def _liveness_snapshot_writer(accounts, ordered, run_id, deps):
     return snapshot_path, persist_snapshot
 
 
-def _prepare_liveness_targets(emails, *, relogin_on_401: bool, proxy, deps):
-    """Accounts to probe plus the relogin proxy pool for this batch."""
+def _prepare_liveness_targets(emails, *, relogin_on_401: bool, proxy, proxy_pool=None, deps):
+    """Accounts to probe, the relogin pool, and a genuine dedicated proxy (if any).
+
+    WPF ``AppendProxyPool`` mirrors ``pool[0]`` into ``--proxy`` alongside the full
+    ``--proxy-pool``: treating that mirror as a dedicated proxy pinned every
+    account's relogin to one sticky session and disabled ``relogin_pool``.
+    """
     cfg, local_quota_accounts, proxy_pool_for, _runtime_file = deps
     if relogin_on_401:
         _refresh_mailbox_quarantine_state()
     accounts = local_quota_accounts(emails)
-    relogin_pool = proxy_pool_for(cfg, "relogin") if (relogin_on_401 and not proxy) else []
-    return accounts, relogin_pool
+    explicit_pool = _proxy_pool_items(proxy_pool)
+    relogin_pool = list(proxy_pool_for(cfg, "relogin") or []) if relogin_on_401 else []
+    for item in explicit_pool:
+        if item not in relogin_pool:
+            relogin_pool.append(item)
+    configured_liveness = [str(x).strip() for x in (proxy_pool_for(cfg, "liveness") or [])]
+    pool_members = set(relogin_pool) | set(explicit_pool) | set(configured_liveness)
+    clean_proxy = str(proxy or "").strip()
+    dedicated_proxy = clean_proxy if clean_proxy and clean_proxy not in pool_members else None
+    return accounts, relogin_pool, dedicated_proxy
 
 
 def _liveness_slots(workers, account_count: int):
@@ -166,6 +200,114 @@ def _liveness_slots(workers, account_count: int):
     )
 
 
+@dataclass(frozen=True)
+class _LivenessBatchContext:
+    run_id: str
+    total: int
+    dedicated_proxy: str | None
+    relogin_pool: list[str]
+    timeout: int
+    relogin_on_401: bool
+    relogin_budget: int
+    relogin_mode: str
+    account_timeout: int
+    batch_deadline: float
+    fresh_probes: dict[str, dict[str, Any]] | None
+    browser_slots: threading.BoundedSemaphore
+    relogin_slots: threading.BoundedSemaphore
+    deps: dict[str, Any]
+
+
+def _run_one_liveness_account(index: int, account: dict[str, Any], ctx: _LivenessBatchContext) -> dict[str, Any]:
+    d = ctx.deps
+    email = str(account.get("email") or "").strip()
+    try:
+        if time.monotonic() >= ctx.batch_deadline:
+            return d["timed_out_health_result"](email, "batch_timeout")
+        account_deadline = min(ctx.batch_deadline, time.monotonic() + max(30, int(ctx.account_timeout or 360)))
+        probe_timeout = max(5, min(int(ctx.timeout or 30), int(account_deadline - time.monotonic())))
+        probe = _probe_account_with_browser_fallback(
+            account,
+            email=email,
+            proxy=ctx.dedicated_proxy,
+            probe_timeout=probe_timeout,
+            account_deadline=account_deadline,
+            fresh_probes=ctx.fresh_probes,
+            browser_slots=ctx.browser_slots,
+            is_permanently_deactivated=d["is_permanently_deactivated"],
+            is_token_revoked_drop=d["is_token_revoked_drop"],
+            account_identity=d["account_identity"],
+            browser_fetch_for_account=d["browser_fetch_for_account"],
+            probe_account_liveness=d["probe_account_liveness"],
+            pool_offset=index,
+            known_at_invalid=ctx.relogin_on_401 and _known_promotion_at_invalid(account),
+        )
+        initial_probe = dict(probe)
+        initial_status = str(probe.get("quota_status") or probe.get("status") or "unknown")
+        liveness_401 = d["probe_is_token_invalid"](probe)
+        relogin_eligible = _can_relogin(
+            ctx.relogin_on_401, email, liveness_401, probe, account, d["has_relogin_material"]
+        )
+        if email and ctx.relogin_on_401 and liveness_401:
+            d["mark_quota_status"](email, initial_status, quota_result=probe)
+        relogin, probe, relogin_attempted, mailbox_auth_invalid, effective_deadline = _run_optional_401_relogin(
+            account,
+            email=email,
+            probe=probe,
+            relogin_eligible=relogin_eligible,
+            proxy=_relogin_proxy_for_account(
+                account, proxy=ctx.dedicated_proxy, relogin_pool=ctx.relogin_pool, index=index
+            ),
+            relogin_mode=ctx.relogin_mode,
+            account_deadline=account_deadline,
+            batch_deadline=ctx.batch_deadline,
+            relogin_budget=ctx.relogin_budget,
+            relogin_slots=ctx.relogin_slots,
+            cfg=d["CFG"],
+            mailbox_relogin_allowed=d["mailbox_relogin_allowed"],
+            relogin_cooldown_active=d["relogin_cooldown_active"],
+            relogin_codex_account=d["relogin_codex_account"],
+            clear_relogin_failure=d["clear_relogin_failure"],
+            record_relogin_failure=d["record_relogin_failure"],
+        )
+        probe = _apply_post_probe_drop_and_timeout(
+            account,
+            probe=probe,
+            relogin=relogin,
+            liveness_401=liveness_401,
+            effective_deadline=effective_deadline,
+            transient_relogin_modes=d["transient_relogin_modes"],
+            looks_account_deactivated=d["looks_account_deactivated"],
+            has_relogin_material=d["has_relogin_material"],
+            persist_token_revoked_drop=d["persist_token_revoked_drop"],
+            probe_is_token_invalid=d["probe_is_token_invalid"],
+        )
+        result = _finalize_account_probe_result(
+            email=email,
+            probe=probe,
+            relogin=relogin,
+            liveness_401=liveness_401,
+            relogin_attempted=relogin_attempted,
+            mailbox_auth_invalid=mailbox_auth_invalid,
+            mark_quota_status=d["mark_quota_status"],
+            relogin_failure_quota_status=d["relogin_failure_quota_status"],
+            health_status_code=d["health_status_code"],
+            initial_probe=initial_probe,
+            transient_relogin_modes=d["transient_relogin_modes"],
+        )
+    except Exception as exc:
+        result = _build_probe_exception_result(email, exc)
+    _emit_account_batch_event(
+        ctx.run_id,
+        "account_completed",
+        "completed" if result.get("probe_ok") else "failed",
+        account_ref=email,
+        total=ctx.total,
+        detail=str(result.get("quota_status") or "检测完成"),
+    )
+    return result
+
+
 def refresh_local_quota_statuses(
     emails: list[str] | None = None,
     workers: int = 4,
@@ -177,6 +319,7 @@ def refresh_local_quota_statuses(
     batch_timeout: int = 900,
     account_timeout: int = 360,
     fresh_probes: dict[str, dict[str, Any]] | None = None,
+    proxy_pool: Any = None,
 ) -> dict[str, Any]:
     # 策略层与既有助手在调用期经 account_recovery 解析：测试对 account_recovery.* 的
     # patch 才能生效；🔴 不要提升到模块级 —— 理由见本模块 docstring。
@@ -185,8 +328,8 @@ def refresh_local_quota_statuses(
         _TRANSIENT_RELOGIN_MODES,
         _clear_relogin_failure,
         _has_relogin_material,
-        _is_token_revoked_drop,
         _health_status_code,
+        _is_token_revoked_drop,
         _item_is_account_deactivated,
         _local_quota_accounts,
         _looks_account_deactivated,
@@ -208,97 +351,56 @@ def refresh_local_quota_statuses(
     )
 
     deps = (CFG, _local_quota_accounts, proxy_pool_for, runtime_file)
-    accounts, relogin_pool = _prepare_liveness_targets(emails, relogin_on_401=relogin_on_401, proxy=proxy, deps=deps)
+    accounts, relogin_pool, dedicated_proxy = _prepare_liveness_targets(
+        emails, relogin_on_401=relogin_on_401, proxy=proxy, proxy_pool=proxy_pool, deps=deps
+    )
     run_id = uuid.uuid4().hex
     _emit_account_batch_event(run_id, "batch_started", "running", total=len(accounts), detail="账号测活开始")
-    # Liveness probe is a light GET; heavy 401 relogins and browser fallbacks use narrower semaphores.
     max_workers, browser_slots, relogin_slots = _liveness_slots(workers, len(accounts))
     batch_deadline = time.monotonic() + max(30, int(batch_timeout or 900))
-    # OTP recovery gets its own budget bounded by batch_deadline rather than the single HTTP probe budget.
     relogin_budget = max(30, int(relogin_timeout or timeout or 300))
     ordered: list[dict[str, Any] | None] = [None] * len(accounts)
     snapshot_path, persist_snapshot = _liveness_snapshot_writer(accounts, ordered, run_id, deps)
+    ctx = _LivenessBatchContext(
+        run_id=run_id,
+        total=len(accounts),
+        dedicated_proxy=dedicated_proxy,
+        relogin_pool=relogin_pool,
+        timeout=timeout,
+        relogin_on_401=relogin_on_401,
+        relogin_budget=relogin_budget,
+        relogin_mode=relogin_mode,
+        account_timeout=account_timeout,
+        batch_deadline=batch_deadline,
+        fresh_probes=fresh_probes,
+        browser_slots=browser_slots,
+        relogin_slots=relogin_slots,
+        deps={
+            "CFG": CFG,
+            "account_identity": account_identity,
+            "browser_fetch_for_account": browser_fetch_for_account,
+            "clear_relogin_failure": _clear_relogin_failure,
+            "has_relogin_material": _has_relogin_material,
+            "health_status_code": _health_status_code,
+            "is_permanently_deactivated": is_permanently_deactivated,
+            "is_token_revoked_drop": _is_token_revoked_drop,
+            "looks_account_deactivated": _looks_account_deactivated,
+            "mailbox_relogin_allowed": mailbox_relogin_allowed,
+            "mark_quota_status": mark_quota_status,
+            "persist_token_revoked_drop": _persist_token_revoked_drop,
+            "probe_account_liveness": probe_account_liveness,
+            "probe_is_token_invalid": _probe_is_token_invalid,
+            "relogin_codex_account": relogin_codex_account,
+            "relogin_cooldown_active": _relogin_cooldown_active,
+            "relogin_failure_quota_status": _relogin_failure_quota_status,
+            "record_relogin_failure": _record_relogin_failure,
+            "timed_out_health_result": _timed_out_health_result,
+            "transient_relogin_modes": _TRANSIENT_RELOGIN_MODES,
+        },
+    )
 
     def run(index: int, account: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        email = str(account.get("email") or "").strip()
-        account_deadline = min(batch_deadline, time.monotonic() + max(30, int(account_timeout or 360)))
-        try:
-            if time.monotonic() >= account_deadline:
-                return index, _timed_out_health_result(email, "account_timeout_before_probe")
-            probe_timeout = max(5, min(int(timeout or 30), int(account_deadline - time.monotonic())))
-            probe = _probe_account_with_browser_fallback(
-                account,
-                email=email,
-                proxy=proxy,
-                probe_timeout=probe_timeout,
-                account_deadline=account_deadline,
-                fresh_probes=fresh_probes,
-                browser_slots=browser_slots,
-                is_permanently_deactivated=is_permanently_deactivated,
-                is_token_revoked_drop=_is_token_revoked_drop,
-                account_identity=account_identity,
-                browser_fetch_for_account=browser_fetch_for_account,
-                probe_account_liveness=probe_account_liveness,
-                pool_offset=index,
-                known_at_invalid=relogin_on_401 and _known_promotion_at_invalid(account),
-            )
-            initial_status = str(probe.get("quota_status") or probe.get("status") or "unknown")
-            liveness_401 = _probe_is_token_invalid(probe)
-            relogin_eligible = _can_relogin(relogin_on_401, email, liveness_401, probe, account, _has_relogin_material)
-            if email and relogin_on_401 and liveness_401:
-                mark_quota_status(email, initial_status, quota_result=probe)
-            relogin, probe, relogin_attempted, mailbox_auth_invalid, effective_deadline = _run_optional_401_relogin(
-                account,
-                email=email,
-                probe=probe,
-                relogin_eligible=relogin_eligible,
-                proxy=_relogin_proxy_for_account(account, proxy=proxy, relogin_pool=relogin_pool, index=index),
-                relogin_mode=relogin_mode,
-                account_deadline=account_deadline,
-                batch_deadline=batch_deadline,
-                relogin_budget=relogin_budget,
-                relogin_slots=relogin_slots,
-                cfg=CFG,
-                mailbox_relogin_allowed=mailbox_relogin_allowed,
-                relogin_cooldown_active=_relogin_cooldown_active,
-                relogin_codex_account=relogin_codex_account,
-                clear_relogin_failure=_clear_relogin_failure,
-                record_relogin_failure=_record_relogin_failure,
-            )
-            probe = _apply_post_probe_drop_and_timeout(
-                account,
-                probe=probe,
-                relogin=relogin,
-                liveness_401=liveness_401,
-                effective_deadline=effective_deadline,
-                transient_relogin_modes=_TRANSIENT_RELOGIN_MODES,
-                looks_account_deactivated=_looks_account_deactivated,
-                has_relogin_material=_has_relogin_material,
-                persist_token_revoked_drop=_persist_token_revoked_drop,
-                probe_is_token_invalid=_probe_is_token_invalid,
-            )
-            result = _finalize_account_probe_result(
-                email=email,
-                probe=probe,
-                relogin=relogin,
-                liveness_401=liveness_401,
-                relogin_attempted=relogin_attempted,
-                mailbox_auth_invalid=mailbox_auth_invalid,
-                mark_quota_status=mark_quota_status,
-                relogin_failure_quota_status=_relogin_failure_quota_status,
-                health_status_code=_health_status_code,
-            )
-        except Exception as exc:
-            result = _build_probe_exception_result(email, exc)
-        _emit_account_batch_event(
-            run_id,
-            "account_completed",
-            "completed" if result.get("probe_ok") else "failed",
-            account_ref=email,
-            total=len(accounts),
-            detail=str(result.get("quota_status") or "检测完成"),
-        )
-        return index, result
+        return index, _run_one_liveness_account(index, account, ctx)
 
     return _finish_liveness_run(
         accounts=accounts,
@@ -364,7 +466,7 @@ def _write_liveness_snapshot(
     terminal: bool = False,
 ) -> None:
     rows = [item for item in ordered if item is not None]
-    timed_out_rows = [item for item in rows if item.get("timed_out")]
+    timed_out_rows = [item for item in rows if _item_timed_out(item)]
     payload = {
         "run_id": run_id,
         "total": total_accounts,
@@ -539,8 +641,13 @@ def _run_optional_401_relogin(
         relogin = {"ok": False, "mode": "cooldown", "error": "relogin_cooldown"}
     elif relogin_eligible and time.monotonic() < account_deadline:
         queue_remaining = max(0.0, batch_deadline - time.monotonic())
-        if queue_remaining > 0.0 and relogin_slots.acquire(timeout=queue_remaining):
+        # Do not queue on the relogin semaphore for the entire batch budget: one
+        # slow relogin wave used to hold queued accounts until batch_timeout.
+        queue_wait = min(queue_remaining, max(30.0, float(relogin_budget or 300)))
+        if queue_wait > 0.0 and relogin_slots.acquire(timeout=queue_wait):
             try:
+                if time.monotonic() >= batch_deadline:
+                    return relogin, probe, False, False, effective_deadline
                 relogin_attempted = True
                 relogin_deadline = min(batch_deadline, time.monotonic() + relogin_budget)
                 effective_deadline = relogin_deadline
@@ -693,6 +800,14 @@ def _relogin_failure_detail(relogin: dict[str, Any] | None, fallback_status: str
     return str(fallback_status or err or "relogin_failed").strip()[:200]
 
 
+def _item_timed_out(item: dict[str, Any]) -> bool:
+    return bool(
+        item.get("timed_out")
+        or str(item.get("health_status") or "") in {"batch_timeout", "account_timeout", "probe_timeout"}
+        or str((item.get("probe") or {}).get("status") or "") == "timeout"
+    )
+
+
 def _finalize_account_probe_result(
     *,
     email: str,
@@ -704,13 +819,25 @@ def _finalize_account_probe_result(
     mark_quota_status: Any,
     relogin_failure_quota_status: Any,
     health_status_code: Any,
+    initial_probe: dict[str, Any] | None = None,
+    transient_relogin_modes: Any = ("cooldown", "concurrency_limited"),
 ) -> dict[str, Any]:
     status = str(probe.get("quota_status") or probe.get("status") or "未知")
     failure_error = ""
-    if relogin and not relogin.get("ok"):
+    transient_relogin = bool(
+        relogin and not relogin.get("ok") and str(relogin.get("mode") or "") in set(transient_relogin_modes or ())
+    )
+    if relogin and not relogin.get("ok") and not transient_relogin:
         status = relogin_failure_quota_status(relogin)
         failure_error = _relogin_failure_detail(relogin, status)
-    if email:
+    if email and transient_relogin:
+        # Relogin never ran (cooldown or semaphore queue timeout): never write
+        # 'relogin_failed' or flip quota.last_result; keep initial 401 verdict.
+        try:
+            persisted = mark_quota_status(email, status, quota_result=None)
+        except TypeError:
+            persisted = mark_quota_status(email, status)
+    elif email:
         if failure_error:
             try:
                 persisted = mark_quota_status(email, status, quota_result=probe, failure_error=failure_error)
@@ -728,6 +855,7 @@ def _finalize_account_probe_result(
         "email": email,
         "quota_status": status,
         "probe": probe,
+        **({"initial_probe": initial_probe} if initial_probe is not None else {}),
         **({"relogin": relogin} if relogin else {}),
         "probe_ok": probe_ok,
         "persisted": bool(persisted),
@@ -748,36 +876,58 @@ def _build_liveness_batch_summary(
     probe_is_token_invalid: Any,
     looks_account_deactivated: Any,
 ) -> dict[str, Any]:
+    # Mutually exclusive verdict buckets so counts sum to len(results):
+    # ok -> deactivated -> timed_out -> at_invalid (unrecovered 401) -> other_failed.
+    def _is_deactivated(item: dict[str, Any]) -> bool:
+        return bool(item_is_account_deactivated(item))
+
+    def _is_timed_out(item: dict[str, Any]) -> bool:
+        return _item_timed_out(item)
+
+    def _is_unrecovered_401(item: dict[str, Any]) -> bool:
+        return bool(item.get("liveness_401")) or probe_is_token_invalid(item.get("probe"))
+
+    def _is_other_failed(item: dict[str, Any]) -> bool:
+        return not (item.get("probe_ok") or _is_deactivated(item) or _is_timed_out(item) or _is_unrecovered_401(item))
+
     success = sum(1 for item in results if item.get("probe_ok"))
     persisted = sum(1 for item in results if item.get("persisted"))
-    account_deactivated = sum(1 for item in results if item_is_account_deactivated(item))
-    at_invalid = sum(1 for item in results if item.get("liveness_401"))
-    probe_failed = sum(
+    account_deactivated = sum(1 for item in results if not item.get("probe_ok") and _is_deactivated(item))
+    timed_out = sum(
+        1 for item in results if not item.get("probe_ok") and not _is_deactivated(item) and _is_timed_out(item)
+    )
+    at_invalid = sum(
         1
         for item in results
         if not item.get("probe_ok")
-        and not item_is_account_deactivated(item)
-        and not probe_is_token_invalid(item.get("probe"))
+        and not _is_deactivated(item)
+        and not _is_timed_out(item)
+        and _is_unrecovered_401(item)
     )
+    other_failed = sum(1 for item in results if _is_other_failed(item))
+    probe_failed = other_failed
     relogin_results = [relogin for item in results if isinstance((relogin := item.get("relogin")), dict)]
     relogin_success = sum(1 for item in relogin_results if item.get("ok"))
     relogin_deactivated = sum(1 for item in relogin_results if looks_account_deactivated(item))
     mailbox_auth_invalid = sum(1 for item in results if item.get("mailbox_auth_invalid"))
     relogin_attempted = sum(1 for item in results if item.get("relogin_attempted"))
-    timed_out = sum(1 for item in results if item.get("timed_out"))
+    detail = "正常 {ok}/{total}，AT失效 {at_invalid}，掉号 {deactivated}，超时 {timed_out}".format(
+        ok=success,
+        total=len(results),
+        at_invalid=at_invalid,
+        deactivated=account_deactivated,
+        timed_out=timed_out,
+    )
+    if other_failed:
+        detail += f"，其他失败 {other_failed}"
     _emit_account_batch_event(
         run_id,
         "batch_completed",
         "completed",
         total=len(results),
-        detail="正常 {ok}/{total}，AT失效 {at_invalid}，掉号 {deactivated}，超时 {timed_out}".format(
-            ok=success,
-            total=len(results),
-            at_invalid=at_invalid,
-            deactivated=account_deactivated,
-            timed_out=timed_out,
-        ),
+        detail=detail,
     )
+    initial_at_401 = sum(1 for item in results if item.get("liveness_401"))
     return {
         "ok": success == len(results) and len(results) == len(accounts),
         "mode": "local",
@@ -786,25 +936,23 @@ def _build_liveness_batch_summary(
         "success": success,
         "failed": len(results) - success,
         "persisted": persisted,
-        "persist_failed": len(results) - persisted,
+        "persist_failed": sum(1 for item in results if not item.get("persisted") and not _is_timed_out(item)),
         "at_invalid": at_invalid,
+        "initial_at_401": initial_at_401,
         "account_deactivated": account_deactivated,
+        "other_failed": other_failed,
         "probe_failed": probe_failed,
         "relogin_attempted": relogin_attempted,
         "relogin_success": relogin_success,
         "relogin_failed": len(relogin_results) - relogin_success,
         "relogin_account_deactivated": relogin_deactivated,
-        "liveness_401": at_invalid,
+        "liveness_401": initial_at_401,
         "mailbox_auth_invalid": mailbox_auth_invalid,
         "results": results,
-        "timed_out": sum(
-            1
-            for item in results
-            if item.get("timed_out") or item.get("health_status") in {"batch_timeout", "account_timeout"}
-        ),
+        "timed_out": timed_out,
         "batch_timed_out": sum(1 for item in results if item.get("health_status") == "batch_timeout"),
         "account_timed_out": sum(1 for item in results if item.get("health_status") == "account_timeout"),
-        "partial": len(results) < len(accounts) or any(item.get("timed_out") for item in results),
+        "partial": len(results) < len(accounts) or timed_out > 0 or other_failed > 0,
         "unfinished": timed_out + max(0, len(accounts) - len(results)),
         "snapshot_path": str(snapshot_path),
     }

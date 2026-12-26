@@ -343,6 +343,7 @@ def refresh_cpa_quota(args: Any, ctx: AccountCommandContext) -> None:
             emails=emails,
             workers=max(1, int(args.quota_workers or args.workers or 4)),
             proxy=args.proxy,
+            proxy_pool=getattr(args, "proxy_pool", None),
             timeout=max(5, int(args.refresh_timeout or 30)),
             relogin_on_401=bool(getattr(args, "quota_auto_relogin", False)),
             relogin_timeout=budgets["relogin_timeout"],

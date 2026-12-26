@@ -364,6 +364,8 @@ def test_registration_save_invokes_optional_promotion_stage(tmp_path):
         patch.object(cli, "database_path", return_value=tmp_path / "accounts.sqlite3"),
         patch("sms_tool.storage.record_registration_audit"),
         patch.object(cli, "_check_registered_promotions", return_value=promotion) as check,
+        # Keep the test hermetic: do not enqueue real health-queue jobs for a mock account.
+        patch("sms_tool.accounts.account_health_queue.enqueue_post_registration_checks", return_value=[]),
     ):
         report = cli._save_registration_results(
             args,

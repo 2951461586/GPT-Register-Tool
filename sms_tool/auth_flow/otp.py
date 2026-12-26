@@ -272,7 +272,9 @@ def _existing_login_otp(
     current_url,
     fresh_token,
     fresh_so,
+    excluded_otps=None,
 ):
+    excluded = {str(v or "").strip() for v in (excluded_otps or ()) if str(v or "").strip()}
     otp_send_started = int(time.time())
     ok, otp_send_response = _send_existing_login_otp(
         session,
@@ -288,13 +290,23 @@ def _existing_login_otp(
 
     email_cfg = deps.current_config_data().get("email_registration", {})
     poll_timeout = _safe_int(otp_timeout or email_cfg.get("otp_timeout"), _default_otp_timeout(mailbox))
-    code = deps.poll_email_otp(
-        mailbox,
-        subject_keyword=steps.LOGIN_EMAIL_OTP_SUBJECT_KEYWORD,
-        timeout=poll_timeout,
-        issued_after_unix=otp_send_started,
-        proxy=proxy,
-    )
+    if excluded:
+        code = deps.poll_email_otp(
+            mailbox,
+            subject_keyword=steps.LOGIN_EMAIL_OTP_SUBJECT_KEYWORD,
+            timeout=poll_timeout,
+            issued_after_unix=otp_send_started,
+            proxy=proxy,
+            excluded_otps=set(excluded),
+        )
+    else:
+        code = deps.poll_email_otp(
+            mailbox,
+            subject_keyword=steps.LOGIN_EMAIL_OTP_SUBJECT_KEYWORD,
+            timeout=poll_timeout,
+            issued_after_unix=otp_send_started,
+            proxy=proxy,
+        )
     if not code:
         return ({"ok": False, "error": "existing_login_otp_poll_timeout"}, None)
 
@@ -321,7 +333,8 @@ def _existing_login_otp(
         use_sentinel=False,
     )
     if not otp_ok:
-        return _existing_login_validate_failure(session, auth_base, base_headers, otp_data)
+        failure, _ = _existing_login_validate_failure(session, auth_base, base_headers, otp_data)
+        return ({**failure, "tried_email_otps": sorted({*excluded, str(code)})}, None)
     mfa_result = totp._complete_existing_login_totp(
         session,
         auth_base,

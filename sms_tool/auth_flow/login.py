@@ -458,6 +458,7 @@ def _login_existing_account_with_email_otp(
     password="",
     allow_passwordless=True,
     otp_timeout=None,
+    excluded_email_otps=None,
 ):
     """Orchestrate the existing-account login: signin -> continue -> probe -> otp.
 
@@ -538,5 +539,6 @@ def _login_existing_account_with_email_otp(
         current_url,
         fresh_token,
         fresh_so,
+        excluded_otps=excluded_email_otps,
     )
     return terminal
