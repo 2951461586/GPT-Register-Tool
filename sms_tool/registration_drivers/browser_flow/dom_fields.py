@@ -155,16 +155,42 @@ def _click_continue(page) -> None:
             if (!controls.length) continue;
             const submit = [...form.querySelectorAll('button[type=submit],input[type=submit]')]
               .find(el => visible(el) && !bad.test(text(el)));
-            if (submit) { submit.click(); return true; }
+            if (submit) {
+              const r = typeof submit.getBoundingClientRect === 'function' ? submit.getBoundingClientRect() : null;
+              if (r && r.width >= 4 && r.height >= 4) {
+                return { ok: true, x: Math.round(r.left + r.width * (0.32 + Math.random() * 0.36)), y: Math.round(r.top + r.height * (0.32 + Math.random() * 0.36)) };
+              }
+              submit.click();
+              return true;
+            }
             if (typeof form.requestSubmit === 'function') { form.requestSubmit(); return true; }
           }
           const submit = [...document.querySelectorAll('button[type=submit],input[type=submit]')]
             .filter(el => visible(el) && !bad.test(text(el)));
-          if (submit.length === 1) { submit[0].click(); return true; }
+          if (submit.length === 1) {
+            const r = typeof submit[0].getBoundingClientRect === 'function' ? submit[0].getBoundingClientRect() : null;
+            if (r && r.width >= 4 && r.height >= 4) {
+              return { ok: true, x: Math.round(r.left + r.width * (0.32 + Math.random() * 0.36)), y: Math.round(r.top + r.height * (0.32 + Math.random() * 0.36)) };
+            }
+            submit[0].click();
+            return true;
+          }
           return false;
         }""")
         # pi-lens-ignore: no-identity-operator-on-literals
         if submitted is True:
+            return
+        if isinstance(submitted, Mapping) and submitted.get("ok"):
+            sx = submitted.get("x")
+            sy = submitted.get("y")
+            mouse = getattr(page, "mouse", None)
+            if (
+                isinstance(sx, (int, float))
+                and isinstance(sy, (int, float))
+                and mouse is not None
+                and not type(page).__module__.startswith("unittest.mock")
+            ):
+                mouse.click(float(sx), float(sy))
             return
     except Exception as exc:
         _LOGGER.debug("dom probe ignored: %s", exc)
@@ -186,6 +212,10 @@ def _click_passwordless_otp(page) -> bool:
               || /one.?time.*code|code.*one.?time|passwordless.*otp|一次性验证码|一次性驗證碼|メールでコード|認証コード/.test(text);
           });
           if (!target) return false;
+          const r = typeof target.getBoundingClientRect === 'function' ? target.getBoundingClientRect() : null;
+          if (r && r.width >= 4 && r.height >= 4) {
+            return { ok: true, x: Math.round(r.left + r.width * (0.32 + Math.random() * 0.36)), y: Math.round(r.top + r.height * (0.32 + Math.random() * 0.36)) };
+          }
           target.click();
           return true;
         }""")
@@ -195,7 +225,19 @@ def _click_passwordless_otp(page) -> bool:
         # pi-lens-ignore: no-identity-operator-on-literals
         if result is True:
             return True
-        return bool(isinstance(result, Mapping) and result.get("ok"))
+        if isinstance(result, Mapping) and result.get("ok"):
+            tx = result.get("x")
+            ty = result.get("y")
+            mouse = getattr(page, "mouse", None)
+            if (
+                isinstance(tx, (int, float))
+                and isinstance(ty, (int, float))
+                and mouse is not None
+                and not type(page).__module__.startswith("unittest.mock")
+            ):
+                mouse.click(float(tx), float(ty))
+            return True
+        return False
     except Exception:
         return False
 

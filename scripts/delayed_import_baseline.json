@@ -22,6 +22,7 @@
     "sms_tool/accounts/account_liveness.py -> sms_tool.browser.fingerprint_pool": "provider",
     "sms_tool/accounts/account_liveness.py -> sms_tool.registration_drivers": "deferred",
     "sms_tool/accounts/account_liveness.py -> sms_tool.registration_drivers.external_sessions": "provider",
+    "sms_tool/accounts/account_liveness.py -> sms_tool.transport.auth_headers": "deferred",
     "sms_tool/accounts/account_promotion.py -> sms_tool.transport.tls_fingerprint": "deferred",
     "sms_tool/accounts/account_recovery.py -> curl_cffi": "startup",
     "sms_tool/accounts/account_recovery.py -> sms_tool.accounts.account_identity": "deferred",
@@ -387,7 +388,7 @@
     "sms_tool/accounts/account_identity.py": 2,
     "sms_tool/accounts/account_import.py": 5,
     "sms_tool/accounts/account_lifecycle.py": 1,
-    "sms_tool/accounts/account_liveness.py": 3,
+    "sms_tool/accounts/account_liveness.py": 4,
     "sms_tool/accounts/account_promotion.py": 1,
     "sms_tool/accounts/account_recovery.py": 19,
     "sms_tool/accounts/account_scan.py": 1,
@@ -515,10 +516,10 @@
   },
   "reasons": {
     "cycle": 4,
-    "deferred": 226,
+    "deferred": 227,
     "provider": 36,
     "startup": 112,
     "test-seam": 0
   },
-  "total": 487
+  "total": 488
 }

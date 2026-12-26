@@ -3,9 +3,23 @@ from unittest.mock import patch
 
 from sms_tool.accounts import account_liveness
 from sms_tool.accounts.account_identity import create_registration_identity
+from sms_tool.transport import auth_headers
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_browser302_liveness_http_fallback_pins_windows_chrome_impersonation(monkeypatch):
+    from sms_tool.transport.auth_headers import set_auth_fingerprint
+
+    set_auth_fingerprint("firefox155")
+    account = {
+        "email": "b302@example.com",
+        "identity_context": {"browser_identity": {"driver": "browser302"}},
+    }
+    with account_liveness.browser_fetch_for_account(account) as fetch:
+        assert fetch is None
+        assert auth_headers.current_auth_fingerprint()["impersonate"] == "chrome152"
 
 
 def test_probe_uses_saved_access_token_and_account_id():

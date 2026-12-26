@@ -596,7 +596,7 @@ def _bind_totp_in_browser(
                 headers: {
                     "Authorization": "Bearer " + accessToken,
                     "oai-device-id": deviceId,
-                    "oai-language": "en-US",
+                    "oai-language": (typeof navigator !== "undefined" && navigator.language) || "en-US",
                     "Content-Type": "application/json",
                 },
                 credentials: "include",
@@ -626,7 +626,7 @@ def _bind_totp_in_browser(
                 headers: {
                     "Authorization": "Bearer " + accessToken,
                     "oai-device-id": deviceId,
-                    "oai-language": "en-US",
+                    "oai-language": (typeof navigator !== "undefined" && navigator.language) || "en-US",
                     "Content-Type": "application/json",
                 },
                 credentials: "include",

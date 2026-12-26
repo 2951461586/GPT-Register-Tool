@@ -10,6 +10,7 @@ import random
 import shutil
 import threading
 import time
+import uuid
 import warnings
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -102,6 +103,11 @@ def _roxy_retryable(exc: Exception) -> bool:
 class ConnectedPlaywrightSession(PlaywrightBrowserSession):
     """Base for services exposing an existing browser through CDP."""
 
+    # Remote CDP contexts live on a separate browser process/container; Playwright's
+    # local Node.js APIRequestContext (context.request) does NOT route through the
+    # remote browser's proxy tunnel or BoringSSL TLS stack.
+    _request_context_uses_session_egress: bool = False
+
     def _start_playwright(self):
         try:
             from playwright.sync_api import sync_playwright
@@ -110,6 +116,7 @@ class ConnectedPlaywrightSession(PlaywrightBrowserSession):
         self._playwright = sync_playwright().start()
 
     def _adopt_browser(self, browser: Any) -> None:
+        self._request_context_uses_session_egress = False
         self.browser = browser
         contexts = list(getattr(browser, "contexts", []) or [])
         self.context = (
@@ -806,6 +813,27 @@ _B302_PENDING_RETRY_TIMEOUT_SECONDS = 4.0
 _B302_PENDING_MAX = 32
 _B302_PENDING_LOCK = threading.Lock()
 _B302_HUMANIZE_MODES = frozenset({"guard", "turbo"})
+_B302_DEFAULT_CHROME152_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+)
+
+
+def _response_request_id(data: Any, resp: Any) -> str:
+    hdrs = getattr(resp, "headers", None) or {}
+    return str(
+        (data.get("requestId") if isinstance(data, Mapping) else "")
+        or hdrs.get("X-Request-Id")
+        or hdrs.get("x-request-id")
+        or ""
+    ).strip()
+
+
+def _b302_user_agent(driver_config: Mapping[str, Any], fingerprint: Mapping[str, Any]) -> str | None:
+    """Return the UA override to send (Chrome 152 by default; None for native kernel UA)."""
+    raw_ua = str(driver_config.get("user_agent") or fingerprint.get("userAgent") or "").strip()
+    if raw_ua.lower() in {"native", "kernel", "default"}:
+        return None
+    return raw_ua or _B302_DEFAULT_CHROME152_UA
 
 
 class Browser302BrowserSession(ConnectedPlaywrightSession):
@@ -822,22 +850,24 @@ class Browser302BrowserSession(ConnectedPlaywrightSession):
     renew_account_context = None  # type: ignore[assignment]
 
     def __init__(self, *, config: Mapping[str, Any], **kwargs: Any) -> None:
-        # Light page-level filter (image/media only) defaults ON for browser302,
-        # with route.fetch static cache OFF by default (cold cache route.fetch was
-        # slower and caused in-flight TargetClosedError on close). Explicit
-        # browser_data_saver.enabled / asset_cache_enabled / BROWSER_DATA_SAVER wins.
+        # Keep the global context.route("**/*") hook OFF by default over remote WSS
+        # CDP: pausing 150-250 subresources across WAN added ~180s per session in
+        # A/B runs. Opt in via browser_data_saver.enabled / BROWSER_DATA_SAVER=1.
         super().__init__(
             data_saver_config=BrowserDataSaverConfig.from_config(
-                config, default_enabled=True, default_asset_cache=False
+                config, default_enabled=False, default_asset_cache=False
             ),
             **kwargs,
         )
+        self._request_context_uses_session_egress = False
         self._config = config
         self.driver_config = _driver_config(config, "browser302")
         self._persistent = False
         self.api_base = ""
         self.api_key = ""
         self.session_id = ""
+        self.last_create_request_id = ""
+        self.last_delete_request_id = ""
         self.owner_takeover_url = ""
         self.live_view_url = ""
 
@@ -855,35 +885,54 @@ class Browser302BrowserSession(ConnectedPlaywrightSession):
 
     def _build_create_payload(self) -> dict[str, Any]:
         country = str(self.driver_config.get("country") or "US").strip().upper()[:2] or "US"
+        platform = str(self.driver_config.get("platform") or "general").strip().lower() or "general"
+        base_group = str(self.driver_config.get("group") or "gpt-reg").strip() or "gpt-reg"
+        # Each cloud container is physically isolated anyway; a per-session group
+        # id keeps the console grouping honest if isolation ever changes.
+        isolate_group = bool(self.driver_config.get("isolate_group_per_session", True))
+        group_id = f"{base_group}-{uuid.uuid4().hex[:10]}" if isolate_group else base_group
         proxy_mode = str(self.driver_config.get("proxy_mode") or "residential").strip().lower() or "residential"
         humanize_mode = str(self.driver_config.get("humanize_mode") or "").strip().lower()
         lane_proxy = self._lane_proxy_url()
 
         create_payload: dict[str, Any] = {
             "country": country,
-            "platform": "ai",
-            "group": "GPT-Register-Tool",
+            "platform": platform,
+            "group": group_id,
+            "groupId": group_id,
         }
         if lane_proxy:
             create_payload["proxyUrl"] = lane_proxy
         else:
             create_payload["proxy"] = proxy_mode
-        # humanize_mode is opt-in: "guard" pauses on password/payment actions
-        # until someone approves via ownerTakeoverUrl. Reject typos instead of
-        # forwarding unknown strings silently.
-        if humanize_mode and humanize_mode != "off":
+        # Browser302 /api/v1/sessions defaults to non-blocking "turbo" kinematics
+        # server-side; forward explicit "off" when disabled, or "guard"/"turbo" when set.
+        if humanize_mode in {"off", "0", "false", "none"}:
+            create_payload["humanize"] = "off"
+        elif humanize_mode:
             if humanize_mode in _B302_HUMANIZE_MODES:
                 create_payload["humanize"] = humanize_mode
             else:
                 logger.warning(
                     "Browser302 invalid humanize_mode %r ignored (allowed: guard, turbo, off)", humanize_mode
                 )
+        fingerprint_cfg = self.driver_config.get("fingerprint")
+        fingerprint = dict(fingerprint_cfg) if isinstance(fingerprint_cfg, Mapping) else {}
+        # Align cloud Chromium UA + Sec-CH-UA (152.0.7977.83) 1:1 with pinned chrome152
+        # protocol liveness probes. Pass user_agent="native" to opt out.
+        ua = _b302_user_agent(self.driver_config, fingerprint)
+        if ua:
+            fingerprint["userAgent"] = ua
+        else:
+            fingerprint.pop("userAgent", None)
         locale = str(self.driver_config.get("locale") or self.locale or "").strip()
         timezone_id = str(self.driver_config.get("timezone") or self.timezone_id or "").strip()
         if locale:
-            create_payload["locale"] = locale
+            fingerprint.setdefault("locale", locale)
         if timezone_id:
-            create_payload["timezone"] = timezone_id
+            fingerprint.setdefault("timezone", timezone_id)
+        if fingerprint:
+            create_payload["fingerprint"] = fingerprint
         return create_payload
 
     def _create_cloud_session(self, create_payload: dict[str, Any]) -> str:
@@ -905,11 +954,15 @@ class Browser302BrowserSession(ConnectedPlaywrightSession):
             raise BrowserRegistrationError("browser302_api_error", type(exc).__name__) from exc
 
         status_code = int(resp.status_code or 0)
+        req_id = _response_request_id(data, resp)
+        self.last_create_request_id = req_id
         cdp_url = str(data.get("cdpUrl") or "").strip() if isinstance(data, Mapping) else ""
         if status_code >= 400 or not cdp_url:
             detail = (
                 str(data.get("code") or f"http_{status_code}") if isinstance(data, Mapping) else f"http_{status_code}"
             )
+            if req_id:
+                detail = f"{detail}:req={req_id}"
             raise BrowserRegistrationError("browser302_session_create_failed", detail)
 
         self.session_id = str(data.get("sessionId") or "").strip()
@@ -984,6 +1037,7 @@ class Browser302BrowserSession(ConnectedPlaywrightSession):
                 timeout=timeout_seconds,
             )
             status = int(resp.status_code or 0)
+            self.last_delete_request_id = _response_request_id({}, resp)
             if status < 400 or status == 404:
                 return True, "ok"
             return False, f"http_{status}"

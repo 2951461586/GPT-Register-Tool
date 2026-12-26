@@ -4,11 +4,12 @@ Designed to reduce residential proxy traffic for local browser registration
 drivers (Playwright, CloakBrowser, Camoucat, RoxyBrowser) without interfering
 with authentication, OTP forms, Sentinel proofs, or CAPTCHA challenges.
 
-Three composable layers, off by default for local drivers (opt in via
-``registration.browser_data_saver.enabled = true`` or ``BROWSER_DATA_SAVER=1``).
-Browser302 cloud sessions pass ``default_enabled=True, default_asset_cache=False``
-(layer 2 filter only, no ``route.fetch`` static cache) so ``enabled: false`` or
-``BROWSER_DATA_SAVER=0`` explicitly turns it off for A/B comparisons:
+Three composable layers, off by default for all drivers (opt in via
+``registration.browser_data_saver.enabled = true`` or ``BROWSER_DATA_SAVER=1``):
+Browser302 cloud sessions also pass ``default_asset_cache=False`` (layer 2 filter
+only, no ``route.fetch`` static cache). The page-level filter suspends every
+subresource through a global ``context.route("**/*")``; over a remote WSS CDP
+session that round trip costs ~180s per registration, so it stays opt-in.
 
 1. **Proxy-bridge host blocking** (``blocked_proxy_hosts``) — rejects browser
    background downloads such as ``dl.google.com`` and ``gvt1.com`` inside

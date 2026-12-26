@@ -85,6 +85,12 @@ class PlaywrightBrowserSession:
         else:
             self.viewport = {"width": DEFAULT_VIEWPORT_WIDTH, "height": DEFAULT_VIEWPORT_HEIGHT}
         self._persistent = bool(self.user_data_dir)
+        # True only when Playwright's local APIRequestContext shares the browser's
+        # own proxy/TLS egress. Remote CDP drivers (connect_over_cdp) MUST set this
+        # False because context.request executes inside the local Playwright Node.js
+        # subprocess on the operator's host IP & OpenSSL stack, bypassing the cloud
+        # browser's residential proxy tunnel and Client Hints.
+        self._request_context_uses_session_egress: bool = True
         self._proxy_closer: Callable[[], None] | None = None
         self._playwright = None
         self.browser = None
@@ -386,10 +392,24 @@ class PlaywrightBrowserSession:
         cookies = []
         for base in (chat_base, auth_base):
             parsed = urlsplit(str(base or ""))
+            host = str(parsed.hostname or "").strip().lower()
             if parsed.scheme and parsed.netloc:
-                cookies.append(
-                    {"name": "oai-did", "value": str(device_id), "url": f"{parsed.scheme}://{parsed.netloc}/"}
-                )
+                if host == "openai.com" or host.endswith(".openai.com"):
+                    # Share oai-did across auth.openai.com AND sentinel.openai.com
+                    # (matching sentinel_tokens.set_oai_did_cookie's .openai.com wildcard).
+                    cookies.append(
+                        {
+                            "name": "oai-did",
+                            "value": str(device_id),
+                            "domain": ".openai.com",
+                            "path": "/",
+                            "secure": parsed.scheme == "https",
+                        }
+                    )
+                else:
+                    cookies.append(
+                        {"name": "oai-did", "value": str(device_id), "url": f"{parsed.scheme}://{parsed.netloc}/"}
+                    )
         if cookies:
             self.context.add_cookies(cookies)
 
@@ -408,7 +428,11 @@ class PlaywrightBrowserSession:
         is_chatgpt_session = self._is_chatgpt_url(str(url or "")) and parsed.path.rstrip("/") == "/api/auth/session"
         request_context = getattr(self.context, "request", None) if self.context is not None else None
         request_payload: dict[str, Any] | None = None
-        if is_chatgpt_session and request_context is not None:
+        if (
+            is_chatgpt_session
+            and request_context is not None
+            and bool(getattr(self, "_request_context_uses_session_egress", True))
+        ):
             try:
                 response = request_context.get(str(url), timeout=int(timeout_ms))
                 text = response.text()

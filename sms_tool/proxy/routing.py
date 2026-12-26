@@ -213,11 +213,22 @@ class OperationProxyCandidate:
     source: str
 
 
+def _browser302_requires_affinity(account: Mapping[str, Any] | None) -> bool:
+    """Cloud Browser302 sessions are bound to a per-account sticky exit IP."""
+    if not isinstance(account, Mapping):
+        return False
+    identity = account.get("identity_context")
+    browser_identity = identity.get("browser_identity") if isinstance(identity, Mapping) else None
+    driver = str(browser_identity.get("driver") or "").strip().lower() if isinstance(browser_identity, Mapping) else ""
+    return driver == "browser302"
+
+
 def _saved_registration_proxy(
     account: Mapping[str, Any] | None,
     config: Mapping[str, Any] | None,
 ) -> str:
-    if not (_use_registration_affinity(config) and isinstance(account, Mapping) and account.get("identity_context")):
+    affinity_enabled = _use_registration_affinity(config) or _browser302_requires_affinity(account)
+    if not (affinity_enabled and isinstance(account, Mapping) and account.get("identity_context")):
         return ""
     return normalize_proxy_url(resolve_affinity_proxy(account, config=config) or "") or ""
 

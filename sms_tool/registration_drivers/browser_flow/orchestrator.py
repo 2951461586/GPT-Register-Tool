@@ -660,7 +660,38 @@ def _try_restart_or_resend_otp(
             restarted = True
         except Exception:
             restarted = False
-    return page, (restarted or bool(dom_fields._click_resend(page)))
+    if restarted:
+        return page, True
+    # OpenAI's /email-verification resend control is a form submit with a
+    # localized label and no intent/resend attribute; plain selectors miss it.
+    return page, (bool(dom_fields._click_resend(page)) or _click_verification_resend(page))
+
+
+def _click_verification_resend(page: Any) -> bool:
+    """Click the localized /email-verification resend control via one DOM evaluate."""
+    try:
+        return (
+            page.evaluate(
+                """() => {
+              const visible = el => !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
+                && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none'
+                && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+              const controls = [...document.querySelectorAll('button,input[type=submit],a,[role=button]')].filter(visible);
+              const target = controls.find(el => {
+                const text = String(el.textContent || el.value || '').toLowerCase();
+                return /resend|send again|重新发送|重新发送验证码|再发一次/.test(text);
+              });
+              if (target) { target.click(); return true; }
+              const form = document.querySelector('form[action*="resend"],form[action*="email-verification"]');
+              const submit = form && [...form.querySelectorAll('button,input[type=submit]')].find(visible);
+              if (submit) { submit.click(); return true; }
+              return false;
+            }"""
+            )
+            is True
+        )
+    except PlaywrightError:
+        return False
 
 
 def _poll_and_submit_browser_otp(
@@ -858,6 +889,11 @@ def _browser_registration_country(
     )
 
 
+def _pinned_fingerprint_key(browser_identity: Mapping[str, Any]) -> str:
+    driver = str(browser_identity.get("driver") or "").strip().lower()
+    return "chrome152" if driver == "browser302" else ""
+
+
 def _build_browser_identity_context(
     *,
     proxy: str | None,
@@ -875,6 +911,7 @@ def _build_browser_identity_context(
         account_identity.create_registration_identity(
             proxy,
             pool_index=-1 if raw_index in (None, "") else int(raw_index),
+            fingerprint_key=_pinned_fingerprint_key(browser_identity),
             device_id=str(device_id),
             account_key=account_key,
             browser_identity=browser_identity,
@@ -1155,7 +1192,10 @@ def _poll_post_totp_login_otp(
                 config=config,
             )
             if resent:
-                issued_after = max(0, int(time.time()) - 10)
+                # ReMail's /v1/pickup can lag the provider timestamp or the
+                # local clock; drop the strict cutoff after a resend so a real
+                # login code isn't discarded by a few seconds of skew.
+                issued_after = max(0, int(time.time()) - 30)
     return page, None
 
 
@@ -1302,7 +1342,117 @@ def _final_browser_at_gate(
                 "registration_warning": warning,
                 "at_probe": final_probe,
             }
+        elif status_code == 0:
+            # Transport failure at the final gate: warn instead of declaring
+            # the saved pre-2FA AT healthy (ab4/ab5/ab6 dropped unnoticed).
+            if "at_probe_transport_unknown" not in warning:
+                warning = f"{warning};at_probe_transport_unknown" if warning else "at_probe_transport_unknown"
+        elif status_code != 200:
+            if "at_probe_unexpected_status" not in warning:
+                warning = (
+                    f"{warning};at_probe_unexpected_status:{status_code}"
+                    if warning
+                    else f"at_probe_unexpected_status:{status_code}"
+                )
     return final_probe, warning, pending, overrides
+
+
+_PRESERVED_TRUST_COOKIES = frozenset({"cf_clearance", "__cf_bm", "_cfuvid", "oai-did", "oai-sc", "_dd_s"})
+_AUTH_FAILURE_ERRORS = (PlaywrightError, OSError, RuntimeError, TypeError, ValueError)
+
+
+def _preserved_trust_cookies(ctx: Any) -> list[dict[str, Any]]:
+    cookies_fn = getattr(ctx, "cookies", None)
+    if not callable(cookies_fn):
+        return []
+    try:
+        raw_list = cookies_fn()
+    except _AUTH_FAILURE_ERRORS:
+        return []
+    if not isinstance(raw_list, list):
+        return []
+    return [
+        dict(item)
+        for item in raw_list
+        if isinstance(item, Mapping)
+        and str(item.get("name") or "") in _PRESERVED_TRUST_COOKIES
+        and item.get("domain")
+        and item.get("value")
+    ]
+
+
+def _clear_auth_session_cookies_preserving_trust(browser: Any) -> None:
+    """Drop NextAuth/Auth0 login cookies without nuking Cloudflare/device trust cookies."""
+    ctx = getattr(browser, "context", None)
+    clear_cookies = getattr(ctx, "clear_cookies", None)
+    if not callable(clear_cookies):
+        return
+    preserved = _preserved_trust_cookies(ctx)
+    clear_cookies()
+    add_cookies = getattr(ctx, "add_cookies", None)
+    if preserved and callable(add_cookies):
+        try:
+            add_cookies(preserved)
+        except _AUTH_FAILURE_ERRORS:
+            logger.debug("post-2FA trust cookie restore failed")
+
+
+def _in_page_me_status(browser: Any, access_token: str, timeout: int, *, chat_base: str, device_id: str) -> int:
+    """Probe GET /backend-api/me in-page (authentic ChatGPT Web call); 0 on transport failure."""
+    fetch_fn = getattr(browser, "fetch_json", None)
+    if not callable(fetch_fn) or not str(access_token or "").strip():
+        return 0
+    try:
+        hdrs = {"Authorization": f"Bearer {access_token}"}
+        if device_id:
+            hdrs["oai-device-id"] = str(device_id)
+        me_res = fetch_fn(
+            f"{str(chat_base or form_steps.endpoints.CHATGPT_BASE).rstrip('/')}/backend-api/me",
+            timeout_ms=max(8_000, min(20_000, int(timeout or 20) * 1_000)),
+            headers=hdrs,
+        )
+        return int(me_res.get("status") or me_res.get("status_code") or 0) if isinstance(me_res, Mapping) else 0
+    except _AUTH_FAILURE_ERRORS:
+        return 0
+
+
+def _pre_totp_token_still_active(
+    browser: Any,
+    email: str,
+    access_token: str,
+    timeout: int,
+    config: Mapping[str, Any],
+    *,
+    chat_base: str = form_steps.endpoints.CHATGPT_BASE,
+    device_id: str = "",
+) -> bool:
+    """Match Protocol Lane (_enroll_and_activate_inline): keep AT #1 when inline MFA leaves it active.
+
+    Checks ``GET /backend-api/me`` inside the browser page first, then falls back to
+    ``_browser_access_token_probe``. Set registration.browser_post_2fa_relogin to force.
+    """
+    policy = (
+        str(dom_fields._config_value(config, "browser_post_2fa_relogin", "if_revoked") or "if_revoked").strip().lower()
+    )
+    if policy == "always":
+        return False
+    if policy in {"never", "off", "false", "0"}:
+        return bool(str(access_token or "").strip())
+    me_status = _in_page_me_status(browser, access_token, timeout, chat_base=chat_base, device_id=device_id)
+    if me_status == 200:
+        return True
+    if me_status in {401, 403}:
+        return False
+    try:
+        probe = session._browser_access_token_probe(
+            browser,
+            {"email": email, "access_token": access_token},
+            timeout=max(10, min(20, int(timeout or 20))),
+            retries=0,
+        )
+        return int((probe or {}).get("status_code") or 0) == 200
+    except _AUTH_FAILURE_ERRORS:
+        return False
 
 
 def _refresh_post_totp_in_browser(
@@ -1332,9 +1482,7 @@ def _refresh_post_totp_in_browser(
         if mailbox_service is None:
             return _relogin_failure(page, browser, driver_name, "twofa_refresh_mailbox_service_missing")
         registration_progress.registration_stage("twofa_relogin_nav")
-        clear_cookies = getattr(getattr(browser, "context", None), "clear_cookies", None)
-        if callable(clear_cookies):
-            clear_cookies()
+        _clear_auth_session_cookies_preserving_trust(browser)
         add_cookie = getattr(browser, "add_device_cookie", None)
         if callable(add_cookie):
             add_cookie(device_id, chat_base, auth_base)
@@ -1347,6 +1495,10 @@ def _refresh_post_totp_in_browser(
         form_steps._maybe_accept_cookies(page)
         if page_state._manual_challenge(page) and not page_state._wait_for_challenge_clear(page, max_wait_seconds=30):
             return _relogin_failure(page, browser, driver_name, "twofa_refresh_manual_challenge")
+        # clear_cookies() + goto() can land on an unhydrated SPA shell; without
+        # this readiness check _fill_email reports not_editable and falls back
+        # to the pre-2FA AT invalidated by MFA activation (api-in-bom-108e0d).
+        _ensure_signup_ready_with_reload(page, timeout=timeout, config=config)
         registration_progress.registration_stage("twofa_relogin_email_fill")
         form_steps._fill_email(page, email, config=config)
         # OTP can only be issued after the email is submitted; recording this
@@ -1523,8 +1675,8 @@ def _enroll_and_refresh_post_totp(
     auth_body: Any,
     warning: str,
 ) -> tuple[str, Any, str, str, dict[str, Any], str]:
-    # 2FA activation revokes this AT and post-2FA relogin adds human-paced OAuth
-    # latency anyway; reserve the long dwell for the non-2FA path.
+    # Inline MFA enrollment does NOT revoke the signup AT; only force the cold
+    # relogin when AT #1 is no longer 200 active.
     if success and not enroll_2fa:
         session._post_registration_dwell(config)
     machine.transition(RegistrationState.TOTP_ENROLL)
@@ -1539,30 +1691,41 @@ def _enroll_and_refresh_post_totp(
         enroll_2fa=enroll_2fa,
         config=config,
     )
-    # turb reference: MFA activation can revoke the pre-2FA AT; store post-2FA token.
-    access_token, auth_body, cookie_header, warning = _apply_post_totp_token_refresh(
-        browser=browser,
-        page=page,
-        success=success,
-        totp_secret=totp_secret,
-        access_token=access_token,
-        auth_body=auth_body,
-        warning=warning,
-        email=email,
-        mailbox=mailbox,
-        mailbox_service=mailbox_service,
-        password=password,
-        password_used=password_used,
-        device_id=device_id,
-        proxy=proxy,
-        driver_name=driver_name,
-        chat_base=chat_base,
-        auth_base=auth_base,
-        start_url=start_url,
-        config=config,
-        timeout=timeout,
-        otp_timeout=otp_timeout,
-    )
+    # Inline MFA enrollment does NOT revoke the signup AT (same as Protocol Lane's
+    # _enroll_and_activate_inline). Probe AT #1 first and skip the cold 2nd OAuth grant
+    # when AT #1 is still 200 active, avoiding OpenAI's concurrent-grant anti-ATO sweep.
+    if (
+        success
+        and totp_secret
+        and _pre_totp_token_still_active(
+            browser, email, access_token, timeout, config, chat_base=chat_base, device_id=device_id
+        )
+    ):
+        cookie_header = _safe_browser_cookie_header(browser)
+    else:
+        access_token, auth_body, cookie_header, warning = _apply_post_totp_token_refresh(
+            browser=browser,
+            page=page,
+            success=success,
+            totp_secret=totp_secret,
+            access_token=access_token,
+            auth_body=auth_body,
+            warning=warning,
+            email=email,
+            mailbox=mailbox,
+            mailbox_service=mailbox_service,
+            password=password,
+            password_used=password_used,
+            device_id=device_id,
+            proxy=proxy,
+            driver_name=driver_name,
+            chat_base=chat_base,
+            auth_base=auth_base,
+            start_url=start_url,
+            config=config,
+            timeout=timeout,
+            otp_timeout=otp_timeout,
+        )
     if success:
         page = getattr(browser, "page", None) or page
         chatgpt_bootstrap.run_authenticated_bootstrap(page, access_token, device_id=device_id, config=config)

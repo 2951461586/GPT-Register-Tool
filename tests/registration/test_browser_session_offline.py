@@ -205,6 +205,10 @@ def test_add_device_cookie_and_fetch_json(monkeypatch) -> None:
     s.context = _FakeContext()
     s.add_device_cookie("did-1", "https://chatgpt.com/", "https://auth.openai.com/")
     assert len(s.context.added_cookies[0]) == 2
+    cookies = s.context.added_cookies[0]
+    assert any(c.get("url") == "https://chatgpt.com/" for c in cookies)
+    openai_cookie = [c for c in cookies if c.get("name") == "oai-did" and c.get("domain") == ".openai.com"]
+    assert len(openai_cookie) == 1
     s.add_device_cookie("did-1", "not-a-url", "")
 
     # fetch_json without page raises

@@ -92,6 +92,7 @@
     "browser_worker_limit": 0,
     "browser_locale": "en-US",
     "browser_timezone": "America/New_York",
+    "browser_post_2fa_relogin": "if_revoked",
     "post_registration_dwell_seconds_range": "18,45",
     "chatgpt_bootstrap": {
       "enabled": false,
@@ -165,6 +166,10 @@
         "api_base": "https://app.browser302.com",
         "api_key": "",
         "country": "US",
+        "platform": "general",
+        "group": "gpt-reg",
+        "isolate_group_per_session": true,
+        "fingerprint": {},
         "proxy_mode": "residential",
         "humanize_mode": "",
         "use_lane_proxy": true,

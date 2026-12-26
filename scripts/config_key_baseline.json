@@ -8,6 +8,7 @@
     "browser_data_saver",
     "browser_headless",
     "browser_locale",
+    "browser_post_2fa_relogin",
     "browser_process_pool",
     "browser_profile_pool",
     "browser_timeout_seconds",

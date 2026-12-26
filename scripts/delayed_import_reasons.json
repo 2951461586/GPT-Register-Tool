@@ -419,6 +419,10 @@
     "sms_tool/upi_link/config.py -> sms_tool.proxy.entry": {
       "reason": "deferred",
       "why": "2026-12-23 upi_link re-registration: retarget_region is the proxy-string authority, but it is only needed when a known region-tagged proxy is rewritten. The module docstring already keeps proxy.entry off the module-level import surface; the import stays inside _upi_retarget_region."
+    },
+    "sms_tool/accounts/account_liveness.py -> sms_tool.transport.auth_headers": {
+      "reason": "deferred",
+      "why": "Browser302 cloud containers use C++ native Chrome 159 Win32; HTTP liveness/promotion probes bypass the cloud browser (is_remote_browser_driver -> yield None) and pin chrome152 (Windows curl_cffi) so the follow-up wham/usage TLS/UA stays consistent with the container registration fingerprint instead of DEFAULT_CHROME chrome154 macOS. A function-local import avoids a new cross-directory module edge pair in import_layer_ratchet."
     }
   }
 }

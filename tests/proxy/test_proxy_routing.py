@@ -205,3 +205,55 @@ def test_select_operation_proxy_still_puts_explicit_input_first():
         )
         == "http://explicit.example:8000"
     )
+
+
+def test_browser302_health_and_promotion_probes_restore_registration_affinity_by_default():
+    """Cloud Browser302 accounts are bound to their registration sticky exit."""
+    config = {
+        "proxy": {
+            "pool": [
+                "http://user-session-BASE:pass@signup.example:8000",
+                "http://user-session-OTHER:pass@other.example:8000",
+            ]
+        },
+        "account_health": {},
+    }
+    account = {
+        "email": "b302@example.com",
+        "identity_context": {
+            "proxy_affinity": {
+                "host": "signup.example",
+                "port": 8000,
+                "scheme": "http",
+                "session_kind": "username_sid",
+                "session_id": "MYSID",
+            },
+            "browser_identity": {"driver": "browser302"},
+        },
+    }
+    for operation in ("liveness", "promotion"):
+        candidates = operation_proxy_candidates(account, operation=operation, config=config)
+        assert candidates[0].source == "registration_affinity"
+        assert candidates[0].proxy == "http://user-session-MYSID:pass@signup.example:8000"
+        assert (
+            select_operation_proxy(account, operation=operation, config=config)
+            == "http://user-session-MYSID:pass@signup.example:8000"
+        )
+
+    non_browser302 = {
+        "email": "protocol@example.com",
+        "identity_context": {
+            "proxy_affinity": {
+                "host": "signup.example",
+                "port": 8000,
+                "scheme": "http",
+                "session_kind": "username_sid",
+                "session_id": "MYSID",
+            },
+            "browser_identity": {"driver": "playwright"},
+        },
+    }
+    assert (
+        select_operation_proxy(non_browser302, operation="liveness", config=config)
+        == "http://user-session-OTHER:pass@other.example:8000"
+    )

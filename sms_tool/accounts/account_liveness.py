@@ -86,6 +86,14 @@ def browser_fetch_for_account(
         # Cloud browser containers are per-account compute; opening a fresh
         # cloud browser just to run HTTP probes wastes ~25s and container
         # budget (and can shift exit IP). Yield None so callers use HTTP.
+        # Pin a Windows Chrome impersonation for browser302's Chrome 159 Win32
+        # container: curl_cffi's DEFAULT_CHROME (chrome154) is a macOS build,
+        # so a macOS UA/TLS on follow-up wham/usage probes would split the
+        # account's identity from the registration fingerprint.
+        if driver == "browser302":
+            from ..transport.auth_headers import set_auth_fingerprint
+
+            set_auth_fingerprint("chrome152")
         yield None
         return
 

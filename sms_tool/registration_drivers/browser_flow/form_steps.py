@@ -43,12 +43,32 @@ def _safe_submit_email_form(page, email: str) -> bool:
           ].filter(visible).filter(el => !bad.test(attrText(el)) && !el.querySelector?.('img,svg,use'));
           const target = buttons.find(el => String(el.type || '').toLowerCase() === 'submit') || buttons[0];
           if (!target) return {ok:false, reason:'safe_submit_missing'};
+          const rect = typeof target.getBoundingClientRect === 'function' ? target.getBoundingClientRect() : null;
+          if (rect && rect.width >= 4 && rect.height >= 4) {
+            return {
+              ok: true,
+              x: Math.round(rect.left + rect.width * (0.32 + Math.random() * 0.36)),
+              y: Math.round(rect.top + rect.height * (0.32 + Math.random() * 0.36)),
+            };
+          }
           target.click();
           return {ok:true};
         }""",
             {"email": str(email)},
         )
-        return bool(isinstance(result, dict) and result.get("ok"))
+        if not (isinstance(result, dict) and result.get("ok")):
+            return False
+        rx = result.get("x")
+        ry = result.get("y")
+        mouse = getattr(page, "mouse", None)
+        if (
+            isinstance(rx, (int, float))
+            and isinstance(ry, (int, float))
+            and mouse is not None
+            and not type(page).__module__.startswith("unittest.mock")
+        ):
+            mouse.click(float(rx), float(ry))
+        return True
     except Exception:
         return False
 
@@ -134,7 +154,7 @@ def _submit_email_via_nextauth(page, email: str, *, budget_ms: int = _NEXTAUTH_F
     budget = parsed_budget if parsed_budget > 0 else _NEXTAUTH_FETCH_BUDGET_MS
     try:
         result = page.evaluate(
-            """async ({email, did, logId, budgetMs, origin}) => {
+            r"""async ({email, did, logId, budgetMs, origin}) => {
           const withDeadline = (promise, ms) => Promise.race([
             promise,
             new Promise((_, reject) => setTimeout(() => reject(new Error('deadline')), Math.max(1, ms)))
@@ -153,11 +173,16 @@ def _submit_email_via_nextauth(page, email: str, *, budget_ms: int = _NEXTAUTH_F
             }
           };
           try {
+            const alreadyMoved = () => location.hostname === 'auth.openai.com' || location.pathname.replace(/\/+$/, '') !== '/auth/login';
+            if (alreadyMoved()) return {ok: true, alreadyNavigated: true};
+            const didMatch = String(document.cookie || '').match(/(?:^|;\s*)oai-did=([^;]+)/);
+            const effectiveDid = (didMatch && didMatch[1]) ? decodeURIComponent(didMatch[1]).trim() : did;
             const csrfResponse = await fetchJson('/api/auth/csrf', {credentials: 'include', headers: {'accept': 'application/json'}});
+            if (alreadyMoved()) return {ok: true, alreadyNavigated: true};
             const csrf = csrfResponse.body;
             if (!csrfResponse.ok || !csrf.csrfToken) return {ok: false, stage: 'csrf'};
             const query = new URLSearchParams({
-              prompt: 'login', 'ext-oai-did': did,
+              prompt: 'login', 'ext-oai-did': effectiveDid,
               auth_session_logging_id: logId,
               'ext-passkey-client-capabilities': '11111',
               screen_hint: 'login_or_signup', login_hint: email
@@ -168,10 +193,11 @@ def _submit_email_via_nextauth(page, email: str, *, budget_ms: int = _NEXTAUTH_F
               headers: {'accept': 'application/json', 'content-type': 'application/x-www-form-urlencoded'},
               body: body.toString()
             });
+            if (alreadyMoved()) return {ok: true, alreadyNavigated: true};
             const data = response.body;
             if (!response.ok || !data.url) return {ok: false, stage: 'signin', status: response.status};
             const target = new URL(data.url, location.href);
-            for (const [key, value] of [['screen_hint','login_or_signup'], ['login_hint',email], ['ext-oai-did',did], ['auth_session_logging_id',logId]]) {
+            for (const [key, value] of [['screen_hint','login_or_signup'], ['login_hint',email], ['ext-oai-did',effectiveDid], ['auth_session_logging_id',logId]]) {
               if (!target.searchParams.get(key)) target.searchParams.set(key, value);
             }
             location.assign(target.toString());
@@ -233,28 +259,46 @@ def _fill_email(page, email: str, config: Mapping[str, Any] | None = None) -> No
             deadline = time.monotonic() + 20
             while time.monotonic() < deadline:
                 try:
-                    current = str(page.url or "")
+                    # One evaluate replaces page.url + 8 locator RTTs per poll
+                    # (~3.5s -> ~0.18s over remote WSS CDP).
+                    snap = (
+                        page.evaluate(
+                            """() => {
+                      const vis = el => !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
+                        && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
+                      const inputs = [...document.querySelectorAll('input')].filter(vis);
+                      const attrs = el => [el.type, el.name, el.id, el.autocomplete, el.inputMode,
+                        el.getAttribute('aria-label'), el.getAttribute('placeholder')].filter(Boolean).join(' ').toLowerCase();
+                      const hasPwd = inputs.some(el => String(el.type || '').toLowerCase() === 'password' || String(el.name || '').toLowerCase() === 'password');
+                      const numeric = inputs.filter(el => /numeric|tel|number/.test(attrs(el)));
+                      const hasOtp = inputs.some(el => {
+                        const v = attrs(el);
+                        return v.includes('one-time-code') || /(^|\\s)(otp|code|verification_code|email_otp)(\\s|$)/.test(v)
+                          || (/numeric|tel/.test(v) && /otp|code|verification/.test(v));
+                      }) || (numeric.length >= 4 && numeric.length <= 8);
+                      return { href: String(location.href || ''), hasOtp, hasPwd };
+                    }"""
+                        )
+                        if callable(getattr(page, "evaluate", None))
+                        else None
+                    )
+                    current = str((snap or {}).get("href") if isinstance(snap, Mapping) else (page.url or ""))
                     parsed = urlsplit(current)
                     if dom_fields._unexpected_identity_provider(current):
                         raise BrowserRegistrationError("browser_unexpected_identity_provider")
                     if parsed.hostname == "auth.openai.com" or parsed.path.rstrip("/") != "/auth/login":
                         return
+                    if isinstance(snap, Mapping) and (snap.get("hasOtp") or snap.get("hasPwd")):
+                        return
                     if (
                         not nextauth_attempted
                         and parsed.hostname == "chatgpt.com"
                         and parsed.path.rstrip("/") == "/auth/login"
-                        and time.monotonic() - submitted_at >= 2
+                        and time.monotonic() - submitted_at >= 8
                     ):
                         nextauth_attempted = True
                         if _submit_email_via_nextauth(page, email):
                             return
-                    if dom_fields._otp_fields(page) is not None:
-                        return
-                    if (
-                        dom_fields._first_visible(page, ("input[type='password']", "input[name='password']"), 500)
-                        is not None
-                    ):
-                        return
                 except BrowserRegistrationError:
                     # Preserve explicit state classifications raised while the
                     # renderer is being polled (for example an IdP redirect).
@@ -338,6 +382,32 @@ def _fill_otp(page, code: str) -> None:
     dom_fields._click_continue(page)
 
 
+def _apply_profile_actions(page: Any, actions: Any) -> None:
+    """Replay profile field/checkbox actions with real mouse/keyboard input."""
+    if not (
+        isinstance(actions, list)
+        and actions
+        and not type(page).__module__.startswith("unittest.mock")
+        and hasattr(page, "mouse")
+        and hasattr(page, "keyboard")
+    ):
+        return
+    for act in actions:
+        if not isinstance(act, Mapping):
+            continue
+        ax = act.get("x")
+        ay = act.get("y")
+        if not (isinstance(ax, (int, float)) and isinstance(ay, (int, float))):
+            continue
+        page.mouse.click(float(ax), float(ay))
+        kind = str(act.get("kind") or "")
+        val = str(act.get("value") or "")
+        if kind in {"type", "spin"} and val:
+            if kind == "type":
+                page.keyboard.press("Control+A")
+            page.keyboard.insert_text(val)
+
+
 def _complete_profile(page, name: str, birthdate: str) -> None:
     parts = str(birthdate or "").split("-")
     if len(parts) != 3:
@@ -350,11 +420,34 @@ def _complete_profile(page, name: str, birthdate: str) -> None:
           const visible = el => !!el && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
             && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none'
             && !el.disabled && !el.readOnly;
-          const setValue = (el, value) => {
+          const actions = [];
+          const centerOf = el => {
+            const r = typeof el?.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+            if (!r || r.width < 6 || r.height < 6) return null;
+            return {
+              x: Math.round(r.left + r.width * (0.30 + Math.random() * 0.40)),
+              y: Math.round(r.top + r.height * (0.32 + Math.random() * 0.36)),
+            };
+          };
+          const setNativeSelect = (el, value) => {
+            if (!el) return false;
+            const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+            if (setter) setter.call(el, String(value)); else el.value = String(value);
+            el.dispatchEvent(new Event('input', {bubbles:true}));
+            el.dispatchEvent(new Event('change', {bubbles:true}));
+            return true;
+          };
+          const queueOrSet = (el, value) => {
             if (!el) return false;
             const tag = (el.tagName || '').toLowerCase();
-            const proto = tag === 'select' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-            const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+            const type = String(el.type || '').toLowerCase();
+            if (tag === 'select') return setNativeSelect(el, value);
+            const pt = type !== 'date' ? centerOf(el) : null;
+            if (pt) {
+              actions.push({ kind: 'type', x: pt.x, y: pt.y, value: String(value) });
+              return true;
+            }
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
             if (setter) setter.call(el, String(value)); else el.value = String(value);
             el.dispatchEvent(new Event('input', {bubbles:true}));
             el.dispatchEvent(new Event('change', {bubbles:true}));
@@ -369,18 +462,36 @@ def _complete_profile(page, name: str, birthdate: str) -> None:
           const birthdayField = inputs.find(el => ['date'].includes(String(el.type || '').toLowerCase()) || /birth(day|date)?/.test(attrs(el)));
           const ageField = inputs.find(el => /(^|\\s)age(\\s|$)/.test(attrs(el)) || String(el.id || '').toLowerCase().endsWith('-age'));
           const set = {name:false, birth:false};
-          if (nameField) { setValue(nameField, name); set.name = true; }
+          if (nameField) { queueOrSet(nameField, name); set.name = true; }
           else {
-            if (first) { setValue(first, String(name).split(/\\s+/, 1)[0]); set.name = true; }
-            if (last) { setValue(last, String(name).split(/\\s+/).slice(1).join(' ') || 'User'); set.name = set.name || true; }
+            if (first) { queueOrSet(first, String(name).split(/\\s+/, 1)[0]); set.name = true; }
+            if (last) { queueOrSet(last, String(name).split(/\\s+/).slice(1).join(' ') || 'User'); set.name = set.name || true; }
           }
-          if (ageField) { setValue(ageField, age); set.birth = true; }
-          else if (birthdayField) { setValue(birthdayField, birthday); set.birth = true; }
+          const spin = [...document.querySelectorAll('[role=spinbutton][data-type]')].filter(visible);
+          const byType = type => spin.find(el => String(el.getAttribute('data-type') || '').toLowerCase() === type);
+          if (spin.length >= 3) {
+            for (const [type, value] of [['month',month.padStart(2,'0')],['day',day.padStart(2,'0')],['year',year]]) {
+              const el = byType(type);
+              if (!el) continue;
+              const pt = centerOf(el);
+              if (pt) {
+                actions.push({ kind: 'spin', x: pt.x, y: pt.y, value: String(value) });
+              } else {
+                el.focus();
+                if ('value' in el) el.value = value; else el.textContent = value;
+                el.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertText', data:value}));
+                el.dispatchEvent(new Event('change', {bubbles:true}));
+                el.blur?.();
+              }
+            }
+            set.birth = true;
+          } else if (ageField) { queueOrSet(ageField, age); set.birth = true; }
+          else if (birthdayField) { queueOrSet(birthdayField, birthday); set.birth = true; }
           else {
             const y = inputs.find(el => /(^|\\s)(year)(\\s|$)/.test(attrs(el)));
             const m = inputs.find(el => /(^|\\s)(month)(\\s|$)/.test(attrs(el)));
             const d = inputs.find(el => /(^|\\s)(day)(\\s|$)/.test(attrs(el)));
-            if (y && m && d) { setValue(y, year); setValue(m, month); setValue(d, day); set.birth = true; }
+            if (y && m && d) { queueOrSet(y, year); queueOrSet(m, month); queueOrSet(d, day); set.birth = true; }
           }
           if (!set.birth) {
             const selects = [...document.querySelectorAll('[data-testid="hidden-select-container"] select,.react-aria-Select select,select')]
@@ -391,29 +502,20 @@ def _complete_profile(page, name: str, birthdate: str) -> None:
             const ms = selects.find(el => el !== ys && (has(el, String(Number(month))) || has(el, month)) && Math.max(...nums(el), -Infinity) <= 12);
             const ds = selects.find(el => el !== ys && el !== ms && (has(el, String(Number(day))) || has(el, day)) && Math.max(...nums(el), -Infinity) >= 28);
             if (ys && ms && ds) {
-              setValue(ys, year);
-              setValue(ms, has(ms, String(Number(month))) ? String(Number(month)) : month);
-              setValue(ds, has(ds, String(Number(day))) ? String(Number(day)) : day);
+              setNativeSelect(ys, year);
+              setNativeSelect(ms, has(ms, String(Number(month))) ? String(Number(month)) : month);
+              setNativeSelect(ds, has(ds, String(Number(day))) ? String(Number(day)) : day);
               set.birth = true;
             }
           }
-          const spin = [...document.querySelectorAll('[role=spinbutton][data-type]')].filter(visible);
-          const byType = type => spin.find(el => String(el.getAttribute('data-type') || '').toLowerCase() === type);
-          for (const [type, value] of [['year',year],['month',month.padStart(2,'0')],['day',day.padStart(2,'0')]]) {
-            const el = byType(type);
-            if (el) {
-              el.focus();
-              if ('value' in el) el.value = value; else el.textContent = value;
-              el.dispatchEvent(new InputEvent('input', {bubbles:true, inputType:'insertText', data:value}));
-              el.dispatchEvent(new Event('change', {bubbles:true}));
-              el.blur?.();
+          for (const el of document.querySelectorAll('input[type=checkbox],[role=checkbox]')) {
+            if (visible(el) && (el.checked === false || el.getAttribute('aria-checked') === 'false')) {
+              const pt = centerOf(el);
+              if (pt) actions.push({ kind: 'click', x: pt.x, y: pt.y, value: '' });
+              else el.click();
             }
           }
-          if (spin.length >= 3) set.birth = true;
-          for (const el of document.querySelectorAll('input[type=checkbox],[role=checkbox]')) {
-            if (visible(el) && (el.checked === false || el.getAttribute('aria-checked') === 'false')) el.click();
-          }
-          return set;
+          return { name: set.name, birth: set.birth, actions };
         }""",
             {"name": name, "birthday": birthdate, "year": year, "month": month, "day": day, "age": str(age)},
         )
@@ -421,6 +523,7 @@ def _complete_profile(page, name: str, birthdate: str) -> None:
             raise BrowserRegistrationError("browser_profile_birthdate_missing")
         if not result.get("name"):
             raise BrowserRegistrationError("browser_profile_name_missing")
+        _apply_profile_actions(page, result.get("actions"))
         dom_fields._click_continue(page)
         return
     except BrowserRegistrationError:

@@ -870,7 +870,7 @@ def test_summary_facts_are_pinned():
         # loaded (provider-classified, 2 new edges), `http_utils -> codex.sentinel`
         # lazy loaded (reasoned entry), plus function-local rate-limit/cooldown
         # delegates in `concurrency.py` (same existing edge pair).
-        "delayed_cross_dir_edges": 342,
+        "delayed_cross_dir_edges": 343,
         # Imports under `if TYPE_CHECKING:` never run, so they are not runtime
         # edges. 1 here since 2026-10-23: `payment/link_manager.py` declares its
         # `pay_link` re-exports type-only (the module is not a package, so the

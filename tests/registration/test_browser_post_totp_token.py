@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -82,6 +83,29 @@ def test_browser_relogin_runs_inside_page_and_returns_fresh_token():
     assert submit_totp.call_args.args[2] == "BASE32SECRET"
     payload.assert_called_once()
     assert probe.call_args.args[1]["access_token"] == "new-at"
+
+
+def test_browser_relogin_waits_for_signup_ready_before_filling_email():
+    kw = _relogin_kwargs()
+    order: list[str] = []
+    with (
+        patch.object(orchestrator, "_goto_with_retry", side_effect=lambda *a, **k: order.append("goto")),
+        patch.object(orchestrator.form_steps, "_maybe_accept_cookies"),
+        patch.object(orchestrator.page_state, "_manual_challenge", return_value=False),
+        patch.object(
+            orchestrator,
+            "_ensure_signup_ready_with_reload",
+            side_effect=lambda *a, **k: order.append("signup_ready"),
+        ) as ready,
+        patch.object(orchestrator.form_steps, "_fill_email", side_effect=lambda *a, **k: order.append("fill_email")),
+        patch.object(orchestrator.page_state, "_wait_for_registration_state", return_value="otp"),
+        patch.object(orchestrator.flow_steps, "_poll_browser_otp", return_value=None),
+    ):
+        out = orchestrator._refresh_post_totp_in_browser(**kw)
+
+    ready.assert_called_once()
+    assert order.index("signup_ready") < order.index("fill_email")
+    assert out["ok"] is False and out["error"].startswith("twofa_refresh_")
 
 
 def test_browser_relogin_rejects_stale_echoed_token_and_probe_failure():
@@ -542,6 +566,83 @@ def test_final_browser_at_gate_marks_401_at_as_at_invalid_in_db_and_session():
     assert _status(session_file, {}, session_file["access_token"]) == "at_invalid"
 
 
+def test_try_restart_or_resend_otp_clicks_localized_verification_resend():
+    page = MagicMock()
+    page.evaluate.return_value = True
+    with (
+        patch.object(orchestrator.dom_fields, "_page_is_alive", return_value=True),
+        patch.object(orchestrator.dom_fields, "_click_resend", return_value=False),
+    ):
+        out, resent = orchestrator._try_restart_or_resend_otp(
+            MagicMock(),
+            page,
+            start_url="https://chatgpt.com/auth/login",
+            email="a@example.com",
+            password="",
+            timeout=30,
+            config={},
+        )
+    assert out is page and resent is True
+    assert "resend" in page.evaluate.call_args.args[0].lower()
+
+
+def test_post_totp_otp_poll_relaxes_timestamp_after_resend():
+    calls: list[dict] = []
+
+    def fake_poll(_mailbox_service, _mailbox, **kw):
+        calls.append(kw)
+        return "123456" if len(calls) == 3 else None
+
+    with (
+        patch.object(orchestrator.flow_steps, "_poll_browser_otp", side_effect=fake_poll),
+        patch.object(orchestrator, "_try_restart_or_resend_otp", return_value=(MagicMock(), True)),
+    ):
+        page, code = orchestrator._poll_post_totp_login_otp(
+            MagicMock(),
+            browser=MagicMock(),
+            mailbox_service=MagicMock(),
+            mailbox=MagicMock(),
+            driver_name="browser302",
+            start_url="https://chatgpt.com/auth/login",
+            email="a@example.com",
+            password="",
+            timeout=60,
+            otp_timeout=30,
+            otp_issued_after=1798249000,
+            proxy=None,
+            config={},
+        )
+    assert code == "123456" and page is not None
+    assert calls[0]["issued_after_unix"] == 1798249000
+    assert calls[2]["issued_after_unix"] >= 1798249000 - 30
+
+
+def test_final_browser_at_gate_warns_on_transport_unknown():
+    with patch.object(
+        orchestrator,
+        "_probe_browser_registration_token",
+        return_value=(False, "transport", "", {"status_code": 0}),
+    ):
+        final_probe, warn, pending, overrides = orchestrator._final_browser_at_gate(
+            MagicMock(),
+            "pre-2fa-at",
+            {},
+            proxy=None,
+            config={},
+            probe_fn=None,
+            timeout=30,
+            pre_refresh_at="pre-2fa-at",
+            totp_secret="TOTPSECRET",
+            success=True,
+            warning="twofa_post_token_refresh_failed",
+            probe={"status_code": 200},
+            at_probe_pending=False,
+        )
+    assert final_probe["status_code"] == 0 and pending is True
+    assert "at_probe_transport_unknown" in warn
+    assert overrides == {}
+
+
 def test_post_totp_relogin_emits_split_stage_labels():
     stages: list[str] = []
     kw = _relogin_kwargs()
@@ -573,3 +674,99 @@ def test_post_totp_relogin_emits_split_stage_labels():
     relogin_stages = [s for s in stages if s.startswith("twofa_relogin_")]
     assert relogin_stages[:3] == ["twofa_relogin_nav", "twofa_relogin_email_fill", "twofa_relogin_email_wait"]
     assert "twofa_relogin_start" not in relogin_stages
+
+
+def test_pre_totp_token_keeps_at1_only_when_probe_200_and_policy_allows():
+    browser = MagicMock()
+    with patch.object(orchestrator.session, "_browser_access_token_probe", return_value={"status_code": 200}) as probe:
+        assert orchestrator._pre_totp_token_still_active(browser, "a@example.com", "at1", 90, {}) is True
+        assert probe.call_args.kwargs["retries"] == 0
+    with patch.object(orchestrator.session, "_browser_access_token_probe", return_value={"status_code": 401}):
+        assert orchestrator._pre_totp_token_still_active(browser, "a@example.com", "at1", 90, {}) is False
+    with patch.object(orchestrator.session, "_browser_access_token_probe") as probe:
+        cfg = {"registration": {"browser_post_2fa_relogin": "always"}}
+        assert orchestrator._pre_totp_token_still_active(browser, "a@example.com", "at1", 90, cfg) is False
+        probe.assert_not_called()
+    never = {"registration": {"browser_post_2fa_relogin": "never"}}
+    assert orchestrator._pre_totp_token_still_active(browser, "a@example.com", "at1", 90, never) is True
+    assert orchestrator._pre_totp_token_still_active(browser, "a@example.com", "", 90, never) is False
+
+
+def test_clear_auth_session_cookies_preserves_cloudflare_and_device_trust():
+    class Ctx:
+        def __init__(self):
+            self.cleared = False
+            self.added: list[dict[str, Any]] = []
+
+        def cookies(self):
+            return [
+                {"name": "cf_clearance", "value": "c", "domain": ".chatgpt.com", "path": "/"},
+                {"name": "oai-did", "value": "d", "domain": ".openai.com", "path": "/"},
+                {"name": "__Secure-next-auth.session-token", "value": "s", "domain": ".chatgpt.com"},
+            ]
+
+        def clear_cookies(self):
+            self.cleared = True
+
+        def add_cookies(self, items):
+            self.added.extend(items)
+
+    ctx = Ctx()
+    orchestrator._clear_auth_session_cookies_preserving_trust(SimpleNamespace(context=ctx))
+    assert ctx.cleared is True
+    assert {c["name"] for c in ctx.added} == {"cf_clearance", "oai-did"}
+
+
+def test_browser302_identity_context_pins_chrome152_for_liveness_probes():
+    identity, _ = orchestrator._build_browser_identity_context(
+        proxy=None,
+        proxy_metadata=None,
+        device_id="dev",
+        account_key="k",
+        browser_identity={"driver": "browser302"},
+        browser_profile={},
+        browser_geo=None,
+        browser_geo_enabled=False,
+        config={},
+    )
+    assert identity["fingerprint_key"] == "chrome152"
+
+
+def test_enroll_and_refresh_skips_cold_relogin_when_at1_still_active():
+    browser = MagicMock()
+    browser.cookie_header.return_value = "ck"
+    page = MagicMock()
+    with (
+        patch.object(orchestrator, "_enroll_browser_totp_and_warmup", return_value=({"ok": True}, "SECRET")),
+        patch.object(orchestrator, "_pre_totp_token_still_active", return_value=True),
+        patch.object(orchestrator, "_apply_post_totp_token_refresh") as apply,
+        patch.object(orchestrator.chatgpt_bootstrap, "run_authenticated_bootstrap") as boot,
+    ):
+        out = orchestrator._enroll_and_refresh_post_totp(
+            page=page,
+            browser=browser,
+            machine=MagicMock(),
+            driver_name="browser302",
+            email="a@example.com",
+            mailbox=MagicMock(),
+            mailbox_service=MagicMock(),
+            password=None,
+            password_used=False,
+            device_id="dev",
+            proxy=None,
+            chat_base="https://chatgpt.com",
+            auth_base="https://auth.openai.com",
+            start_url="https://chatgpt.com/auth/login",
+            timeout=90,
+            otp_timeout=90,
+            config={},
+            enroll_2fa=True,
+            success=True,
+            access_token="at1",
+            auth_body={"x": 1},
+            warning="",
+        )
+    assert out[0] == "at1" and out[2] == "ck" and out[3] == ""
+    assert out[4]["ok"] is True and out[5] == "SECRET"
+    apply.assert_not_called()
+    boot.assert_called_once()

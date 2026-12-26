@@ -31,9 +31,10 @@ def _isolate_pending_delete_queue(monkeypatch, tmp_path):
 
 
 class _Resp:
-    def __init__(self, payload, status_code=200):
+    def __init__(self, payload, status_code=200, headers=None):
         self._payload = payload
         self.status_code = status_code
+        self.headers = headers or {}
         self.content = b"{}" if payload is not None else b""
 
     def json(self):
@@ -171,6 +172,29 @@ def test_create_failure_surfaces_provider_code_without_session_leak():
         assert req.call_count == 1  # no sessionId -> no DELETE needed
 
 
+def test_request_ids_are_captured_for_create_and_delete():
+    session, _ = _make_session()
+    created = _Resp({"sessionId": "sess-req", "cdpUrl": CdpUrl, "requestId": "req_create_1"}, status_code=201)
+    with patch.object(curl_requests, "request", return_value=created):
+        session.__enter__()
+    assert session.last_create_request_id == "req_create_1"
+    deleted = _Resp({"ok": True}, status_code=200, headers={"X-Request-Id": "req_del_1"})
+    with patch.object(curl_requests, "request", return_value=deleted):
+        session.close()
+    assert session.last_delete_request_id == "req_del_1"
+
+
+def test_create_failure_detail_includes_request_id_from_header():
+    session, _ = _make_session()
+    failed = _Resp({"code": "DYNAMIC_TRAFFIC_EXHAUSTED"}, status_code=402, headers={"X-Request-Id": "req_fail_1"})
+    with patch.object(curl_requests, "request", return_value=failed):
+        with pytest.raises(BrowserRegistrationError) as exc_info:
+            session.__enter__()
+    assert exc_info.value.detail == "DYNAMIC_TRAFFIC_EXHAUSTED:req=req_fail_1"
+    assert session.last_create_request_id == "req_fail_1"
+    session.close()
+
+
 def test_cdp_connect_failure_deletes_cloud_session():
     session, _ = _make_session()
     created = _Resp({"sessionId": "sess-fail", "cdpUrl": CdpUrl}, status_code=201)
@@ -244,22 +268,76 @@ def test_session_delete_http_error_is_logged(caplog):
     assert "Browser302 cloud session delete failed (sess-delete-500): http_500" in caplog.text
 
 
-def test_data_saver_defaults_on_for_browser302_and_explicit_false_wins():
+def test_data_saver_defaults_off_for_browser302_and_explicit_true_wins():
     s1, _ = _make_session()
-    assert s1.data_saver_config.enabled is True
-    assert s1.data_saver_config.asset_cache_enabled is False  # no route.fetch static cache by default
-    cfg_cache_on: dict[str, Any] = _config()
-    cfg_cache_on["registration"]["browser_data_saver"] = {"asset_cache_enabled": True}
-    s_cache = Browser302BrowserSession(
-        config=cfg_cache_on, proxy=None, headless=True, timeout_ms=60000, locale="en-US", timezone_id="America/New_York"
+    assert s1.data_saver_config.enabled is False
+    assert s1.data_saver_config.asset_cache_enabled is False
+    cfg_on: dict[str, Any] = _config()
+    cfg_on["registration"]["browser_data_saver"] = {"enabled": True, "asset_cache_enabled": True}
+    s_on = Browser302BrowserSession(
+        config=cfg_on, proxy=None, headless=True, timeout_ms=60000, locale="en-US", timezone_id="America/New_York"
     )
-    assert s_cache.data_saver_config.asset_cache_enabled is True
-    cfg_off: dict[str, Any] = _config()
-    cfg_off["registration"]["browser_data_saver"] = {"enabled": False}
-    s2 = Browser302BrowserSession(
-        config=cfg_off, proxy=None, headless=True, timeout_ms=60000, locale="en-US", timezone_id="America/New_York"
+    assert s_on.data_saver_config.enabled is True
+    assert s_on.data_saver_config.asset_cache_enabled is True
+
+
+def test_create_payload_uses_general_container_fingerprint_and_per_session_group():
+    s1, _ = _make_session(platform="Clean", group="my-group")
+    p1 = s1._build_create_payload()
+    assert p1["platform"] == "clean"  # normalised; server also accepts "general"
+    assert p1["groupId"] == p1["group"]
+    assert p1["group"].startswith("my-group-") and len(p1["group"]) == len("my-group-") + 10
+    # locale/timezone live under the new fingerprint object, not top-level.
+    assert "locale" not in p1 and "timezone" not in p1
+    assert p1["fingerprint"]["locale"] == "en-US" and p1["fingerprint"]["timezone"] == "America/New_York"
+
+    s2, _ = _make_session()
+    p2 = s2._build_create_payload()
+    assert p2["platform"] == "general"
+    assert p2["groupId"].startswith("gpt-reg-")
+    assert p2["groupId"] != p1["groupId"]  # unique per cloud session
+    # Default UA override aligns container Chrome 152 with chrome152 liveness probes
+    # (official hotfix releaseSha fb46cad1; user_agent="native" opts out).
+    assert "Chrome/152.0.0.0" in p2["fingerprint"]["userAgent"]
+
+    s_native, _ = _make_session(user_agent="native")
+    assert "userAgent" not in s_native._build_create_payload()["fingerprint"]
+
+
+def test_create_payload_fingerprint_config_merges_without_overriding_explicit_values():
+    s, _ = _make_session(
+        isolate_group_per_session=False,
+        fingerprint={"timezone": "Asia/Kolkata", "osPlatform": "Win32", "viewport": {"width": 1280, "height": 800}},
     )
-    assert s2.data_saver_config.enabled is False
+    p = s._build_create_payload()
+    assert p["group"] == p["groupId"] == "gpt-reg"
+    assert p["fingerprint"] == {
+        "timezone": "Asia/Kolkata",
+        "locale": "en-US",
+        "osPlatform": "Win32",
+        "viewport": {"width": 1280, "height": 800},
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
+    }
+
+
+def test_remote_cdp_fetch_json_never_uses_local_request_context():
+    s, _ = _make_session()
+    assert s._request_context_uses_session_egress is False
+    fake_req = MagicMock()
+    fake_req.get.side_effect = AssertionError("local request context must not be used on remote CDP")
+    fake_page = MagicMock()
+    fake_page.url = "https://chatgpt.com/"
+    fake_page.is_closed.return_value = False
+    fake_page.evaluate.return_value = {"status": 200, "body": {"accessToken": "cloud-at"}}
+    s.page = fake_page
+    s.context = SimpleNamespace(pages=[fake_page], request=fake_req)
+    with (
+        patch.object(s, "ensure_chatgpt_context", return_value=True),
+        patch.object(s, "select_live_page", return_value=fake_page),
+    ):
+        out = s.fetch_json("https://chatgpt.com/api/auth/session")
+    assert out["status"] == 200 and out["body"]["accessToken"] == "cloud-at"
+    fake_req.get.assert_not_called()
 
 
 def test_browser302_skips_js_stealth_by_default_and_allows_ab_opt_in():
@@ -305,6 +383,14 @@ def test_humanize_mode_whitelist_rejects_typos_and_allows_turbo():
     assert "humanize" not in s_typo._build_create_payload()
     s_turbo, _ = _make_session(humanize_mode="turbo")
     assert s_turbo._build_create_payload()["humanize"] == "turbo"
+
+
+def test_humanize_off_is_forwarded_explicitly_and_default_stays_omitted():
+    s_default, _ = _make_session()
+    assert "humanize" not in s_default._build_create_payload()
+    for value in ("off", "OFF", "0", "false", "none"):
+        s_off, _ = _make_session(humanize_mode=value)
+        assert s_off._build_create_payload()["humanize"] == "off"
 
 
 def test_delete_timeout_and_orphan_queue_retry_without_persisting_secrets():
