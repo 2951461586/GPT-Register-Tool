@@ -1,6 +1,7 @@
 import json
 
 from sms_tool.accounts.account_lifecycle import AccountDeleteRequest, AccountLifecycle
+from sms_tool.config import LegacyConfigView
 
 
 def test_account_lifecycle_deletes_row_and_archives_session(tmp_path):
@@ -165,3 +166,61 @@ def test_account_lifecycle_session_archive_does_not_parse_every_session(tmp_path
     assert result.archived_sessions == (str(sessions / "_deleted" / match.name),)
     # Unrelated files are untouched.
     assert len(list(sessions.glob("session_unrelated_*.json"))) == 200
+
+
+def test_account_lifecycle_removes_uri_scheme_pool_lines(tmp_path):
+    """Pool lines stored as ``cfworker://email`` / ``remail://email---token`` must
+    match when deleting by bare email address."""
+    pool = tmp_path / "mailbox_tokens.txt"
+    pool.write_text(
+        "cfworker://delete@example.com\n"
+        "cfworker://keep@example.com\n"
+        "remail://delete@example.com---svc-token---order1\n"
+        "gmail://delete@example.com----password\n",
+        encoding="utf-8",
+    )
+    config = {
+        "chatgpt": {},
+        "email_registration": {"pool_files": [str(pool)]},
+        "storage": {"sqlite_path": str(tmp_path / "accounts.sqlite3")},
+        "output": {"directory": str(tmp_path / "sessions")},
+        "protocol_payments": {"matrix": {"cells": []}},
+    }
+    result = AccountLifecycle(config).delete(AccountDeleteRequest("delete@example.com"))
+    assert result.removed_mailbox_lines == 3
+    assert pool.read_text(encoding="utf-8") == "cfworker://keep@example.com\n"
+
+
+def test_account_lifecycle_legacy_cfg_view_resolves_config_dir_and_project_sessions(tmp_path, monkeypatch):
+    """CLI passes ``AccountLifecycle(CFG)`` where ``CFG`` is a ``LegacyConfigView``.
+    Relative ``token_file`` must resolve under the config dir (not cwd) and relative
+    session ``output.directory`` must resolve under ``PROJECT_ROOT`` (not ``sms_tool/``)."""
+    from sms_tool.accounts import account_lifecycle as account_lifecycle_module
+
+    cfg_dir = tmp_path / "user-config"
+    cfg_dir.mkdir()
+    pool = cfg_dir / "mailbox_tokens.txt"
+    pool.write_text(
+        "cfworker://delete@example.com\ncfworker://keep@example.com\n",
+        encoding="utf-8",
+    )
+    project_root = tmp_path / "project"
+    sessions = project_root / "sessions"
+    sessions.mkdir(parents=True)
+    session = sessions / "session_delete@example.com_1786415260.json"
+    session.write_text(json.dumps({"email": "delete@example.com"}), encoding="utf-8")
+
+    monkeypatch.setenv("GPT_REGISTER_CONFIG_DIR", str(cfg_dir))
+    monkeypatch.setattr(account_lifecycle_module, "_PROJECT_ROOT", project_root)
+    monkeypatch.chdir(tmp_path)  # cwd is deliberately neither cfg_dir nor project_root
+
+    cfg = LegacyConfigView()
+    cfg["email_registration"] = {"token_file": "mailbox_tokens.txt"}
+    cfg["storage"] = {"sqlite_path": str(tmp_path / "accounts.sqlite3")}
+    cfg["output"] = {"directory": "sessions"}
+
+    result = AccountLifecycle(cfg).delete(AccountDeleteRequest("delete@example.com"))
+    assert result.removed_mailbox_lines == 1
+    assert pool.read_text(encoding="utf-8") == "cfworker://keep@example.com\n"
+    assert not session.exists()
+    assert len(result.archived_sessions) == 1
