@@ -289,11 +289,7 @@ def invalidate_preflight_cache(proxy: str | None = None) -> None:
         if not gateway_key:
             _PREFLIGHT_CACHE.clear()
         else:
-            for key in [
-                k
-                for k in _PREFLIGHT_CACHE
-                if k[0] == gateway_key or k[0].startswith(gateway_key + "#sid-")
-            ]:
+            for key in [k for k in _PREFLIGHT_CACHE if k[0] == gateway_key or k[0].startswith(gateway_key + "#sid-")]:
                 _PREFLIGHT_CACHE.pop(key, None)
     invalidate_scheme_cache(proxy)
 

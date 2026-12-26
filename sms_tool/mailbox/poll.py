@@ -22,6 +22,7 @@ def _clock() -> float:
     monotonic = getattr(time, "monotonic", None)
     return float(monotonic() if monotonic is not None else time.time())
 
+
 # Default configuration fallbacks (overridable via config).
 _DEFAULT_POLL_INTERVAL = 2.0
 _DEFAULT_SETTLE_SECONDS = 1.5
@@ -91,9 +92,13 @@ def _poll_otp_with_settle(
                 # A slow mailbox must not turn settle into an unbounded second
                 # poll. Confirm once, bounded by the original deadline.
                 stable_until = min(_clock() + max(0.0, settle_seconds), deadline)
-                while settle_seconds > 0 and _clock() < stable_until:
+                while settle_seconds > 0 and _clock() < stable_until and _clock() < deadline:
                     time.sleep(min(interval, max(0.0, stable_until - _clock())))
-                    newer = fetch_candidate()
+                    try:
+                        newer = fetch_candidate()
+                    except StopIteration:
+                        # Exhausted finite source: settle with the confirmed candidate.
+                        break
                     if is_newer(newer, candidate):
                         candidate = newer
                         # Prefer the newest candidate, but never restart the

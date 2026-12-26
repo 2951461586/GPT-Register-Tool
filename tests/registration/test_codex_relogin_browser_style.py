@@ -122,6 +122,17 @@ def test_password_first_is_on_by_default_and_the_forced_lane_uses_password():
     otp.assert_not_called()
 
 
+def test_password_first_parses_string_false_as_disabled():
+    with (
+        _cfg(password_first_relogin="false"),
+        patch.object(codex_oauth, "_password_login_and_exchange") as password,
+        patch.object(codex_oauth, "_passwordless_login_and_exchange", return_value={"ok": True, "tokens": {}}) as otp,
+    ):
+        _stage()
+    password.assert_not_called()
+    otp.assert_called_once()
+
+
 def test_password_first_returns_without_spending_a_code_when_the_password_path_works(capsys):
     with (
         _cfg(password_first_relogin=True),

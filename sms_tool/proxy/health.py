@@ -200,8 +200,13 @@ def _rank_proxies_from_data(data: Mapping[str, Any], proxies: list[str], now: fl
         exact = data.get(ProxyHealthTracker.key(proxy), {})
         template = data.get(ProxyHealthTracker.template_key(proxy), {})
         endpoint = data.get(ProxyHealthTracker._endpoint_key(proxy), {})
-        rows = [row for row in (exact, template, endpoint) if isinstance(row, Mapping)]
-        row = next((candidate for candidate in (template, exact, endpoint) if isinstance(candidate, Mapping)), {})
+        # Only a non-empty mapping represents an actual recorded row. Using
+        # ``isinstance(candidate, Mapping)`` alone treated a missing key's ``{}``
+        # default as an existing clean record and masked the endpoint stats.
+        rows = [row for row in (exact, template, endpoint) if isinstance(row, Mapping) and row]
+        row = next(
+            (candidate for candidate in (exact, template, endpoint) if isinstance(candidate, Mapping) and candidate), {}
+        )
         cooldown = max((float(candidate.get("cooldown_until", 0) or 0) for candidate in rows), default=0.0)
         if cooldown > now:
             return (1, cooldown, 0)

@@ -156,12 +156,8 @@ class TestPhoneProxyTests:
 
 class TestPhoneReuseProxyGateTests:
     def test_probe_cache_key_is_session_specific_for_sticky_proxies(self):
-        first = phone_proxy._probe_cache_key(
-            "socks5h://acct_aaaaaaaa-country-us:pw@gate.example:2000", "US"
-        )
-        second = phone_proxy._probe_cache_key(
-            "socks5h://acct_bbbbbbbb-country-us:pw@gate.example:2000", "US"
-        )
+        first = phone_proxy._probe_cache_key("socks5h://acct_aaaaaaaa-country-us:pw@gate.example:2000", "US")
+        second = phone_proxy._probe_cache_key("socks5h://acct_bbbbbbbb-country-us:pw@gate.example:2000", "US")
         assert first != second
 
     def test_provider_proxy_failure_stops_before_buying_number(self):

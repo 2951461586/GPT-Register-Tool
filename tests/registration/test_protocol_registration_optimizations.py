@@ -2196,7 +2196,12 @@ def test_static_registration_pool_skips_duplicate_geo_scheme_probes_when_openai_
     ]
     with rp._PREFLIGHT_CACHE_LOCK:
         for candidate in proxies:
-            store_key = (rp._preflight_cache_proxy_key(candidate), "https://chatgpt.com", "https://auth.openai.com", "browser")
+            store_key = (
+                rp._preflight_cache_proxy_key(candidate),
+                "https://chatgpt.com",
+                "https://auth.openai.com",
+                "browser",
+            )
             rp._PREFLIGHT_CACHE[store_key] = (
                 rp.time.monotonic() + 120.0,
                 {"ok": True, "profile": "firefox144", "country_code": "US"},

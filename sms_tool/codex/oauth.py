@@ -773,7 +773,12 @@ def _password_first_relogin_enabled():
     opt-in default spent the short-lived OTP session even for passworded
     accounts and caused avoidable ``invalid_state`` retries.
     """
-    return _codex_oauth_cfg().get("password_first_relogin", True) is not False
+    value = _codex_oauth_cfg().get("password_first_relogin")
+    if value in (False, 0, "0", "false", "False", "no", "No", "off"):
+        return False
+    if value in (True, 1, "1", "true", "True", "yes", "Yes", "on"):
+        return True
+    return True
 
 
 def _browser_style_send_headers(did, sentinel_token):

@@ -49,6 +49,7 @@ def _acquire_retry_delay(error: object, attempt: int) -> float:
         return 15.0
     return min(8.0, 1.0 * (2 ** max(0, min(attempt - 1, 3))))
 
+
 _LOGGER = logging.getLogger(__name__)
 
 
