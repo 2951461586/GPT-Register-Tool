@@ -41,6 +41,14 @@ if TYPE_CHECKING:  # pragma: no cover - typing only, avoids a runtime cycle
 #: matched one provider" bugs start.
 RENTAL_NO_NUMBERS_MAX_ATTEMPTS = 10
 
+
+def _acquire_retry_delay(error: object, attempt: int) -> float:
+    """Bounded backoff for inventory misses and vendor rate limits."""
+    text = str(error or "").lower()
+    if any(marker in text for marker in ("429", "rate limit", "too many", "cooldown")):
+        return 15.0
+    return min(8.0, 1.0 * (2 ** max(0, min(attempt - 1, 3))))
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -142,7 +150,11 @@ def _acquire_smsbower_number(slot: PhoneSlot) -> bool:
     for country in countries:
         for attempt in range(1, RENTAL_NO_NUMBERS_MAX_ATTEMPTS + 1):
             try:
-                _refresh_smsbower_provider_ids(client, slot, country)
+                # Inventory is stable across a short retry burst. Refreshing it
+                # on every miss caused an avoidable extra request and amplified
+                # vendor throttling.
+                if attempt == 1 or attempt % 4 == 0:
+                    _refresh_smsbower_provider_ids(client, slot, country)
             except Exception as exc:
                 emit(
                     _LOGGER,
@@ -178,7 +190,7 @@ def _acquire_smsbower_number(slot: PhoneSlot) -> bool:
                     client.cancel(slot.activation_id)
                     _reset_smsbower_slot(slot)
                 if attempt < RENTAL_NO_NUMBERS_MAX_ATTEMPTS:
-                    time.sleep(1)
+                    time.sleep(_acquire_retry_delay(error, attempt))
                 continue
             previous_phone = slot.phone
             slot.phone = normalize_phone(activation.phone)
@@ -234,7 +246,7 @@ def _acquire_nexsms_number(slot: PhoneSlot) -> bool:
                 if not getattr(exc, "retryable", True):
                     return False
                 if attempt < RENTAL_NO_NUMBERS_MAX_ATTEMPTS:
-                    time.sleep(1)
+                    time.sleep(_acquire_retry_delay(exc, attempt))
                 continue
             previous_phone = slot.phone
             slot.phone = normalize_phone(activation.phone)

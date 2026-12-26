@@ -16,6 +16,12 @@ from ..observability.operator_output import progress_dots_enabled
 
 logger = logging.getLogger(__name__)
 
+
+def _clock() -> float:
+    """Monotonic clock with a compatibility fallback for injected test clocks."""
+    monotonic = getattr(time, "monotonic", None)
+    return float(monotonic() if monotonic is not None else time.time())
+
 # Default configuration fallbacks (overridable via config).
 _DEFAULT_POLL_INTERVAL = 2.0
 _DEFAULT_SETTLE_SECONDS = 1.5
@@ -65,7 +71,9 @@ def _poll_otp_with_settle(
         is_newer = _fallback_is_newer
 
     excluded = {str(value or "").strip() for value in (excluded_otps or ())}
-    deadline = time.time() + timeout
+    # Use a monotonic deadline: wall-clock adjustments must not extend an OTP
+    # transaction past the provider's session lifetime.
+    deadline = _clock() + max(0.0, float(timeout))
     # Resolved once: the loop runs for the whole poll window and the answer
     # cannot change mid-flight, but os.environ lookups per tick add up.
     dots = progress_dots_enabled()
@@ -74,19 +82,25 @@ def _poll_otp_with_settle(
     ramp = (0.8, 1.2)
     poll_round = 0
 
-    while time.time() < deadline:
+    while _clock() < deadline:
+        if poll_round and deadline - _clock() < interval:
+            break
         try:
             candidate = fetch_candidate()
             if candidate and candidate.get("otp") not in excluded:
-                stable_until = time.time() + settle_seconds
-                while settle_seconds > 0 and time.time() < stable_until and time.time() < deadline:
-                    time.sleep(min(interval, max(0.0, stable_until - time.time())))
+                # A slow mailbox must not turn settle into an unbounded second
+                # poll. Confirm once, bounded by the original deadline.
+                stable_until = min(_clock() + max(0.0, settle_seconds), deadline)
+                while settle_seconds > 0 and _clock() < stable_until:
+                    time.sleep(min(interval, max(0.0, stable_until - _clock())))
                     newer = fetch_candidate()
                     if is_newer(newer, candidate):
                         candidate = newer
-                        stable_until = time.time() + settle_seconds
+                        # Prefer the newest candidate, but never restart the
+                        # confirmation window indefinitely on a slow provider.
+                        stable_until = min(stable_until + max(0.0, settle_seconds), deadline)
                 otp_code = str((candidate or {}).get("otp") or "")
-                if otp_code:
+                if otp_code and _clock() < deadline:
                     print(f" code:{mask_otp(otp_code)}!")
                     return otp_code
         except Exception as e:
@@ -100,10 +114,14 @@ def _poll_otp_with_settle(
         )
         poll_round += 1
         if progressive:
-            remaining = deadline - time.time()
+            remaining = deadline - _clock()
             if remaining > 0:
                 time.sleep(min(step_delay, remaining))
         else:
-            time.sleep(step_delay)
+            remaining = max(0.0, deadline - _clock())
+            # Do not start a final partial poll interval; it only produces a
+            # duplicate provider request with no chance to complete a cycle.
+            if remaining >= step_delay:
+                time.sleep(step_delay)
     print(" timeout")
     return None

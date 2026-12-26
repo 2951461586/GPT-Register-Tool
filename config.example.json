@@ -639,7 +639,7 @@
   "codex_oauth": {
     "allow_passwordless_takeover": false,
     "browser_style_send_otp": true,
-    "password_first_relogin": false,
+    "password_first_relogin": true,
     "auto_phone_verification": false
   },
   "phone_reuse": {
