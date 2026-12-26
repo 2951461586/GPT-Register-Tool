@@ -10,9 +10,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from threading import Lock
 from typing import Any, Mapping, Iterable
 
-from ..config import ConfigInput, resolve_config_file, resolve_runtime_config
+from ..config import ConfigInput, LegacyConfigView, resolve_config_file, resolve_runtime_config
 from ..storage import database_path
 from ..kernel.native_loader import load_native_module
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 _NATIVE_ACCOUNT_LIFECYCLE = load_native_module(
     "sms-accounts-rs", "sms_accounts_rs.account_lifecycle", "RUST_ANYTHING_UNIT_ACCOUNT_LIFECYCLE"
@@ -45,6 +47,13 @@ class AccountDeleteResult:
 
 class AccountLifecycle:
     def __init__(self, runtime_config: ConfigInput = None) -> None:
+        if isinstance(runtime_config, LegacyConfigView):
+            # ``CFG`` is a mutable compatibility view, not a mapping snapshot:
+            # passing it to ``resolve_runtime_config`` builds an injected config
+            # with ``source == <injected>``, which made relative pool paths
+            # resolve against cwd instead of the active config directory.
+            # Resolve the active RuntimeConfig instead so ``source`` stays real.
+            runtime_config = None
         self.config = resolve_runtime_config(runtime_config)
         self._database_lock = Lock()
         self._mailbox_locks: dict[str, Lock] = {}
@@ -133,9 +142,12 @@ class AccountLifecycle:
                     path.write_text("".join(kept), encoding="utf-8")
         archived: list[str] = []
         if request.include_session:
+            # Resolve relative session dirs against the project root
+            # (``sms_tool/accounts/../..``) rather than ``sms_tool/sessions``
+            # (``parent.parent`` from this file).
             sessions = Path(self.config.workflow("output").get("directory") or "sessions")
             if not sessions.is_absolute():
-                sessions = Path(__file__).resolve().parent.parent / sessions
+                sessions = _PROJECT_ROOT / sessions
             if sessions.is_dir():
                 # Sessions are named `session_{email with '+' stripped}_{ts}.json`,
                 # so one account's files share an exact filename prefix. Globbing
@@ -171,17 +183,16 @@ class AccountLifecycle:
             if str(value).strip():
                 candidates.append(str(value).strip())
         source = self.config.source
-        use_config_dir = source.name != "<injected>" and source.is_dir()
-        root = source.parent if source.name != "<injected>" else Path.cwd()
         resolved: list[str] = []
         for value in candidates:
             path = Path(value).expanduser()
             if path.is_absolute():
                 resolved.append(str(path))
-            elif use_config_dir:
-                resolved.append(str(resolve_config_file(value)))
             else:
-                resolved.append(str(root / path))
+                # Mirror ``read_mailbox_pool``'s ``_known_mailbox_pool_files``:
+                # relative token_file paths live in the config dir, falling back
+                # to legacy project-root / cwd locations via resolve_config_file.
+                resolved.append(str(resolve_config_file(value)))
         return tuple(dict.fromkeys(resolved))
 
     @staticmethod
@@ -190,6 +201,15 @@ class AccountLifecycle:
         if not normalized:
             return False
         prefix = email.casefold()
+        # URI-scheme pool lines (``cfworker://user@domain``, ``remail://...``,
+        # ``smailr://...``, ``gmail://...``) put the scheme before the email.
+        # Strip a known mailbox scheme before splitting on field separators so
+        # the email field matches the plain address stored in ``accounts``.
+        lowered = normalized.casefold()
+        for scheme in ("cfworker://", "remail://", "smailr://", "gmail://"):
+            if lowered.startswith(scheme):
+                normalized = normalized[len(scheme) :]
+                break
         first = normalized.split("----", 1)[0].split("---", 1)[0].split("|", 1)[0].strip().casefold()
         if first == prefix or first.startswith(prefix + "-"):
             return True
