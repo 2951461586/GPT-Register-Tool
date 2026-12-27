@@ -18,8 +18,8 @@ the *gate* (per-pair, only-down); this file is the *view*.
 | Measure | Value |
 | --- | ---: |
 | Modules | 375 |
-| Module-level import edges | 1314 |
-| Delayed (function-local) edges | 347 |
+| Module-level import edges | 1315 |
+| Delayed (function-local) edges | 348 |
 | Type-only (`if TYPE_CHECKING`) edges | 78 |
 | Strongly connected components (size > 1) | 0 |
 | Modules inside a cycle | 0 |
@@ -56,4 +56,4 @@ None.
 | `sms_tool.payment.wire` | 14 |
 | `sms_tool.upi_link.constants` | 14 |
 | `sms_tool.registration.flags` | 13 |
-| `sms_tool.registration.state` | 13 |
+| `sms_tool.registration.protocol_helpers` | 13 |

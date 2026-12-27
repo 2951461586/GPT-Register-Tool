@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Mapping
 
 from ..observability.operator_output import emit as _emit
 from . import reference_lane as _reference_lane
+from .protocol_helpers import registration_flag
 from .retry_guard import DEAD_END_SIGNUP_ROUTED_TO_LOGIN
 
 if TYPE_CHECKING:
@@ -119,12 +120,31 @@ def user_register_passwordless(workflow) -> None:
     _emit(_LOGGER, "  Registration mode: passwordless_signup (HAR login_or_signup)")
 
 
+def password_step_otp_fallback_enabled(workflow) -> bool:
+    """``registration.password_step_otp_fallback`` (default **False**)."""
+    return registration_flag(getattr(workflow, "config", None), "password_step_otp_fallback", False)
+
+
 def abort_user_register_failure(workflow) -> None:
     """Classify a non-200 ``user/register`` answer and abort with the matching error."""
     s = workflow.runtime
     err_code = s.reg_data.get("error", {}).get("code", "")
     err_msg = s.reg_data.get("error", {}).get("message", str(s.reg_data))
     state_url = str(s.signup_state.get("url") or "")
+    if (
+        err_code == "invalid_auth_step"
+        and "email-verification" in state_url
+        and password_step_otp_fallback_enabled(workflow)
+    ):
+        # Opt-in recovery (`registration.password_step_otp_fallback`, default False):
+        # the transaction was already on /email-verification, so continue through
+        # passwordless OTP and set the password once an access token is available.
+        s.registration_mode = "passwordless"
+        s.signup_state["password_fallback"] = False
+        s.password_fallback_after_otp = True
+        _emit(_LOGGER, "  user/register invalid_auth_step on email-verification; password_step_otp_fallback enabled")
+        user_register_passwordless(workflow)
+        return
     if err_code == "invalid_auth_step" and "email-verification" in state_url:
         # 🔴 2026-09-16 拍板：密码泳道**失败即 abort，不回落 passwordless**。
         #

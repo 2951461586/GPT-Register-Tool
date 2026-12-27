@@ -289,6 +289,7 @@
     "sms_tool/registration/concurrency.py -> sms_tool.transport.backoff": "deferred",
     "sms_tool/registration/finalize.py -> sms_tool.accounts.account_2fa": "deferred",
     "sms_tool/registration/finalize.py -> sms_tool.accounts.account_identity": "deferred",
+    "sms_tool/registration/finalize.py -> sms_tool.accounts.password_set": "deferred",
     "sms_tool/registration/finalize.py -> sms_tool.registration.handlers": "deferred",
     "sms_tool/registration/finalize.py -> sms_tool.sentinel.bundle": "provider",
     "sms_tool/registration/identity_stages.py -> sms_tool.sentinel": "provider",
@@ -475,7 +476,7 @@
     "sms_tool/registration/batch_runner.py": 8,
     "sms_tool/registration/cancel.py": 1,
     "sms_tool/registration/concurrency.py": 3,
-    "sms_tool/registration/finalize.py": 4,
+    "sms_tool/registration/finalize.py": 5,
     "sms_tool/registration/identity_stages.py": 2,
     "sms_tool/registration/orchestrator.py": 3,
     "sms_tool/registration/otp_strategy.py": 1,
@@ -516,10 +517,10 @@
   },
   "reasons": {
     "cycle": 4,
-    "deferred": 227,
+    "deferred": 228,
     "provider": 36,
     "startup": 112,
     "test-seam": 0
   },
-  "total": 488
+  "total": 489
 }

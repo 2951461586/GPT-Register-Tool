@@ -33,6 +33,10 @@ class RegistrationIdentity:
     username: str = ""
     password: str = ""
     password_unknown: bool = False
+    # Opt-in ``registration.password_step_otp_fallback``: user/register hit
+    # invalid_auth_step on email-verification, so this run finishes via email
+    # OTP and sets s.password on the created account after AT is obtained.
+    password_fallback_after_otp: bool = False
     full_name: str = ""
     birthdate: str = ""
     registration_mode: str = ""
@@ -174,6 +178,7 @@ class RegistrationRuntimeState:
         username: str
         password: str
         password_unknown: bool
+        password_fallback_after_otp: bool
         full_name: str
         birthdate: str
         registration_mode: str

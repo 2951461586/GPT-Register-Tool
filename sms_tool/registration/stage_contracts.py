@@ -91,11 +91,21 @@ STAGE_FIELD_SPECS: dict[RegistrationState, tuple[tuple[str, ...], tuple[str, ...
             "device_id",
             "password",
             "password_unknown",
+            "registration_mode",
             "session",
             "signup_state",
             "username",
         ),
-        ("reg_response", "reg_data", "signup_state", "existing_account", "password_unknown", "session"),
+        (
+            "reg_response",
+            "reg_data",
+            "signup_state",
+            "existing_account",
+            "password_unknown",
+            "password_fallback_after_otp",
+            "registration_mode",
+            "session",
+        ),
     ),
     RegistrationState.EMAIL_OTP_SEND: (
         (
@@ -193,6 +203,8 @@ STAGE_FIELD_SPECS: dict[RegistrationState, tuple[tuple[str, ...], tuple[str, ...
     ),
     RegistrationState.FINALIZE: (
         (
+            "email_cfg",
+            "password_fallback_after_otp",
             "access_token",
             "at_probe",
             "auth_base",
@@ -233,6 +245,7 @@ STAGE_FIELD_SPECS: dict[RegistrationState, tuple[tuple[str, ...], tuple[str, ...
             "error",
             "registration_warning",
             "post_registration_ready",
+            "password_unknown",
             "totp_secret",
             "twofa_result",
             "access_token",

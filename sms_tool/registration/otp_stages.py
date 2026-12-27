@@ -198,6 +198,10 @@ def send_email_otp(workflow: RegistrationWorkflow) -> None:
     s.otp_send_dump = {}
     if not workflow._password_lane_active() and _passwordless_explicit_send_otp_enabled(workflow):
         response = _explicit_passwordless_send(workflow)
+    elif not workflow._password_lane_active() and getattr(s, "password_fallback_after_otp", False) is True:
+        # Fallback lane's transaction reached /email-verification via a rejected
+        # password step, not a fresh passwordless authorize that pre-sent a code.
+        response = _explicit_passwordless_send(workflow)
     elif not workflow._password_lane_active():
         # authorize with login_hint sends the first OTP itself. Do not
         # immediately POST resend: that endpoint is rate-limited for this

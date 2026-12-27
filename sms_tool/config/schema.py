@@ -410,6 +410,7 @@ def _validate_registration_section(config: Mapping[str, Any], errors: list[str])
         "otp_external_url_branch",
         "device_identity_seeded_by_email",
         "passwordless_explicit_send_otp",
+        "password_step_otp_fallback",
         "protocol_proxy_pool_bridge",
         "reference_lane",
     ):
