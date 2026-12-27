@@ -1,6 +1,7 @@
 """Country-pool rotation, price caps, and timeout/budget controls for phone rental."""
 
 from unittest.mock import Mock, patch
+from typing import Any
 
 import pytest
 
@@ -10,8 +11,8 @@ from sms_tool.phone.reuse import complete_phone_verification_with_reuse, create_
 from sms_tool.phone.smsbower import SmsBowerActivation
 
 
-def _slot(**over) -> PhoneSlot:
-    base = dict(
+def _slot(**over: Any) -> PhoneSlot:
+    base: dict[str, Any] = dict(
         phone="",
         provider="smsbower",
         api_key="test-key",

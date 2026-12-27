@@ -37,6 +37,7 @@ from .config import (
     KEY_ORIGIN_ENV,  # noqa: F401
     KEY_ORIGIN_MISSING,  # noqa: F401
     _int_value,
+    _float_value,
     _key_lookup,  # noqa: F401
     _key_origin,  # noqa: F401
     _number_attempts,
@@ -645,13 +646,9 @@ def create_phone_pool(
                     number_attempts=_int_value(provider_cfg.get("number_attempts"), number_attempts),
                     countries=list(countries_cfg),
                     country_max_prices=country_max_prices,
-                    api_timeout=float(provider_cfg.get("api_timeout") or 15),
+                    api_timeout=_float_value(provider_cfg.get("api_timeout"), 15.0),
                     acquire_max_attempts=max(1, _int_value(provider_cfg.get("acquire_max_attempts"), 10)),
-                    acquire_retry_delay_seconds=float(
-                        provider_cfg.get("acquire_retry_delay_seconds")
-                        if provider_cfg.get("acquire_retry_delay_seconds") is not None
-                        else -1
-                    ),
+                    acquire_retry_delay_seconds=_float_value(provider_cfg.get("acquire_retry_delay_seconds"), -1.0),
                     max_fraud_guard_attempts=max(0, _int_value(provider_cfg.get("max_fraud_guard_attempts"), 0)),
                 )
             )

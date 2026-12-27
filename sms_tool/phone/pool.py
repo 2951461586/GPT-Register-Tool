@@ -146,41 +146,6 @@ class PhoneSlot:
         """The country code for proxy/region matching of the current rental."""
         return self.active_country or str(self.target_countries()[0])
 
-    #: Preferred country rotation pool. Empty means "derive from ``country``"
-    #: (so legacy configs that set ``country`` to a string or list keep working).
-    countries: list[str] = field(default_factory=list)
-    #: Optional per-country ``max_price`` overrides, e.g. ``{"philippines": "0.08", "indonesia": "0.1"}``.
-    country_max_prices: dict[str, str] = field(default_factory=dict)
-    #: HTTP timeout in seconds for vendor API calls (getNumber / getStatus / cancel).
-    api_timeout: float = 15.0
-    #: Max acquisition attempts per country before moving on to the next country.
-    acquire_max_attempts: int = 10
-    #: Per-attempt backoff override on NO_NUMBERS / rate limit. ``-1`` = built-in backoff.
-    acquire_retry_delay_seconds: float = -1.0
-    #: Cap on ``fraud_guard`` buy-and-cancel retries so a flagged IP cannot burn balance forever.
-    max_fraud_guard_attempts: int = 12
-    #: Round-robin cursor across ``target_countries()`` (in-memory only).
-    country_cursor: int = 0
-
-    def target_countries(self) -> list[str]:
-        raw = (
-            self.countries
-            if self.countries
-            else (self.country if isinstance(self.country, (list, tuple)) else [self.country])
-        )
-        if isinstance(raw, str) and "," in raw:
-            raw = raw.split(",")
-        out: list[str] = []
-        for item in raw:
-            code = normalize_country(str(item or "").strip())
-            if code and code not in out:
-                out.append(code)
-        return out or [GHANA_COUNTRY_CODE]
-
-    def max_price_for_country(self, country: str) -> str:
-        override = str((self.country_max_prices or {}).get(normalize_country(country), "") or "").strip()
-        return override or str(self.max_price or "").strip()
-
     @property
     def is_exhausted(self) -> bool:
         return self.reuse_count >= self.max_reuse_count
