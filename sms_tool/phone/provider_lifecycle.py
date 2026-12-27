@@ -54,11 +54,22 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def _country_candidates(value) -> list[str]:
-    if isinstance(value, (list, tuple)):
-        candidates = [normalize_country(item) for item in value]
-    else:
-        candidates = [normalize_country(value)]
-    return [item for item in candidates if item]
+    if isinstance(value, str) and "," in value:
+        value = [part.strip() for part in value.split(",")]
+    raw = value if isinstance(value, (list, tuple)) else [value]
+    out: list[str] = []
+    for item in raw:
+        code = normalize_country(item)
+        if code and code not in out:
+            out.append(code)
+    return out
+
+
+def _country_rotation_order(slot: PhoneSlot) -> list[str]:
+    explicit = getattr(slot, "countries", None)
+    if explicit:
+        return _country_candidates(explicit)
+    return _country_candidates(slot.country)
 
 
 def rental_protocol(provider: str) -> str:
@@ -91,7 +102,10 @@ def rental_client(provider: str, api_key: str, endpoint: str):
 
 
 def _smsbower_client(slot: PhoneSlot) -> SmsBowerClient:
-    return SmsBowerClient(api_key=slot.api_key, endpoint=slot.endpoint)
+    timeout = float(getattr(slot, "api_timeout", 15) or 15)
+    if timeout == 15:
+        return SmsBowerClient(api_key=slot.api_key, endpoint=slot.endpoint)
+    return SmsBowerClient(api_key=slot.api_key, endpoint=slot.endpoint, timeout=timeout)
 
 
 def _nexsms_client(slot: PhoneSlot) -> NexSmsClient:
@@ -117,16 +131,22 @@ def _price_matches(left, right) -> bool:
         return False
 
 
-def _refresh_smsbower_provider_ids(client: SmsBowerClient, slot: PhoneSlot, country: str) -> None:
+def _refresh_smsbower_provider_ids(client: SmsBowerClient, slot: PhoneSlot, country: str) -> str:
+    """Refresh provider_ids for ``country`` and return this country's id string.
+
+    Never overwrite the candidate list or mix country A's provider_ids into
+    country B's purchase. Single-country callers get ``slot.provider_ids``
+    updated exactly as before.
+    """
     min_price = str(slot.min_price or "").strip()
-    max_price = str(slot.max_price or "").strip()
+    max_price = str(slot.max_price_for_country(country) or "").strip()
     selected_price = (
         max_price
         if min_price and max_price and _price_matches(min_price, max_price)
         else str(slot.target_price or max_price or min_price or "").strip()
     )
     if not selected_price:
-        return
+        return str(slot.provider_ids or "").strip() if len(slot.target_countries()) == 1 else ""
     offers = client.get_prices(service=slot.service, country=country)
     provider_ids = []
     for offer in offers:
@@ -142,20 +162,57 @@ def _refresh_smsbower_provider_ids(client: SmsBowerClient, slot: PhoneSlot, coun
         if provider_id and provider_id not in provider_ids:
             provider_ids.append(provider_id)
     if provider_ids:
-        slot.provider_ids = ",".join(provider_ids)
+        ids = ",".join(provider_ids)
+        if len(slot.target_countries()) == 1:
+            slot.provider_ids = ids
+        return ids
+    return str(slot.provider_ids or "").strip() if len(slot.target_countries()) == 1 else ""
+
+
+def _acquire_backoff_seconds(slot: PhoneSlot, error: object, attempt: int) -> float:
+    override = float(getattr(slot, "acquire_retry_delay_seconds", -1.0) or 0.0)
+    if override >= 0:
+        return override
+    return _acquire_retry_delay(error, attempt)
+
+
+def _order_countries_for_slot(slot: PhoneSlot) -> list[str]:
+    countries = _country_rotation_order(slot)
+    if not countries:
+        return []
+    cursor = int(getattr(slot, "country_cursor", 0) or 0) % len(countries)
+    if len(countries) > 1:
+        return countries[cursor:] + countries[:cursor]
+    return countries
+
+
+def _sleep_between_country_attempts(slot: PhoneSlot, error: object, attempt: int, attempts: int) -> None:
+    delay = _acquire_backoff_seconds(slot, error, attempt)
+    multi_country = len(slot.target_countries()) > 1
+    if multi_country:
+        # With a country pool, don't stall on a depleted country: retry it
+        # briefly, then move on to the next country in the pool.
+        delay = min(delay, 2.0)
+    if attempt >= attempts:
+        return
+    if delay > 0:
+        time.sleep(delay)
 
 
 def _acquire_smsbower_number(slot: PhoneSlot) -> bool:
     client = _smsbower_client(slot)
-    countries = _country_candidates(slot.country)
+    countries = _order_countries_for_slot(slot)
+    max_attempts = max(1, int(getattr(slot, "acquire_max_attempts", 0) or RENTAL_NO_NUMBERS_MAX_ATTEMPTS))
     for country in countries:
-        for attempt in range(1, RENTAL_NO_NUMBERS_MAX_ATTEMPTS + 1):
+        if hasattr(slot, "max_price_for_country"):
+            country_max_price = slot.max_price_for_country(country)
+        else:
+            country_max_price = str(slot.max_price or "").strip()
+        current_provider_ids = str(slot.provider_ids or "") if len(countries) == 1 else ""
+        for attempt in range(1, max_attempts + 1):
             try:
-                # Inventory is stable across a short retry burst. Refreshing it
-                # on every miss caused an avoidable extra request and amplified
-                # vendor throttling.
                 if attempt == 1 or attempt % 4 == 0:
-                    _refresh_smsbower_provider_ids(client, slot, country)
+                    current_provider_ids = _refresh_smsbower_provider_ids(client, slot, country)
             except Exception as exc:
                 emit(
                     _LOGGER,
@@ -164,13 +221,14 @@ def _acquire_smsbower_number(slot: PhoneSlot) -> bool:
                     country,
                     exc,
                 )
+                current_provider_ids = str(slot.provider_ids or "") if len(countries) == 1 else ""
             try:
                 activation = client.get_number(
                     service=slot.service,
                     country=country,
                     min_price=slot.min_price,
-                    max_price=slot.max_price,
-                    provider_ids=slot.provider_ids,
+                    max_price=country_max_price,
+                    provider_ids=current_provider_ids,
                 )
             except Exception as exc:
                 error = str(exc)
@@ -180,24 +238,27 @@ def _acquire_smsbower_number(slot: PhoneSlot) -> bool:
                     slot.provider,
                     country,
                     attempt,
-                    RENTAL_NO_NUMBERS_MAX_ATTEMPTS,
+                    max_attempts,
                     error,
                 )
-                if "NO_BALANCE" in error or "BAD_KEY" in error:
+                upper_error = error.upper()
+                if "NO_BALANCE" in upper_error or "BAD_KEY" in upper_error:
                     return False
-                if "NO_NUMBERS" not in error:
-                    break
                 if slot.activation_id:
                     client.cancel(slot.activation_id)
                     _reset_smsbower_slot(slot)
-                if attempt < RENTAL_NO_NUMBERS_MAX_ATTEMPTS:
-                    time.sleep(_acquire_retry_delay(error, attempt))
+                # Transient HTTP timeouts / 5xx / 429 / NO_NUMBERS all move to the
+                # next country once this country's bounded budget is exhausted,
+                # instead of aborting the whole rotation on the first timeout.
+                _sleep_between_country_attempts(slot, error, attempt, max_attempts)
                 continue
             previous_phone = slot.phone
             slot.phone = normalize_phone(activation.phone)
             slot.activation_id = activation.activation_id
             slot.service = activation.service
-            slot.country = activation.country
+            slot.active_country = normalize_country(activation.country or country)
+            slot.country_cursor = countries.index(country) % len(countries)
+            slot.provider_ids = current_provider_ids
             if not previous_phone or previous_phone != slot.phone:
                 slot.reuse_count = 0
                 slot.last_sms_code = ""

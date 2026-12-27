@@ -96,7 +96,7 @@ class SmsBowerActivation:
 class SmsBowerClient:
     api_key: str = ""
     endpoint: str = DEFAULT_ENDPOINT
-    timeout: int = 15
+    timeout: float = 15.0
 
     def _do(self, action: str, params: dict | None = None) -> str:
         query = {"api_key": self.api_key, "action": action}

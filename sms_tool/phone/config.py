@@ -33,6 +33,17 @@ def _int_value(value, default: int) -> int:
         return default
 
 
+def _float_value(value: object, default: float) -> float:
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
+
+
 def _provider_cfg(cfg: dict, provider: str) -> dict:
     """The ``phone_reuse.<provider>`` sub-section, or an empty dict."""
     section = cfg.get(provider)

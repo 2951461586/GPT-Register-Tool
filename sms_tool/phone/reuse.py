@@ -37,6 +37,7 @@ from .config import (
     KEY_ORIGIN_ENV,  # noqa: F401
     KEY_ORIGIN_MISSING,  # noqa: F401
     _int_value,
+    _float_value,
     _key_lookup,  # noqa: F401
     _key_origin,  # noqa: F401
     _number_attempts,
@@ -146,6 +147,8 @@ def _retire_phone_slot_for_batch(phone_pool: PhonePool, phone_slot: PhoneSlot, r
     if _is_rental_slot(phone_slot):
         _cancel_provider_activation(phone_slot)
     phone_slot.reuse_count = max(1, int(phone_slot.max_reuse_count or 1))
+    if _is_rental_slot(phone_slot) and callable(getattr(phone_pool, "retire_rental_and_advance", None)):
+        phone_pool.retire_rental_and_advance(phone_slot, rotate_country=True)
     _emit(_LOGGER, f"[!] Phone slot retired for this batch: {reason}")
     phone_pool.save_state()
 
@@ -294,6 +297,15 @@ def _complete_phone_verification_locked(
     )
     last_result: dict = {}
     attempt = 1
+    fraud_guard_attempts = 0
+    max_fraud_guard = max(
+        (
+            int(getattr(phone, "max_fraud_guard_attempts", 0) or 0)
+            for phone in phone_pool.phones
+            if _is_rental_slot(phone)
+        ),
+        default=0,
+    )
     while attempt <= attempts:
         result = _complete_phone_verification_once_locked(
             session=session,
@@ -308,6 +320,14 @@ def _complete_phone_verification_locked(
         if result.get("ok"):
             return result
         last_result = result
+        if _is_fraud_guard_failure(result):
+            fraud_guard_attempts += 1
+            if max_fraud_guard > 0 and fraud_guard_attempts >= max_fraud_guard:
+                _emit(
+                    _LOGGER,
+                    f"[!] Stopping phone fraud_guard retries after {fraud_guard_attempts} rejected rentals (max_fraud_guard_attempts={max_fraud_guard})",
+                )
+                return result
         should_retry = _should_retry_with_new_provider_number(phone_pool, result)
         if _phone_number_already_in_use(result):
             attempts = RENTAL_PHONE_IN_USE_MAX_ATTEMPTS
@@ -336,6 +356,10 @@ def _minimum_provider_attempts_for_retry(result: dict) -> int:
 
 
 def _should_retry_until_success_with_new_provider_number(result: dict) -> bool:
+    return _is_fraud_guard_failure(result)
+
+
+def _is_fraud_guard_failure(result: dict) -> bool:
     error = str(result.get("error") or "").strip().lower()
     body = str(result.get("body") or "").lower()
     message = str(result.get("message") or "").lower()
@@ -388,6 +412,51 @@ def _should_retry_with_new_provider_number(phone_pool: PhonePool, result: dict) 
     return False
 
 
+def _resolve_phone_proxy(session, proxy, phone_slot) -> dict:
+    selected_proxy = proxy
+    if _is_rental_slot(phone_slot):
+        try:
+            from .phone_proxy import apply_proxy_to_session, phone_proxy_cfg, select_phone_proxy
+
+            proxy_cfg = phone_proxy_cfg()
+        except Exception:
+            apply_proxy_to_session = None
+            select_phone_proxy = None
+            proxy_cfg = {}
+        should_probe_proxy = session is not None and (
+            bool(proxy)
+            or any(
+                proxy_cfg.get(key)
+                for key in ("proxy", "proxy_template", "proxies", "proxy_api_url", "white_api_url", "api_url")
+            )
+        )
+        if should_probe_proxy and select_phone_proxy is not None:
+            country = phone_slot.primary_country() if hasattr(phone_slot, "primary_country") else phone_slot.country
+            try:
+                proxy_result = select_phone_proxy(
+                    proxy,
+                    country=country,
+                    provider=phone_slot.provider,
+                    country_cfg={"country": country},
+                )
+            except Exception as exc:
+                proxy_result = {"ok": False, "error": f"phone_proxy_select_failed:{exc}"}
+            if not proxy_result.get("ok"):
+                return {
+                    "ok": False,
+                    "error": "phone_proxy_unavailable",
+                    "message": proxy_result.get("error", "phone_proxy_unavailable"),
+                    "phone": phone_slot.phone,
+                }
+            selected_proxy = proxy_result.get("proxy") or ""
+            if apply_proxy_to_session is not None:
+                apply_proxy_to_session(session, selected_proxy)
+            if selected_proxy:
+                reg, ip = proxy_result.get("region", ""), proxy_result.get("ip", "")
+                _emit(_LOGGER, f"[*] Phone proxy ready: region={reg} ip={ip}")
+    return {"ok": True, "proxy": selected_proxy}
+
+
 def _complete_phone_verification_once_locked(
     session,
     did,
@@ -412,46 +481,10 @@ def _complete_phone_verification_once_locked(
     if sms_poll_interval:
         phone_slot.sms_poll_interval = sms_poll_interval
 
-    selected_proxy = proxy
-    if _is_rental_slot(phone_slot):
-        try:
-            from .phone_proxy import apply_proxy_to_session, phone_proxy_cfg, select_phone_proxy
-
-            proxy_cfg = phone_proxy_cfg()
-        except Exception:
-            apply_proxy_to_session = None
-            select_phone_proxy = None
-            proxy_cfg = {}
-        should_probe_proxy = session is not None and (
-            bool(proxy)
-            or any(
-                proxy_cfg.get(key)
-                for key in ("proxy", "proxy_template", "proxies", "proxy_api_url", "white_api_url", "api_url")
-            )
-        )
-        if should_probe_proxy and select_phone_proxy is not None:
-            try:
-                proxy_result = select_phone_proxy(
-                    proxy,
-                    country=phone_slot.country,
-                    provider=phone_slot.provider,
-                    country_cfg={"country": phone_slot.country},
-                )
-            except Exception as exc:
-                proxy_result = {"ok": False, "error": f"phone_proxy_select_failed:{exc}"}
-            if not proxy_result.get("ok"):
-                return {
-                    "ok": False,
-                    "error": "phone_proxy_unavailable",
-                    "message": proxy_result.get("error", "phone_proxy_unavailable"),
-                    "phone": phone_slot.phone,
-                }
-            selected_proxy = proxy_result.get("proxy") or ""
-            if apply_proxy_to_session is not None:
-                apply_proxy_to_session(session, selected_proxy)
-            if selected_proxy:
-                reg, ip = proxy_result.get("region", ""), proxy_result.get("ip", "")
-                _emit(_LOGGER, f"[*] Phone proxy ready: region={reg} ip={ip}")
+    proxy_selection = _resolve_phone_proxy(session, proxy, phone_slot)
+    if not proxy_selection.get("ok"):
+        return proxy_selection
+    selected_proxy = proxy_selection["proxy"]
 
     if _is_rental_slot(phone_slot) and not _prepare_provider_for_send(phone_slot):
         return {"ok": False, "error": f"{phone_slot.provider}_prepare_failed", "phone": phone_slot.phone}
@@ -571,6 +604,25 @@ def create_phone_pool(
         pool_size = max(1, _int_value(provider_cfg.get("pool_size"), 1))
         service = normalize_service(provider_cfg.get("service") or OPENAI_SERVICE_CODE)
         country = provider_cfg.get("country") or GHANA_COUNTRY_CODE
+        countries_cfg = provider_cfg.get("countries")
+        if isinstance(countries_cfg, str) and countries_cfg.strip():
+            countries_cfg = [part.strip() for part in countries_cfg.split(",") if part.strip()]
+        elif not isinstance(countries_cfg, (list, tuple)):
+            countries_cfg = []
+        if not countries_cfg and isinstance(country, (list, tuple)):
+            countries_cfg = [str(item).strip() for item in country if str(item).strip()]
+            country = countries_cfg[0] if countries_cfg else GHANA_COUNTRY_CODE
+        elif not countries_cfg and isinstance(country, str) and "," in country:
+            parsed = [part.strip() for part in country.split(",") if part.strip()]
+            if parsed:
+                countries_cfg = parsed
+                country = parsed[0]
+        country_max_prices = provider_cfg.get("country_max_prices")
+        country_max_prices = (
+            {str(k).strip(): str(v).strip() for k, v in country_max_prices.items() if str(v).strip()}
+            if isinstance(country_max_prices, dict)
+            else {}
+        )
         for index in range(pool_size):
             phones.append(
                 PhoneSlot(
@@ -592,6 +644,12 @@ def create_phone_pool(
                     send_retry_attempts=_int_value(provider_cfg.get("send_retry_attempts"), send_retries),
                     send_retry_delay_seconds=_int_value(provider_cfg.get("send_retry_delay_seconds"), send_retry_delay),
                     number_attempts=_int_value(provider_cfg.get("number_attempts"), number_attempts),
+                    countries=list(countries_cfg),
+                    country_max_prices=country_max_prices,
+                    api_timeout=_float_value(provider_cfg.get("api_timeout"), 15.0),
+                    acquire_max_attempts=max(1, _int_value(provider_cfg.get("acquire_max_attempts"), 10)),
+                    acquire_retry_delay_seconds=_float_value(provider_cfg.get("acquire_retry_delay_seconds"), -1.0),
+                    max_fraud_guard_attempts=max(0, _int_value(provider_cfg.get("max_fraud_guard_attempts"), 0)),
                 )
             )
 
