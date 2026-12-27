@@ -6,7 +6,7 @@ namespace SmsWorkbench.Dialogs
     /// layout is editable in XAML instead of 90 lines of `new Grid/ComboBox`.
     /// </summary>
     /// <remarks>
-    /// The default is CPA (<c>SelectedIndex="3"</c>) because that is what the code
+    /// The default is CPA (<c>SelectedIndex="2"</c>) because that is what the code
     /// dialog preselected; the first two entries stay because operators export
     /// mailbox lists and raw sessions more often than anything else.
     ///

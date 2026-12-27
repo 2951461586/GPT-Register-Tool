@@ -75,7 +75,7 @@ namespace SmsWorkbench.Services
             string outputPath = Path.Combine(outputDir, "emails-" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt");
             File.WriteAllLines(outputPath, emails, new UTF8Encoding(false));
             log("One-click plain-email export wrote " + emails.Count + " email(s): " + outputPath);
-            return Task.FromResult(new AccountExportRunOutcome(outputPath, emails.Count, 0, "emails"));
+            return Task.FromResult(new AccountExportRunOutcome(outputPath, emails.Count, skipped, "emails"));
         }
 
         public async Task<AccountExportRunOutcome> ExportJsonAsync(
