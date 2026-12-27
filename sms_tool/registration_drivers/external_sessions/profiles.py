@@ -18,6 +18,24 @@ def _driver_section(drivers: Mapping[str, Any], driver: str) -> Mapping[str, Any
     return fallback if isinstance(fallback, Mapping) else (value or {})
 
 
+def _store_driver_section(drivers: dict[str, Any], driver: str, driver_cfg: dict[str, Any]) -> None:
+    """Write back to ``drivers[driver]`` without stranding a legacy sibling section.
+
+    Previously ``_driver_section`` read settings from ``drivers.camoufox`` while
+    the injectors wrote only ``max_width`` into a brand-new ``drivers.camoucat``
+    block. The runtime then read ``camoucat`` (non-empty) and lost the rest of
+    ``camoufox``'s settings (``humanize`` / ``locale`` / ``user_data_dir``).
+    """
+    legacy_key = _LEGACY_DRIVER_KEYS.get(driver)
+    if legacy_key and isinstance(drivers.get(legacy_key), Mapping):
+        legacy = drivers.pop(legacy_key)
+        merged = dict(legacy)
+        merged.update(driver_cfg)
+        drivers[driver] = merged
+    else:
+        drivers[driver] = driver_cfg
+
+
 def _browser_profile_dir(driver: str, profile_id: str, config: Mapping[str, Any] | None = None) -> str:
     safe_id = "".join(c if c.isalnum() or c in "-._" else "_" for c in str(profile_id or ""))
     if not safe_id or safe_id in {".", ".."}:
@@ -55,7 +73,7 @@ def _inject_screen_size(
         changed = True
     if not changed:
         return config
-    drivers[driver] = driver_cfg
+    _store_driver_section(drivers, driver, driver_cfg)
     registration["drivers"] = drivers
     mutable["registration"] = registration
     return mutable
@@ -85,7 +103,7 @@ def _inject_browser_profile(
         driver_cfg["user_data_dir"] = _browser_profile_dir(driver, str(browser_identity["profile_id"]), config=mutable)
     else:
         return config
-    drivers[driver] = driver_cfg
+    _store_driver_section(drivers, driver, driver_cfg)
     registration["drivers"] = drivers
     mutable["registration"] = registration
     return mutable
