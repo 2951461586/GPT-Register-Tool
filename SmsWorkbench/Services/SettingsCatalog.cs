@@ -107,7 +107,6 @@ namespace SmsWorkbench.Services
                     Secret("phone_provider_api_key", "API Key", "phone_reuse.{provider}.api_key"),
                     Text("phone_provider_endpoint", Loc.T("API 地址（留空用内置默认）"), "phone_reuse.{provider}.endpoint"),
                     Text("phone_provider_country", Loc.T("默认国家ID/代码"), "phone_reuse.{provider}.country"),
-                    Text("phone_provider_service", Loc.T("接码项目服务码"), "phone_reuse.{provider}.service", "dr"),
                     Text("phone_provider_min_price", Loc.T("最低价格"), "phone_reuse.{provider}.min_price"),
                     Text("phone_provider_target_price", Loc.T("目标价格"), "phone_reuse.{provider}.target_price"),
                     Text("phone_provider_max_price", Loc.T("最高价格上限"), "phone_reuse.{provider}.max_price"),

@@ -30,9 +30,8 @@
                  Foreground="{DynamicResource TextSub}"/>
     </StackPanel>
 
-    <ComboBox x:Name="FormatBox" Grid.Row="1" SelectedIndex="3" Margin="0,0,0,16">
+    <ComboBox x:Name="FormatBox" Grid.Row="1" SelectedIndex="2" Margin="0,0,0,16">
       <ComboBoxItem Tag="txt" Content="{loc:Tr Key='TXT - 邮箱----密码----客户端ID----刷新令牌'}"/>
-      <ComboBoxItem Tag="emails" Content="{loc:Tr Key='纯邮箱 TXT - 一行一个邮箱（含 CFWorker）'}"/>
       <ComboBoxItem Tag="json" Content="{loc:Tr Key='原始 JSON - session/auth_session'}"/>
       <ComboBoxItem Tag="cpa" Content="CPA JSON"/>
       <ComboBoxItem Tag="sub2api" Content="Sub2API JSON"/>
@@ -41,6 +40,7 @@
       <ComboBoxItem Tag="codex" Content="Codex auth.json"/>
       <ComboBoxItem Tag="axonhub" Content="AxonHub JSON"/>
       <ComboBoxItem Tag="codexmanager" Content="Codex-Manager JSON"/>
+      <ComboBoxItem Tag="emails" Content="{loc:Tr Key='纯邮箱 TXT - 一行一个邮箱（含 CFWorker）'}"/>
     </ComboBox>
 
     <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">

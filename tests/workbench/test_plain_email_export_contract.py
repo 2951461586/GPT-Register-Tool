@@ -23,7 +23,6 @@ def test_settings_catalog_exposes_phone_country_and_price_fields():
     cs = (ROOT / "SmsWorkbench/Services/SettingsCatalog.cs").read_text(encoding="utf-8")
     for key in (
         "phone_provider_country",
-        "phone_provider_service",
         "phone_provider_min_price",
         "phone_provider_target_price",
         "phone_provider_max_price",

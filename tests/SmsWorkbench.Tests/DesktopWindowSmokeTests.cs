@@ -885,7 +885,7 @@ public sealed class DesktopWindowSmokeTests
         Assert.Equal(2, box.SelectedIndex);
         string?[] tags = box.Items.Cast<ComboBoxItem>().Select(item => item.Tag as string).ToArray();
         Assert.Equal(
-            new[] { "txt", "json", "cpa", "sub2api", "cockpit", "9router", "codex", "axonhub", "codexmanager" },
+            new[] { "txt", "json", "cpa", "sub2api", "cockpit", "9router", "codex", "axonhub", "codexmanager", "emails" },
             tags);
         Assert.Equal("CPA JSON", ((ComboBoxItem)box.Items[2]!).Content);
         TextBlock description = FindVisualChildren<TextBlock>(dialog)

@@ -631,7 +631,6 @@ namespace SmsWorkbench.Localization
             ["选中记录里没有可导出的邮箱地址。"] = "No email addresses were found in the selected rows.",
             ["一行一个邮箱地址；CFWorker、无密码或未取号的邮箱记录也可导出"] = "One email address per line; CFWorker, passwordless, and OTP-only records can be exported",
             ["默认国家ID/代码"] = "Default country ID/code",
-            ["接码项目服务码"] = "SMS service code",
             ["最低价格"] = "Minimum price",
             ["目标价格"] = "Target price",
             ["最高价格上限"] = "Maximum price cap",
