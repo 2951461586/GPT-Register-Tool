@@ -27,6 +27,23 @@ namespace SmsWorkbench.Tests
         }
 
         [Fact]
+        public void PlainEmails_IncludesCfworkerAndPasswordlessRowsAndDeduplicatesIgnoringCase()
+        {
+            var rows = new[]
+            {
+                Row("cf@example.com", status: "CFWorker"),
+                Row("  CF@example.com  ", status: "CFWorker"),
+                Row("no-pw@example.com", status: "无密码"),
+                Row("   "),
+                Row("normal@example.com"),
+            };
+
+            Assert.Equal(
+                new[] { "cf@example.com", "no-pw@example.com", "normal@example.com" },
+                ExportViewModel.PlainEmails(rows));
+        }
+
+        [Fact]
         public void CandidateRows_FallsBackToTheFilteredRowsThenTheWholePool()
         {
             var (pool, export) = Create(Row("a@x.com"), Row("b@x.com"), Row("c@x.com"));
