@@ -161,6 +161,35 @@ def test_password_set_after_fallback_skipped_when_not_applicable():
             fn.assert_not_called()
 
 
+def test_finalize_updates_runtime_password_without_checkpoint_upsert():
+    from sms_tool.registration.finalize import finalize
+
+    state = _state(password_fallback_after_otp=True, success=True, existing_account=False)
+    w = _workflow(state)
+    w.proxy_metadata = {}
+    w.r._retain_registration_checkpoint = Mock(return_value=False)
+    w.machine.snapshot = Mock(return_value={})
+    w._persist_checkpoint = Mock()
+    w.post_process_result = None
+    w.persistence.upsert_account = Mock(return_value=True)
+    with (
+        patch("sms_tool.accounts.password_set.set_account_password_one", return_value={"ok": True, "mode": "reset"}),
+        patch("sms_tool.registration.finalize.current_auth_fingerprint", return_value={}),
+        patch("sms_tool.registration.finalize._token_telemetry") as telemetry,
+        patch("sms_tool.accounts.account_identity.create_registration_identity", return_value={}),
+        patch("sms_tool.accounts.account_identity.complete_registration_identity", return_value={}),
+        patch("sms_tool.registration.finalize.collect_codex_oauth_tokens", return_value={}),
+    ):
+        telemetry.access_token_telemetry.return_value = {}
+        w.persistence.update_account_password = Mock(return_value=True)
+        result = finalize(w)
+
+    assert state.password == "StrongPass123!"
+    assert state.password_unknown is False
+    assert result["password"] == "StrongPass123!"
+    w.persistence.upsert_account.assert_not_called()
+
+
 def test_schema_validates_password_step_otp_fallback_boolean():
     base_chatgpt = {"auth_base_url": "https://auth.openai.com", "chat_base_url": "https://chatgpt.com"}
     with pytest.raises(ConfigError, match="registration.password_step_otp_fallback must be a boolean"):

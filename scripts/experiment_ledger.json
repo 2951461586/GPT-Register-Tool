@@ -31,251 +31,158 @@
   ],
   "toggles": {
     "sentinel_password_bundle": {
-      "kind": "ab",
-      "id": "P1-3",
-      "default": false,
-      "status": "concluded",
-      "verdict": "inconclusive",
+      "kind": "ab", "id": "P1-3", "default": false, "status": "concluded", "verdict": "inconclusive",
       "keep": {
         "reason": "passwordless is the default production lane (100% pass rate in 2026-12 batches); kept default=false for password-lane isolation tests"
       },
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "prime_create_account_password": {
-      "kind": "ab",
-      "id": "P1-4",
-      "default": false,
-      "status": "concluded",
-      "verdict": "inconclusive",
+      "kind": "ab", "id": "P1-4", "default": false, "status": "concluded", "verdict": "inconclusive",
       "keep": {
         "reason": "password-lane prime toggle; default passwordless lane does not visit /create-account/password, kept default=false for registration.reference_lane"
       },
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "signup_continue_screen_hint": {
-      "kind": "ab",
-      "id": "P1-5",
-      "default": false,
-      "status": "concluded",
-      "verdict": "inconclusive",
+      "kind": "ab", "id": "P1-5", "default": false, "status": "concluded", "verdict": "inconclusive",
       "keep": {
         "reason": "password-lane authorize/continue screen_hint toggle; superseded on default passwordless lane, kept default=false for reproducible arm tests"
       },
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "prime_about_you_page": {
-      "kind": "ab",
-      "id": "P1-6",
-      "default": false,
-      "status": "concluded",
-      "verdict": "inconclusive",
+      "kind": "ab", "id": "P1-6", "default": false, "status": "concluded", "verdict": "inconclusive",
       "keep": {
         "reason": "default passwordless batches achieve 100% create_account HTTP 200 without an extra /about-you GET round-trip; kept default=false as an opt-in diagnostic arm"
       },
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "create_account_disallowed_backoff": {
-      "kind": "ab",
-      "id": "P1-7",
-      "default": false,
-      "status": "concluded",
-      "verdict": "inconclusive",
+      "kind": "ab", "id": "P1-7", "default": false, "status": "concluded", "verdict": "inconclusive",
       "keep": {
         "reason": "kept default=false as an opt-in recovery arm for registration_disallowed spikes without adding [8,20,45]s latency to healthy batches"
       },
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "signup_email_verification_continue_hint": {
-      "kind": "ab",
-      "id": "P1-8",
-      "default": false,
-      "status": "concluded",
-      "verdict": "inconclusive",
+      "kind": "ab", "id": "P1-8", "default": false, "status": "concluded", "verdict": "inconclusive",
       "keep": {
         "reason": "password-lane /email-verification arm-override toggle; superseded by default passwordless lane, kept default=false for password-lane diagnostics"
       },
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "edge_challenge_rotate_exit": {
-      "kind": "ab",
-      "id": "P0-2b",
-      "default": false,
-      "status": "open",
+      "kind": "ab", "id": "P0-2b", "default": false, "status": "open",
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "prime_navigation_headers": {
-      "kind": "ab",
-      "id": "P1-9",
-      "default": false,
-      "status": "concluded",
-      "verdict": "inconclusive",
+      "kind": "ab", "id": "P1-9", "default": false, "status": "concluded", "verdict": "inconclusive",
       "keep": {
         "reason": "password-lane navigation header toggle; kept default=false as part of the registration.reference_lane password preset"
       },
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "signin_screen_hint_login_or_signup": {
-      "kind": "ab",
-      "id": "P1-10",
-      "default": false,
-      "status": "concluded",
-      "verdict": "rejected",
+      "kind": "ab", "id": "P1-10", "default": false, "status": "concluded", "verdict": "rejected",
       "keep": {
         "reason": "2026-10-08 online verdict: POST /api/oauth/oauth2/auth with screen_hint=login_or_signup returns HTTP 400 Invalid screen_hint; kept default=false for reproducible negative-arm audit"
       },
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "signin_prompt_login": {
-      "kind": "ab",
-      "id": "P1-11",
-      "default": false,
-      "status": "concluded",
-      "verdict": "rejected",
+      "kind": "ab", "id": "P1-11", "default": false, "status": "concluded", "verdict": "rejected",
       "keep": {
         "reason": "2026-10-08 online verdict: adding prompt=login to POST /api/oauth/oauth2/auth still redirects straight to /log-in/password without advancing past password stage; default stays false"
       },
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "signin_locale_ja_jp": {
-      "kind": "ab",
-      "id": "P1-12",
-      "default": false,
-      "status": "concluded",
-      "verdict": "rejected",
+      "kind": "ab", "id": "P1-12", "default": false, "status": "concluded", "verdict": "rejected",
       "keep": {
         "reason": "2026-10-08 online verdict: sending locale=ja-JP on POST /api/oauth/oauth2/auth still lands on /log-in/password and does not alter auth routing; default stays false"
       },
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "turb_signin_authorize_context": {
-      "kind": "ab",
-      "id": "P1-13",
-      "default": false,
-      "status": "concluded",
-      "verdict": "inconclusive",
+      "kind": "ab", "id": "P1-13", "default": false, "status": "concluded", "verdict": "inconclusive",
       "keep": {
         "reason": "password-lane turb query-context preset; kept default=false as part of registration.reference_lane"
       },
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "prime_password_page_fatal": {
-      "kind": "ab",
-      "id": "P1-14",
-      "default": false,
-      "status": "concluded",
-      "verdict": "inconclusive",
+      "kind": "ab", "id": "P1-14", "default": false, "status": "concluded", "verdict": "inconclusive",
       "keep": {
         "reason": "password-lane fatal prime assertion; kept default=false as part of registration.reference_lane"
       },
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "otp_navigation_headers": {
-      "kind": "ab",
-      "id": "P1-15",
-      "default": false,
-      "status": "concluded",
-      "verdict": "inconclusive",
+      "kind": "ab", "id": "P1-15", "default": false, "status": "concluded", "verdict": "inconclusive",
       "keep": {
         "reason": "default passwordless lane sends via POST passwordless/send-otp where this password-lane GET header toggle does not execute; kept default=false as part of the registration.reference_lane password preset"
       },
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "otp_validate_sentinel": {
-      "kind": "ab",
-      "id": "P1-16",
-      "default": false,
-      "status": "concluded",
-      "verdict": "inconclusive",
+      "kind": "ab", "id": "P1-16", "default": false, "status": "concluded", "verdict": "inconclusive",
       "keep": {
         "reason": "default passwordless batches achieve full OTP validate acceptance without Sentinel headers (saving one /sentinel/req round-trip vs 69/70 with true in 2026-10-31 runs); kept default=false for registration.reference_lane"
       },
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "otp_external_url_branch": {
-      "kind": "ab",
-      "id": "P1-17",
-      "default": false,
-      "status": "concluded",
-      "verdict": "inconclusive",
+      "kind": "ab", "id": "P1-17", "default": false, "status": "concluded", "verdict": "inconclusive",
       "keep": {
         "reason": "defensive callback-landing short-circuit for reference_lane; kept default=false on default passwordless stack"
       },
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "device_identity_seeded_by_email": {
-      "kind": "ab",
-      "id": "P2-1",
-      "default": false,
-      "status": "concluded",
-      "verdict": "inconclusive",
+      "kind": "ab", "id": "P2-1", "default": false, "status": "concluded", "verdict": "inconclusive",
       "keep": {
         "reason": "checkpoint-persisted random oai-did achieves 100% passwordless completion without deterministic email-hash correlation; kept default=false for reference_lane parity"
       },
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "lightweight_chatgpt_prime": {
-      "kind": "ab",
-      "id": "P1-19",
-      "default": false,
-      "status": "open",
+      "kind": "ab", "id": "P1-19", "default": false, "status": "open",
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "passwordless_explicit_send_otp": {
-      "kind": "ab",
-      "id": "P3-1",
-      "default": true,
-      "status": "concluded",
-      "verdict": "adopted",
+      "kind": "ab", "id": "P3-1", "default": true, "status": "concluded", "verdict": "adopted",
       "keep": {
         "reason": "kept as an explicit false arm: the runbook requires A/B baselines to write it out, and the default flipped to true on 2026-10-11 after the HAR showed the verification page sends this POST itself"
       },
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "otp_validate_email_otp_validate_flow": {
-      "kind": "ab",
-      "id": "P1-18",
-      "default": false,
-      "status": "retired",
-      "verdict": "inconclusive",
+      "kind": "ab", "id": "P1-18", "default": false, "status": "retired", "verdict": "inconclusive",
       "note": "retired from runtime after 2026-10-31 powered A/B (29/30 vs 30/30 at 30 per arm, delta 0.0333 < 0.05): endpoint does not enforce flow name",
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "existing_login_continue_on_verified_page": {
-      "kind": "feature",
-      "default": true,
-      "status": "concluded",
-      "verdict": "adopted",
+      "kind": "feature", "default": true, "status": "concluded", "verdict": "adopted",
       "keep": {
         "reason": "the POST is what the server expects on the OTP page; the switch exists so a regression can be backed out without a code revert"
       },
       "doc": "docs/current/protocol-registration.md"
     },
     "obtain_refresh_token": {
-      "kind": "feature",
-      "default": false,
-      "status": "open",
-      "expires": "2027-01-31",
+      "kind": "feature", "default": false, "status": "open", "expires": "2027-01-31",
       "doc": "docs/current/protocol-registration.md"
     },
     "protocol_proxy_pool_bridge": {
-      "kind": "feature",
-      "default": false,
-      "status": "open",
-      "expires": "2027-01-31",
+      "kind": "feature", "default": false, "status": "open", "expires": "2027-01-31",
       "doc": "docs/current/protocol-registration.md"
     },
     "reference_lane": {
-      "kind": "feature",
-      "default": false,
-      "status": "open",
-      "expires": "2027-01-31",
+      "kind": "feature", "default": false, "status": "open", "expires": "2027-01-31",
       "doc": "docs/current/registration-ab-runbook.md"
     },
     "password_step_otp_fallback": {
-      "kind": "feature",
-      "default": false,
-      "status": "open",
-      "expires": "2027-01-31",
+      "kind": "feature", "default": false, "status": "open", "expires": "2027-01-31",
       "doc": "docs/current/protocol-registration.md"
     }
   }

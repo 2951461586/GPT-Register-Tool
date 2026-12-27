@@ -380,18 +380,6 @@ def finalize(workflow: RegistrationWorkflow) -> dict[str, Any]:
             ),
         },
     )
-    if resolved_password and s.access_token:
-        # Persist the password into SQLite/session JSON before the command layer
-        # builds session_data from the DB (commands/registration_persist.py).
-        try:
-            payload = dict(
-                registration_checkpoint.build_checkpoint_payload(s, lambda: workflow.r._mailbox_snapshot(s.mailbox))
-            )
-            payload["password"] = resolved_password
-            payload["password_unknown"] = False
-            workflow.persistence.upsert_account(payload, runtime_config=workflow.config)
-        except (OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
-            _emit(_LOGGER, "  [Password] fallback password persistence warning: %s", describe_exception(exc))
     if workflow.post_process_result is not None:
         result = workflow.post_process_result(result)
     if s.success and s.existing_account:
