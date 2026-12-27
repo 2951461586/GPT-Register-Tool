@@ -34,6 +34,7 @@
     "otp_validate_sentinel",
     "password_charset",
     "password_random_length",
+    "password_step_otp_fallback",
     "password_suffix",
     "passwordless_explicit_send_otp",
     "post_registration_dwell_seconds_range",

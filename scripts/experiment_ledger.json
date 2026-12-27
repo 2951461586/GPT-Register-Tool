@@ -180,6 +180,10 @@
     "reference_lane": {
       "kind": "feature", "default": false, "status": "open", "expires": "2027-01-31",
       "doc": "docs/current/registration-ab-runbook.md"
+    },
+    "password_step_otp_fallback": {
+      "kind": "feature", "default": false, "status": "open", "expires": "2027-01-31",
+      "doc": "docs/current/protocol-registration.md"
     }
   }
 }

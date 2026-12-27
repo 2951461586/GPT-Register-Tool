@@ -224,7 +224,8 @@
       "max_uses_per_process": 10,
       "recycle_on_error": true,
       "max_total_rss_mb": 0
-    }
+    },
+    "password_step_otp_fallback": false
   },
   "email_registration": {
     "registration_mode": "passwordless",

@@ -504,6 +504,17 @@ failures stuck on `pending=true`. That is below the pre-registered 30 per arm, s
 the harness still reads `underpowered`; the flip is an operating decision, not a
 finished A/B. `false` restores the legacy assumed pre-send and is the baseline arm.
 
+`registration.password_step_otp_fallback` (default `false`) opts into recovering a
+password-lane `user/register` failure that answers HTTP 400 `invalid_auth_step` while the
+transaction URL is already on `/email-verification`. By default that shape still aborts as
+`password_step_unconfirmed:invalid_auth_step` without burning an email OTP (the 2026-09-16
+contract). When enabled, the workflow switches to the passwordless OTP lane, sends a fresh
+code via `/api/accounts/passwordless/send-otp`, and after `create_account` and a successful
+AT probe calls the password-set flow (`password/reset` with fallback to `password/add`) to
+attach `s.password` (or a generated strong password) to the account. If password setting
+fails, `password` stays empty in the result and `registration_warning` records
+`password_set_after_fallback_failed:<error>` instead of reporting an unusable password.
+
 `registration.passwordless_explicit_send_otp` (default `true`) makes the
 passwordless lane POST `/api/accounts/passwordless/send-otp` the way the
 verification page does in the browser HAR: empty body, no `Content-Type`, a fresh
