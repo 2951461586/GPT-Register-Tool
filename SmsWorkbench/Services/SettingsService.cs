@@ -685,11 +685,25 @@ namespace SmsWorkbench.Services
         // silently reset to defaults.
         private static void MigrateLegacyCamoucatKeys(JsonObject root)
         {
+            if (string.Equals(Text(root, "registration.driver"), "camoufox", StringComparison.OrdinalIgnoreCase))
+                SetPath(root, "registration.driver", "camoucat");
             if (GetPath(root, "registration.drivers") is JsonObject drivers
-                && drivers["camoufox"] is JsonNode legacy)
+                && drivers["camoufox"] is JsonObject legacy)
             {
-                if (drivers["camoucat"] is null)
-                    drivers["camoucat"] = legacy.DeepClone();
+                if (drivers["camoucat"] is not JsonObject current)
+                {
+                    current = new JsonObject();
+                    drivers["camoucat"] = current;
+                }
+                // Merge field-by-field: a partial `drivers.camoucat` block (e.g. just
+                // `max_width` from Settings) used to cause the entire legacy
+                // `drivers.camoufox` block to be deleted on Save, silently losing
+                // humanize / locale / user_data_dir settings.
+                foreach (KeyValuePair<string, JsonNode?> entry in legacy.ToList())
+                {
+                    if (!current.ContainsKey(entry.Key))
+                        current[entry.Key] = entry.Value?.DeepClone();
+                }
                 drivers.Remove("camoufox");
             }
             if (string.Equals(Text(root, "paypal_browser.browser_engine"), "camoufox", StringComparison.OrdinalIgnoreCase))

@@ -183,6 +183,40 @@ public sealed class SettingsServiceTests
     }
 
     [Fact]
+    public void LegacyCamoufoxKeysMergePerFieldWhenCamoucatSectionAlreadyExists()
+    {
+        using var fixture = new TemporaryDirectory();
+        string configPath = Path.Combine(fixture.Path, "config.json");
+        File.WriteAllText(configPath, """
+            {
+              "registration": {
+                "driver": "camoufox",
+                "drivers": {
+                  "camoufox": { "humanize": false, "max_width": 1366, "locale": "en-GB" },
+                  "camoucat": { "max_width": 1440 }
+                }
+              }
+            }
+            """, new UTF8Encoding(false));
+        var service = new SettingsService(new TestApplicationPaths(fixture.Path));
+
+        IReadOnlyList<SettingsCategoryViewModel> categories = service.Load();
+        Assert.Equal("camoucat", Field(categories, "registration_driver").Value);
+        Assert.False(Field(categories, "camoucat_humanize").BooleanValue);
+        Assert.Equal("1440", Field(categories, "camoucat_max_width").Value);
+
+        SettingsSaveResult result = service.Save(categories);
+        Assert.True(result.Ok, result.Error);
+        JsonObject root = ConfigTestHelpers.ReadMergedConfig(fixture.Path);
+        JsonObject camoucat = root["registration"]!["drivers"]!["camoucat"]!.AsObject();
+        Assert.Equal(1440, camoucat["max_width"]!.GetValue<int>());
+        Assert.False(camoucat["humanize"]!.GetValue<bool>());
+        Assert.Equal("en-GB", camoucat["locale"]!.GetValue<string>());
+        Assert.Null(root["registration"]!["drivers"]!["camoufox"]);
+        Assert.Equal("camoucat", root["registration"]!["driver"]!.GetValue<string>());
+    }
+
+    [Fact]
     public void LoadUsesSmailrEnvironmentKeyWhenConfigValueIsEmpty()
     {
         using var fixture = new TemporaryDirectory();
