@@ -58,6 +58,26 @@ namespace SmsWorkbench.Services
             return new AccountExportRunOutcome(outputPath, lines.Count, skipped, "txt");
         }
 
+        public Task<AccountExportRunOutcome> ExportPlainEmailsAsync(
+            IReadOnlyList<PoolRow> rows,
+            string rootDir,
+            Action<string> log)
+        {
+            List<string> emails = ViewModels.ExportViewModel.PlainEmails(rows);
+            int skipped = Math.Max(0, rows.Count - emails.Count);
+            if (emails.Count == 0)
+            {
+                return Task.FromResult(new AccountExportRunOutcome(null, 0, skipped, "emails"));
+            }
+
+            string outputDir = Path.Combine(rootDir, "runtime", "account_emails");
+            Directory.CreateDirectory(outputDir);
+            string outputPath = Path.Combine(outputDir, "emails-" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt");
+            File.WriteAllLines(outputPath, emails, new UTF8Encoding(false));
+            log("One-click plain-email export wrote " + emails.Count + " email(s): " + outputPath);
+            return Task.FromResult(new AccountExportRunOutcome(outputPath, emails.Count, skipped, "emails"));
+        }
+
         public async Task<AccountExportRunOutcome> ExportJsonAsync(
             AccountExportAssembler accountExport,
             IReadOnlyList<PoolRow> rows,

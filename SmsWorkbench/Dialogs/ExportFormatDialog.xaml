@@ -40,6 +40,7 @@
       <ComboBoxItem Tag="codex" Content="Codex auth.json"/>
       <ComboBoxItem Tag="axonhub" Content="AxonHub JSON"/>
       <ComboBoxItem Tag="codexmanager" Content="Codex-Manager JSON"/>
+      <ComboBoxItem Tag="emails" Content="{loc:Tr Key='纯邮箱 TXT - 一行一个邮箱（含 CFWorker）'}"/>
     </ComboBox>
 
     <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">

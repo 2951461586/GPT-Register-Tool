@@ -60,6 +60,17 @@ namespace SmsWorkbench.ViewModels
             return Loc.DisplayContains(status, "待支付") || Loc.DisplayContains(status, "PM已创建");
         }
 
+        /// <summary>
+        /// Distinct non-blank identifiers (email addresses) from the candidate rows.
+        /// Unlike TXT four-segment export, does not filter out CFWorker or passwordless rows.
+        /// </summary>
+        public static List<string> PlainEmails(IEnumerable<PoolRow> rows) =>
+            rows.Where(r => !string.IsNullOrWhiteSpace(r.Identifier))
+                .Select(r => r.Identifier.Trim())
+                .GroupBy(email => email, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.First())
+                .ToList();
+
         public static string FormatLabel(string format)
         {
             string value = (format ?? "").Trim().ToLowerInvariant();
@@ -71,6 +82,7 @@ namespace SmsWorkbench.ViewModels
             if (value == "codexmanager") return "Codex-Manager JSON";
             if (value == "json") return Loc.T("原始 JSON");
             if (value == "txt") return "TXT";
+            if (value == "emails") return Loc.T("纯邮箱 TXT");
             return "CPA JSON";
         }
 
@@ -83,6 +95,7 @@ namespace SmsWorkbench.ViewModels
             if (value == "codex") return Loc.T("由 session/converter.py 生成的 Codex auth.json 结构");
             if (value == "axonhub") return Loc.T("由 session/converter.py 生成的 AxonHub 结构；缺少 RT 时会写入占位提示");
             if (value == "codexmanager") return Loc.T("由 session/converter.py 生成的 Codex-Manager 结构");
+            if (value == "emails") return Loc.T("一行一个邮箱地址；CFWorker、无密码或未取号的邮箱记录也可导出");
             return Loc.T("由 session/converter.py 生成的 CPA JSON；缺少 id_token 时会合成兼容字段");
         }
 

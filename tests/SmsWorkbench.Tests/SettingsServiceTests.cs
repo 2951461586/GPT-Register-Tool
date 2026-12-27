@@ -109,6 +109,37 @@ public sealed class SettingsServiceTests
     }
 
     [Fact]
+    public void PhoneCountryAndPriceFieldsLoadAndSaveUnderSelectedProvider()
+    {
+        using var fixture = new TemporaryDirectory();
+        string configPath = Path.Combine(fixture.Path, "config.json");
+        File.WriteAllText(configPath, """
+            {
+              "phone_reuse": {
+                "source": "smsbower",
+                "smsbower": { "country": "4", "max_price": "0.09" }
+              }
+            }
+            """, new UTF8Encoding(false));
+        var service = new SettingsService(new TestApplicationPaths(fixture.Path));
+
+        IReadOnlyList<SettingsCategoryViewModel> categories = service.Load();
+        Assert.Equal("4", Field(categories, "phone_provider_country").Value);
+        Assert.Equal("0.09", Field(categories, "phone_provider_max_price").Value);
+
+        Field(categories, "phone_provider_country").Value = "philippines";
+        Field(categories, "phone_provider_max_price").Value = "0.06";
+        Field(categories, "phone_provider_target_price").Value = "0.05";
+        SettingsSaveResult result = service.Save(categories);
+
+        Assert.True(result.Ok, result.Error);
+        JsonObject root = ConfigTestHelpers.ReadMergedConfig(fixture.Path);
+        Assert.Equal("philippines", root["phone_reuse"]!["smsbower"]!["country"]!.GetValue<string>());
+        Assert.Equal("0.06", root["phone_reuse"]!["smsbower"]!["max_price"]!.GetValue<string>());
+        Assert.Equal("0.05", root["phone_reuse"]!["smsbower"]!["target_price"]!.GetValue<string>());
+    }
+
+    [Fact]
     public void BrowserDriverSettingsLoadAndSaveRoundTrip()
     {
         using var fixture = new TemporaryDirectory();

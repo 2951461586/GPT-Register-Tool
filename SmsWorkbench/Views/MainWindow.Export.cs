@@ -34,9 +34,9 @@ namespace SmsWorkbench.Views
             if (format.Length == 0) return;
 
             var rows = Export.CandidateRows(SelectedRowsOrCurrent());
-            if (format.Equals("txt", StringComparison.OrdinalIgnoreCase))
+            if (format.Equals("txt", StringComparison.OrdinalIgnoreCase) || format.Equals("emails", StringComparison.OrdinalIgnoreCase))
             {
-                await ExportAccountsTxtAsync(rows).ConfigureAwait(true);
+                await ExportAccountsTxtAsync(rows, format).ConfigureAwait(true);
                 return;
             }
             if (format.Equals("json", StringComparison.OrdinalIgnoreCase))
@@ -47,17 +47,18 @@ namespace SmsWorkbench.Views
             await ExportAccountsConvertedJsonAsync(rows, format, _lifetimeCts.Token).ConfigureAwait(true);
         }
 
-        private async Task ExportAccountsTxtAsync(List<PoolRow> rows)
+        private async Task ExportAccountsTxtAsync(List<PoolRow> rows, string format = "txt")
         {
-            AccountExportRunOutcome outcome = await accountExportCoordinator
-                .ExportTxtAsync(accountExport, rows, rootDir, Log)
-                .ConfigureAwait(true);
+            bool plain = format.Equals("emails", StringComparison.OrdinalIgnoreCase);
+            AccountExportRunOutcome outcome = plain
+                ? await accountExportCoordinator.ExportPlainEmailsAsync(rows, rootDir, Log).ConfigureAwait(true)
+                : await accountExportCoordinator.ExportTxtAsync(accountExport, rows, rootDir, Log).ConfigureAwait(true);
             if (outcome.OutputPath is null)
             {
-                ShowThemedInfoDialog(Loc.T("一键导出"), Loc.T("没有找到可导出的账号记录。仅支持包含邮箱、密码、客户端ID、刷新令牌的邮箱记录；CFWorker 或缺少密码/刷新令牌的记录会被跳过。"));
+                ShowThemedInfoDialog(Loc.T("一键导出"), plain ? Loc.T("选中记录里没有可导出的邮箱地址。") : Loc.T("没有找到可导出的账号记录。仅支持包含邮箱、密码、客户端ID、刷新令牌的邮箱记录；CFWorker 或缺少密码/刷新令牌的记录会被跳过。"));
                 return;
             }
-            exportDialogs.ShowExportComplete(this, outcome.OutputPath, outcome.ExportedCount, outcome.SkippedCount, Loc.T("TXT"), Loc.T("账号----密码----客户端ID----刷新令牌"));
+            exportDialogs.ShowExportComplete(this, outcome.OutputPath, outcome.ExportedCount, outcome.SkippedCount, plain ? ExportViewModel.FormatLabel("emails") : Loc.T("TXT"), plain ? ExportViewModel.FormatDescription("emails") : Loc.T("TXT - 邮箱----密码----客户端ID----刷新令牌"));
         }
 
         private async Task ExportAccountsJsonAsync(List<PoolRow> rows, CancellationToken ct = default)
