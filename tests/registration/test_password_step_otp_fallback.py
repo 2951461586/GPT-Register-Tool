@@ -1,6 +1,7 @@
 """Opt-in recovery for `invalid_auth_step` on `/email-verification` + post-AT password set."""
 
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
@@ -34,7 +35,7 @@ def _state(**over):
 
 
 def _workflow(state, config=None):
-    w = object.__new__(RegistrationEmailWorkflow)
+    w: Any = object.__new__(RegistrationEmailWorkflow)
     w.config = {"registration": config or {}}
     w.runtime = state
     w.persistence = SimpleNamespace(upsert_account=Mock(return_value=True), clear_checkpoint=Mock())
