@@ -35,6 +35,7 @@ from .. import external_sessions
 from ..base import DRIVERS, BrowserRegistrationError, driver_capabilities, normalize_registration_driver
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import urlsplit
 
 _GOTO_FAIL_FAST_MARKERS = (
     "err_tunnel_connection_failed",
@@ -614,6 +615,33 @@ def _wait_and_validate_user_register_state(
     return state
 
 
+def _wait_for_post_password_state(
+    page: Any,
+    *,
+    browser: Any,
+    timeout: int,
+    config: Mapping[str, Any],
+) -> str:
+    """Wait until the password SPA routes away from the password form.
+
+    The form stays mounted for a moment after submit, so a single state probe
+    answers "password" and the caller then skips the OTP poll entirely (the
+    password is accepted server-side, the code is never typed).
+    """
+    deadline = time.monotonic() + max(5, min(int(timeout or 15), 30))
+    state = "password"
+    while time.monotonic() < deadline:
+        page = getattr(browser, "page", None) or page
+        state = _wait_and_validate_user_register_state(page, browser=browser, timeout=timeout, config=config)
+        if state != "password":
+            return state
+        try:
+            page.wait_for_timeout(600)
+        except (PlaywrightError, RuntimeError, OSError, ValueError, TypeError):
+            time.sleep(0.6)
+    return state
+
+
 def _advance_to_otp_or_post_password_state(
     page: Any,
     *,
@@ -624,14 +652,24 @@ def _advance_to_otp_or_post_password_state(
     config: Mapping[str, Any],
 ) -> bool:
     machine.transition(RegistrationState.USER_REGISTER)
+    prefer_password = form_steps._prefer_password_signup_mode(config)
     state = _wait_and_validate_user_register_state(page, browser=browser, timeout=timeout, config=config)
+    if prefer_password and state == "otp":
+        if form_steps._try_enter_signup_password_page(
+            page, timeout_ms=min(20_000, max(5_000, int(timeout or 15) * 1_000))
+        ):
+            page = getattr(browser, "page", None) or page
+            state = _wait_and_validate_user_register_state(page, browser=browser, timeout=timeout, config=config)
     if state == "password":
         password_used = form_steps._fill_password_if_present(page, password or "", config=config)
     else:
         password_used = False
+    if prefer_password and not password_used:
+        cur_path = urlsplit(str(getattr(page, "url", "") or "")).path or "/"
+        raise BrowserRegistrationError("browser_password_step_unavailable", f"state={state} path={cur_path}")
     machine.transition(RegistrationState.EMAIL_OTP_SEND)
     if password_used:
-        _wait_and_validate_user_register_state(page, browser=browser, timeout=timeout, config=config)
+        _wait_for_post_password_state(page, browser=browser, timeout=timeout, config=config)
     return password_used
 
 
@@ -1729,6 +1767,8 @@ def _enroll_and_refresh_post_totp(
     if success:
         page = getattr(browser, "page", None) or page
         chatgpt_bootstrap.run_authenticated_bootstrap(page, access_token, device_id=device_id, config=config)
+        if enroll_2fa:
+            session._post_registration_dwell(config)
     return access_token, auth_body, cookie_header, warning, twofa_result, totp_secret
 
 

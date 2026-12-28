@@ -741,6 +741,7 @@ def test_enroll_and_refresh_skips_cold_relogin_when_at1_still_active():
         patch.object(orchestrator, "_pre_totp_token_still_active", return_value=True),
         patch.object(orchestrator, "_apply_post_totp_token_refresh") as apply,
         patch.object(orchestrator.chatgpt_bootstrap, "run_authenticated_bootstrap") as boot,
+        patch.object(orchestrator.session, "_post_registration_dwell") as dwell,
     ):
         out = orchestrator._enroll_and_refresh_post_totp(
             page=page,
@@ -770,3 +771,4 @@ def test_enroll_and_refresh_skips_cold_relogin_when_at1_still_active():
     assert out[4]["ok"] is True and out[5] == "SECRET"
     apply.assert_not_called()
     boot.assert_called_once()
+    dwell.assert_called_once_with({})

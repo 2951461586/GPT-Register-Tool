@@ -829,11 +829,18 @@ def _response_request_id(data: Any, resp: Any) -> str:
 
 
 def _b302_user_agent(driver_config: Mapping[str, Any], fingerprint: Mapping[str, Any]) -> str | None:
-    """Return the UA override to send (Chrome 152 by default; None for native kernel UA)."""
-    raw_ua = str(driver_config.get("user_agent") or fingerprint.get("userAgent") or "").strip()
-    if raw_ua.lower() in {"native", "kernel", "default"}:
+    """Return the UA override to send (None/native by default to avoid Chromium 159 Accept/SharedWorker version inversion; pass BROWSER302_USER_AGENT=chrome152 to force 152)."""
+    raw_ua = str(
+        os.environ.get("BROWSER302_USER_AGENT")
+        or driver_config.get("user_agent")
+        or fingerprint.get("userAgent")
+        or "native"
+    ).strip()
+    if raw_ua.lower() in {"native", "kernel", "default", ""}:
         return None
-    return raw_ua or _B302_DEFAULT_CHROME152_UA
+    if raw_ua.lower() in {"chrome152", "152"}:
+        return _B302_DEFAULT_CHROME152_UA
+    return raw_ua
 
 
 class Browser302BrowserSession(ConnectedPlaywrightSession):
@@ -918,8 +925,9 @@ class Browser302BrowserSession(ConnectedPlaywrightSession):
                 )
         fingerprint_cfg = self.driver_config.get("fingerprint")
         fingerprint = dict(fingerprint_cfg) if isinstance(fingerprint_cfg, Mapping) else {}
-        # Align cloud Chromium UA + Sec-CH-UA (152.0.7977.83) 1:1 with pinned chrome152
-        # protocol liveness probes. Pass user_agent="native" to opt out.
+        # Server ffa40d2d no longer backfills Chrome/152 when userAgent is omitted;
+        # keep the kernel's native UA (159) by default to avoid JXL/SharedWorker split.
+        # Pass user_agent="chrome152" to opt back in.
         ua = _b302_user_agent(self.driver_config, fingerprint)
         if ua:
             fingerprint["userAgent"] = ua

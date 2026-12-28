@@ -72,7 +72,10 @@ def _browser_access_token_probe(
             page_url,
             CODEX_USAGE_URL,
         )
-    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    device_id = str(account.get("device_id") or "").strip()
+    if device_id:
+        headers["oai-device-id"] = device_id
     account_id = account_chatgpt_id(account)
     if account_id:
         headers["Chatgpt-Account-Id"] = account_id
@@ -465,7 +468,9 @@ def _post_registration_dwell(config: Mapping[str, Any]) -> float:
     """Keep the connected browser alive briefly after the first good AT probe."""
     _raw_registration: object = config.get("registration") if isinstance(config, Mapping) else {}
     registration = _raw_registration if isinstance(_raw_registration, Mapping) else {}
-    raw = str(registration.get("post_registration_dwell_seconds_range") or "0,0")
+    cfg_dwell = str(registration.get("post_registration_dwell_seconds_range") or "").strip()
+    env_dwell = os.environ.get("BROWSER302_POST_REG_DWELL", "").strip()
+    raw = env_dwell if env_dwell else (cfg_dwell or "0,0")
     try:
         values = [float(item.strip()) for item in raw.replace(";", ",").split(",") if item.strip()]
         lo = values[0] if values else 0.0

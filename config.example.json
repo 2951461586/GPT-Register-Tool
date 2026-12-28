@@ -94,6 +94,7 @@
     "browser_locale": "en-US",
     "browser_timezone": "America/New_York",
     "browser_post_2fa_relogin": "if_revoked",
+    "browser_prefer_password_mode": false,
     "post_registration_dwell_seconds_range": "18,45",
     "chatgpt_bootstrap": {
       "enabled": false,
@@ -172,6 +173,7 @@
         "isolate_group_per_session": true,
         "fingerprint": {},
         "proxy_mode": "residential",
+        "user_agent": "native",
         "humanize_mode": "",
         "use_lane_proxy": true,
         "keep_browser_open": false,

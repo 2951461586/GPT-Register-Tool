@@ -296,12 +296,37 @@ def test_create_payload_uses_general_container_fingerprint_and_per_session_group
     assert p2["platform"] == "general"
     assert p2["groupId"].startswith("gpt-reg-")
     assert p2["groupId"] != p1["groupId"]  # unique per cloud session
-    # Default UA override aligns container Chrome 152 with chrome152 liveness probes
-    # (official hotfix releaseSha fb46cad1; user_agent="native" opts out).
-    assert "Chrome/152.0.0.0" in p2["fingerprint"]["userAgent"]
+    # Default native UA avoids 159/152 JXL Accept & SharedWorker UA split (server ffa40d2d).
+    assert "userAgent" not in p2["fingerprint"]
 
     s_native, _ = _make_session(user_agent="native")
     assert "userAgent" not in s_native._build_create_payload()["fingerprint"]
+
+    s_152, _ = _make_session(user_agent="chrome152")
+    assert "Chrome/152.0.0.0" in s_152._build_create_payload()["fingerprint"]["userAgent"]
+
+    with patch.dict(os.environ, {"BROWSER302_USER_AGENT": "native"}):
+        s_env, _ = _make_session(user_agent="chrome152")
+        assert "userAgent" not in s_env._build_create_payload()["fingerprint"]
+
+
+def test_browser_access_token_probe_sends_oai_device_id_and_accept():
+    from sms_tool.registration_drivers.browser_flow.session import _browser_access_token_probe
+
+    captured: dict[str, Any] = {}
+
+    class FakeBrowser:
+        page = None
+
+        def fetch_json(self, url, **kwargs):
+            captured.update(kwargs)
+            return {"status": 200, "body": {"ok": True}}
+
+    _browser_access_token_probe(FakeBrowser(), {"access_token": "at1", "device_id": "dev-123"}, timeout=5)
+    headers = captured["headers"]
+    assert headers["oai-device-id"] == "dev-123"
+    assert headers["Accept"] == "application/json"
+    assert headers["Authorization"] == "Bearer at1"
 
 
 def test_create_payload_fingerprint_config_merges_without_overriding_explicit_values():
@@ -316,7 +341,6 @@ def test_create_payload_fingerprint_config_merges_without_overriding_explicit_va
         "locale": "en-US",
         "osPlatform": "Win32",
         "viewport": {"width": 1280, "height": 800},
-        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
     }
 
 
