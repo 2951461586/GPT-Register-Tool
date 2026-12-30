@@ -679,11 +679,33 @@ class HostedCheckoutProtocolClient:
         poll_payload: dict[str, Any] | None = None
         if initial["state"] not in {"paid", "card_declined", "confirm_error", "challenge_required", "unknown"}:
             if not payment_page_settled(confirm_payload):
-                for _ in range(max(1, int(max_poll_tries))):
-                    self._sleep(max(0.0, float(poll_interval_seconds)))
-                    poll_payload = self.poll(session_id=cs_id, publishable_key=publishable_key)
-                    if payment_page_settled(poll_payload):
-                        break
+                try:
+                    for _ in range(max(1, int(max_poll_tries))):
+                        self._sleep(max(0.0, float(poll_interval_seconds)))
+                        poll_payload = self.poll(session_id=cs_id, publishable_key=publishable_key)
+                        if payment_page_settled(poll_payload):
+                            break
+                except ProtocolPaymentError as exc:
+                    # ``/confirm`` already left the process: a poll failure must
+                    # be reported as unknown + reconcile, not escape as a
+                    # retryable failure that invites a blind re-confirm
+                    # (2026-12-28 scan P2).
+                    return self._format_hosted_result(
+                        ctx,
+                        pm_id,
+                        classify_stripe_outcome(
+                            {
+                                "status": 0,
+                                "body": {
+                                    "error": {
+                                        "code": "payment_outcome_unknown",
+                                        "message": f"poll after confirm failed: {exc}",
+                                    }
+                                },
+                            }
+                        ),
+                        confirm_payload=confirm_payload,
+                    )
         outcome = classify_stripe_outcome({"status": 200, "body": confirm_payload}, poll_payload)
         return self._format_hosted_result(
             ctx, pm_id, outcome, confirm_payload=confirm_payload, poll_payload=poll_payload

@@ -964,8 +964,12 @@ class CustomCheckoutProtocolClient:
                 or "US"
             )
             resolved_billing = _resolve_billing(billing, country=target_country)
-            self._sync_quote(context, resolved_billing)
+            # Expected totals are read from the *pre-sync* context (the create
+            # spec's amount) so the comparison below can actually catch a server
+            # re-quote: reading them after ``_sync_quote`` compared the server
+            # quote against itself (2026-12-28 scan P1).
             expected_currency, expected_minor = self._expected_totals(spec, context)
+            self._sync_quote(context, resolved_billing)
             if int(context["amount_minor"]) != expected_minor or str(context["currency"]).upper() != expected_currency:
                 return self._outcome(
                     context, "pending", "checkout", "taxes changed payable amount; confirm updated quote before paying"

@@ -169,7 +169,44 @@ def test_preflight_samples_five_candidates_concurrently_and_stops_at_the_sample_
     result = promotion_batch.refresh_promotion_statuses(["a@example.com"], workers=1, proxy_pool=pool)
 
     assert result["error_code"] == "egress_pool_unavailable"
-    assert sorted(seen) == [f"http://dead{i}.example:1" for i in range(1, 6)]
+    # Even sampling over 7 candidates takes both ends (dead1 .. dead7), not just the head.
+    assert sorted(seen) == [
+        "http://dead1.example:1",
+        "http://dead3.example:1",
+        "http://dead4.example:1",
+        "http://dead5.example:1",
+        "http://dead7.example:1",
+    ]
+
+
+def test_preflight_samples_evenly_across_the_whole_pool(monkeypatch, one_account):
+    """Regression 2026-12-28: sample 5 of a 10-entry pool only ever probed the head.
+
+    The pool's first entries went over the 12s probe timeout while the tail was
+    healthy, so the batch aborted; the second click worked. Even sampling must
+    reach beyond the head so a healthy tail can save the preflight.
+    """
+    seen: list[str] = []
+
+    def probe(proxy, **kwargs):
+        seen.append(proxy)
+        return _verdict(CLEAN if "live" in proxy else DEAD)
+
+    monkeypatch.setattr(promotion_batch, "probe_openai_edge", probe)
+    monkeypatch.setattr(
+        promotion_batch,
+        "check_account_promotion",
+        lambda account, **kwargs: {"ok": True, "promotion_status": "Free·无优惠"},
+    )
+    pool = "\n".join(
+        [*(f"http://head{i}.example:1" for i in range(1, 6)), *(f"http://live{i}.example:1" for i in range(1, 6))]
+    )
+
+    result = promotion_batch.refresh_promotion_statuses(["a@example.com"], workers=1, proxy_pool=pool)
+
+    assert result["success"] == 1
+    assert "error_code" not in result
+    assert any("live" in proxy for proxy in seen), "the tail of the pool must be sampled too"
 
 
 def test_preflight_accepts_a_pool_when_only_a_later_sample_answers(monkeypatch, one_account):

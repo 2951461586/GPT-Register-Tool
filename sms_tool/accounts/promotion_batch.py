@@ -534,6 +534,24 @@ def _promotion_egress_candidates(proxy: str | None, proxy_pool: str | list[str] 
     return out
 
 
+def _preflight_sample(candidates: list[str], sample: int) -> list[str]:
+    """Up to ``sample`` candidates spread evenly across the whole pool.
+
+    The first ``sample`` entries (the old behaviour) probed the same leading rows
+    every run: with a 10-entry pool and sample 5 the back half was never checked,
+    so a healthy tail could not save a dead-prefix pool. Spacing includes both
+    ends and stays deterministic (no randomness) so logs and tests repeat.
+    """
+    count = max(1, sample)
+    total = len(candidates)
+    if total <= count:
+        return list(candidates)
+    if count == 1:
+        return [candidates[total // 2]]
+    step = (total - 1) / (count - 1)
+    return [candidates[round(index * step)] for index in range(count)]
+
+
 def _preflight_egress(candidates: list[str], *, timeout: float, sample: int) -> dict[str, Any]:
     """Probe up to ``sample`` candidates concurrently; ``ok`` when any answers.
 
@@ -545,7 +563,7 @@ def _preflight_egress(candidates: list[str], *, timeout: float, sample: int) -> 
     """
     if not candidates:
         return {"ok": True, "checked": 0, "alive": 0, "detail": "direct"}
-    probes = candidates[: max(1, sample)]
+    probes = _preflight_sample(candidates, sample)
     with ThreadPoolExecutor(max_workers=len(probes)) as executor:
         verdicts = list(executor.map(lambda candidate: probe_openai_edge(candidate, timeout=timeout), probes))
     alive = sum(1 for verdict in verdicts if verdict.status != DEAD)

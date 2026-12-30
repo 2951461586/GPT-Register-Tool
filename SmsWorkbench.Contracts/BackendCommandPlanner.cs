@@ -279,9 +279,14 @@ namespace SmsWorkbench
             // recovery died as `*_otp_poll_timeout`. The per-account figure
             // stays at 120s on purpose: it bounds the *probe* phase only, and a
             // slow probe must still disqualify an account from recovery.
+            //
+            // 2026-12-28: 1680s finished only 52 of 95 relogin-needing accounts
+            // (43 were cut as batch_timeout). 2400s + a 45-minute command timeout
+            // gives the queue room; the daemon-worker pool now returns right after
+            // the summary instead of lingering until the host kill.
             // Emit each flag exactly once; argparse keeps the last occurrence,
             // so duplicate pairs only obscured which budget was effective.
-            string batchTimeout = Count(autoRelogin ? 1680 : 840);
+            string batchTimeout = Count(autoRelogin ? 2400 : 840);
             args.AddRange(new[] {
                 "--quota-batch-timeout", batchTimeout, "--quota-account-timeout", "120"
             });
@@ -304,9 +309,9 @@ namespace SmsWorkbench
                 TemporaryFiles: tempFiles,
                 // Leave drain time for the final IPC envelope and partial
                 // snapshot after the Python batch deadline. Recovery runs a
-                // wider batch deadline (1680s) and needs the host to outlive
+                // wider batch deadline (2400s) and needs the host to outlive
                 // it; a probe-only scan keeps the original 15 minutes.
-                TimeoutMilliseconds: (autoRelogin ? 30 : 15) * 60 * 1000,
+                TimeoutMilliseconds: (autoRelogin ? 45 : 15) * 60 * 1000,
                 ResultKind: BackendAccountResultKind.Liveness);
         }
 
@@ -326,7 +331,7 @@ namespace SmsWorkbench
                 "--refresh-timeout", "90",
                 "--quota-auto-relogin",
                 "--quota-relogin-timeout", "300",
-                "--quota-batch-timeout", "1680",
+                "--quota-batch-timeout", "2400",
                 "--quota-account-timeout", "120",
                 "--desktop-ipc",
             };
@@ -351,7 +356,7 @@ namespace SmsWorkbench
                 "轻量巡检(" + Count(targets.Count) + ")",
                 args,
                 TemporaryFiles: tempFiles,
-                TimeoutMilliseconds: 30 * 60 * 1000,
+                TimeoutMilliseconds: 45 * 60 * 1000,
                 ResultKind: BackendAccountResultKind.Liveness);
         }
 

@@ -60,6 +60,49 @@ def proxy_key(proxy: str) -> str:
     return hashlib.sha256(value.encode("utf-8", errors="ignore")).hexdigest()[:24]
 
 
+#: Stage/probe rows untouched for longer than this are dropped on the next write.
+#: The failure cooldown is minutes, so a week-old row carries no decision — but
+#: without a prune ``paypal_proxy_state.json`` only ever grows (101 probe rows /
+#: 92 KB on 2026-12-30, never trimmed). Mirrors ``proxy/health.py``'s 7-day TTL.
+_STALE_ROW_TTL_SECONDS = 7 * 86_400
+
+
+def _prune_stale_entries(data: dict[str, Any], *, now: int | None = None) -> int:
+    """Drop stage rows and cached probes untouched for ``_STALE_ROW_TTL_SECONDS``."""
+    cutoff = (int(time.time()) if now is None else int(now)) - _STALE_ROW_TTL_SECONDS
+    removed = 0
+    probes = data.get("probes")
+    if isinstance(probes, dict):
+        stale = [
+            key
+            for key, row in probes.items()
+            if not isinstance(row, Mapping) or int(row.get("checked_at") or 0) <= cutoff
+        ]
+        for key in stale:
+            probes.pop(key, None)
+            removed += 1
+    stages = data.get("stages")
+    if isinstance(stages, dict):
+        for group in stages.values():
+            if not isinstance(group, dict):
+                continue
+            stale = [
+                key
+                for key, row in group.items()
+                if not isinstance(row, Mapping)
+                or max(
+                    int(row.get("last_success") or 0),
+                    int(row.get("last_fail") or 0),
+                    int(row.get("zero_checked_at") or 0),
+                )
+                <= cutoff
+            ]
+            for key in stale:
+                group.pop(key, None)
+                removed += 1
+    return removed
+
+
 class StageProxyState:
     def __init__(
         self,
@@ -109,6 +152,7 @@ class StageProxyState:
             return
         with self._lock:
             data = self._load()
+            _prune_stale_entries(data)
             self.path.parent.mkdir(parents=True, exist_ok=True)
             serialized = json.dumps(data, ensure_ascii=True, indent=2, sort_keys=True)
             temp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")

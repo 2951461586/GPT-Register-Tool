@@ -20,7 +20,7 @@ from ..transport.auth_headers import (
     browser_family,
     sentinel_fingerprint,
 )
-from ..transport.http_client import request_with_retry
+from ..transport.http_client import request_attempts, request_with_retry
 from ..kernel.native_loader import load_native_module
 from ..proxy.entry import normalize_proxy_url, redact_proxy_text
 from .bundle import SentinelBundleError, sentinel_version
@@ -488,6 +488,12 @@ def _challenge(
     # which is what a real browser does on the password page.  Empty (the
     # default for a single flow) generates a fresh proof as before.
     proof = str(requirements_proof or "") or _requirements_token(device_id, profile)
+    # ``request_with_retry`` retries transport failures ``http_retries`` times, so
+    # passing the caller's whole budget as the per-attempt timeout made a "60 s"
+    # mint cost 3x120 s (2026-12-28 scan R3). Split the budget instead of
+    # dropping the retry, which existing coverage pins.
+    budget_seconds = max(10, min(int(timeout_seconds or 60), 120))
+    per_attempt_timeout = max(10, budget_seconds // max(1, request_attempts()))
     response = request_with_retry(
         session,
         "post",
@@ -505,7 +511,7 @@ def _challenge(
             site="same-origin",
             priority="u=1, i",
         ),
-        timeout=max(10, min(int(timeout_seconds or 60), 120)),
+        timeout=per_attempt_timeout,
         impersonate=auth_impersonate(),
     )
     status = int(getattr(response, "status_code", 0) or 0)

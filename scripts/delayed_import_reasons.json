@@ -427,6 +427,22 @@
     "sms_tool/registration/finalize.py -> sms_tool.accounts.password_set": {
       "reason": "deferred",
       "why": "Password-step OTP fallback (opt-in `registration.password_step_otp_fallback`): the batch password-set module is only needed on the rare post-AT fallback branch, and importing it lazily avoids adding a module-level `registration -> accounts` edge (import_layer_ratchet)."
+    },
+    "sms_tool/accounts/recovery_batch.py -> sms_tool.registration_drivers": {
+      "reason": "deferred",
+      "why": "2026-12-29 liveness import deadlock: same preload helper loads registration_drivers.browser_flow and external_sessions on the calling thread before workers start, serializing the first import of the browser fallback stack (registration_drivers is a provider/browser subsystem, not part of accounts' import graph)."
+    },
+    "sms_tool/accounts/account_recovery.py -> sms_tool.paypal": {
+      "reason": "deferred",
+      "why": "2026-12-29 liveness import deadlock: preload_relogin_imports imports paypal.proxy on the calling thread before recovery_batch starts its worker pool, so the 401 relogin chain's first load of sms_payment_rs._native cannot race the browser fallback's camoucat/numpy load inside CPython's import lock. Kept function-local to preserve the accounts->paypal delayed boundary."
+    },
+    "sms_tool/accounts/recovery_batch.py -> numpy": {
+      "reason": "deferred",
+      "why": "2026-12-29 liveness preload: _preload_liveness_worker_imports loads numpy on the calling thread before camoucat so the 20 MB OpenBLAS DLL is mapped by a single import rather than inside the camoucat cascade on worker threads. accounts must not pay for numpy at package import time."
+    },
+    "sms_tool/accounts/account_recovery.py -> sms_tool.mailbox.polling": {
+      "reason": "deferred",
+      "why": "2026-12-30 测活(5): the relogin OTP poll timeout must be capped by default_otp_timeout_for_provider (38 s for remail) instead of the 300 s relogin budget. A module-scope import would raise the frozen `accounts -> mailbox` pair count in scripts/import_layer_ratchet.py, and the value is only needed when a relogin actually reaches the OTP poll."
     }
   }
 }

@@ -1715,3 +1715,127 @@ def test_wire_attestation_only_on_create_and_cached_and_stateless_tls_options(mo
             assert kw["curl_options"] == expected_opts
     finally:
         wire._clear_attestation_cache()
+
+
+# ─── 2026-12-28 scan regressions (P1 / P2 / P3) ──────────────────────────────
+
+
+def _hosted_client(get_seq: list[Any], post_seq: list[Any]) -> Any:
+    from sms_tool.payment.protocol_pay_hosted import HostedCheckoutProtocolClient
+
+    session = MagicMock()
+    session.headers = {}
+    session.get.side_effect = get_seq
+    session.post.side_effect = post_seq
+    return HostedCheckoutProtocolClient(session=session, sleep_fn=lambda _: None)
+
+
+def test_hosted_pay_poll_failure_after_confirm_reports_unknown_not_retryable() -> None:
+    """P2: /confirm already left the process; a poll error must not escape as a
+    retryable failure that invites a blind re-confirm."""
+    from sms_tool.payment.protocol_pay_common import ProtocolPaymentError
+
+    client = _hosted_client(
+        [
+            _FakeResp(200, {"session_id": "elements_1"}),
+            _FakeResp(200, text=""),
+            _FakeResp(500, {"error": {"code": "stripe_http_500", "message": "upstream blew up"}}),
+        ],
+        [
+            _FakeResp(200, {"eid": "eid_1", "currency": "usd", "config_id": "cfg_1", "total_summary": {"due": 2500}}),
+            _FakeResp(200, {"config_id": "cfg_2", "total_summary": {"due": 2500}}),
+            _FakeResp(200, {"payment_intent": {"status": "pending"}}),
+        ],
+    )
+    res = client.pay(
+        f"https://pay.openai.com/c/pay/{SYNTHETIC_CS}",
+        publishable_key=SYNTHETIC_PK,
+        payment_method_id="pm_test_poll",
+        country="US",
+        max_poll_tries=1,
+        poll_interval_seconds=0,
+    )
+    assert res["ok"] is False
+    assert res["state"] == "unknown"
+    assert res["status"] == "unknown"
+    assert res["requires_reconciliation"] is True
+    assert res["side_effect_started"] is True
+    assert res.get("retryable") is False
+    assert "poll after confirm failed" in res["message"]
+    # The exception type the poll raised is still a ProtocolPaymentError.
+    assert ProtocolPaymentError("x", error_code="x").error_code == "x"
+
+
+def test_local_confirm_error_without_http_is_confirm_error_not_card_declined() -> None:
+    """P3: a status-0 code (no Stripe verdict) must not read as card_declined."""
+    from sms_tool.payment.protocol_pay_common import ProtocolPaymentError
+    from sms_tool.payment.protocol_pay_hosted import HostedCheckoutProtocolClient
+
+    local = HostedCheckoutProtocolClient._outcome_from_confirm_error(
+        ProtocolPaymentError(
+            "Hosted Checkout confirm requires a pm_ payment method id",
+            error_code="invalid_payment_method",
+            error_stage="confirm",
+        )
+    )
+    assert local["state"] == "confirm_error"
+    assert local["code"] == "invalid_payment_method"
+
+    quote = HostedCheckoutProtocolClient._outcome_from_confirm_error(
+        ProtocolPaymentError(
+            "Hosted Checkout response did not include a payable minor-unit amount",
+            error_code="hosted_amount_missing",
+            error_stage="quote",
+        )
+    )
+    assert quote["state"] == "confirm_error"
+
+    # A real Stripe decline keeps its verdict.
+    decline = HostedCheckoutProtocolClient._outcome_from_confirm_error(
+        ProtocolPaymentError(
+            "card declined",
+            error_code="card_declined",
+            error_stage="confirm",
+            status_code=402,
+            stripe_code="card_declined",
+            decline_code="insufficient_funds",
+        )
+    )
+    assert decline["state"] == "card_declined"
+    assert decline["decline_code"] == "insufficient_funds"
+
+
+def test_custom_checkout_rejects_server_requote_that_changed_the_payable_amount() -> None:
+    """P1: the amount guard compared the server quote against itself after
+    ``_sync_quote`` overwrote the expected value."""
+    from sms_tool.payment.protocol_pay_custom import CustomCheckoutProtocolClient
+
+    open_page = {
+        "checkout_session_id": SYNTHETIC_OAICS,
+        "publishable_key": SYNTHETIC_PK,
+        "status": "open",
+        "payment_status": "unpaid",
+        "currency": "usd",
+        "checkout_state": {"currency": "usd", "total": {"total": {"minorUnitsAmount": 2000}}},
+    }
+    requoted = {
+        **open_page,
+        "checkout_state": {"currency": "usd", "total": {"total": {"minorUnitsAmount": 2600}}},
+    }
+    client = CustomCheckoutProtocolClient(
+        access_token="at_test",
+        checkout_get_fn=lambda *_a: _FakeResp(200, open_page),
+        checkout_post_fn=lambda *_a: _FakeResp(200, {"checkout_session": requoted}),
+        stripe_session=MagicMock(),
+    )
+    spec = {
+        "checkout_url": f"https://chatgpt.com/checkout/openai_llc/{SYNTHETIC_OAICS}",
+        "checkout_id": SYNTHETIC_OAICS,
+        "publishable_key": SYNTHETIC_PK,
+        "currency": "USD",
+        "amount_minor": 2000,
+    }
+    res = client.run({}, spec, card=SYNTHETIC_CARD, billing=billing_address_for("US"))
+    assert res["ok"] is False
+    assert res["state"] == "pending"
+    assert "taxes changed payable amount" in res["message"]

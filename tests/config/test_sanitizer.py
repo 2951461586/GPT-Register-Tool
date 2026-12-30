@@ -1,3 +1,5 @@
+import json
+
 from sms_tool.observability.diagnostics import SanitizingTextIO, safe_print
 from sms_tool.kernel.sanitizer import (
     POLICY_SCHEMA,
@@ -65,6 +67,31 @@ def test_safe_print_sanitizes_operator_output(capsys):
     output = capsys.readouterr().out
     assert "user:pass" not in output
     assert "[REDACTED]" in output
+
+
+def test_sanitize_log_text_keeps_compact_ipc_json_parseable():
+    """Regression 2026-12-28: a credentialed proxy and a masked email on one compact JSON line.
+
+    ``proxy_credentials`` used ``[^/\\s]*@``, which crosses quotes/commas/braces on a
+    single-line IPC payload (compact JSON has no whitespace) up to the next ``@``
+    (a masked account email inside ``json_path``), deleting the JSON syntax between
+    them. The desktop then reported "Backend response parse failed" instead of the
+    50 recovered accounts.
+    """
+    payload = {
+        "attempts": [{"proxy": "http://user:pass@gate.example:2222", "error": "session_cookie_expired"}],
+        "json_path": "F:\\root\\sessions\\session_abc@outlook.com_1.json",
+        "probe_ok": True,
+    }
+    line = "@@SMSWORKBENCH_V2@@" + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+    sanitized = sanitize_log_text(line)
+
+    assert "user:pass" not in sanitized
+    assert "[REDACTED]" in sanitized
+    parsed = json.loads(sanitized.split("@@SMSWORKBENCH_V2@@", 1)[1])
+    assert parsed["probe_ok"] is True
+    assert parsed["attempts"][0]["error"] == "session_cookie_expired"
 
 
 def test_account_labels_are_masked_and_persisted_refs_are_stable():

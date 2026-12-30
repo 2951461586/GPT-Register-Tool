@@ -870,7 +870,21 @@ def test_summary_facts_are_pinned():
         # loaded (provider-classified, 2 new edges), `http_utils -> codex.sentinel`
         # lazy loaded (reasoned entry), plus function-local rate-limit/cooldown
         # delegates in `concurrency.py` (same existing edge pair).
-        "delayed_cross_dir_edges": 344,  # +1: lazy accounts.password_set for opt-in password_step_otp_fallback
+        # 2026-12-29: 344 -> 347 (+3). Liveness import deadlock fix: the calling
+        # thread preloads what workers used to lazy-load concurrently --
+        # `recovery_batch -> registration_drivers` (+2: browser_flow and
+        # external_sessions), `account_recovery -> paypal` (+1: preload helper
+        # for paypal.proxy). Both are function-local and reasoned in
+        # delayed_import_reasons.json; the module-level graph is unchanged
+        # (lane_coupling still reports 6 outside payment importers). The 344th
+        # edge was the lazy `accounts.password_set` for opt-in
+        # password_step_otp_fallback.
+        # 2026-12-30: 347 -> 348 (+1). `account_recovery._relogin_otp_timeout`
+        # imports `mailbox.polling.default_otp_timeout_for_provider` inside the
+        # function so the relogin OTP poll is capped by the provider default
+        # instead of the 300 s relogin budget; a module-scope import would have
+        # raised the frozen `accounts -> mailbox` pair count instead.
+        "delayed_cross_dir_edges": 348,
         # Imports under `if TYPE_CHECKING:` never run, so they are not runtime
         # edges. 1 here since 2026-10-23: `payment/link_manager.py` declares its
         # `pay_link` re-exports type-only (the module is not a package, so the

@@ -545,6 +545,19 @@ def _dispatch_post_heavy_commands(args) -> bool:
 
 
 def main():
+    # Must run before ``_normalize_proxy_args`` -> ``_start_desktop_cancel_listener``
+    # (started when ``--desktop-ipc`` is set): on this Windows host, the first
+    # ``import numpy`` (OpenBLAS DLL init) deadlocks in
+    # ``ExtensionFileLoader.create_module`` whenever another Python thread is
+    # already alive. Measured 2026-12-29: 0.09 s single-threaded, 100% hang with
+    # a live background thread, and all WPF liveness stalls (14:23, 14:53,
+    # 16:18, 17:05, 18:49) traced to numpy loading after the listener thread.
+    # Importing it here costs ~0.1 s once; later imports are ``sys.modules`` hits.
+    try:
+        import numpy  # noqa: F401
+    except ImportError:
+        pass
+
     _bootstrap_runtime()
 
     parser = build_parser()

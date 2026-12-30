@@ -87,7 +87,9 @@ public sealed class DesktopReadClientResidentStderrTests
                 continue
             req_id = req.get("id")
             if req.get("op") == "hello":
-                payload = {"protocol": {{DesktopReadProtocol.Version}}, "ops": ["accounts"]}
+                payload = {"protocol": {{DesktopReadProtocol.Version}}, "ops": ["accounts", "mailbox-file"]}
+            elif req.get("op") == "mailbox-file":
+                payload = {"ok": False, "error": "mailbox_credentials_missing"}
             else:
                 payload = {"echo": req.get("op", "accounts"), "since": req.get("since")}
             sys.stdout.write(json.dumps({"id": req_id, "ok": True, "payload": payload}) + "\n")
@@ -155,6 +157,21 @@ public sealed class DesktopReadClientResidentStderrTests
 
             Assert.Equal("accounts", payload.GetProperty("echo").GetString());
             Assert.Equal(12345, payload.GetProperty("since").GetInt64());
+        });
+    }
+
+    [Fact]
+    public async Task ResidentMailboxFileErrorPayloadSurfacesBackendError()
+    {
+        await WithResidentClientAsync(async client =>
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+            InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => client.ReadMailboxLineAsync("7", "a@example.test", cts.Token));
+
+            Assert.Contains("mailbox_credentials_missing", error.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("no temporary file", error.Message, StringComparison.OrdinalIgnoreCase);
         });
     }
 

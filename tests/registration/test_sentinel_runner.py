@@ -737,3 +737,57 @@ def test_checkout_sentinel_mint_reuses_a_successful_result():
     assert headers["OpenAI-Sentinel-SO-Token"] == "so-fixture"
     assert len(calls) == 1
     client._CHECKOUT_MINT_CACHE.clear()
+
+
+def test_solve_has_a_wall_clock_bound_and_reports_a_distinct_timeout(monkeypatch):
+    """2026-12-28 scan R3: ``timeout_seconds`` was discarded (``_ = timeout_seconds``)
+    so a wedged native VM could block the worker forever."""
+    import time as _time
+
+    from sms_tool.sentinel import runner
+
+    def _hang(*_args, **_kwargs):
+        _time.sleep(5)
+        return "{}"
+
+    monkeypatch.setattr(runner, "solve_challenge", _hang)
+    with pytest.raises(SentinelRunnerError) as caught:
+        runner._solve_with_deadline({}, {}, verify_hash=False, timeout_seconds=1)
+    assert "sentinel_runner_timeout" in str(caught.value)
+
+
+def test_challenge_http_leg_splits_the_callers_budget_across_retries():
+    """2026-12-28 scan R3: ``http_retries`` attempts x the caller's whole budget
+    made a "30 s" mint cost up to 3x the budget; the budget is split instead."""
+    from sms_tool.sentinel import client as sentinel_client
+
+    captured: dict = {}
+    with (
+        patch.object(
+            sentinel_client,
+            "request_attempts",
+            return_value=3,
+        ),
+        patch.object(sentinel_client, "request_with_retry", side_effect=request_with_retry_probe(captured)),
+    ):
+        sentinel_client._challenge(
+            _SessionStub(), flow="authorize_continue", device_id=DEVICE_ID, profile=PROFILE, timeout_seconds=30
+        )
+    assert captured["timeout"] == 10
+    assert "attempts" not in captured
+
+
+class _SessionStub:
+    cookies = None
+
+
+def request_with_retry_probe(captured):
+    def _probe(*args, **kwargs):
+        captured.update(kwargs)
+        return type(
+            "R",
+            (),
+            {"status_code": 200, "json": staticmethod(lambda: {"token": "t", "turnstile": {"dx": "d"}})},
+        )()
+
+    return _probe

@@ -491,3 +491,22 @@ def test_mask_credentials_handles_both_bare_paste_orders():
 
     assert _mask_credentials("host:8080:user:secret") == "host:8080:***:***"
     assert _mask_credentials("user:secret:host:8080") == "***:***:host:8080"
+
+
+def test_parse_proxy_list_keeps_sessions_that_differ_only_in_password(monkeypatch):
+    """2026-12-28 scan X1: the dedupe key used to drop the password, so providers
+    that carry the sticky session id in the password (Kookeey/IPRoyal shape)
+    collapsed an N-session pool into one exit."""
+    from sms_tool.proxy import entry as proxy_entry
+
+    pool = [
+        "http://u:base-US-sidAAA1-5m@gw.example:1000",
+        "http://u:base-US-sidBBB2-5m@gw.example:1000",
+        "http://u:base-US-sidAAA1-5m@gw.example:1000",  # exact duplicate -> dropped
+    ]
+    assert len(proxy_entry.parse_proxy_list(pool, "http")) == 2  # native path
+
+    monkeypatch.setattr(proxy_entry, "_NATIVE_PARSE_PROXY_LIST", None)
+    fallback = proxy_entry.parse_proxy_list(pool, "http")
+    assert [e.password for e in fallback] == ["base-US-sidAAA1-5m", "base-US-sidBBB2-5m"]
+    assert len(fallback) == 2

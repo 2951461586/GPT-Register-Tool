@@ -104,12 +104,16 @@ class AccountSessionModel:
             cookie_header=_text(value.get("cookie_header")),
             totp_secret=_text(value.get("totp_secret")),
         )
+        # Session snapshots keep the mailbox credential at top level
+        # (``mailbox_token``); reading only ``mailbox.token`` wrote an empty
+        # ``accounts.mailbox_token`` on every relogin/scan upsert, and the
+        # desktop then answered ``mailbox_credentials_missing``.
         mailbox_model = MailboxSnapshot(
-            email=_text(mailbox.get("email")),
-            provider=_text(mailbox.get("provider") or purchase.get("provider")),
-            source=_text(mailbox.get("source") or purchase.get("source")),
-            token=_text(mailbox.get("token")),
-            purchase_id=_text(mailbox.get("purchase_id") or purchase.get("purchase_id")),
+            email=_text(mailbox.get("email") or value.get("email")),
+            provider=_text(mailbox.get("provider") or purchase.get("provider") or value.get("mailbox_provider")),
+            source=_text(mailbox.get("source") or purchase.get("source") or value.get("mailbox_source")),
+            token=_text(mailbox.get("token") or value.get("mailbox_token")),
+            purchase_id=_text(mailbox.get("purchase_id") or purchase.get("purchase_id") or value.get("purchase_id")),
             project_name=_text(mailbox.get("project_name") or purchase.get("project_name")),
             price=_text(mailbox.get("price") or purchase.get("price")),
             purchase_total_cost=_text(mailbox.get("purchase_total_cost") or purchase.get("total_cost")),

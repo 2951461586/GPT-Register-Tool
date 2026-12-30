@@ -240,3 +240,177 @@ def test_auto_chain_passes_excluded_email_otps_to_codex_fallback():
     assert result["ok"] is True
     passed_account = codex.call_args.args[0]
     assert "654321" in passed_account["excluded_email_otps"]
+
+
+def test_liveness_preloads_worker_lazy_imports_on_the_calling_thread(monkeypatch):
+    """2026-12-29: 8 liveness workers lazily imported paypal.proxy
+    (sms_payment_rs._native) and camoucat (numpy) at the same instant and
+    deadlocked in CPython's import lock. The first import has to happen on the
+    calling thread, before the worker pool starts."""
+    import threading
+    from pathlib import Path
+
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        recovery_batch,
+        "_preload_liveness_worker_imports",
+        lambda: calls.append(("preload", threading.current_thread().name)),
+    )
+    monkeypatch.setattr(
+        recovery_batch,
+        "_prepare_liveness_targets",
+        lambda *args, **kwargs: ([{"email": "a@example.com"}], [], None),
+    )
+    monkeypatch.setattr(
+        recovery_batch,
+        "_liveness_snapshot_writer",
+        lambda accounts, ordered, run_id, deps: (Path("snapshot.json"), lambda **kwargs: None),
+    )
+    monkeypatch.setattr(
+        recovery_batch,
+        "_execute_liveness_pool",
+        lambda **kwargs: calls.append(("pool", threading.current_thread().name)),
+    )
+    monkeypatch.setattr(recovery_batch, "_prune_liveness_snapshots", lambda *args, **kwargs: None)
+    monkeypatch.setattr(recovery_batch, "_emit_account_batch_event", lambda *args, **kwargs: None)
+
+    recovery_batch.refresh_local_quota_statuses(["a@example.com"], workers=8)
+
+    assert [name for name, _ in calls] == ["preload", "pool"]
+    assert all(thread == threading.main_thread().name for _, thread in calls)
+
+
+def test_preload_tolerates_a_missing_optional_browser_stack(monkeypatch):
+    """A missing camoucat must not abort the batch up front: the browser
+    fallback raises its own ``browser_dependency_missing`` where it is used."""
+    import builtins
+
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "camoucat" or name.startswith("camoucat."):
+            raise ImportError("camoucat not installed")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    recovery_batch._preload_liveness_worker_imports()
+
+
+def test_preload_loads_numpy_first_and_bounds_the_camoucat_gpu_probe(monkeypatch):
+    """2026-12-29: numpy's 20 MB OpenBLAS DLL is mapped by a single import before
+    camoucat's cascade, and a dead host GPU cannot burn camoucat's 30 s launch
+    probe default (measured 50-150 s per fallback attempt on this host)."""
+    import os
+    import sys
+
+    monkeypatch.delenv("CAMOUCAT_GPU_PROBE_TIMEOUT_S", raising=False)
+    recovery_batch._preload_liveness_worker_imports()
+    assert os.environ["CAMOUCAT_GPU_PROBE_TIMEOUT_S"] == str(recovery_batch._BROWSER_GPU_PROBE_TIMEOUT_SECONDS)
+    assert "numpy" in sys.modules
+
+    # An operator-set value wins (never overwritten).
+    monkeypatch.setenv("CAMOUCAT_GPU_PROBE_TIMEOUT_S", "3")
+    recovery_batch._preload_liveness_worker_imports()
+    assert os.environ["CAMOUCAT_GPU_PROBE_TIMEOUT_S"] == "3"
+
+
+def test_browser_fallback_skips_an_uninstalled_driver_without_spending_budget(monkeypatch):
+    import threading
+    import time
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(recovery_batch, "_browser_fallback_available", lambda driver: False)
+    monkeypatch.setattr(
+        recovery_batch,
+        "_probe_liveness_with_retries",
+        lambda *args, **kwargs: {"ok": False, "status": "unknown", "error": "proxy connect aborted"},
+    )
+    fetch = Mock()
+
+    probe = recovery_batch._probe_account_with_browser_fallback(
+        {"email": "a@example.com"},
+        email="a@example.com",
+        proxy=None,
+        probe_timeout=90,
+        account_deadline=time.monotonic() + 60,
+        fresh_probes=None,
+        browser_slots=threading.BoundedSemaphore(1),
+        is_permanently_deactivated=lambda account: False,
+        is_token_revoked_drop=lambda account: False,
+        account_identity=lambda account: {"browser_identity": {"driver": "camoucat"}},
+        browser_fetch_for_account=fetch,
+        probe_account_liveness=lambda *args, **kwargs: {"ok": False},
+        known_at_invalid=False,
+    )
+
+    assert probe["browser_fallback"] == "dependency_missing"
+    fetch.assert_not_called()
+
+
+def test_browser_fallback_budget_is_capped_below_the_account_budget(monkeypatch):
+    """A probe_timeout of 90 s must not hand the browser fallback 90 s: the
+    fallback gets at most ``_BROWSER_FALLBACK_BUDGET_SECONDS``."""
+    import contextlib
+    import threading
+    import time
+
+    monkeypatch.setattr(recovery_batch, "_browser_fallback_available", lambda driver: True)
+    monkeypatch.setattr(
+        recovery_batch,
+        "_probe_liveness_with_retries",
+        lambda *args, **kwargs: {"ok": False, "status": "unknown", "error": "proxy connect aborted"},
+    )
+    seen: dict[str, float] = {}
+
+    @contextlib.contextmanager
+    def fake_fetch(account, *, proxy, timeout):
+        seen["timeout"] = timeout
+        yield None
+
+    probe = recovery_batch._probe_account_with_browser_fallback(
+        {"email": "a@example.com"},
+        email="a@example.com",
+        proxy=None,
+        probe_timeout=90,
+        account_deadline=time.monotonic() + 300,
+        fresh_probes=None,
+        browser_slots=threading.BoundedSemaphore(1),
+        is_permanently_deactivated=lambda account: False,
+        is_token_revoked_drop=lambda account: False,
+        account_identity=lambda account: {"browser_identity": {"driver": "camoucat"}},
+        browser_fetch_for_account=fake_fetch,
+        probe_account_liveness=lambda *args, **kwargs: {"ok": False},
+        known_at_invalid=False,
+    )
+
+    assert seen["timeout"] == recovery_batch._BROWSER_FALLBACK_BUDGET_SECONDS
+    assert probe["browser_fallback"] == "unavailable"
+
+
+def test_cli_main_imports_numpy_before_bootstrap_and_proxy_normalization():
+    """2026-12-29: on Windows, the first ``import numpy`` (OpenBLAS DLL load)
+    deadlocks in ``ExtensionFileLoader.create_module`` when a background thread
+    already exists. ``main()`` normalizes proxy args right before running the
+    liveness command, which spawns ``registration-cancel-listener`` under
+    ``--desktop-ipc``; numpy must therefore be imported at the top of ``main``
+    before either call."""
+    import ast
+    from pathlib import Path
+
+    tree = ast.parse(Path("sms_tool/cli.py").read_text(encoding="utf-8"))
+    main_fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+
+    numpy_import_line = next(
+        n.lineno
+        for stmt in main_fn.body
+        if isinstance(stmt, ast.Try)
+        for n in ast.walk(stmt)
+        if isinstance(n, ast.Import) and any(a.name == "numpy" for a in n.names)
+    )
+    call_lines = {
+        stmt.value.func.id: stmt.lineno
+        for stmt in main_fn.body
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call) and isinstance(stmt.value.func, ast.Name)
+    }
+    assert numpy_import_line < call_lines["_bootstrap_runtime"]
+    assert numpy_import_line < call_lines["_normalize_proxy_args"]

@@ -445,7 +445,7 @@ def relogin_cooldown_active(
         updated_at = 0
     if updated_at and time.time() - updated_at < cooldown_seconds:
         if status in {"relogin_cooldown", "relogin_otp_failed"} or (
-            "otp" in status and any(marker in status for marker in ("fail", "失", "ʧ"))
+            "otp" in status and any(marker in status for marker in ("fail", "失"))
         ):
             return True
     try:

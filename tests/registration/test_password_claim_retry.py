@@ -118,3 +118,19 @@ def test_a_cancelled_run_keeps_its_exact_error():
     workflow = _workflow(reached=PAST_REGISTER)
     cast(Any, workflow.r)._failure_result = Mock(side_effect=lambda error, **kw: {"error": error, "success": False})
     assert workflow._abort_result("registration_cancelled", cancelled=True)["error"] == "registration_cancelled"
+
+
+def test_stage_budget_overrun_is_not_tagged_as_a_claimed_dead_end():
+    """2026-12-28 scan R1.
+
+    ``*_stage_budget_exceeded`` is classified *after* the handler returned, so
+    the stage's own effect (e.g. ``create_account`` 200) already happened. It is a
+    timing report, not evidence the address is spent: tagging it with the claim
+    marker dead-ended the mailbox and kept it out of the reclaim ledger.
+    """
+    workflow = _workflow(reached=PAST_REGISTER)
+    error = "create_account_stage_budget_exceeded:registration stage exceeded its budget: 91.2s > 90.0s"
+    assert workflow._with_password_claim(error) == error
+    decision = registration_retry_decision(error)
+    assert decision.guard_action != "dead_end"
+    assert decision.failure_class == "timeout" or decision.failure_class == "unknown"

@@ -213,8 +213,8 @@ above.
 | Module-level cross-directory edges | 681 |
 | Directory pairs | 135 |
 | Mutual pairs / minority-direction edges | 4 / 7 |
-| Delayed cross-directory edges | 344 |
-| Delayed imports in the package | 489 (baseline 489) |
+| Delayed cross-directory edges | 348 |
+| Delayed imports in the package | 498 (baseline 498) |
 | Functions at or above 150 lines | 0 (frozen, `scripts/function_length_ratchet.py`) |
 | Claimed tracked `sms_tool` modules | 375 of 375 (0 unclaimed, 38 directory-map groups) |
 <!-- ratchet-numbers:end architecture -->

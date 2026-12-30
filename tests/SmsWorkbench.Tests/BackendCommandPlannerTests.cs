@@ -321,14 +321,14 @@ public sealed class BackendCommandPlannerTests
         Assert.Contains("--quota-relogin-timeout", plan.Arguments);
         Assert.Contains("300", plan.Arguments);
         Assert.Contains("--quota-batch-timeout", plan.Arguments);
-        Assert.Contains("1680", plan.Arguments);
+        Assert.Contains("2400", plan.Arguments);
         Assert.Contains("--quota-account-timeout", plan.Arguments);
         Assert.Contains("120", plan.Arguments);
         Assert.Single(plan.Arguments, a => a == "--quota-batch-timeout");
         Assert.Single(plan.Arguments, a => a == "--quota-account-timeout");
         Assert.Contains("--desktop-ipc", plan.Arguments);
-        // Recovery must outlive the widened 1680s batch deadline.
-        Assert.Equal(30 * 60 * 1000, plan.TimeoutMilliseconds);
+        // Recovery must outlive the widened 2400s batch deadline.
+        Assert.Equal(45 * 60 * 1000, plan.TimeoutMilliseconds);
     }
 
     [Fact]
@@ -346,7 +346,7 @@ public sealed class BackendCommandPlannerTests
         var args = plan.Arguments.ToList();
         Assert.Single(args, a => a == "--quota-batch-timeout");
         Assert.Single(args, a => a == "--quota-account-timeout");
-        Assert.Equal("1680", args[args.IndexOf("--quota-batch-timeout") + 1]);
+        Assert.Equal("2400", args[args.IndexOf("--quota-batch-timeout") + 1]);
         // The per-account figure still bounds the probe phase only.
         Assert.Equal("120", args[args.IndexOf("--quota-account-timeout") + 1]);
     }

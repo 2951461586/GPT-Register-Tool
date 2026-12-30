@@ -1,0 +1,182 @@
+# 2026-12-30 · 测活批次复盘 + 协议注册/支付/代理池/优惠 横向扫描
+
+扫描对象：HEAD `c6590478` + 工作区未提交改动（liveness daemon 线程、camoucat 预加载、
+fingerprint_pool 告警限频）。数据来源是**近三次账号测活的真实产物**，不是推断：
+
+- `runtime/account_liveness_batches/83ac2447….json`（12-30 01:28，8 个账号）
+- `runtime/account_liveness_batches/c9d7cebc….json`（12-30 01:47，5 个账号）
+- `runtime/account_liveness_batches/a2ead47f….json`（12-30 13:59，5 个账号）
+- `runtime/logs/processes/29676/sms_tool.log`（第三次批次的进程日志）
+- `runtime/paypal_proxy_state.json`、`%LOCALAPPDATA%\GPTRegisterTool\config\{proxy,runtime}.json`
+
+## 1. 三次批次的实际结果
+
+| 批次 | 账号 | ok | 失败形态 |
+| --- | ---: | ---: | --- |
+| `83ac2447` | 8 | 3 | 4×`relogin_otp_failed`、1×`relogin_mailbox_transport_failed` |
+| `c9d7cebc` | 5 | 0 | 2×`relogin_cooldown`、3×`relogin_otp_failed` |
+| `a2ead47f` | 5 | 0 | 3×`relogin_otp_failed`、2×`relogin_concurrency_limited` |
+
+第三次批次的日志（`runtime/logs/processes/29676/sms_tool.log`）：
+
+```
+13:51:25 开始
+13:51:44 Mailbox OTP poll dispatch provider=remail     poller=poll_otp timeout=295s proxy_candidates=2
+13:51:49 Mailbox OTP poll dispatch provider=icloud_url poller=poll_otp timeout=295s proxy_candidates=2
+13:59:34 liveness check finished: ok=0/5 deactivated=0
+13:59:34 重登跳过：并发槽已满（2 个账号）
+```
+
+**5 个账号 / 8 分 09 秒 / 0 成功。**
+
+## 2. P0-1 · 重登把 OTP 轮询超时撑成 295 s
+
+`sms_tool/accounts/account_recovery.py` 的 `relogin_chatgpt_email_account` 曾把调用方
+的整个重登预算直接当 `otp_timeout` 传下去：
+
+```python
+otp_timeout=max(30, int(timeout or 300)),
+```
+
+而 `sms_tool/mailbox/polling.py:219` 的 provider 默认值是
+`DEFAULT_REMAIL_OTP_TIMEOUT_SECONDS = 38`。传值优先于默认值，于是 remail 邮箱也被
+按 295 s 轮询（日志第 13:51:44 行），一个不会到码的邮箱空转 ~147 次
+（`email_registration.otp_poll_interval = 2`），单账号预算就没了。
+
+**已修**：新增 `_relogin_otp_timeout(mailbox, timeout)`，把 provider 默认值当上限：
+
+```python
+budget = max(30, int(timeout or 300))
+ceiling = int(_default_otp_timeout_for_provider(getattr(mailbox, "provider", "")) or 0)
+return min(budget, ceiling) if ceiling > 0 else budget
+```
+
+回归测试：`tests/accounts/test_account_recovery.py::test_relogin_otp_timeout_is_capped_by_the_provider_default`
+与 `…_survives_a_mailbox_without_a_provider`。
+
+## 3. P0-2 · 重登并发槽默认只有 1 个
+
+`account_health_queue.py:121` 默认 `workers=2`，`recovery_batch.py::_heavy_lane_slots`
+在 `max_workers=2` 时返回 1 —— 也就是同时只允许 1 个重登。叠加上一条（每个重登
+占 300 s）之后，`recovery_batch.py:653` 的 `queue_wait` 等到超时，后面的账号一次都
+没试就返回 `relogin_concurrency_limited`，还带着 `persisted: true`，看上去像"查过
+了、坏了"，实际是"没查"。
+
+**未改**：这是上一条的后果。P0-1 落地后单次重登从 ~300 s 降到 ~40 s，槽位自然够用。
+若要单独加固，`recovery_state.py:617` 把 `concurrency_limited` 固化成健康标签这一处
+也应一并处理（它已在 `_TRANSIENT_RELOGIN_MODES` 里，但标签仍被写死）。
+
+## 4. P0-3 · 全死代理池每账号再全量重探一遍
+
+`runtime/paypal_proxy_state.json` 的 `stages.account_recovery` 只有 2 个 key
+（`proxy_key` 去掉 session id 后）：
+
+```
+34bb694f…  fail: 10  label http://***:***@proxy.proxy302.com:2222  last_reason proxy_scheme_detection_failed:…HTTP 502
+482a2618…  fail: 11  label 同上                                     last_reason country_mismatch:IN
+```
+
+`proxy.json` 的 `pool` 有 10 条，全是 `proxy.proxy302.com:2222` 的 10 个 sticky
+session。`stage_health.py:348` 在全部候选都在失败冷却期时返回空列表，
+`paypal/proxy.py` 原来 `state.rank(...) or candidates` **回退到原始顺序**，于是把 10
+条已知死代理全量重探；每次探测又是 3 个 geo 端点 × 最多 4 个 scheme 候选
+（`paypal/proxy.py::_proxy_scheme_candidates`），单账号 `proxy_attempts` 里就出现 10
+条一模一样的 502。
+
+**已修**：`select_proxy_from_pool` 在 `rank()` 返回空时直接返回 `("", [])`，不再重探。
+调用方本来就把空选择当"没有可用代理"（`commands/payment.py` →
+`payment_proxy_pool_unavailable`，`account_recovery._select_recovery_proxy` → 回落到
+亲和代理）。
+
+回归测试：`tests/payment/test_payment_proxy_health.py::test_all_cooling_down_pool_fails_fast_without_reprobing`。
+
+## 5. P1 · 同一份代理清单在 5 个地方
+
+实测（逐条比对）只有 2 个不同取值，却有 5 个键：
+
+| 键 | 值 |
+| --- | --- |
+| `proxy.pool` | A（网关 `gwbc3c…`） |
+| `proxy.browser_registration_pool` | A |
+| `proxy.protocol_registration_pool` | B（网关 `gwb882…`） |
+| `account_health.proxies.liveness_pool` | B |
+| `account_health.proxies.promotion_pool` | B |
+
+**已做（零行为变更）**：删除 `proxy.browser_registration_pool`。`proxy/routing.py`
+的 `browser_registration` 回落链（`proxy.registration` + `proxy.pool`）本来就解析出
+A，`health_browser` 的兜底分支同样落到 A。改动前后用 `proxy_pool_for` 逐 lane 比对，
+六个 lane 的解析结果完全一致：
+
+```
+browser_registration   A
+protocol_registration  B
+liveness               B
+relogin                B
+promotion              B
+health_browser         A
+```
+
+**未做**：剩下 3 份 B（`protocol_registration_pool` / `liveness_pool` /
+`promotion_pool`）无法只靠改配置合并。`proxy_pool_for` 与 `canonical_lane_pool` 都
+已被 `sms_kernel_rs.proxy_routing` 原生实现接管（`_NATIVE_PROXY_POOL_FOR` 非
+`None`），要加"health lane 回落读 protocol lane"这条规则必须同时改
+`rust/sms-kernel-rs/src/units/proxy_routing/port.rs` 并重录该单元的 cases，属于
+Rust 单元变更，不在本轮范围内。
+
+## 6. P1 · 4 个代理健康缓存文件
+
+| 文件 | 所有者 |
+| --- | --- |
+| `runtime/paypal_proxy_state.json` | `proxy/stage_health.py::StageProxyState` |
+| `runtime/registration_proxy_health.json` | `proxy/health.py::ProxyHealthTracker` |
+| `runtime/phone_proxy_probe_cache.json` | `phone/phone_proxy.py` |
+| `runtime/remail_proxy_health.json` | `providers/mailbox_remail.py` |
+
+**已做**：
+
+1. `scripts/runtime_retention.py` 的 `NEVER_DELETE` 补上 `remail_proxy_health.json`
+   —— 另外三个早就在里面，只有它漏了。
+2. `StageProxyState` 补上写入时清理（`_prune_stale_entries`，7 天窗口，与
+   `proxy/health.py::_STALE_ROW_TTL_SECONDS` 同值）。此前它只做读时 TTL、从不删除
+   条目，`paypal_proxy_state.json` 单调增长到 101 条 probe / 92 KB。
+
+**未做**：四个实现的合并。`ProxyHealthTracker`（`{key: {success, fail, …}}`）与
+`StageProxyState`（`{stages: {stage: {key: {…}}}, pairs, probes}`）的 schema 不同，
+合并属于独立重构，本轮没有把它和上面的止血改动混在一起。
+
+## 7. P2 · 清理项
+
+| 项 | 位置 | 处理 |
+| --- | --- | --- |
+| 乱码字面量 `"ʧ"` | `accounts/recovery_state.py:448` | 已删（`"失"` 已覆盖） |
+| `runtime/logs/processes/` 从不回收 | 938 个目录 / 250 MB | `logging_setup.process_log_dir()` 首次调用时清理 14 天未写入的目录；与 `scripts/runtime_retention.py` 的 `per-process backend logs` 规则同窗口，两侧各有一个常量，暂未互相 import（脚本不是包内模块） |
+| 仓库根 `nul` | `.gitignore:122` 已忽略 | 未处理，可随时删 |
+
+## 8. 结构债度量（ratchet 原值，非主观判断）
+
+| 指标 | 数值 | 来源 |
+| --- | --- | --- |
+| 延迟导入 | 497 条 / 132 个文件（340 条跨目录） | `scripts/delayed_import_baseline.json` |
+| broad-except 冻结债 | 171 个文件 | `scripts/broad_except_baseline.json` |
+| 重复函数体（归一化 AST ≥400 B） | 11 组 | 本轮 AST 比对；`codex/export.py` ↔ `session/converter.py` 的 `_first_non_empty` / `base64url_json`、`geo/resolver.py` 内部 `flag` 自重复最值得合并 |
+| ruff / format_guard / architecture_scan | 全绿 | 本地实跑 |
+
+## 9. 本轮验证
+
+- `pytest tests/accounts/test_account_recovery.py tests/payment/test_payment_proxy_health.py
+  tests/config/test_runtime_retention.py tests/config/test_logging_setup.py`
+  —— 153 passed / 46 subtests
+- `ruff check sms_tool scripts` —— All checks passed
+- `scripts/format_guard.py` —— clean（925 files）
+- `scripts/architecture_scan.py` —— passed
+
+**未跑**：全量 pytest、`dotnet test`、`cargo test`、`scripts/ci_watch.py`（未 push）、
+任何联网请求。
+
+## 10. 待办（按价值排序）
+
+1. 用真实批次验证 P0-1：单账号重登耗时应从 ~300 s 降到 ~40 s，
+   `relogin_concurrency_limited` 应随之消失。
+2. `recovery_state.py:617` 不要把 `concurrency_limited` 写成持久健康标签。
+3. 把 3 份 B 代理清单合并成一份（需改 `proxy_routing` 的 Rust 端口并重录 cases）。
+4. 归档本轮之前的 `docs/audits/scans/` 空档（2026-12-20 → 2026-12-30 之间 10 天）。

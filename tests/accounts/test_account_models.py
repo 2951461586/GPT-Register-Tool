@@ -70,6 +70,39 @@ def test_storage_accepts_typed_model_and_raw_json_is_token_free(tmp_path, monkey
     assert "rt_secret_value" not in row["raw_json"]
 
 
+def test_storage_keeps_top_level_mailbox_token_from_session_snapshots(tmp_path, monkeypatch):
+    """Regression 2026-12-28: a relogin/scan upsert wiped ``accounts.mailbox_token``.
+
+    Session snapshots carry the credential as top-level ``mailbox_token`` while the
+    nested ``mailbox`` object has no ``token``. Reading only the nested key persisted
+    "", and the desktop inbox read then failed with ``mailbox_credentials_missing``
+    (surfaced as "Desktop read backend returned no temporary file").
+    """
+    database = tmp_path / "accounts.sqlite3"
+    store_connection.set_database_path_provider(lambda runtime_config=None: database)
+    payload = {
+        "email": "snapshot-token@example.com",
+        "status": "registered",
+        "access_token": "at",
+        "mailbox_provider": "remail",
+        "mailbox_source": "remail_purchase",
+        "mailbox_token": "st-secret-token",
+        "purchase_id": "12",
+        "mailbox": {"email": "snapshot-token@example.com", "provider": "remail", "source": "remail_purchase"},
+    }
+
+    assert storage.upsert_account(payload)
+    with storage._connect() as connection:
+        row = connection.execute(
+            "SELECT mailbox_token, mailbox_provider, purchase_id, raw_json FROM accounts WHERE email=?",
+            ("snapshot-token@example.com",),
+        ).fetchone()
+    assert row["mailbox_token"] == "st-secret-token"
+    assert row["mailbox_provider"] == "remail"
+    assert row["purchase_id"] == "12"
+    assert "st-secret-token" not in row["raw_json"]
+
+
 def test_storage_persists_safe_account_identity_context(tmp_path, monkeypatch):
     database = tmp_path / "accounts.sqlite3"
     store_connection.set_database_path_provider(lambda runtime_config=None: database)

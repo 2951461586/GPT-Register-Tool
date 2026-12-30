@@ -76,6 +76,7 @@ NEVER_DELETE: frozenset[str] = frozenset(
         "registration_progress.jsonl",  # live run progress
         "paypal_proxy_state.json",  # proxy health (wired by P1-2)
         "registration_proxy_health.json",  # proxy health (wired by P1-2)
+        "remail_proxy_health.json",  # proxy health (remail lane, 2026-12-30)
         "account_relogin_guard.json",
         "mailbox_pool_repair.json",
         "phone_proxy_probe_cache.json",

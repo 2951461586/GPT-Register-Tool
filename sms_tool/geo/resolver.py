@@ -156,6 +156,19 @@ class ProxyGeo:
 _EMPTY = ProxyGeo()
 
 
+def _gateway_memo_usable(geo: "ProxyGeo", code: str, need_timezone: bool) -> bool:
+    """Whether a session-stripped gateway memo may answer ``resolve``.
+
+    A country hint must match the memo's country; a caller that needs a clock
+    only accepts a memo that actually carries a timezone.
+    """
+    if not geo.known:
+        return False
+    if code and geo.country != code:
+        return False
+    return bool(geo.timezone) or not need_timezone
+
+
 #: ``AS`` prefix followed by digits, as it appears at the start of ipinfo's
 #: ``org`` field (``"AS15169 Google LLC"``) and as a bare number in ipwho's
 #: ``connection.asn``. Screening compares ASNs for stability, so the canonical
@@ -579,7 +592,7 @@ class GeoResolver:
     _inflight: dict[str, threading.Event] = field(default_factory=dict, repr=False)
 
     def _acquire_gateway_verify_slot(
-        self, gw_key: str, code: str, wait_timeout: float
+        self, gw_key: str, code: str, need_timezone: bool, wait_timeout: float
     ) -> tuple[ProxyGeo | None, threading.Event | None]:
         """Return cached gateway geo or claim the in-flight probe slot."""
         wait_event: threading.Event | None = None
@@ -589,7 +602,7 @@ class GeoResolver:
             entry = self._cache.get(gw_key)
             if entry is not None:
                 if entry.expires > now:
-                    if entry.geo.known and entry.geo.country == code:
+                    if _gateway_memo_usable(entry.geo, code, need_timezone):
                         return entry.geo, None
                 else:
                     self._cache.pop(gw_key, None)
@@ -600,7 +613,7 @@ class GeoResolver:
         if wait_event is not None:
             wait_event.wait(timeout=wait_timeout)
             gw_cached = self._read(gw_key)
-            if gw_cached is not None and gw_cached.known and gw_cached.country == code:
+            if gw_cached is not None and _gateway_memo_usable(gw_cached, code, need_timezone):
                 return gw_cached, None
         return None, own_event
 
@@ -645,11 +658,15 @@ class GeoResolver:
 
         gw_key = ""
         gw_event: threading.Event | None = None
-        if self.gateway_verify_cache and want_verify and code and not need_timezone:
+        # The gateway memo also covers rotated sticky sessions that carry no
+        # region token (or need a timezone): keying on the full URL made every
+        # rotation a cache miss and re-ran the whole endpoint list per attempt
+        # (2026-12-28 scan X2).
+        if self.gateway_verify_cache and (need_timezone or (want_verify and code)):
             gw_key = self._cache_key(proxy, gateway=True)
             if gw_key and gw_key != key:
                 wait_s = max(1.0, (self.timeout if timeout is None else float(timeout)) * 3.0)
-                gw_cached, gw_event = self._acquire_gateway_verify_slot(gw_key, code, wait_s)
+                gw_cached, gw_event = self._acquire_gateway_verify_slot(gw_key, code, need_timezone, wait_s)
                 if gw_cached is not None:
                     return gw_cached.with_source("cache")
 
@@ -693,11 +710,11 @@ class GeoResolver:
                     intel_conflict=geo.intel_conflict or cached.intel_conflict,
                 )
             self._write(key, geo)
-            if gw_key and gw_key != key and geo.known and geo.country == code:
-                # Gateway confirmed its advertised region token; cache country-only
-                # under the session-stripped gateway key so rotated sticky sessions
-                # skip redundant cdn-cgi/trace probes without conflating exit IPs.
-                self._write(gw_key, ProxyGeo(country=geo.country, source="probe"))
+            if gw_key and gw_key != key and geo.known and (not code or geo.country == code):
+                # Cache under the session-stripped gateway key so rotated sticky
+                # sessions skip redundant probes without conflating exit IPs:
+                # country + timezone only, never the session's ``ip``.
+                self._write(gw_key, ProxyGeo(country=geo.country, timezone=geo.timezone, source="probe"))
             return geo
         finally:
             if gw_key:

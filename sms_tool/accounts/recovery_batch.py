@@ -17,12 +17,15 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import logging
+import os
+import queue
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeGuard
@@ -402,6 +405,7 @@ def refresh_local_quota_statuses(
     def run(index: int, account: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         return index, _run_one_liveness_account(index, account, ctx)
 
+    _preload_liveness_worker_imports()
     return _finish_liveness_run(
         accounts=accounts,
         ordered=ordered,
@@ -590,10 +594,13 @@ def _probe_account_with_browser_fallback(
         }
     browser_identity = account_identity(account).get("browser_identity") or {}
     if browser_identity and _needs_browser_fallback(probe):
+        if not _browser_fallback_available(str(browser_identity.get("driver") or "")):
+            return {**probe, "browser_fallback": "dependency_missing"}
         remaining = max(0.0, account_deadline - time.monotonic())
         if remaining > 0.0 and browser_slots.acquire(timeout=remaining):
             try:
-                with browser_fetch_for_account(account, proxy=proxy, timeout=probe_timeout) as browser_fetch:
+                fallback_timeout = max(5, min(int(probe_timeout), int(remaining), _BROWSER_FALLBACK_BUDGET_SECONDS))
+                with browser_fetch_for_account(account, proxy=proxy, timeout=fallback_timeout) as browser_fetch:
                     if browser_fetch is not None:
                         browser_probe = probe_account_liveness(
                             account,
@@ -733,6 +740,100 @@ def _build_probe_exception_result(email: str, exc: Exception) -> dict[str, Any]:
     }
 
 
+def _liveness_worker(
+    pending: deque[tuple[int, dict[str, Any]]],
+    done: queue.Queue[tuple[int, dict[str, Any]]],
+    guard: threading.Lock,
+    stop: threading.Event,
+    deadline: float,
+    run_fn: Any,
+) -> None:
+    while not stop.is_set():
+        with guard:
+            if not pending:
+                return
+            index, account = pending.popleft()
+        if time.monotonic() >= deadline:
+            return
+        out_index, result = run_fn(index, account)
+        done.put((out_index, result))
+
+
+def _collect_liveness_results(
+    *,
+    accounts: list[dict[str, Any]],
+    ordered: list[dict[str, Any] | None],
+    done: queue.Queue[tuple[int, dict[str, Any]]],
+    pending: deque[tuple[int, dict[str, Any]]],
+    workers: list[threading.Thread],
+    deadline: float,
+    persist_snapshot_fn: Any,
+) -> int:
+    completed = 0
+    while completed < len(accounts):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            index, result = done.get(timeout=min(remaining, 1.0))
+        except queue.Empty:
+            if not pending and not any(thread.is_alive() for thread in workers):
+                break
+            continue
+        completed += 1
+        ordered[index] = result
+        persist_snapshot_fn()
+    return completed
+
+
+def _mark_liveness_batch_timeout(
+    accounts: list[dict[str, Any]],
+    ordered: list[dict[str, Any] | None],
+    timed_out_health_result_fn: Any,
+) -> None:
+    for index in range(len(accounts)):
+        if ordered[index] is None:
+            ordered[index] = timed_out_health_result_fn(
+                str(accounts[index].get("email") or "").strip(), "batch_timeout"
+            )
+
+
+def _preload_liveness_worker_imports() -> None:
+    """Import, on the calling thread, the modules the worker threads load lazily.
+
+    Measured 2026-12-29 (three stalls: 14:23, 14:53, 16:18): with 8 workers the
+    probe's browser fallback (``camoucat`` -> numpy) and the 401 relogin path
+    (``paypal.proxy`` -> ``sms_payment_rs._native`` PyO3) started loading two
+    different C extensions at the same instant; every worker parked in
+    ``ExtensionFileLoader.create_module`` / ``_ModuleLock`` and the batch sat in
+    ``_collect_liveness_results``' ``done.get()`` until ``batch_timeout``.
+
+    Doing the first import here serializes it: workers afterwards only hit
+    ``sys.modules``. The paypal half lives in ``account_recovery`` because that
+    module already owns the ``paypal.proxy`` import edge (lane coupling). A
+    missing optional browser stack is tolerated -- the browser fallback raises
+    its own ``browser_dependency_missing`` at the point of use, not up front.
+    """
+    from .account_recovery import preload_relogin_imports
+    from ..registration_drivers import browser_flow as _browser_flow  # noqa: F401  (browser fallback)
+    from ..registration_drivers.external_sessions import create_browser_session  # noqa: F401
+
+    preload_relogin_imports()
+    # A dead host GPU makes camoucat's launch probe burn its 30 s default
+    # (measured 50-150 s per attempt on 2026-12-29) before the fallback gives
+    # up; bound it once here so no worker can spend the account budget waiting
+    # for a probe that cannot pass. An operator-set value still wins.
+    os.environ.setdefault("CAMOUCAT_GPU_PROBE_TIMEOUT_S", str(_BROWSER_GPU_PROBE_TIMEOUT_SECONDS))
+    try:
+        # numpy first: camoucat pulls it in, and loading the 20 MB OpenBLAS DLL
+        # on its own keeps the DLL load out of the camoucat import cascade.
+        import numpy as _numpy  # noqa: F401
+        from camoucat.fingerprints import Screen  # noqa: F401  # pyright: ignore[reportMissingImports]
+        from camoucat.sync_api import Camoucat  # noqa: F401  # pyright: ignore[reportMissingImports]
+    except ImportError:
+        logger.debug("liveness preload skipped camoucat (not installed)")
+
+
 def _execute_liveness_pool(
     *,
     accounts: list[dict[str, Any]],
@@ -743,23 +844,44 @@ def _execute_liveness_pool(
     persist_snapshot_fn: Any,
     timed_out_health_result_fn: Any,
 ) -> None:
-    executor = ThreadPoolExecutor(max_workers=max_workers)
-    futures = [executor.submit(run_fn, index, account) for index, account in enumerate(accounts)]
-    try:
-        for future in as_completed(futures, timeout=max(30, int(batch_timeout or 900))):
-            index, result = future.result()
-            ordered[index] = result
-            persist_snapshot_fn()
-    except TimeoutError:
-        for index, future in enumerate(futures):
-            if ordered[index] is None:
-                future.cancel()
-                ordered[index] = timed_out_health_result_fn(
-                    str(accounts[index].get("email") or "").strip(), "batch_timeout"
-                )
+    """Run account work on daemon threads so an expired batch never blocks exit.
+
+    ``ThreadPoolExecutor`` workers are non-daemon: ``shutdown(wait=False)`` returns,
+    but interpreter shutdown still joins them, so a batch that hit its deadline kept
+    the process alive until the desktop's 30-minute command timeout killed it
+    (exit code -1, no payload — measured 2026-12-28 on 账号测活(95)). Daemon workers
+    let the caller exit the moment the summary is emitted; the stuck OTP polls die
+    with the process, and the unfinished accounts are already marked ``batch_timeout``.
+    """
+    deadline = time.monotonic() + max(30, int(batch_timeout or 900))
+    pending: deque[tuple[int, dict[str, Any]]] = deque(enumerate(accounts))
+    done: queue.Queue[tuple[int, dict[str, Any]]] = queue.Queue()
+    guard = threading.Lock()
+    stop = threading.Event()
+    workers = [
+        threading.Thread(
+            target=_liveness_worker,
+            args=(pending, done, guard, stop, deadline, run_fn),
+            name=f"liveness-worker-{slot}",
+            daemon=True,
+        )
+        for slot in range(max(1, min(max_workers, len(accounts) or 1)))
+    ]
+    for thread in workers:
+        thread.start()
+    completed = _collect_liveness_results(
+        accounts=accounts,
+        ordered=ordered,
+        done=done,
+        pending=pending,
+        workers=workers,
+        deadline=deadline,
+        persist_snapshot_fn=persist_snapshot_fn,
+    )
+    stop.set()
+    if completed < len(accounts):
+        _mark_liveness_batch_timeout(accounts, ordered, timed_out_health_result_fn)
         persist_snapshot_fn()
-    finally:
-        executor.shutdown(wait=False, cancel_futures=True)
 
 
 _SKIPPABLE_RELOGIN_ERRORS = frozenset({"missing_refresh_token", "missing_session_cookie"})
@@ -992,6 +1114,40 @@ def _probe_liveness_with_retries(
         if not is_transient_transport_error(last.get("error")):
             return last
     return last
+
+
+#: One browser-fallback attempt is capped at this many seconds. On a host whose
+#: GPU probe never answers (measured 2026-12-29: the camoucat launch failed
+#: after 50-150 s) the fallback used to eat the whole 120 s account budget
+#: before it returned ``browser_fallback: unavailable``.
+_BROWSER_FALLBACK_BUDGET_SECONDS = 20
+
+#: Value ``_preload_liveness_worker_imports`` sets for
+#: ``CAMOUCAT_GPU_PROBE_TIMEOUT_S`` when the operator has not: the camoucat
+#: launch waits 30 s by default for a WebGL answer a dead GPU never gives.
+_BROWSER_GPU_PROBE_TIMEOUT_SECONDS = 8
+
+#: Driver -> module that has to be importable before the browser fallback can
+#: open anything. Remote drivers never reach the fallback
+#: (``browser_fetch_for_account`` yields ``None`` for them) and external-service
+#: drivers have no local dependency to check.
+_BROWSER_FALLBACK_MODULES = {"camoucat": "camoucat", "playwright": "playwright"}
+
+
+def _browser_fallback_available(driver: str) -> bool:
+    """True when the driver's local browser stack is installed.
+
+    A missing dependency used to fail inside ``browser_fetch_for_account`` after
+    the browser budget was already spent; checking here turns it into an
+    instant, explicit ``browser_fallback: dependency_missing``.
+    """
+    module = _BROWSER_FALLBACK_MODULES.get(str(driver or "").strip().lower())
+    if not module:
+        return True
+    try:
+        return importlib.util.find_spec(module) is not None
+    except (ImportError, ValueError):
+        return False
 
 
 def _needs_browser_fallback(probe: dict[str, Any]) -> bool:

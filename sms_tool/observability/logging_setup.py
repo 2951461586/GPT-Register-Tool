@@ -22,8 +22,10 @@ import logging
 import json
 import os
 import re
+import shutil
 import sys
 import threading
+import time
 from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -34,6 +36,12 @@ _CONFIGURED = False
 _HOOKS_INSTALLED = [False]
 _DEFAULT_MAX_BYTES = 5 * 1024 * 1024  # 5 MiB
 _DEFAULT_BACKUPS = 5
+
+#: ``runtime/logs/processes/<pid>/`` directories last written longer ago than this
+#: are deleted on the next process start. There was no retention at all: measured
+#: 2026-12-30 the tree held 938 directories / 250 MB.
+_PROCESS_LOG_RETENTION_DAYS = 14
+_PROCESS_LOG_PRUNED = [False]
 _ROOT_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 _STRUCTURED_RECORD_FIELDS = (
     "event",
@@ -306,9 +314,40 @@ def _default_log_path() -> Path:
 
 
 def process_log_dir() -> Path:
-    directory = default_log_dir() / "processes" / str(os.getpid())
+    root = default_log_dir() / "processes"
+    directory = root / str(os.getpid())
     directory.mkdir(parents=True, exist_ok=True)
+    if not _PROCESS_LOG_PRUNED[0]:
+        _PROCESS_LOG_PRUNED[0] = True
+        _prune_process_log_dirs(root, keep_pid=str(os.getpid()))
     return directory
+
+
+def _prune_process_log_dirs(root: Path, *, keep_pid: str, now: float | None = None) -> int:
+    """Delete per-process log directories idle for longer than the retention window.
+
+    Age is the directory's own mtime, which every write inside it refreshes, so a
+    live process is never a candidate. The current pid is skipped unconditionally.
+    Failures are swallowed: a log directory that cannot be removed must never stop
+    the process from logging.
+    """
+    cutoff = (time.time() if now is None else now) - _PROCESS_LOG_RETENTION_DAYS * 86400
+    removed = 0
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return 0
+    for entry in entries:
+        if entry.name == keep_pid:
+            continue
+        try:
+            if not entry.is_dir() or entry.stat().st_mtime >= cutoff:
+                continue
+            shutil.rmtree(entry, ignore_errors=True)
+            removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 def _install_exception_hooks() -> None:

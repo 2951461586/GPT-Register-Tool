@@ -326,7 +326,10 @@ def _classify_stripe_state(
     ):
         return "confirm_error"
     if out["code"]:
-        return "card_declined"
+        # ``confirm_http == 0`` means the request never got an HTTP answer (a
+        # local or quote-stage failure); that cannot be evidence of a decline,
+        # so it is a confirm_error, not ``card_declined`` (2026-12-28 scan P3).
+        return "confirm_error" if confirm_http == 0 else "card_declined"
     if status == "requires_action":
         return "challenge_required"
     if poll_state in {"failed", "canceled", "expired"}:

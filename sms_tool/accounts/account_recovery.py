@@ -191,6 +191,25 @@ def _passwordless_registration(account: object) -> bool:
     return bool(account.get("password_unknown"))
 
 
+def _relogin_otp_timeout(mailbox: object, timeout: int | None) -> int:
+    """Bound the relogin OTP poll by the provider default, not the relogin budget.
+
+    The caller's whole relogin budget (300 s) used to be passed as ``otp_timeout``,
+    which overrode ``default_otp_timeout_for_provider`` (38 s for remail).
+    Measured 2026-12-30 测活(5): every failing relogin spent ~295 s polling a
+    mailbox that never delivered, one relogin per heavy-lane slot, so the rest of
+    the batch came back ``relogin_concurrency_limited`` after 8m09s with ok=0/5.
+    """
+    budget = max(30, int(timeout or 300))
+    # Function-local: a module-scope ``accounts -> mailbox`` import would raise the
+    # frozen pair count in ``scripts/import_layer_ratchet.py`` (see
+    # ``scripts/delayed_import_reasons.json``).
+    from ..mailbox.polling import default_otp_timeout_for_provider
+
+    ceiling = int(default_otp_timeout_for_provider(getattr(mailbox, "provider", "")) or 0)
+    return min(budget, ceiling) if ceiling > 0 else budget
+
+
 def relogin_chatgpt_email_account(
     account: object,
     proxy: str | None = None,
@@ -270,7 +289,7 @@ def relogin_chatgpt_email_account(
             proxy=proxy,
             totp_secret=str(account.get("totp_secret") or ""),
             password="" if _passwordless_registration(account) else _stored_registration_password(email),
-            otp_timeout=max(30, int(timeout or 300)),
+            otp_timeout=_relogin_otp_timeout(mailbox, timeout),
             excluded_email_otps=excluded_email_otps,
         )
         if not login.get("ok"):
@@ -907,9 +926,13 @@ def _select_recovery_proxy(account: dict[str, Any], proxy: str | None) -> tuple[
     if not candidates:
         return proxy, []
     try:
-        from ..paypal.proxy import select_proxy_from_pool
+        from ..paypal.proxy import proxy_state_from_config, select_proxy_from_pool
 
-        selected, attempts = select_proxy_from_pool(candidates, country, "account_recovery")
+        # Shared probe cache/health state: without it every account in a batch
+        # re-probed the same pool (measured 2026-12-28 测活(95): 139 identical
+        # country_mismatch probes over ip-api/ipwho/ipapi, eating the budget).
+        state = proxy_state_from_config(CFG)
+        selected, attempts = select_proxy_from_pool(candidates, country, "account_recovery", state=state)
         return (selected or proxy or str(candidates[0])), attempts
     except Exception as exc:
         return proxy or str(candidates[0]), [
@@ -924,6 +947,19 @@ def _select_recovery_proxy(account: dict[str, Any], proxy: str | None) -> tuple[
 
 def _recovery_allow_direct() -> bool:
     return _recovery_allow_direct_impl(CFG)
+
+
+def preload_relogin_imports() -> None:
+    """Import ``paypal.proxy`` on the calling thread.
+
+    Lives here, not in ``recovery_batch``: this module already owns the
+    ``paypal.proxy`` import edge (lane coupling forbids a second accounts-side
+    consumer). ``recovery_batch`` calls this before starting its worker pool so
+    the first load of ``sms_payment_rs._native`` cannot race the browser
+    fallback's ``camoucat``/numpy load inside CPython's import lock (2026-12-29
+    liveness stalls).
+    """
+    from ..paypal import proxy as _paypal_proxy  # noqa: F401
 
 
 def _recovery_proxy_candidates(affinity_proxy: str | None, selected_proxy: str | None) -> list[str | None]:

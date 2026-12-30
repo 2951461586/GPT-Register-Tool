@@ -297,8 +297,8 @@ WPF 桌面端（`SmsWorkbench/`）通过 `PythonBackendClient` 启动 `python -m
 | `load_proxy_pool` / `choose_proxy_entry` | `proxy/entry.py:831` / `:886` | 选池 |
 | `registration_network_preflight` | `registration/preflight.py:508` | 边界探活 |
 | `_resolve_proxy_scheme` | `registration/preflight.py:171` | socks5↔http 纠错 |
-| `shared_fingerprint_pool` | `transport/fingerprint_pool.py:428` | 协议路径指纹池单例 |
-| `FingerprintPool` / `ProtocolEnvironmentProfile` | `transport/fingerprint_pool.py:130` / `:39` | 协议路径 TLS/UA 档案 |
+| `shared_fingerprint_pool` | `transport/fingerprint_pool.py:435` | 协议路径指纹池单例 |
+| `FingerprintPool` / `ProtocolEnvironmentProfile` | `transport/fingerprint_pool.py:136` / `:45` | 协议路径 TLS/UA 档案 |
 | `shared_browser_profile_pool` | `browser/fingerprint_pool.py:294` | 浏览器路径内置指纹池单例 |
 | `select_browser_profile` | `browser/fingerprint_pool.py:633` | 取浏览器硬件档案（seed 稳定） |
 | `detect_proxy_exit_geo` | `browser/fingerprint_pool.py:382` | 穿透代理查出口地理 |

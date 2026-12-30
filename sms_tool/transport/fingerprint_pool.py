@@ -20,6 +20,7 @@ import json
 import logging
 import random
 import threading
+import time
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -33,6 +34,11 @@ logger = logging.getLogger(__name__)
 # Returned when geo resolution is unavailable entirely; the caller then keeps
 # the profile's own defaults.
 _EMPTY_GEO = ProxyGeo()
+
+#: ``allowed_countries`` mismatch warnings are time-rate-limited rather than
+#: once-per-pool: a long batch alternating good and bad exits used to warn once
+#: and then stay silent about every later mismatch.
+_ALLOWED_WARN_INTERVAL_SECONDS = 300.0
 
 
 @dataclass(frozen=True)
@@ -179,7 +185,7 @@ class FingerprintPool:
         # construction: every built profile carries the placeholder country
         # "US" because real geo binds at ``_with_geo`` time from the proxy.
         self._allowed_countries: frozenset[str] = frozenset()
-        self._allowed_warned = False
+        self._allowed_warned_at = float("-inf")
 
     @classmethod
     def from_config(cls, config: Mapping[str, Any] | None = None) -> "FingerprintPool":
@@ -315,9 +321,11 @@ class FingerprintPool:
         """Return a weighted profile, geo-aligned to the proxy exit.
 
         With ``allowed_countries`` configured, the check runs on the
-        geo-bound result: redraw a bounded number of times looking for a
-        matching exit country, then return the closest mismatch with a
-        one-time warning instead of silently degrading to the default profile.
+        geo-bound result: a mismatch is logged (time-rate-limited) and the
+        geo-bound profile is returned instead of silently degrading to the
+        default profile. Redrawing cannot help: the country comes from the exit,
+        so every redraw of the same proxy yields the same country
+        (2026-12-28 scan X3).
         """
         if not self._profiles:
             # Fallback to a default profile. `chrome146` is the newest
@@ -335,31 +343,30 @@ class FingerprintPool:
                 proxy,
             )
         allowed = self._allowed_countries
-        attempts = max(2, min(8, len(self._profiles) * 2)) if allowed else 1
-        fallback: ProtocolEnvironmentProfile | None = None
-        for _ in range(attempts):
-            with self._lock:
-                if self._mode == "round_robin" or not self._weights:
-                    profile = self._profiles[self._index % len(self._profiles)]
-                    self._index += 1
-                else:
-                    profile = random.choices(self._profiles, weights=self._weights, k=1)[0]
-            aligned = self._with_geo(profile, proxy)
-            if not allowed or str(aligned.country or "").upper() in allowed:
-                return aligned
-            if fallback is None:
-                fallback = aligned
-        if not self._allowed_warned:
-            self._allowed_warned = True
-            logger.warning(
-                "fingerprint_pool.allowed_countries=%s never matched the geo-bound "
-                "profile country (last: %s); returning the closest profile. Check the "
-                "configured countries against the actual proxy exits.",
-                sorted(allowed),
-                getattr(fallback, "country", ""),
-            )
-        assert fallback is not None  # attempts >= 2 when allowed is non-empty
-        return fallback
+        with self._lock:
+            if self._mode == "round_robin" or not self._weights:
+                profile = self._profiles[self._index % len(self._profiles)]
+                self._index += 1
+            else:
+                profile = random.choices(self._profiles, weights=self._weights, k=1)[0]
+        aligned = self._with_geo(profile, proxy)
+        if allowed and str(aligned.country or "").upper() not in allowed:
+            self._warn_allowed_mismatch(allowed, aligned)
+        return aligned
+
+    def _warn_allowed_mismatch(self, allowed: frozenset[str], aligned: ProtocolEnvironmentProfile) -> None:
+        """Warn (at most once per 300 s) that the exit country is not allowed."""
+        now = time.monotonic()
+        if now - self._allowed_warned_at < _ALLOWED_WARN_INTERVAL_SECONDS:
+            return
+        self._allowed_warned_at = now
+        logger.warning(
+            "fingerprint_pool.allowed_countries=%s never matched the geo-bound "
+            "profile country (last: %s); returning the closest profile. Check the "
+            "configured countries against the actual proxy exits.",
+            sorted(allowed),
+            getattr(aligned, "country", ""),
+        )
 
     def draw_name(self, *, exclude: Collection[str] = ()) -> str:
         """Pick an active profile name in-memory without running any geo probe."""

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from typing import Any, Mapping
 
 from ..kernel.native_loader import load_native_module
@@ -191,6 +193,32 @@ def _build_native_opts(
     }
 
 
+def _solve_with_deadline(
+    challenge: Mapping[str, Any], opts: Mapping[str, Any], *, verify_hash: bool, timeout_seconds: float
+) -> str:
+    """Run the blocking FFI solve with a wall-clock bound.
+
+    ``srs_solve_challenge`` is a plain C call with no deadline parameter, so a
+    wedged VM would block the worker forever: the stage budget is post-hoc
+    (``registration/state.py``) and could never fire. ``timeout_seconds`` used
+    to be discarded here (``_ = timeout_seconds``), so callers passing 60 s had
+    no bound at all (2026-12-28 scan R3).
+
+    ``ctypes.CDLL`` releases the GIL for the duration of the call, so the wait
+    really can expire; a thread that overruns cannot be cancelled (no foreign
+    call cancellation) and is left as a daemon instead of being respawned in a
+    retry loop.
+    """
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sentinel-solve")
+    try:
+        future = executor.submit(solve_challenge, challenge, opts, verify_hash=verify_hash)
+        return future.result(timeout=max(1.0, float(timeout_seconds or 60)))
+    except FutureTimeoutError as exc:
+        raise SentinelRunnerError(f"sentinel_runner_timeout:solve_exceeded_{int(timeout_seconds)}s") from exc
+    finally:
+        executor.shutdown(wait=False)
+
+
 def run_sentinel_sdk(
     challenge: Mapping[str, Any],
     *,
@@ -204,7 +232,6 @@ def run_sentinel_sdk(
     challenge_proof: str = "",
 ) -> str:
     """Solve one server Sentinel challenge in-process via the Rust VM cdylib."""
-    _ = timeout_seconds  # kept in signature for caller compatibility
     flow = str(flow or "").strip()
     device_id = str(device_id or "").strip()
     if not flow:
@@ -223,7 +250,7 @@ def run_sentinel_sdk(
         challenge_proof=str(challenge_proof or "").strip(),
     )
     try:
-        token = solve_challenge(challenge, opts, verify_hash=verify_bundle_hash)
+        token = _solve_with_deadline(challenge, opts, verify_hash=verify_bundle_hash, timeout_seconds=timeout_seconds)
     except (SentinelBundleError, SentinelNativeError) as exc:
         raise SentinelRunnerError(f"sentinel_runner_failed:native:{_safe_error(exc)}") from exc
 

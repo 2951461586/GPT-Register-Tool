@@ -18,6 +18,7 @@ import inspect
 import logging
 import os
 import tempfile
+import time
 import unittest
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -357,6 +358,43 @@ class EntryPointWiringTests(unittest.TestCase):
         """A StreamHandler would inject formatter lines into the WPF IPC stream."""
         source = inspect.getsource(cli._bootstrap_runtime)
         self.assertIn("to_console=False", source)
+
+
+class ProcessLogRetentionTests(unittest.TestCase):
+    def test_idle_directories_are_deleted_and_fresh_ones_kept(self):
+        """2026-12-30: 938 process dirs / 250 MB, no retention at all."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "processes"
+            stale = root / "111"
+            fresh = root / "222"
+            current = root / "333"
+            for directory in (stale, fresh, current):
+                directory.mkdir(parents=True)
+                (directory / "sms_tool.log").write_text("x", encoding="utf-8")
+            old = time.time() - (logging_setup._PROCESS_LOG_RETENTION_DAYS + 1) * 86400
+            os.utime(stale, (old, old))
+
+            removed = logging_setup._prune_process_log_dirs(root, keep_pid="333")
+
+            self.assertEqual(removed, 1)
+            self.assertFalse(stale.exists())
+            self.assertTrue(fresh.exists())
+            self.assertTrue(current.exists())
+
+    def test_current_pid_survives_even_when_its_directory_is_old(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "processes"
+            current = root / "333"
+            current.mkdir(parents=True)
+            old = time.time() - (logging_setup._PROCESS_LOG_RETENTION_DAYS + 1) * 86400
+            os.utime(current, (old, old))
+
+            self.assertEqual(logging_setup._prune_process_log_dirs(root, keep_pid="333"), 0)
+            self.assertTrue(current.exists())
+
+    def test_missing_root_is_not_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(logging_setup._prune_process_log_dirs(Path(tmp) / "absent", keep_pid="1"), 0)
 
 
 if __name__ == "__main__":

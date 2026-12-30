@@ -657,3 +657,53 @@ class ProbeExitGeoTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_hintless_rotated_sticky_sessions_reuse_the_gateway_memo() -> None:
+    """2026-12-28 scan X2.
+
+    Without a country token in the credential, the full-URL cache key changed on
+    every rotation, so each attempt re-ran the whole probe list. The
+    session-stripped gateway memo now answers country+timezone (never the exit
+    IP) for a short TTL.
+    """
+    from sms_tool.geo.resolver import GeoResolver, ProxyGeo
+
+    probed: list[str] = []
+
+    def probe(key, **_kwargs):
+        probed.append(key)
+        return ProxyGeo(ip="1.2.3.4", country="US", timezone="America/New_York", source="probe")
+
+    resolver = GeoResolver(probe=probe)
+    p1 = "socks5://user-demo-sess-111111-sessTime-10:pw@gate.example:8668"
+    p2 = "socks5://user-demo-sess-222222-sessTime-10:pw@gate.example:8668"
+    assert resolver._cache_key(p1, gateway=True) == resolver._cache_key(p2, gateway=True)
+
+    first = resolver.resolve(p1, hint="", need_timezone=True)
+    second = resolver.resolve(p2, hint="", need_timezone=True)
+    assert first.country == "US" and first.timezone == "America/New_York"
+    assert second.country == "US" and second.timezone == "America/New_York"
+    assert second.source == "cache"
+    # The gateway memo must not carry the first session's exit IP.
+    assert second.ip == ""
+    assert len(probed) == 1
+
+
+def test_country_hint_mismatch_still_probes_every_rotation_with_a_clock_needed() -> None:
+    """The hintless gateway memo must not suppress a mismatching country hint."""
+    from sms_tool.geo.resolver import GeoResolver, ProxyGeo
+
+    probed: list[str] = []
+
+    def probe(key, **_kwargs):
+        probed.append(key)
+        return ProxyGeo(ip="5.6.7.8", country="DE", timezone="Europe/Berlin", source="probe")
+
+    resolver = GeoResolver(probe=probe)
+    p1 = "socks5://user-demo-region-us-sess-111111-sessTime-10:pw@gate-us.example:8668"
+    p2 = "socks5://user-demo-region-us-sess-222222-sessTime-10:pw@gate-us.example:8668"
+    first = resolver.resolve(p1, hint="US", verify_hint=True, need_timezone=True)
+    second = resolver.resolve(p2, hint="US", verify_hint=True, need_timezone=True)
+    assert first.country == "DE" and second.country == "DE"
+    assert len(probed) == 2

@@ -29,6 +29,11 @@ qrcode[pil]>=8.0
 
 # Anti-detect browser (preferred)
 camoucat[geoip]>=0.5.12
+# Imported by sms_tool/accounts/recovery_batch.py (liveness preload maps the
+# OpenBLAS DLL once on the calling thread before camoucat). Declared directly
+# instead of relying on camoucat's transitive numpy: an undeclared import
+# degrades to ImportError on a fresh install (see tests/governance/test_dependency_guard.py).
+numpy>=2.5.4,<3
 
 # Browser automation fallback.
 # 🔴 `<0.6` is a ceiling on a *behaviour* change, not on style: from 0.7 on,

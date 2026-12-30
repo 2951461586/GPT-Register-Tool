@@ -679,7 +679,10 @@ pub fn parse_proxy_list_tuples(
     default_scheme: String,
 ) -> Result<Vec<ProxyTuple>, String> {
     let mut entries: Vec<ProxyTuple> = Vec::with_capacity(items.len());
-    let mut seen: HashSet<(String, String, u16, String)> = HashSet::with_capacity(items.len());
+    // The password belongs in the key: providers like Kookeey/IPRoyal carry the
+    // sticky session id in the password (``pass-US-sid123-5m``), so leaving it
+    // out collapsed an N-session pool into one exit (2026-12-28 scan X1).
+    let mut seen: HashSet<(String, String, u16, String, String)> = HashSet::with_capacity(items.len());
     for raw in items {
         let clean = parse_raw_clean(&raw);
         if clean.is_empty() {
@@ -693,6 +696,7 @@ pub fn parse_proxy_list_tuples(
             entry.host.clone(),
             entry.port,
             entry.username.clone(),
+            entry.password.clone(),
         );
         if !seen.insert(key) {
             continue;

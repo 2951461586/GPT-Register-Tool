@@ -1,4 +1,6 @@
 import json
+import threading
+import time
 from unittest.mock import Mock, patch
 from contextlib import contextmanager
 
@@ -1552,6 +1554,49 @@ def test_recovery_proxy_uses_registration_country_and_pool():
     assert select.call_args.args[0][0] == "http://explicit.example:8080"
 
 
+def test_recovery_proxy_geo_probe_is_cached_across_accounts(tmp_path):
+    """测活(95) ran 139 identical country_mismatch probes: the pool was re-probed per account."""
+    from sms_tool.proxy.stage_health import ProxyProbeResult
+
+    probes: list[str] = []
+
+    def fake_probe(value, expected, stage, timeout):
+        probes.append(value)
+        return ProxyProbeResult(
+            ok=False,
+            stage=stage,
+            expected_country=expected,
+            ip="1.2.3.4",
+            country_code="IN",
+            country="India",
+            error="country_mismatch:IN",
+        )
+
+    state_file = tmp_path / "proxy_state.json"
+    with (
+        patch.dict(
+            account_recovery.CFG,
+            {
+                "proxy": {"pool": ["http://pool.example:8080"]},
+                "paypal": {
+                    "proxy_health": {
+                        "enabled": True,
+                        "state_file": str(state_file),
+                        "probe_cache_ttl_seconds": 600,
+                    }
+                },
+            },
+            clear=False,
+        ),
+        patch("sms_tool.paypal.proxy._probe_proxy_network", side_effect=fake_probe),
+    ):
+        first = account_recovery._select_recovery_proxy({"registration_country": "JP"}, "http://pool.example:8080")
+        second = account_recovery._select_recovery_proxy({"registration_country": "JP"}, "http://pool.example:8080")
+
+    assert first[1] == second[1]
+    assert len(probes) == 1, "the second account must reuse the cached geo probe"
+
+
 def test_refresh_local_quota_statuses_clears_stale_promotion_marker_after_relogin():
     cleared = {"called": False}
 
@@ -2690,3 +2735,76 @@ def test_mark_quota_status_persists_relogin_failure_error_and_clears_on_200(tmp_
     healed = get_account_record("half@example.invalid", runtime_config=cfg)
     assert healed is not None
     assert healed["error"] == ""
+
+
+def test_liveness_pool_daemon_workers_return_at_deadline_without_joining_stuck_relogin(monkeypatch):
+    """2026-12-28: ThreadPoolExecutor shutdown joined OTP-poll threads, so 测活(95)
+    lingered past its summary until the desktop's 30-min command timeout killed it
+    (exit code -1, no payload). Daemon workers must let the batch return promptly.
+    """
+    real_monotonic = time.monotonic
+    release = threading.Event()
+
+    class Clock:
+        now = 0.0
+
+        def monotonic(self):
+            return self.now
+
+    clock = Clock()
+    monkeypatch.setattr(recovery_batch.time, "monotonic", clock.monotonic)
+    accounts = [{"email": "fast@example.com"}, {"email": "slow@example.com"}]
+    ordered: list[dict | None] = [None, None]
+
+    def run(index, account):
+        if account["email"] == "slow@example.com":
+            release.wait(10)  # a stuck OTP poll
+            return index, {"ok": True, "email": account["email"]}
+        clock.now = 100.0  # push past the 30s floor once the fast account is done
+        return index, {"ok": True, "email": account["email"]}
+
+    def timed_out(email, reason):
+        return {"email": email, "health_status": reason, "timed_out": True}
+
+    started = real_monotonic()
+    recovery_batch._execute_liveness_pool(
+        accounts=accounts,
+        ordered=ordered,
+        max_workers=1,
+        batch_timeout=30,
+        run_fn=run,
+        persist_snapshot_fn=lambda: None,
+        timed_out_health_result_fn=timed_out,
+    )
+    elapsed = real_monotonic() - started
+    release.set()
+
+    assert elapsed < 5, "the batch must not join a worker stuck in an OTP poll"
+    assert ordered[0] is not None and ordered[0]["email"] == "fast@example.com"
+    assert ordered[1] == {"email": "slow@example.com", "health_status": "batch_timeout", "timed_out": True}
+
+
+def test_relogin_otp_timeout_is_capped_by_the_provider_default():
+    """2026-12-30 测活(5): the 300 s relogin budget became the OTP poll timeout.
+
+    That overrode ``default_otp_timeout_for_provider`` (38 s for remail), so each
+    failing relogin spent ~295 s polling a mailbox that never delivered and the
+    rest of the batch came back ``relogin_concurrency_limited``.
+    """
+    remail = MailboxAccount(email="a@example.com", provider="remail")
+    icloud = MailboxAccount(email="b@example.com", provider="icloud_url")
+
+    assert account_recovery._relogin_otp_timeout(remail, 300) == 38
+    # A small caller budget still bounds the poll from above.
+    assert account_recovery._relogin_otp_timeout(remail, 30) == 30
+    # A provider whose default exceeds the budget keeps the budget.
+    assert account_recovery._relogin_otp_timeout(icloud, 120) == 120
+    assert account_recovery._relogin_otp_timeout(icloud, 300) == 300
+
+
+def test_relogin_otp_timeout_survives_a_mailbox_without_a_provider():
+    class Bare:
+        pass
+
+    assert account_recovery._relogin_otp_timeout(Bare(), 300) == 300
+    assert account_recovery._relogin_otp_timeout(Bare(), 0) == 300

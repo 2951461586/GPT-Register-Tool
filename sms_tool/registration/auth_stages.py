@@ -47,7 +47,12 @@ def with_password_claim(workflow, error: str) -> str:
     its own guard/pulse semantics (quarantine TTL, arm-mismatch accounting).
     """
     s = workflow.runtime
-    if PASSWORD_CLAIMED_MARKER in error or "email_otp_send_stuck" in error:
+    # ``*_stage_budget_exceeded`` is raised only after the handler *returned*, so
+    # it is a timing report, not evidence the address is spent: the stage's own
+    # effect (e.g. ``create_account`` 200) already happened upstream. Tagging it
+    # dead-ended a mailbox whose account existed and kept it out of the reclaim
+    # ledger (2026-12-28 scan R1).
+    if PASSWORD_CLAIMED_MARKER in error or "email_otp_send_stuck" in error or "stage_budget_exceeded" in error:
         return error
     if s.access_token or s.existing_account:
         return error

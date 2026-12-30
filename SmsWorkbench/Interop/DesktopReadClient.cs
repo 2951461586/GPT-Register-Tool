@@ -360,6 +360,19 @@ namespace SmsWorkbench.Interop
             if (response.TryGetProperty("ok", out JsonElement ok) && ok.GetBoolean()
                 && response.TryGetProperty("payload", out JsonElement payload))
             {
+                // The serve envelope and the payload each carry their own `ok`. An
+                // op-level failure (e.g. `mailbox_credentials_missing`) arrives as
+                // envelope ok=true + payload ok=false; returning it made callers look
+                // for a missing `path` and report the misleading "no temporary file".
+                if (payload.ValueKind == JsonValueKind.Object
+                    && payload.TryGetProperty("ok", out JsonElement payloadOk)
+                    && payloadOk.ValueKind == JsonValueKind.False)
+                {
+                    throw new InvalidOperationException(
+                        payload.TryGetProperty("error", out JsonElement payloadError)
+                            ? payloadError.GetString() ?? "resident request failed"
+                            : "resident request failed");
+                }
                 return payload;
             }
             string error = response.TryGetProperty("error", out JsonElement errorElement)

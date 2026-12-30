@@ -343,9 +343,16 @@ def select_proxy_from_pool(
             raw_pool = []
     candidates = list(dict.fromkeys(normalize_proxy_url(item) for item in raw_pool))
     if state is not None and candidates:
-        # Prefer healthy proxies and skip ones still in their failure cooldown;
-        # fall back to raw order if every candidate is cooling down.
-        candidates = state.rank(stage, candidates, country=expected) or candidates
+        # Prefer healthy proxies and skip ones still in their failure cooldown.
+        # An empty rank means every candidate is cooling down. Falling back to
+        # raw order there re-probed the whole pool on every account: 测活(5) on
+        # 2026-12-30 recorded 10 identical HTTP 502 probes per account against a
+        # 10-entry pool that was already known dead. Fail fast instead; callers
+        # already treat an empty selection as "no proxy available".
+        ranked = state.rank(stage, candidates, country=expected)
+        if not ranked:
+            return "", []
+        candidates = ranked
     attempts: list[dict[str, Any]] = []
     for base in candidates:
         candidate = rotate_proxy_session(base, expected)

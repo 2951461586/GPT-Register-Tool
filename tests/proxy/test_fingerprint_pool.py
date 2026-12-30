@@ -95,3 +95,39 @@ def test_legacy_2024_profiles_are_zero_weighted_and_excluded_from_pool_draws():
     # Persisted legacy accounts remain addressable by explicit name lookup.
     assert pool.select("chrome136") is not None
     assert pool.select("safari17_0") is not None
+
+
+def test_allowed_countries_mismatch_draws_once_and_warns_rate_limited(monkeypatch):
+    """2026-12-28 scan X3.
+
+    Country comes from the exit, so redrawing could never match: the old loop
+    burned up to 8 ``_with_geo`` calls per selection and then stayed silent after
+    the first warning.
+    """
+    pool = _pool(allowed_countries=["VN"])
+    draws = []
+    real_with_geo = pool._with_geo
+
+    def counting_with_geo(profile, proxy):
+        draws.append(profile.name)
+        return dataclasses.replace(real_with_geo(profile, proxy), country="US")
+
+    monkeypatch.setattr(pool, "_with_geo", counting_with_geo)
+    warnings = []
+    monkeypatch.setattr(
+        "sms_tool.transport.fingerprint_pool.logger.warning",
+        lambda *args, **kwargs: warnings.append(args),
+    )
+
+    assert pool.next(proxy="socks5://us-exit:1080").country == "US"
+    assert len(draws) == 1
+    assert len(warnings) == 1
+
+    # Second mismatch inside the 300 s window: still one draw, no second warning.
+    assert pool.next(proxy="socks5://us-exit:1080").country == "US"
+    assert len(draws) == 2
+    assert len(warnings) == 1
+
+    monkeypatch.setattr("sms_tool.transport.fingerprint_pool._ALLOWED_WARN_INTERVAL_SECONDS", 0.0)
+    assert pool.next(proxy="socks5://us-exit:1080").country == "US"
+    assert len(warnings) == 2
