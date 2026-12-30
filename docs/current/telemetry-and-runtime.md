@@ -31,8 +31,11 @@ diagnosis, use the two Python files plus `runtime/app_*.log` and correlate on
 New processes own separate log files so the desktop read server and registration
 workers no longer hold each other's rotation targets open on Windows. Existing
 shared files under `runtime/logs/` remain historical evidence and are not moved or
-deleted. Each file has bounded rotation; old process directories still require
-explicit retention review. Custom `log_path` overrides keep their chosen location.
+deleted. Each file has bounded rotation, and `process_log_dir()` prunes
+`runtime/logs/processes/<pid>/` directories idle for more than 14 days on the
+first call of a process (938 dirs / 250 MB had accumulated with no retention;
+`scripts/runtime_retention.py` carries the same 14-day rule). Custom `log_path`
+overrides keep their chosen location.
 
 Python file logs rotate under `runtime/logs/processes/<pid>/`:
 
@@ -102,6 +105,25 @@ redirected by this environment variable.
 Email references in the local progress ledger are still operational identity
 data. Do not publish raw logs or ledgers. The count-only inventory below emits
 neither identities nor credential values.
+
+## Proxy health and geo state files
+
+Four runtime files hold proxy state. They stay separate on purpose (disjoint
+proxy sets, and two different key semantics), but their persistence has one
+owner, `sms_tool/proxy/state_file.py` (`read_state_file` / `write_state_file`:
+unique temp file, `os.replace`, cross-process write lock).
+
+| File | Owner | Contents |
+| --- | --- | --- |
+| `paypal_proxy_state.json` | `proxy/stage_health.py::StageProxyState` | per-stage success/fail rows, geo probes, checkout pairs and zero-amount verdicts |
+| `registration_proxy_health.json` | `proxy/health.py::ProxyHealthTracker` | success/failure counters and cooldown per proxy |
+| `remail_proxy_health.json` | `ProxyHealthTracker` (remail path) | same shape, mailbox lane's own tunnel |
+| `phone_proxy_probe_cache.json` | `phone/phone_proxy.py` | geo probe results keyed by full sticky-session identity |
+
+All four are listed in `scripts/runtime_retention.py::NEVER_DELETE` — they are
+live state, not accumulated output. `StageProxyState` prunes stage rows and
+probes untouched for 7 days on write; `ProxyHealthTracker` prunes rows idle for
+the same window.
 
 ## In-memory caches
 

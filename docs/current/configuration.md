@@ -188,7 +188,8 @@ The three egress lanes resolve through three deliberately different modules
 | Lane | Resolver | Legacy declaration keys |
 | --- | --- | --- |
 | registration (protocol) | `proxy_routing.proxy_pool_for` | `proxy.registration` / `proxy.pool` / `proxy.default` |
-| registration (browser) | `proxy_routing.proxy_pool_for` | `proxy.browser_registration_pool` / `proxy.browser_pool` |
+| registration (browser) | `proxy_routing.proxy_pool_for` | `proxy.browser_registration_pool` / `proxy.browser_pool` (optional; falls back to the registration pool) |
+| liveness / relogin / promotion | `proxy_routing.proxy_pool_for` | `account_health.proxy_pool` / `proxy.health`, then the pool `protocol_registration` declares |
 | mailbox / OTP | `mailbox._mailbox_proxy_candidates` | `mailbox_proxy` / `mailbox_proxy_pool` |
 | payment qualification | `proxy_routing.canonical_lane_pool` (`payment_qualification` lane), `promotion` fallback | `payment_qualification.proxy_pool` |
 | payment | `payment_routing` + per-method sections | `protocol_payments.proxy_pools`, `<method>.stage_proxies` |
@@ -196,6 +197,12 @@ The three egress lanes resolve through three deliberately different modules
 `sms_tool/proxy/registry.py` is the single read/manage surface over all three
 (`resolve` / `census`, credential-free). It **fronts** the resolvers; it does
 not replace them.
+
+Only two proxy lists need to be configured: `proxy.pool` for the browser /
+health-browser egress and `proxy.protocol_registration_pool` for the protocol
+registration egress, which the health lanes (liveness / relogin / promotion)
+reuse. `account_health.proxies.liveness_pool` and `.promotion_pool` are
+redundant copies of it and need not be set (2026-12-30).
 
 The desktop forwards the lane itself: `WorkbenchSettingsResolver` reads
 `proxy.lanes.protocol_registration` / `proxy.lanes.browser_registration` first
@@ -319,6 +326,20 @@ that the configured one failed.
 
 `proxy` remains owned by the `proxy` shard (`SHARD_OWNERSHIP`), so `lanes`
 routes to `proxy.json` and needs no schema change.
+
+## OTP poll timeout is owned by the provider default (2026-12-30)
+
+`mailbox.polling.default_otp_timeout_for_provider(provider)` is the single owner
+of the OTP poll budget. Values: `remail` 38 s, `icloud_url` 90 s, everything else
+300 s. `email_registration.otp_timeout` overrides it for a call, and a caller's
+remaining budget bounds it from above — the relogin lane uses
+`min(relogin budget, provider default)`.
+
+The icloud_url default was 300 s until 2026-12-30: 7 recorded polls across 5
+processes each burned 253–295 s without producing an OTP, and one of them took
+253 s out of a 323 s liveness batch. remail's 38 s default only takes effect if
+the caller does not pass a larger value — the relogin lane used to pass its whole
+300 s budget and so disabled it.
 
 ## Protocol fingerprint pool knobs (`registration.fingerprint_pool`)
 

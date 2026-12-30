@@ -144,3 +144,16 @@ re-gated. Total recorded cases rose from **28,430 to 32,252**:
   `parse_mailbox_password_text`); both unit ports are thin delegates/adapters
   (`dict` rows for desktop vs tuple rows for mailbox parsers). Both gates pass
   against their recorded corpora (344 and 323 cases).
+
+### proxy-routing: lane-pool ownership (2026-12-30)
+
+`proxy_pool_for` and its Rust port grew `declared_lane_pool` / `lane_pool_aliases`
+so the health lanes (`liveness` / `relogin` / `promotion`) read the pool the
+`protocol_registration` lane declares instead of restating it in
+`account_health.proxies.liveness_pool` / `.promotion_pool`. The Python body in
+`sms_tool/proxy/routing.py` and `rust/sms-kernel-rs/src/units/proxy_routing/port.rs`
+were changed together, because `_NATIVE_PROXY_POOL_FOR` short-circuits the Python
+path whenever the `.pyd` is built. `rust-anything gate rust/unit-bridge/proxy-routing-rs`
+still reports 748/748 recorded cases plus 112 fresh and 150 perturbed inputs
+matching — the change moves no recorded outcome, it only adds an owner lookup
+that the recorded configs never reach.

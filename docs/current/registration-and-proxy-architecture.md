@@ -208,6 +208,16 @@ Sentinel 不是纯 Python 简化实现，而是通过进程内纯 Rust `cdylib`�
 | 协议支付 | 方法配置 `protocol_payments.methods.<method>.checkout_proxy_pool` / `approve_proxy_pool`（`config.json:650` 起） | **随用户选择的 checkout/approve 出口动态选择**，候选池形如 IPWO US/JP/GB | **不是固定 JP/US/GB 混用**（见 §6 池形态约束更正） |
 | 活体/推广/健康 | `operation_proxy_candidates(...)` / `select_operation_proxy(...)` | 显式输入 → 可选 registration affinity → operation pool → 文档化回退 | 候选来源随诊断记录；调用方不得自行重排 |
 
+**2026-12-30：health lane 不再各自拄一份池。**`proxy_pool_for` 的 `liveness` /
+`relogin` / `promotion` 在 `account_health.proxy_pool` 与 `proxy.health` 之后，
+直接读 `protocol_registration` lane 声明的池（`proxy.protocol_registration_pool` /
+`proxy.protocol_pool`）。`account_health.proxies.{liveness_pool,promotion_pool}`
+因此可以删掉（它们与 protocol 池逐条相同）；`health_browser` 仍走自己的链，
+解析到 browser 池。Python 侧（`proxy/routing.py::_declared_lane_pool`）与
+Rust 侧（`rust/sms-kernel-rs/src/units/proxy_routing/port.rs::declared_lane_pool`）
+同形，因为 `_NATIVE_PROXY_POOL_FOR` 非空时 Python 走原生；`rust-anything gate
+rust/unit-bridge/proxy-routing-rs` 748/748 用例 + held-out 均匹配。
+
 `proxy.dynamic_generation`（默认关）开启时，`select_registration_proxy_pool()` 把生成结果记成
 `{"used", "count", "reason"}`：`reason` 取 `disabled` / `asn_mismatch` / `datacenter_detected` /
 `error:<Type>` 之一，随每次尝试的 `proxy_metadata` 落进 `result.proxy_audit.dynamic_generation`。

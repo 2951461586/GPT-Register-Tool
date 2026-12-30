@@ -22,7 +22,8 @@ accepts those side effects.
 may use refresh tokens, browser sessions, or email authentication according to
 `--scan-relogin-mode` and is not part of a normal liveness probe. Recovery
 egress routes through the dedicated `relogin` proxy lane (`relogin_pool` →
-`liveness_pool` → health fallback) with round-robin spread across concurrent
+`liveness_pool` → `account_health.proxy_pool` → `proxy.health` → the pool the
+`protocol_registration` lane declares → `proxy.registration` + `proxy.pool`) with round-robin spread across concurrent
 workers, rotates exits strictly on pre-OTP transport/429/403/CSRF failures
 (never re-sending an email OTP once requested), automatically falls back to
 passwordless ChatGPT email-OTP login when legacy accounts with unknown passwords
@@ -260,6 +261,41 @@ any-200 rule) — without that comparison any stale quota 200 erased a same-day
   12s per-probe budget (`promotion_batch.PROMOTION_PREFLIGHT_*`) and aborts only
   when every sampled verdict is `DEAD`. The previous 6s / 3 sequential samples
   aborted a healthy residential pool whose sessions answer in 4–6s (2026-12-16).
+
+## Relogin OTP budget and proxy health state (2026-12-30)
+
+- **The relogin OTP poll is capped by the provider default, not by the relogin
+  budget.** `account_recovery._relogin_otp_timeout(mailbox, timeout)` returns
+  `min(budget, default_otp_timeout_for_provider(provider))`. The relogin lane
+  used to pass its whole 300 s budget as `otp_timeout`, which overrode
+  `polling.default_otp_timeout_for_provider` (38 s for `remail`) and turned one
+  failing relogin into ~5 minutes of polling a mailbox that never delivered.
+  Measured on the 13:59 batch: `provider=remail timeout=295s`, 8m09s for 5
+  accounts, ok=0/5, two accounts never attempted
+  (`relogin_concurrency_limited`). After the fix the same poll logs
+  `timeout=38s` and the batch ran 5m23s with no concurrency-limited result.
+- **`icloud_url` polls are capped at 90 s**
+  (`polling.DEFAULT_ICLOUD_OTP_TIMEOUT_SECONDS`). 7 recorded `icloud_url` polls
+  across 5 processes (2026-12-26 … 12-30) each burned 253–295 s and never
+  produced an OTP; one of them consumed 253 s of a 323 s batch.
+- **A pool where every candidate is in its failure cooldown fails fast.**
+  `paypal.proxy.select_proxy_from_pool` returns `("", [])` instead of falling
+  back to raw pool order. The fallback re-probed the whole dead pool on every
+  account (10 identical HTTP 502 rows per account, each probe up to 12 geo
+  requests). Callers already treat an empty selection as "no proxy available".
+- **Health lanes read the protocol-registration egress instead of restating
+  it.** `proxy_pool_for` resolves `liveness` / `relogin` / `promotion` through
+  the pool `protocol_registration` declares (`proxy.protocol_registration_pool`
+  or `proxy.protocol_pool`). `account_health.proxies.liveness_pool` and
+  `.promotion_pool` are no longer needed; `health_browser` keeps its own chain
+  and still resolves to the browser pool.
+- **Proxy health/geo state persistence has one owner**,
+  `sms_tool/proxy/state_file.py` (`read_state_file` / `write_state_file`: unique
+  temp file, `os.replace`, cross-process write lock). It backs
+  `paypal_proxy_state.json`, `registration_proxy_health.json`,
+  `remail_proxy_health.json` and `phone_proxy_probe_cache.json`; the phone cache
+  previously had no cross-process lock. `StageProxyState` prunes stage rows and
+  cached probes untouched for 7 days on write.
 
 ## Proxy precedence
 
