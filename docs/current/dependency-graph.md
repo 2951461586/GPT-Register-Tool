@@ -17,9 +17,9 @@ the *gate* (per-pair, only-down); this file is the *view*.
 
 | Measure | Value |
 | --- | ---: |
-| Modules | 375 |
-| Module-level import edges | 1315 |
-| Delayed (function-local) edges | 353 |
+| Modules | 376 |
+| Module-level import edges | 1317 |
+| Delayed (function-local) edges | 355 |
 | Type-only (`if TYPE_CHECKING`) edges | 78 |
 | Strongly connected components (size > 1) | 0 |
 | Modules inside a cycle | 0 |

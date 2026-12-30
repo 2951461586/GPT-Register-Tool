@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import threading
 import time
 from collections.abc import Iterable, Mapping
@@ -19,7 +18,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from ..kernel.cross_process_gate import cross_process_write_lock
+from ..kernel.cross_process_gate import cross_process_write_lock  # noqa: F401  (re-exported for tests)
+from .state_file import write_state_file
 from ..kernel.native_loader import load_native_module
 from .entry import (
     normalize_proxy_url,
@@ -155,10 +155,7 @@ class StageProxyState:
             _prune_stale_entries(data)
             self.path.parent.mkdir(parents=True, exist_ok=True)
             serialized = json.dumps(data, ensure_ascii=True, indent=2, sort_keys=True)
-            temp = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
-            temp.write_text(serialized, encoding="utf-8")
-            with cross_process_write_lock(self.path.with_name(f"{self.path.name}.lock")):
-                os.replace(temp, self.path)
+            write_state_file(self.path, data, ensure_ascii=True, indent=2, sort_keys=True)
             self._raw_json = serialized
 
     def _record(self, stage: str, proxy: str) -> dict[str, Any]:

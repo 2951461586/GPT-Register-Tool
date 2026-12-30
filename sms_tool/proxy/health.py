@@ -8,13 +8,14 @@ import threading
 import time
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from ..kernel.cross_process_gate import cross_process_write_lock
 from ..kernel.native_loader import load_native_module
 from ..kernel.paths import runtime_file
 from .entry import strip_session_id
+from .state_file import read_state_file, write_state_file
 
 _NATIVE_PROXY_HEALTH = load_native_module(
     "sms-kernel-rs", "sms_kernel_rs.proxy_health_rank", "RUST_ANYTHING_UNIT_PROXY_HEALTH_RANK"
@@ -78,11 +79,7 @@ class ProxyHealthTracker:
         return cls.key(canonical)
 
     def _read(self) -> dict[str, dict[str, Any]]:
-        try:
-            value = json.loads(self._path.read_text(encoding="utf-8"))
-            return value if isinstance(value, dict) else {}
-        except (OSError, ValueError, TypeError):
-            return {}
+        return cast(dict[str, dict[str, Any]], read_state_file(self._path))
 
     @staticmethod
     def _prune_stale(data: dict[str, dict[str, Any]], now: float) -> None:
@@ -98,10 +95,9 @@ class ProxyHealthTracker:
             data.pop(key, None)
 
     def _write(self, data: dict[str, dict[str, Any]]) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        temp = self._path.with_suffix(self._path.suffix + ".tmp")
-        temp.write_text(json.dumps(data, ensure_ascii=True, separators=(",", ":")), encoding="utf-8")
-        temp.replace(self._path)
+        # ``record`` already holds the cross-process lock across its
+        # read-modify-write, so this write must not take it again.
+        write_state_file(self._path, data, compact=True, locked=False)
 
     def record(self, proxy: str, *, ok: bool, error: str = "") -> None:
         key = self.template_key(proxy)

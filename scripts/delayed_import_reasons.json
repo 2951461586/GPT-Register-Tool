@@ -443,6 +443,14 @@
     "sms_tool/accounts/account_recovery.py -> sms_tool.mailbox.polling": {
       "reason": "deferred",
       "why": "2026-12-30 测活(5): the relogin OTP poll timeout must be capped by default_otp_timeout_for_provider (38 s for remail) instead of the 300 s relogin budget. A module-scope import would raise the frozen `accounts -> mailbox` pair count in scripts/import_layer_ratchet.py, and the value is only needed when a relogin actually reaches the OTP poll."
+    },
+    "sms_tool/phone/phone_proxy.py -> sms_tool.proxy.state_file": {
+      "reason": "deferred",
+      "why": "2026-12-30 proxy-state merge: the phone probe cache now writes through the one shared atomic-write helper (which also gives it the cross-process write lock it lacked). `phone -> proxy` is not an existing module-level pair in scripts/import_layer_baseline.json, so the import stays inside `_state_file_io()`."
+    },
+    "sms_tool/proxy/state_file.py -> sms_tool.kernel.cross_process_gate": {
+      "reason": "deferred",
+      "why": "2026-12-30 proxy-state merge: the shared atomic-write helper takes the cross-process lock. A module-scope import would raise the frozen `proxy -> kernel` pair count in scripts/import_layer_ratchet.py (12 > 11); the lock is only needed when a state file is actually written."
     }
   }
 }

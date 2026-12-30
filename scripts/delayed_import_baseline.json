@@ -253,6 +253,7 @@
     "sms_tool/paypal/reverse.py -> sms_tool.browser.nodriver_captcha": "provider",
     "sms_tool/phone/phone_proxy.py -> sms_tool.geo.resolver": "deferred",
     "sms_tool/phone/phone_proxy.py -> sms_tool.proxy.entry": "deferred",
+    "sms_tool/phone/phone_proxy.py -> sms_tool.proxy.state_file": "deferred",
     "sms_tool/phone/pool.py -> tempfile": "deferred",
     "sms_tool/phone/registration.py -> sms_tool.codex.oauth": "deferred",
     "sms_tool/phone/registration.py -> sms_tool.phone.phone_proxy": "deferred",
@@ -280,6 +281,7 @@
     "sms_tool/proxy/asn_registry.py -> sms_tool.proxy.health": "deferred",
     "sms_tool/proxy/edge_probe.py -> curl_cffi": "startup",
     "sms_tool/proxy/screening.py -> sms_tool.geo.resolver": "deferred",
+    "sms_tool/proxy/state_file.py -> sms_tool.kernel.cross_process_gate": "deferred",
     "sms_tool/registration/batch_helpers.py -> sms_tool.desktop.ipc": "deferred",
     "sms_tool/registration/batch_helpers.py -> sms_tool.registration.cancel": "deferred",
     "sms_tool/registration/batch_helpers.py -> sms_tool.registration.pulse": "deferred",
@@ -466,7 +468,7 @@
     "sms_tool/paypal/protocol.py": 1,
     "sms_tool/paypal/proxy.py": 5,
     "sms_tool/paypal/reverse.py": 2,
-    "sms_tool/phone/phone_proxy.py": 7,
+    "sms_tool/phone/phone_proxy.py": 8,
     "sms_tool/phone/pool.py": 1,
     "sms_tool/phone/registration.py": 6,
     "sms_tool/phone/reuse.py": 4,
@@ -480,6 +482,7 @@
     "sms_tool/proxy/asn_registry.py": 4,
     "sms_tool/proxy/edge_probe.py": 1,
     "sms_tool/proxy/screening.py": 2,
+    "sms_tool/proxy/state_file.py": 1,
     "sms_tool/registration/batch_helpers.py": 7,
     "sms_tool/registration/batch_runner.py": 8,
     "sms_tool/registration/cancel.py": 1,
@@ -525,10 +528,10 @@
   },
   "reasons": {
     "cycle": 4,
-    "deferred": 232,
+    "deferred": 234,
     "provider": 37,
     "startup": 115,
     "test-seam": 0
   },
-  "total": 498
+  "total": 500
 }

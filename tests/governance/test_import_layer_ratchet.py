@@ -884,7 +884,11 @@ def test_summary_facts_are_pinned():
         # function so the relogin OTP poll is capped by the provider default
         # instead of the 300 s relogin budget; a module-scope import would have
         # raised the frozen `accounts -> mailbox` pair count instead.
-        "delayed_cross_dir_edges": 348,
+        # 2026-12-30 (later): 348 -> 350 (+2). Proxy-state merge: the phone probe
+        # cache writes through `proxy.state_file` (delayed: `phone -> proxy` is
+        # not a module-level pair) and that helper takes the cross-process lock
+        # lazily (delayed: `proxy -> kernel` was at its frozen 11).
+        "delayed_cross_dir_edges": 350,
         # Imports under `if TYPE_CHECKING:` never run, so they are not runtime
         # edges. 1 here since 2026-10-23: `payment/link_manager.py` declares its
         # `pay_link` re-exports type-only (the module is not a package, so the

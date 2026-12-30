@@ -121,6 +121,34 @@ def canonical_payment_pools(config: Mapping[str, Any] | None) -> dict[str, list[
     return result or None
 
 
+#: Per-lane key aliases, in lookup order. ``health_proxies`` wins over ``proxy``.
+_LANE_POOL_ALIASES: dict[str, tuple[str, ...]] = {
+    "browser_registration": ("browser_pool", "browser_registration_pool"),
+    "protocol_registration": ("protocol_pool", "protocol_registration_pool"),
+    "liveness": ("liveness_pool", "quota_pool", "liveness"),
+    "relogin": ("relogin_pool", "relogin", "liveness_pool", "liveness"),
+    "promotion": ("promotion_pool", "promotion"),
+    "health_browser": ("browser_pool", "browser", "browser_verification_pool"),
+}
+
+
+def _declared_lane_pool(config: Mapping[str, Any] | None, lane: str) -> list[str]:
+    """The pool ``lane`` declares under its own keys, with no fallback chain."""
+    canonical = canonical_lane_pool(config, lane)
+    if canonical:
+        return canonical
+    proxy = _section(config, "proxy")
+    health_proxies = _section(_section(config, "account_health"), "proxies")
+    for key in _LANE_POOL_ALIASES.get(lane, (lane,)):
+        values = parse_lane_proxy_pool(health_proxies.get(key))
+        if values:
+            return values
+        values = parse_lane_proxy_pool(proxy.get(key))
+        if values:
+            return values
+    return []
+
+
 def proxy_pool_for(config: Mapping[str, Any] | None, lane: str) -> list[str]:
     """Return only the pool owned by ``lane``.
 
@@ -134,29 +162,11 @@ def proxy_pool_for(config: Mapping[str, Any] | None, lane: str) -> list[str]:
             return list(_NATIVE_PROXY_POOL_FOR(config, lane))
         except TypeError:
             pass
-    canonical = canonical_lane_pool(config, lane)
-    if canonical:
-        return canonical
+    declared = _declared_lane_pool(config, lane)
+    if declared:
+        return declared
     proxy = _section(config, "proxy")
     health = _section(config, "account_health")
-    health_proxies = _section(health, "proxies")
-
-    aliases = {
-        "browser_registration": ("browser_pool", "browser_registration_pool"),
-        "protocol_registration": ("protocol_pool", "protocol_registration_pool"),
-        "liveness": ("liveness_pool", "quota_pool", "liveness"),
-        "relogin": ("relogin_pool", "relogin", "liveness_pool", "liveness"),
-        "promotion": ("promotion_pool", "promotion"),
-        "health_browser": ("browser_pool", "browser", "browser_verification_pool"),
-    }
-    keys = aliases.get(lane, (lane,))
-    for key in keys:
-        values = parse_lane_proxy_pool(health_proxies.get(key))
-        if values:
-            return values
-        values = parse_lane_proxy_pool(proxy.get(key))
-        if values:
-            return values
 
     if lane == "browser_registration":
         values = parse_lane_proxy_pool(proxy.get("registration"))
@@ -177,6 +187,14 @@ def proxy_pool_for(config: Mapping[str, Any] | None, lane: str) -> list[str]:
         values = parse_lane_proxy_pool(proxy.get("health"))
         if values:
             return values
+        if lane != "health_browser":
+            # The protocol-registration lane owns the signup egress the health
+            # lanes reuse (operator decision 2026-08-29). Reading its declared
+            # pool here keeps liveness_pool / promotion_pool from restating the
+            # same list a third time (2026-12-30: three keys, one value).
+            shared = _declared_lane_pool(config, "protocol_registration")
+            if shared:
+                return shared
         # Keep the registration endpoint first for deterministic affinity, but
         # include the complete configured pool. Previously the scalar
         # ``proxy.registration`` short-circuited this fallback and silently

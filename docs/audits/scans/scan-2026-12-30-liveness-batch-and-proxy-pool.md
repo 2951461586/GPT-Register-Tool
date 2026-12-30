@@ -116,12 +116,21 @@ promotion              B
 health_browser         A
 ```
 
-**未做**：剩下 3 份 B（`protocol_registration_pool` / `liveness_pool` /
-`promotion_pool`）无法只靠改配置合并。`proxy_pool_for` 与 `canonical_lane_pool` 都
-已被 `sms_kernel_rs.proxy_routing` 原生实现接管（`_NATIVE_PROXY_POOL_FOR` 非
-`None`），要加"health lane 回落读 protocol lane"这条规则必须同时改
-`rust/sms-kernel-rs/src/units/proxy_routing/port.rs` 并重录该单元的 cases，属于
-Rust 单元变更，不在本轮范围内。
+**已做（Rust 端口合并，2026-12-30 后续）**：剩下 3 份 B 已合并到 `proxy.protocol_registration_pool`
+一个所有者。
+
+- `proxy/routing.py` 抽出 `_declared_lane_pool(config, lane)`（canonical + 别名查表，无回落链），
+  并在 health 分支里、`proxy.health` 之后插入一条：非 `health_browser` 的 health lane 读
+  `protocol_registration` 声明的池。
+- `rust/sms-kernel-rs/src/units/proxy_routing/port.rs` 同形改写（`declared_lane_pool` + 同一处插入）。
+  因为 `_NATIVE_PROXY_POOL_FOR` 非空时 Python 走原生，两边必须一致。
+- `rust-anything gate rust/unit-bridge/proxy-routing-rs`：**748/748 recorded cases +
+  112 fresh + 150 perturbed 全匹配**（说明改动没有动到任何已录用例的结果），
+  `proxy_pool_for` 的 held-out 与 parity 测试均绿。
+- 实测删除 `account_health.proxies.{liveness_pool,promotion_pool}` 后六个 lane 解析结果
+  与删除前逐条相同（均为 A/B 两个集合）。
+
+现在代理清单只剩 **2 个所有者**：`proxy.pool`（=A）与 `proxy.protocol_registration_pool`（=B）。
 
 ## 6. P1 · 4 个代理健康缓存文件
 
@@ -140,9 +149,21 @@ Rust 单元变更，不在本轮范围内。
    `proxy/health.py::_STALE_ROW_TTL_SECONDS` 同值）。此前它只做读时 TTL、从不删除
    条目，`paypal_proxy_state.json` 单调增长到 101 条 probe / 92 KB。
 
-**未做**：四个实现的合并。`ProxyHealthTracker`（`{key: {success, fail, …}}`）与
-`StageProxyState`（`{stages: {stage: {key: {…}}}, pairs, probes}`）的 schema 不同，
-合并属于独立重构，本轮没有把它和上面的止血改动混在一起。
+**已做（2026-12-30 后续：合并持久化实现）**：三个模块各自的原子写/锁收拢到新模块
+`sms_tool/proxy/state_file.py`（`read_state_file` / `write_state_file`），
+`StageProxyState`、`ProxyHealthTracker`、`phone_proxy` 的探针缓存均改走它。
+副作用：phone 探针缓存原本**没有跨进程写锁**（只有进程内 `_CACHE_LOCK`），两个 worker
+写同一文件会丢更新，现在补上了。
+
+**未做（有意保留）**：四个文件本身仍分开，理由写在新模块 docstring 里：
+
+- `registration_proxy_health.json` 与 `remail_proxy_health.json` 虽然共用
+  `ProxyHealthTracker`，但两者的代理集合**不相交**（mailbox lane 跑 `127.0.0.1:7897`
+  本地隧道，与注册网关 0 重叠），合文件只是把无关键放一起。
+- `phone_proxy_probe_cache.json` 按**完整 sticky session 身份**做键（注释：
+  “Sticky sessions on one gateway can exit through different IPs/countries”），
+  而 `StageProxyState` 的 `proxy_key()` **去掉 session id**（网关级）。两种键语义
+  互相矛盾，合并会改变行为，需要一份实测数据才能定谁对——本轮没有这个数据。
 
 ## 7. P2 · 清理项
 
@@ -203,7 +224,9 @@ Rust 单元变更，不在本轮范围内。
 ## 10. 待办（按价值排序）
 
 1. 用真实批次验证 P0-1：单账号重登耗时应从 ~300 s 降到 ~40 s，
-   `relogin_concurrency_limited` 应随之消失。
+   `relogin_concurrency_limited` 应随之消失。（16:20 批次已验：remail 38s、批次 8m09s → 5m23s）
 2. `recovery_state.py:617` 不要把 `concurrency_limited` 写成持久健康标签。
-3. 把 3 份 B 代理清单合并成一份（需改 `proxy_routing` 的 Rust 端口并重录 cases）。
-4. 归档本轮之前的 `docs/audits/scans/` 空档（2026-12-20 → 2026-12-30 之间 10 天）。
+3. ~~把 3 份 B 代理清单合并成一份~~ —— 已落地（见 §5）。
+4. ~~四个健康缓存实现~~ —— 持久化层已合（见 §6）；文件与键语义有意保留。
+5. 键语义分歧待定：`phone_proxy` 探针缓存按 session 身份做键、
+   `StageProxyState.proxy_key()` 去掉 session id。两者不可能都对，需要实测。

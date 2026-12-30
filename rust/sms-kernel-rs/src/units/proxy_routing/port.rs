@@ -145,8 +145,21 @@ pub fn canonical_payment_pools(config: &Value) -> Result<Option<Value>, String> 
     })
 }
 
-/// Port of `proxy_pool_for` (`sms_tool/proxy/routing.py:88`).
-pub fn proxy_pool_for(config: &Value, lane: &str) -> Result<Vec<String>, String> {
+/// Per-lane key aliases, in lookup order. `health_proxies` wins over `proxy`.
+fn lane_pool_aliases(lane: &str) -> Vec<&'static str> {
+    match lane {
+        "browser_registration" => vec!["browser_pool", "browser_registration_pool"],
+        "protocol_registration" => vec!["protocol_pool", "protocol_registration_pool"],
+        "liveness" => vec!["liveness_pool", "quota_pool", "liveness"],
+        "relogin" => vec!["relogin_pool", "relogin", "liveness_pool", "liveness"],
+        "promotion" => vec!["promotion_pool", "promotion"],
+        "health_browser" => vec!["browser_pool", "browser", "browser_verification_pool"],
+        _ => Vec::new(),
+    }
+}
+
+/// The pool `lane` declares under its own keys, with no fallback chain.
+fn declared_lane_pool(config: &Value, lane: &str) -> Result<Vec<String>, String> {
     if let Some(canonical) = canonical_lane_pool(config, lane)?
         && !canonical.is_empty()
     {
@@ -156,20 +169,11 @@ pub fn proxy_pool_for(config: &Value, lane: &str) -> Result<Vec<String>, String>
     let proxy = section(config_map, "proxy");
     let health = section(config_map, "account_health");
     let health_proxies = section(health, "proxies");
-
-    let aliased: &[&str] = match lane {
-        "browser_registration" => &["browser_pool", "browser_registration_pool"],
-        "protocol_registration" => &["protocol_pool", "protocol_registration_pool"],
-        "liveness" => &["liveness_pool", "quota_pool", "liveness"],
-        "relogin" => &["relogin_pool", "relogin", "liveness_pool", "liveness"],
-        "promotion" => &["promotion_pool", "promotion"],
-        "health_browser" => &["browser_pool", "browser", "browser_verification_pool"],
-        _ => &[],
-    };
+    let aliased = lane_pool_aliases(lane);
     let keys: Vec<&str> = if aliased.is_empty() {
         vec![lane]
     } else {
-        aliased.to_vec()
+        aliased
     };
     for key in keys {
         let values = parse_lane_value(health_proxies.and_then(|map| map.get(key)))?;
@@ -181,6 +185,18 @@ pub fn proxy_pool_for(config: &Value, lane: &str) -> Result<Vec<String>, String>
             return Ok(values);
         }
     }
+    Ok(Vec::new())
+}
+
+/// Port of `proxy_pool_for` (`sms_tool/proxy/routing.py:88`).
+pub fn proxy_pool_for(config: &Value, lane: &str) -> Result<Vec<String>, String> {
+    let declared = declared_lane_pool(config, lane)?;
+    if !declared.is_empty() {
+        return Ok(declared);
+    }
+    let config_map = as_map(config);
+    let proxy = section(config_map, "proxy");
+    let health = section(config_map, "account_health");
 
     let proxy_get = |key: &str| proxy.and_then(|map| map.get(key));
     let health_get = |key: &str| health.and_then(|map| map.get(key));
@@ -223,6 +239,16 @@ pub fn proxy_pool_for(config: &Value, lane: &str) -> Result<Vec<String>, String>
         let values = parse_lane_value(proxy_get("health"))?;
         if !values.is_empty() {
             return Ok(values);
+        }
+        if lane != "health_browser" {
+            // The protocol-registration lane owns the signup egress the health
+            // lanes reuse (operator decision 2026-08-29). Reading its declared
+            // pool here keeps liveness_pool / promotion_pool from restating the
+            // same list a third time (2026-12-30: three keys, one value).
+            let shared = declared_lane_pool(config, "protocol_registration")?;
+            if !shared.is_empty() {
+                return Ok(shared);
+            }
         }
         let mut values = parse_lane_value(proxy_get("registration"))?;
         for item in parse_lane_value(proxy_get("pool"))? {
