@@ -333,8 +333,8 @@ def test_remail_default_otp_timeout_and_resend_share_single_owner():
     )
 
     wf.runtime.mailbox = SimpleNamespace(provider="icloud_url")
-    assert wf._otp_poll_timeout() == 300
-    assert auth_flow_otp._default_otp_timeout(wf.runtime.mailbox) == 300
+    assert wf._otp_poll_timeout() == mailbox_router.DEFAULT_ICLOUD_OTP_TIMEOUT_SECONDS
+    assert auth_flow_otp._default_otp_timeout(wf.runtime.mailbox) == mailbox_router.DEFAULT_ICLOUD_OTP_TIMEOUT_SECONDS
 
     wf.runtime.mailbox = SimpleNamespace(provider="remail")
     wf.runtime.otp.email_cfg = {"otp_timeout": 240}
@@ -654,7 +654,11 @@ def test_account_pipeline_timing_and_router_remail_default_timeout():
         mailbox_router.poll_email_otp(SimpleNamespace(provider="remail"))
         mailbox_router.poll_email_otp(SimpleNamespace(provider="icloud_url"))
         mailbox_router.poll_email_otp(SimpleNamespace(provider="remail"), timeout=0)
-    assert seen_timeouts == [mailbox_router.DEFAULT_REMAIL_OTP_TIMEOUT_SECONDS, 300, 0]
+    assert seen_timeouts == [
+        mailbox_router.DEFAULT_REMAIL_OTP_TIMEOUT_SECONDS,
+        mailbox_router.DEFAULT_ICLOUD_OTP_TIMEOUT_SECONDS,
+        0,
+    ]
 
 
 def test_persist_registration_result_skips_deep_liveness_for_response_access_token_probe(tmp_path):

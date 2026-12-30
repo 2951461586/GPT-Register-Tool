@@ -2797,9 +2797,10 @@ def test_relogin_otp_timeout_is_capped_by_the_provider_default():
     assert account_recovery._relogin_otp_timeout(remail, 300) == 38
     # A small caller budget still bounds the poll from above.
     assert account_recovery._relogin_otp_timeout(remail, 30) == 30
-    # A provider whose default exceeds the budget keeps the budget.
-    assert account_recovery._relogin_otp_timeout(icloud, 120) == 120
-    assert account_recovery._relogin_otp_timeout(icloud, 300) == 300
+    # icloud_url: 7 recorded polls burned 253-295 s and never delivered a code,
+    # so the default is 90 s (see polling.DEFAULT_ICLOUD_OTP_TIMEOUT_SECONDS).
+    assert account_recovery._relogin_otp_timeout(icloud, 300) == 90
+    assert account_recovery._relogin_otp_timeout(icloud, 60) == 60
 
 
 def test_relogin_otp_timeout_survives_a_mailbox_without_a_provider():

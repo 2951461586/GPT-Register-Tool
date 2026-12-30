@@ -173,6 +173,33 @@ Rust 单元变更，不在本轮范围内。
 **未跑**：全量 pytest、`dotnet test`、`cargo test`、`scripts/ci_watch.py`（未 push）、
 任何联网请求。
 
+## 9.5 第二轮：16:20 批次验证 + icloud 默认值决定
+
+`runtime/account_liveness_batches/89f7f096….json`（12-30 16:20，5 个账号）验证了上面的修复：
+
+```
+16:15:48 Mailbox OTP poll dispatch provider=remail     timeout=38s   ← 修复前是 295s
+16:16:35 Mailbox OTP poll dispatch provider=icloud_url timeout=253s
+16:20:47 liveness check finished: ok=0/5
+```
+
+- remail 轮询从 295 s 降到 **38 s**（P0-1 生效）；批次从 8m09s 降到 **5m23s**，
+  `relogin_concurrency_limited` 不再出现（两个账号真的尝试了重登）。
+- 代理探测从 10 条降到 **1 条**且 `ok: true`（P0-3 生效）。
+- 剩余 3 个账号被 **6 小时重复冷却**（`account_relogin_guard.json` 的 `cooldown_until - updated_at = 21600`）跳过，
+  这是 `relogin_repeat_cooldown_seconds` 的设计行为，不是缺陷。
+
+**第 2 项（icloud 默认值）决定：改。** 证据：
+
+- 5 个进程日志里共 **7 次 `provider=icloud_url` 轮询**（12-26 … 12-30），每次 timeout 253–295 s，
+  **没有一次出现 `Existing account OTP validate`** —— 即从未投递成功；
+- 16:20 批次里一次 icloud 轮询占掉 323 s 批次中的 **253 s（78%）**。
+
+落地：`polling.DEFAULT_ICLOUD_OTP_TIMEOUT_SECONDS = 90`（单所有者，注册与重登两条泳道一起生效），
+并在 `mailbox/router.py` 重导出。90 s 取该 provider 自己的 `_otp_issued_after_grace_seconds` 默认值。
+**诚实说明**：这不会让账号变成功——这批 0/5 的失败原因是 6 小时冷却 + `sentinel_issue_failed: 502` +
+`session_circuit_open: http_403 retry_after=900s`，缩短轮询只省墙钟时间。
+
 ## 10. 待办（按价值排序）
 
 1. 用真实批次验证 P0-1：单账号重登耗时应从 ~300 s 降到 ~40 s，

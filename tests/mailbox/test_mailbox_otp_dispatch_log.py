@@ -205,3 +205,23 @@ class MailboxServiceDispatchLogTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_icloud_url_otp_poll_default_is_ninety_seconds():
+    """7 recorded icloud_url polls (5 processes, 2026-12-26..12-30) burned their
+    full 253-295 s and never delivered a code; the 16:20 batch spent 253 s of a
+    323 s run on one poll. The provider default is the single owner of that
+    budget, so both the registration and relogin lanes shorten together."""
+    from sms_tool.mailbox.polling import (
+        DEFAULT_ICLOUD_OTP_TIMEOUT_SECONDS,
+        DEFAULT_REMAIL_OTP_TIMEOUT_SECONDS,
+        default_otp_timeout_for_provider,
+    )
+
+    assert default_otp_timeout_for_provider("icloud_url") == DEFAULT_ICLOUD_OTP_TIMEOUT_SECONDS
+    assert DEFAULT_ICLOUD_OTP_TIMEOUT_SECONDS == 90
+    assert default_otp_timeout_for_provider("ICLOUD_URL") == 90
+    # remail and the generic fallback are untouched.
+    assert default_otp_timeout_for_provider("remail") == DEFAULT_REMAIL_OTP_TIMEOUT_SECONDS
+    assert default_otp_timeout_for_provider("gmail") == 300
+    assert default_otp_timeout_for_provider("") == 300

@@ -218,11 +218,20 @@ DEFAULT_OTP_TIMEOUT_SECONDS = 300
 
 DEFAULT_REMAIL_OTP_TIMEOUT_SECONDS = 38
 
+#: icloud_url poll budget. 7 recorded polls across 5 processes (2026-12-26 ..
+#: 12-30) all burned their full 253-295 s and never delivered a code, and the
+#: 16:20 batch spent 253 s of a 323 s run on one poll. 90 s matches the
+#: provider's own ``_otp_issued_after_grace_seconds`` default.
+DEFAULT_ICLOUD_OTP_TIMEOUT_SECONDS = 90
+
 
 def default_otp_timeout_for_provider(provider: object) -> int:
     """Single owner for provider-aware default OTP poll timeout."""
-    if str(provider or "").strip().lower() == "remail":
+    name = str(provider or "").strip().lower()
+    if name == "remail":
         return DEFAULT_REMAIL_OTP_TIMEOUT_SECONDS
+    if name == mailbox_icloud_url.PROVIDER:
+        return DEFAULT_ICLOUD_OTP_TIMEOUT_SECONDS
     return DEFAULT_OTP_TIMEOUT_SECONDS
 
 
