@@ -31,12 +31,13 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Mapping
+
+from ..kernel.state_file import write_state_file
 
 
 logger = logging.getLogger(__name__)
@@ -171,15 +172,7 @@ def _stored_access_token(email: str, runtime_config: Mapping[str, Any] | None) -
 
 
 def _write_session(path: Path, data: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    try:
-        with open(temp, "w", encoding="utf-8") as handle:
-            json.dump(dict(data), handle, ensure_ascii=False, indent=2)
-        os.replace(temp, path)
-    finally:
-        if temp.exists():
-            temp.unlink()
+    write_state_file(path, dict(data), ensure_ascii=False, indent=2)
 
 
 def import_sessions(

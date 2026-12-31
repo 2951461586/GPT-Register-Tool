@@ -17,13 +17,21 @@ from .protocol_codec import billing_address_for, normalize_card
 HOSTED_API_VERSION = "2020-08-27;custom_checkout_beta=v1"
 HOSTED_ELEMENTS_VERSION = "2026-03-25.dahlia"
 CUSTOM_STRIPE_API_VERSION = HOSTED_ELEMENTS_VERSION
-HOSTED_PAYMENT_UA = "stripe.js/2bae21f786; stripe-js-v3/2bae21f786; checkout"
-CUSTOM_PAYMENT_UA = "stripe.js/2bae21f786; stripe-js-v3/2bae21f786; payment-element"
+#: Stripe.js build salt embedded in the ``payment_user_agent`` fingerprint.
+#: Rolling value: ``scripts/stripe_js_probe.py`` compares it with js.stripe.com/v3/
+#: (verified 2026-12-31; the previous 2bae21f786 was already gone from the bundle).
+STRIPE_JS_BUILD = "409dbefc85"
+HOSTED_PAYMENT_UA = f"stripe.js/{STRIPE_JS_BUILD}; stripe-js-v3/{STRIPE_JS_BUILD}; checkout"
+CUSTOM_PAYMENT_UA = f"stripe.js/{STRIPE_JS_BUILD}; stripe-js-v3/{STRIPE_JS_BUILD}; payment-element"
 
 _OPENAI_PAY_HOST = urlsplit(OPENAI_PAY_BASE).hostname or ""
 _STRIPE_JS_HOST = urlsplit(STRIPE_JS_ORIGIN).hostname or ""
 _CHATGPT_HOST = urlsplit(CHATGPT_BASE).hostname or ""
 _CARD_SECRET_KEYS = ("number", "cvc", "exp_month", "exp_year")
+#: Environment switch for the Stripe Radar passive hCaptcha solver (default on,
+#: mirroring ``UPI_PASSIVE_CAPTCHA`` on the UPI lane).
+PASSIVE_CAPTCHA_ENV = "PROTOCOL_PASSIVE_CAPTCHA"
+PASSIVE_CAPTCHA_TIMEOUT_ENV = "PROTOCOL_PASSIVE_CAPTCHA_TIMEOUT_MS"
 _CS_ID_FULL_RE = re.compile(r"cs_(?:live|test)_[A-Za-z0-9_]+")
 _SCRIPT_REF_RE = re.compile(r'(?:src|href)=["\']([^"\']+)["\']')
 _MAX_HTML_BYTES = 4_000_000
@@ -55,8 +63,88 @@ class ProtocolPaymentError(RuntimeError):
         self.confirm_error_reason = str(confirm_error_reason or "")
 
 
+def _proxy_exit_label(proxy: str) -> str:
+    """``host:port`` of a proxy URL for diagnostics (never the credentials)."""
+    text = str(proxy or "").strip()
+    if not text:
+        return ""
+    parsed = urlsplit(text if "://" in text else f"http://{text}")
+    host = parsed.hostname or ""
+    if not host:
+        return ""
+    return f"{host}:{parsed.port}" if parsed.port else host
+
+
 def _new_device_id() -> str:
     return str(uuid.uuid4()) + uuid.uuid4().hex[:6]
+
+
+def _env_flag(name: str) -> bool:
+    return str(os.environ.get(name, "")).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def passive_captcha_enabled() -> bool:
+    """Whether the passive hCaptcha solver may run (env switch, default on)."""
+    return str(os.environ.get(PASSIVE_CAPTCHA_ENV, "1")).strip().lower() not in {"0", "false", "no", "off"}
+
+
+def solve_passive_captcha(
+    site_key: str,
+    rqdata: str = "",
+    *,
+    proxy: str = "",
+    locale: str = "en-US",
+    timeout_ms: int = 0,
+) -> str:
+    """Solve the Stripe Radar passive hCaptcha and return its token (``""`` on failure).
+
+    The reference lane sends the solved token as
+    ``payment_method_data[radar_options][hcaptcha_token]`` when the
+    PaymentMethod / confirmation token is created; without it a passive-captcha
+    elements session can only stop at ``passive_captcha_required``. The solver is
+    the shared Playwright bridge (``browser/captcha_solver``) the UPI lane
+    already uses -- imported inside the function so the payment layer never pulls
+    Playwright in at import time (delayed-import reason: ``provider``).
+    """
+    key = str(site_key or "").strip()
+    if not key or not passive_captcha_enabled():
+        return ""
+    if timeout_ms <= 0:
+        try:
+            timeout_ms = int(os.environ.get(PASSIVE_CAPTCHA_TIMEOUT_ENV, "45000") or 45000)
+        except (TypeError, ValueError):
+            timeout_ms = 45_000
+    try:
+        from ..browser.captcha_solver import CaptchaError, _solve_hcaptcha
+    except ImportError:
+        return ""
+    # Playwright raises its own ``Error`` for a missing browser binary / launch
+    # failure; name it so the solve fails closed instead of aborting the payment.
+    try:
+        from playwright.sync_api import Error as PlaywrightError
+    except ImportError:
+        PlaywrightError = CaptchaError  # type: ignore[misc, assignment]
+    # Order: the payment pool exit first (never the local machine by default),
+    # then a direct solve as the fallback -- hCaptcha refuses the pool exits but
+    # answers direct in 5-10 s. ``PROTOCOL_CAPTCHA_DIRECT=1`` forces direct only.
+    # Two attempts x 45 s stay well inside the 210 s command timeout.
+    pool_proxy = str(proxy or "").strip()
+    attempts: list[str] = [""] if _env_flag("PROTOCOL_CAPTCHA_DIRECT") or not pool_proxy else [pool_proxy, ""]
+    for attempt_proxy in attempts:
+        try:
+            token, _ekey = _solve_hcaptcha(
+                site_key=key,
+                rqdata=str(rqdata or ""),
+                proxy=attempt_proxy,
+                headless=True,
+                timeout_ms=max(10_000, int(timeout_ms)),
+                locale=str(locale or "en-US"),
+            )
+        except (CaptchaError, PlaywrightError, OSError, RuntimeError, ValueError):
+            continue
+        if str(token or "").strip():
+            return str(token).strip()
+    return ""
 
 
 def _local_device_ids(client_session_id: str = "") -> dict[str, str]:

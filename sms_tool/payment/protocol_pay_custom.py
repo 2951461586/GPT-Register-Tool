@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import time
+import uuid
 from collections.abc import Callable, Mapping
 from decimal import Decimal
 from typing import Any
@@ -15,6 +17,7 @@ from .checkout_contract import (
     CHATGPT_CHECKOUT_TAXES,
     CHATGPT_CHECKOUT_UPDATE_TAX_ID,
     CHATGPT_SUBSCRIPTIONS,
+    STRIPE_3DS2_AUTHENTICATE,
     STRIPE_CONFIRMATION_TOKENS,
     STRIPE_ELEMENTS_SESSIONS,
     STRIPE_JS_ORIGIN,
@@ -50,11 +53,45 @@ from .protocol_pay_common import (
     _local_device_ids,
     _obj_id,
     _resolve_billing,
+    _proxy_exit_label,
     _safe_json,
     _stripe_error_fields,
     _stripe_error_from_intent,
+    solve_passive_captcha,
 )
 from .wire import _checkout_device_id, _checkout_get, _checkout_post, _new_session
+
+
+_3DS_BROWSER_FINGERPRINT: dict[str, Any] = {
+    "fingerprintAttempted": False,
+    "fingerprintData": None,
+    "challengeWindowSize": None,
+    "threeDSCompInd": "Y",
+    "browserJavaEnabled": False,
+    "browserJavascriptEnabled": True,
+    "browserLanguage": "en-US",
+    "browserColorDepth": "24",
+    "browserScreenHeight": "1080",
+    "browserScreenWidth": "1920",
+    "browserTZ": "300",
+}
+#: The 3DS2 device fingerprint is the one call that needs no challenge window.
+_3DS_FRONTEND_EXECUTION = "eyJmaW5nZXJwcmludE91dGNvbWUiOiJub3Rfc3VwcG9ydGVkIn0="
+
+
+def three_ds_source(intent: Mapping[str, Any]) -> str:
+    """The 3DS source id carried by ``next_action.use_stripe_sdk`` (or ``""``)."""
+    next_action = intent.get("next_action")
+    if not isinstance(next_action, Mapping):
+        return ""
+    sdk = next_action.get("use_stripe_sdk")
+    if not isinstance(sdk, Mapping):
+        return ""
+    for key in ("three_ds_2_source", "source", "threeDS2Source"):
+        value = sdk.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return ""
 
 
 class CustomCheckoutProtocolClient:
@@ -84,6 +121,7 @@ class CustomCheckoutProtocolClient:
         max_poll_tries: int = 5,
         poll_interval_seconds: float = 1.0,
         on_confirm_start: Callable[[], None] | None = None,
+        auto_3ds: bool = False,
     ) -> None:
         self.access_token = str(access_token or "").strip()
         self.cookie_header = str(cookie_header or "").strip()
@@ -125,6 +163,11 @@ class CustomCheckoutProtocolClient:
         self._max_poll_tries = max(1, int(max_poll_tries))
         self._poll_interval_seconds = max(0.0, float(poll_interval_seconds))
         self._on_confirm_start = on_confirm_start
+        # Opt-in: submit the 3DS device fingerprint for a ``requires_action``
+        # intent instead of stopping at ``challenge_required``. Default off -- a
+        # challenge window still needs a human, and the fingerprint call is only
+        # useful when the issuer wants one.
+        self.auto_3ds = bool(auto_3ds)
 
     def _default_checkout_get(
         self,
@@ -254,6 +297,26 @@ class CustomCheckoutProtocolClient:
             )
         return url
 
+    def _retry_transport(self, call: Callable[[], Any], *, attempts: int = 3) -> Any:
+        """Retry an idempotent pre-confirm read on a transient proxy/transport error.
+
+        Measured 2026-12-31: a paid dialog run died at ``checkout`` with
+        ``pre-confirm failure (ProxyError)`` after 6 s -- the sticky exit blipped
+        and the whole run was rejected before any side effect. Nothing has been
+        submitted at this point, so retrying the read is safe.
+        """
+        last: OSError | None = None
+        for attempt in range(max(1, int(attempts))):
+            try:
+                return call()
+            except OSError as exc:
+                last = exc
+                if attempt + 1 < int(attempts):
+                    self._sleep(0.8 * (attempt + 1))
+        if last is None:
+            raise RuntimeError("retry_transport exhausted without a call")
+        raise last
+
     def _read_checkout(self, context: dict[str, Any]) -> dict[str, Any]:
         page_url = self._validated_page_url(context)
         route = f"/backend-api/payments/checkout/{context['processor']}/{context['checkout_id']}"
@@ -327,6 +390,17 @@ class CustomCheckoutProtocolClient:
             )
         return minor, target
 
+    @staticmethod
+    def _check_expected_amount(context: Mapping[str, Any], minor: int) -> None:
+        """Stop before confirm when the quote differs from the catalog price."""
+        expected = context.get("expected_amount_minor")
+        if isinstance(expected, int) and not isinstance(expected, bool) and minor and expected != minor:
+            raise ProtocolPaymentError(
+                f"checkout quote {minor} does not match the catalog price {expected}",
+                error_code="checkout_amount_mismatch",
+                error_stage="quote",
+            )
+
     def _sync_quote(self, context: dict[str, Any], billing: Mapping[str, str]) -> None:
         page_url = self._validated_page_url(context)
         country = str(billing.get("country") or context.get("country") or "US").strip().upper() or "US"
@@ -367,6 +441,7 @@ class CustomCheckoutProtocolClient:
                 "taxes response missing matching session", error_code="taxes_mismatch", error_stage="quote"
             )
         minor, currency = self._verified_quote(session, str(context["currency"]))
+        self._check_expected_amount(context, minor)
         context["amount_minor"] = minor
         context["currency"] = currency
         context["quoted"] = True
@@ -411,11 +486,11 @@ class CustomCheckoutProtocolClient:
             )
         raw_elements_text = raw_json_text_of_response(resp)
         if raw_elements_text is not None:
-            elements_ctx = project_elements_context(raw_elements_text, raw_json=True)
+            elements_ctx = project_elements_context(raw_elements_text, raw_json=True, include_rqdata=True)
             customer = elements_ctx["customer_id"]
         else:
             payload = _safe_json(resp)
-            elements_ctx = project_elements_context(payload)
+            elements_ctx = project_elements_context(payload, include_rqdata=True)
             customer = elements_ctx["customer_id"] or _obj_id(payload.get("customer"))
         if customer.startswith("cus_"):
             prev = str(context.get("customer_id") or "")
@@ -429,12 +504,26 @@ class CustomCheckoutProtocolClient:
         context["elements_context"] = elements_ctx
         context["passive_captcha_present"] = elements_ctx["passive_captcha_present"]
         context["passive_captcha_site_key"] = elements_ctx["passive_captcha_site_key"]
+        # Kept in the private context only (never projected into the result).
+        context["passive_captcha_rqdata"] = str(elements_ctx.get("passive_captcha_rqdata") or "")
         context["elements_read"] = True
 
     def _create_confirmation_token(
         self, context: dict[str, Any], card: Mapping[str, Any], billing: Mapping[str, str]
     ) -> dict[str, Any] | None:
         ekey = str(context.get("passive_captcha_ekey") or "").strip()
+        if context.get("passive_captcha_present") and not ekey:
+            # Reference parity: solve the Radar passive hCaptcha and send it as
+            # payment_method_data[radar_options][hcaptcha_token] so the
+            # PaymentMethod can be created instead of stopping at setup.
+            ekey = solve_passive_captcha(
+                str(context.get("passive_captcha_site_key") or ""),
+                str(context.get("passive_captcha_rqdata") or ""),
+                proxy=self.proxy,
+                locale=billing_locale_for(str(context.get("country") or "US")),
+            )
+            if ekey:
+                context["passive_captcha_ekey"] = ekey
         if context.get("passive_captcha_present") and not ekey:
             return self._outcome(
                 context,
@@ -460,6 +549,9 @@ class CustomCheckoutProtocolClient:
             "client_attribution_metadata[merchant_integration_version]": "2021",
             "client_attribution_metadata[payment_intent_creation_flow]": "deferred",
             "client_attribution_metadata[payment_method_selection_flow]": "merchant_specified",
+            "client_attribution_metadata[merchant_integration_additional_elements][0]": "expressCheckout",
+            "client_attribution_metadata[merchant_integration_additional_elements][1]": "payment",
+            "client_attribution_metadata[merchant_integration_additional_elements][2]": "address",
             "payment_method_data[type]": "card",
             "payment_method_data[allow_redisplay]": "always",
             "payment_method_data[payment_user_agent]": CUSTOM_PAYMENT_UA,
@@ -472,6 +564,9 @@ class CustomCheckoutProtocolClient:
             "payment_method_data[client_attribution_metadata][merchant_integration_version]": "2021",
             "payment_method_data[client_attribution_metadata][payment_intent_creation_flow]": "deferred",
             "payment_method_data[client_attribution_metadata][payment_method_selection_flow]": "merchant_specified",
+            "payment_method_data[client_attribution_metadata][merchant_integration_additional_elements][0]": "expressCheckout",
+            "payment_method_data[client_attribution_metadata][merchant_integration_additional_elements][1]": "payment",
+            "payment_method_data[client_attribution_metadata][merchant_integration_additional_elements][2]": "address",
             "setup_future_usage": "off_session",
             "set_as_default_payment_method": "false",
             "client_context[mode]": "subscription",
@@ -540,6 +635,7 @@ class CustomCheckoutProtocolClient:
             {
                 "checkout_session_id": context["checkout_id"],
                 "confirm_token": context["confirmation_token"],
+                "checkout_attempt_id": str(uuid.uuid4()),
                 "save_payment_method_for_reuse": True,
                 "selected_payment_method_type": "card",
             },
@@ -796,6 +892,10 @@ class CustomCheckoutProtocolClient:
         if status == "requires_action":
             raw_na: object = intent.get("next_action")
             na: Mapping[str, Any] = raw_na if isinstance(raw_na, Mapping) else {}
+            if self.auto_3ds:
+                authenticated = self._authenticate_3ds(context, intent)
+                if authenticated is not None:
+                    return authenticated
             return self._outcome(
                 context,
                 "challenge_required",
@@ -809,6 +909,52 @@ class CustomCheckoutProtocolClient:
                 context, "pending", "payment", "payment processing; awaiting checkout settlement", intent_status=status
             )
         return self._outcome(context, "unknown", "payment", "unverified intent state", intent_status=status)
+
+    def _authenticate_3ds(self, context: dict[str, Any], intent: Mapping[str, Any]) -> dict[str, Any] | None:
+        """Submit the 3DS device fingerprint, then re-classify the refreshed intent.
+
+        Returns ``None`` when there is nothing to submit or the call failed, so the
+        caller keeps its ``challenge_required`` outcome. The fingerprint call is
+        not the challenge window: an issuer that wants a real challenge still
+        lands back on ``requires_action`` after it.
+        """
+        source = three_ds_source(intent)
+        if not source or context.get("three_ds_attempted"):
+            return None
+        context["three_ds_attempted"] = True
+        headers = getattr(self.stripe_http, "headers", None)
+        user_agent = ""
+        if headers is not None and hasattr(headers, "get"):
+            user_agent = str(headers.get("User-Agent") or "")
+        browser = dict(_3DS_BROWSER_FINGERPRINT)
+        browser["browserUserAgent"] = user_agent
+        form = {
+            "source": source,
+            "browser": json.dumps(browser, separators=(",", ":")),
+            "one_click_authn_device_support[hosted]": "false",
+            "one_click_authn_device_support[same_origin_frame]": "false",
+            "one_click_authn_device_support[spc_eligible]": "true",
+            "one_click_authn_device_support[webauthn_eligible]": "true",
+            "one_click_authn_device_support[publickey_credentials_get_allowed]": "true",
+            "frontend_execution": _3DS_FRONTEND_EXECUTION,
+            "key": str(context["publishable_key"]),
+            "_stripe_version": CUSTOM_STRIPE_API_VERSION,
+        }
+        try:
+            resp = self.stripe_http.post(
+                STRIPE_3DS2_AUTHENTICATE,
+                data=urlencode(form),
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                timeout=self.timeout,
+            )
+        except (OSError, RuntimeError, ValueError):
+            return None
+        if int(getattr(resp, "status_code", 0) or 0) >= 400:
+            return None
+        fresh = self._retrieve_intent(context)
+        if not fresh or fresh.get("id") != intent.get("id"):
+            return None
+        return self._classify_intent(context, fresh, str(fresh.get("status") or ""))
 
     def _reconcile_or_confirm_intent(self, context: dict[str, Any], *, read_only: bool) -> dict[str, Any]:
         paid = self._reconcile_paid_checkout(context, read_only=read_only)
@@ -934,7 +1080,7 @@ class CustomCheckoutProtocolClient:
                 )
             if context.get("app_confirmation_started"):
                 return self._reconcile_or_confirm_intent(context, read_only=read_only)
-            original = self._read_checkout(context)
+            original = self._retry_transport(lambda: self._read_checkout(context))
             if original.get("status") == "complete":
                 return self._reconcile_paid_checkout(context, read_only=read_only) or self._outcome(
                     context, "unknown", "payment", "checkout complete; payment state unverified"
@@ -969,7 +1115,7 @@ class CustomCheckoutProtocolClient:
             # re-quote: reading them after ``_sync_quote`` compared the server
             # quote against itself (2026-12-28 scan P1).
             expected_currency, expected_minor = self._expected_totals(spec, context)
-            self._sync_quote(context, resolved_billing)
+            self._retry_transport(lambda: self._sync_quote(context, resolved_billing))
             if int(context["amount_minor"]) != expected_minor or str(context["currency"]).upper() != expected_currency:
                 return self._outcome(
                     context, "pending", "checkout", "taxes changed payable amount; confirm updated quote before paying"
@@ -982,7 +1128,7 @@ class CustomCheckoutProtocolClient:
                         error_code="missing_card_payload",
                         error_stage="setup",
                     )
-                self._read_elements(context)
+                self._retry_transport(lambda: self._read_elements(context))
                 stopped = self._create_confirmation_token(context, card, resolved_billing)
                 if stopped:
                     return stopped
@@ -995,9 +1141,11 @@ class CustomCheckoutProtocolClient:
         except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
             started = self._submission_started(context)
             state = "unknown" if started else "request_rejected"
+            exit_host = _proxy_exit_label(self.proxy)
+            suffix = f" via {exit_host}" if exit_host else ""
             msg = (
-                f"upstream failure ({type(exc).__name__}); verify before retrying"
+                f"upstream failure ({type(exc).__name__}){suffix}; verify before retrying"
                 if started
-                else f"pre-confirm failure ({type(exc).__name__})"
+                else f"pre-confirm failure ({type(exc).__name__}){suffix}"
             )
             return self._outcome(context, state, stage, msg)

@@ -444,13 +444,33 @@
       "reason": "deferred",
       "why": "2026-12-30 测活(5): the relogin OTP poll timeout must be capped by default_otp_timeout_for_provider (38 s for remail) instead of the 300 s relogin budget. A module-scope import would raise the frozen `accounts -> mailbox` pair count in scripts/import_layer_ratchet.py, and the value is only needed when a relogin actually reaches the OTP poll."
     },
-    "sms_tool/phone/phone_proxy.py -> sms_tool.proxy.state_file": {
+    "sms_tool/phone/phone_proxy.py -> sms_tool.kernel.state_file": {
       "reason": "deferred",
-      "why": "2026-12-30 proxy-state merge: the phone probe cache now writes through the one shared atomic-write helper (which also gives it the cross-process write lock it lacked). `phone -> proxy` is not an existing module-level pair in scripts/import_layer_baseline.json, so the import stays inside `_state_file_io()`."
+      "why": "2026-12-30 proxy-state merge (retargeted 2026-12-31 when the helper moved to kernel/state_file.py): the phone probe cache writes through the one shared atomic-write helper (which also gives it the cross-process write lock it lacked). `phone -> kernel` is not an existing module-level pair for the probe-cache path, so the import stays inside `_state_file_io()`."
     },
-    "sms_tool/proxy/state_file.py -> sms_tool.kernel.cross_process_gate": {
+    "sms_tool/registration_drivers/browser_flow/post_totp_session.py -> sms_tool.observability.operator_output": {
       "reason": "deferred",
-      "why": "2026-12-30 proxy-state merge: the shared atomic-write helper takes the cross-process lock. A module-scope import would raise the frozen `proxy -> kernel` pair count in scripts/import_layer_ratchet.py (12 > 11); the lock is only needed when a state file is actually written."
+      "why": "2026-12-31 browser_flow split: the twofa_post_token_refresh_failed warning is emitted through the shared operator-output seam (stdout for the WPF panel + file log). Kept function-local so the split does not add a registration_drivers -> observability module edge."
+    },
+    "sms_tool/registration_drivers/browser_flow/post_totp_session.py -> sms_tool.registration.cancel": {
+      "reason": "deferred",
+      "why": "2026-12-31 browser_flow split: cancellable_sleep stays function-local for the same reason it was in orchestrator -- a module-scope import would be an outward layer-4 -> layer-3 edge."
+    },
+    "sms_tool/kernel/secret_envelope.py -> nacl.secret": {
+      "reason": "deferred",
+      "why": "2026-12-31 sealed checkpoints: PyNaCl is an optional dependency (doctor probes it as required=False), so the SecretBox import stays inside _secret_box() and callers fall back to plain JSON when it is absent."
+    },
+    "sms_tool/kernel/secret_envelope.py -> nacl.exceptions": {
+      "reason": "deferred",
+      "why": "2026-12-31 sealed checkpoints: the CryptoError class is only needed on the decrypt failure path and must not make PyNaCl a hard import."
+    },
+    "sms_tool/payment/canary.py -> sms_tool.payment.wire": {
+      "reason": "deferred",
+      "why": "2026-12-31 T0 canary: the default HTTP session comes from wire._new_session, imported at call time so importing the canary module does not pull curl_cffi into the CLI start path."
+    },
+    "sms_tool/payment/canary.py -> sms_tool.paypal.proxy": {
+      "reason": "deferred",
+      "why": "2026-12-31 T0 canary: the egress probe is the layer-4 PayPal adapter; payment is layer 5, so a module-scope import would be an outward edge (same rule payment/egress.py already follows)."
     }
   }
 }

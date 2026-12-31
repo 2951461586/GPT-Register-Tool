@@ -11,7 +11,6 @@ three-stage proxy-routing logic.  These utilities cover:
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import uuid
@@ -20,8 +19,8 @@ from typing import Any
 from urllib.parse import parse_qsl, quote, urljoin, urlsplit
 
 
-from ..kernel.cross_process_gate import cross_process_write_lock
 from ..kernel.paths import runtime_file
+from ..kernel.state_file import update_state_file
 from ..proxy.entry import normalize_proxy_url, retarget_region, rotate_session
 from ..kernel.native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
 
@@ -675,31 +674,20 @@ def reserve_billing_variant(country: str, *, state_path: Any = None) -> int:
     if len(pool) <= 1:
         return 0
     path = Path(state_path) if state_path is not None else _billing_variant_state_path()
+    reserved = [0]
+
+    def advance(state: dict[str, Any]) -> None:
+        try:
+            previous = int(state.get(code, -1))
+        except (TypeError, ValueError):
+            previous = -1
+        reserved[0] = (previous + 1) % len(pool)
+        state[code] = reserved[0]
+
     try:
-        with cross_process_write_lock(path.parent / f"{path.name}.lock"):
-            state: dict[str, Any] = {}
-            try:
-                loaded = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    state = loaded
-            except (OSError, ValueError):
-                state = {}
-            try:
-                previous = int(state.get(code, -1))
-            except (TypeError, ValueError):
-                previous = -1
-            index = (previous + 1) % len(pool)
-            state[code] = index
-            temporary = path.parent / f"{path.name}.{uuid.uuid4().hex}.tmp"
-            try:
-                temporary.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
-                os.replace(temporary, path)
-            finally:
-                try:
-                    temporary.unlink(missing_ok=True)
-                except OSError:
-                    pass
-        return index
+        # ``update_state_file`` owns the cross-process lock and the atomic write.
+        update_state_file(path, advance, indent=2, sort_keys=True)
+        return reserved[0]
     except Exception:
         # GateTimeoutError (another process holds the lock), OSError (read-only
         # runtime), JSON garbage, or anything else: the identity is advisory.

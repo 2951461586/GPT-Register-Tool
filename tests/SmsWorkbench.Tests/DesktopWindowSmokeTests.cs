@@ -1362,6 +1362,11 @@ public sealed class DesktopWindowSmokeTests
             ProtocolCardPaymentRequest request,
             CancellationToken cancellationToken)
             => throw new NotSupportedException();
+
+        public Task<ProtocolCardPaymentResult> CreateCheckoutLinkAsync(
+            ProtocolCardCheckoutLinkRequest request,
+            CancellationToken cancellationToken)
+            => throw new NotSupportedException();
     }
 
     private sealed class WindowProxyPoolDialogService : IProxyPoolDialogService

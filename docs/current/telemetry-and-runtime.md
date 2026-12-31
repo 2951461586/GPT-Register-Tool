@@ -110,8 +110,8 @@ neither identities nor credential values.
 
 Four runtime files hold proxy state. They stay separate on purpose (disjoint
 proxy sets, and two different key semantics), but their persistence has one
-owner, `sms_tool/proxy/state_file.py` (`read_state_file` / `write_state_file`:
-unique temp file, `os.replace`, cross-process write lock).
+owner, `sms_tool/kernel/state_file.py` (`read_state_file` / `write_state_file` /
+`update_state_file`: unique temp file, `os.replace`, cross-process write lock).
 
 | File | Owner | Contents |
 | --- | --- | --- |
@@ -124,6 +124,23 @@ All four are listed in `scripts/runtime_retention.py::NEVER_DELETE` — they are
 live state, not accumulated output. `StageProxyState` prunes stage rows and
 probes untouched for 7 days on write; `ProxyHealthTracker` prunes rows idle for
 the same window.
+
+### Payment-side egress state
+
+The payment lane keeps four more stores, each with its own prune policy
+(`sms_tool/payment/egress_state.py` is the one read/prune seam over them, and
+`scripts/proxy_census.py` prints its `pay_state` section):
+
+| Store | Owner | Prune |
+| --- | --- | --- |
+| `paypal_proxy_state.json` | `proxy/stage_health.py::StageProxyState` | `StageProxyState.prune()` — 7 stale days |
+| `upi_exit_health.json` | `payment/upi_exit_health.py` | `prune()` — expired risk-block windows |
+| `runtime/upi_lease/` | `payment/upi_exit_lease.py` | lease mtime TTL (reported, not swept) |
+| `upi_identity.json` | `payment/upi_identity_store.py` | none — keyed by account, never by endpoint |
+
+`scripts/proxy_health_prune.py --apply` now runs those policies after it prunes
+the registration/remail health files, so a pool swap no longer leaves
+invisible payment-side rows behind.
 
 ## In-memory caches
 

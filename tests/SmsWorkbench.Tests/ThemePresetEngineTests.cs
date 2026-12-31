@@ -203,5 +203,9 @@ public sealed class ThemePresetEngineTests
         public string ResolveDefaultProxy() => "";
         public Task<ProtocolCardPaymentResult> ExecuteAsync(ProtocolCardPaymentRequest request, CancellationToken ct)
             => Task.FromResult(NextResult);
+        public Task<ProtocolCardPaymentResult> CreateCheckoutLinkAsync(
+            ProtocolCardCheckoutLinkRequest request,
+            CancellationToken ct)
+            => throw new NotSupportedException();
     }
 }

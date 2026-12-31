@@ -8,7 +8,10 @@ exit pool from burning the account list.
 Shape matches :mod:`sms_tool.accounts.promotion_batch` on purpose: the desktop
 already knows how to render an account-result batch (progress domain, per-account
 terminal events, a summary dict with ``results``/``total``), and two different
-shapes would mean two renderers for the same kind of thing.
+shapes would mean two renderers for the same kind of thing. The two share the
+account-loading half through ``store.account_payloads`` and the proxy-duplicate
+rule through ``commands.cli_dispatch.drop_pool_member_explicit``; the probe,
+preflight and persistence halves stay separate because they genuinely differ.
 
 Success vocabulary
 ------------------
@@ -21,7 +24,6 @@ promotion's ``trial_eligible``.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import threading
 import time
@@ -311,28 +313,10 @@ def _abort_egress_unreachable(
 
 # ── account/probe plumbing ───────────────────────────────────────────────────
 def _load_accounts(emails, *, get_account_record, list_accounts) -> list[dict[str, Any]]:
-    requested = [str(e or "").strip().lower() for e in (emails or []) if str(e or "").strip()]
-    if not requested:
-        requested = [str(row.get("email") or "").strip().lower() for row in list_accounts()]
-    requested = list(dict.fromkeys(email for email in requested if email))
-    accounts: list[dict[str, Any]] = []
-    for email in requested:
-        record = get_account_record(email)
-        data: dict[str, Any] = {"email": email}
-        if record:
-            try:
-                data.update(json.loads(record.get("raw_json") or "{}"))
-            except Exception:
-                pass
-            data.setdefault("access_token", record.get("access_token") or "")
-            # The device id is also a column; ``raw_json`` normally carries it,
-            # but an imported record may only have the column. The Checkout
-            # Sentinel token is device-bound, so a missing id would force a fresh
-            # one and mismatch the account's session.
-            if not str(data.get("device_id") or "").strip():
-                data["device_id"] = record.get("device_id") or ""
-        accounts.append(data)
-    return accounts
+    """Delegates to ``store.account_payloads`` (one owner for the batch load loop)."""
+    from ..storage import account_payloads
+
+    return account_payloads(emails, list_accounts=list_accounts, get_record=get_account_record)
 
 
 def _dedicated_pool() -> list[str]:

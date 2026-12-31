@@ -139,7 +139,11 @@ def test_finalize_browser_registration_has_length_headroom():
     import ast
     from pathlib import Path
 
-    tree = ast.parse(Path(orchestrator.__file__).read_text(encoding="utf-8"))
+    from sms_tool.registration_drivers.browser_flow import result_assembly
+
+    # The body moved out of orchestrator.py into result_assembly.py (2026-12-31);
+    # orchestrator keeps a two-line forwarder, so this has to read the owner.
+    tree = ast.parse(Path(result_assembly.__file__).read_text(encoding="utf-8"))
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name == "_finalize_browser_registration":
             assert (node.end_lineno or 0) - node.lineno + 1 < 140

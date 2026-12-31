@@ -62,6 +62,7 @@ from typing import Any, Iterable, NamedTuple
 
 from . import CFG
 from ..kernel.paths import config_dir, runtime_file
+from ..kernel.state_file import write_state_file
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -293,10 +294,7 @@ def _write_cache(path: Path, fingerprint: str, keys: list[UnreadKey]) -> None:
         "keys": [{"path": key.path, "shards": list(key.shards), "in_example": key.in_example} for key in keys],
     }
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(path.name + ".tmp")
-        temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        os.replace(temporary, path)
+        write_state_file(path, payload, ensure_ascii=False)
     except OSError:
         # Advisory data: a read-only runtime directory must not turn --doctor
         # into a failure. The next run simply recomputes.

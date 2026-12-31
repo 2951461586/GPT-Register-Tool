@@ -75,9 +75,29 @@ def apply_proxy_argument_transport(args) -> None:
 def normalize_proxy_args(args, cfg: Any) -> None:
     """Settle the proxy route: transport first, then explicitness, then default."""
     apply_proxy_argument_transport(args)
+    drop_pool_member_explicit(args)
     args.proxy_explicit = bool(args.proxy)
     if not args.proxy:
         args.proxy = ((cfg.get("proxy") or {}).get("default") or "").strip() or None
+
+
+def drop_pool_member_explicit(args) -> None:
+    """Drop a ``--proxy`` that the ``--proxy-pool`` already carries.
+
+    The desktop planner forwards the pool's first entry as ``--proxy`` next to
+    the whole ``--proxy-pool`` (``BackendCommandPlanner.AppendProxyPool``).
+    Keeping that duplicate as an explicit egress pinned every account of a
+    batch to one sticky session and skipped the pool's per-account rotation
+    (measured 2026-12-16: 48/48 ``代理 1/10`` for promotion, 25/25 sessid-1 for
+    liveness). This is the one owner of that rule: the promotion and liveness
+    candidate builders no longer strip it themselves.
+    """
+    from ..proxy.routing import parse_lane_proxy_pool
+
+    pool = parse_lane_proxy_pool(getattr(args, "proxy_pool", None))
+    proxy_values = parse_lane_proxy_pool(getattr(args, "proxy", None))
+    if pool and proxy_values and proxy_values[0] in pool:
+        args.proxy = None
 
 
 def apply_registration_proxy_defaults(

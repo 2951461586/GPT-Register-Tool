@@ -524,10 +524,12 @@ namespace SmsWorkbench
             string proxy = "",
             string email = "",
             string sessionFile = "",
-            int timeoutSeconds = 60)
+            int timeoutSeconds = 60,
+            string checkoutPlan = "",
+            bool auto3ds = false)
         {
             string url = RequireArgument(checkoutUrl, nameof(checkoutUrl)).Trim();
-            string pk = RequireArgument(publishableKey, nameof(publishableKey)).Trim();
+            string pk = (publishableKey ?? "").Trim();
             int clampedTimeout = Math.Clamp(timeoutSeconds, 5, 300);
             string isoCountry = CountryOrEmpty(billingCountry);
             if (isoCountry.Length == 0) isoCountry = "US";
@@ -537,16 +539,27 @@ namespace SmsWorkbench
                 "--desktop-ipc",
                 quoteOnly ? "--protocol-card-quote" : "--protocol-card-pay",
                 "--checkout-url", url,
-                "--stripe-publishable-key", pk,
                 "--checkout-country", isoCountry,
                 "--refresh-timeout", Count(clampedTimeout),
             };
+            // An empty key lets the backend use the shared default publishable key.
+            if (pk.Length > 0)
+                args.AddRange(new[] { "--stripe-publishable-key", pk });
 
             string pmId = (paymentMethodId ?? "").Trim();
             if (pmId.Length > 0)
                 args.AddRange(new[] { "--payment-method-id", pmId });
             if (!quoteOnly && readOnly)
                 args.Add("--protocol-read-only");
+            // Price guard: a quote that does not match the catalog price for this
+            // plan/market stops before the card is charged.
+            // Quotes carry it too: the result shows the catalog price next to the
+            // amount actually due (e.g. 20.00 USD / 0.00 USD for a Plus trial).
+            string plan = (checkoutPlan ?? "").Trim();
+            if (plan.Length > 0)
+                args.AddRange(new[] { "--checkout-plan", plan });
+            if (!quoteOnly && auto3ds)
+                args.Add("--protocol-auto-3ds");
 
             string accountEmail = (email ?? "").Trim();
             if (accountEmail.Length > 0)
@@ -563,11 +576,54 @@ namespace SmsWorkbench
                 quoteOnly ? "协议卡付报价" : "协议卡付",
                 args,
                 EnvironmentVariables: environment,
+                // +150 s: the backend may spend up to ~2 min solving the Stripe
+                // Radar passive hCaptcha before it even starts tokenizing.
+                TimeoutMilliseconds: Math.Max(60_000, (clampedTimeout + 150) * 1000));
+        }
+
+        /// <summary>
+        /// Create a subscription checkout link (<c>--create-plan-checkout</c>) for
+        /// Plus / Go / Pro 5x (<c>pro_lite</c>) / Pro 20x (<c>pro</c>) / Pro Max / Team,
+        /// optionally with the Plus trial promo campaign (<c>--plan-promo</c>).
+        /// Pays nothing; the answer carries the checkout URL and publishable key.
+        /// </summary>
+        public static BackendCommandPlan CreateProtocolCardCheckoutLink(
+            string plan,
+            bool promo,
+            string billingCountry = "US",
+            string proxy = "",
+            string email = "",
+            string sessionFile = "",
+            int timeoutSeconds = 60)
+        {
+            string planKey = RequireArgument(plan, nameof(plan)).Trim();
+            int clampedTimeout = Math.Clamp(timeoutSeconds, 5, 300);
+            string isoCountry = CountryOrEmpty(billingCountry);
+            if (isoCountry.Length == 0) isoCountry = "US";
+
+            var args = new List<string>
+            {
+                "--desktop-ipc",
+                "--create-plan-checkout", planKey,
+                "--checkout-country", isoCountry,
+                "--refresh-timeout", Count(clampedTimeout),
+            };
+            if (promo)
+                args.Add("--plan-promo");
+
+            string accountEmail = (email ?? "").Trim();
+            if (accountEmail.Length > 0)
+                args.AddRange(new[] { "--email", accountEmail });
+            AppendSessionFile(args, sessionFile);
+            AppendProxy(args, proxy);
+
+            return new BackendCommandPlan(
+                "协议卡付·生成结账链接",
+                args,
                 TimeoutMilliseconds: Math.Max(60_000, (clampedTimeout + 30) * 1000));
         }
 
         // ── Proxy pool administration ──────────────────────────────────
-
         /// <summary>Read the configured pool (masked) for one lane.</summary>
         public static BackendCommandPlan CreateProxyPoolList(string lane)
         {

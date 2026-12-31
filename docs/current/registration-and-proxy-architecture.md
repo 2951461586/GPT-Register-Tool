@@ -86,7 +86,7 @@ class RegistrationDriver(str, Enum):
 
 ## 3. Sentinel 反爬（Anti-bot）
 
-Sentinel 不是纯 Python 简化实现，而是通过进程内纯 Rust `cdylib`（`native/sentinel_vm/`，编译产出 `sms_tool/sentinel/runtime/sentinel_vm.dll`，零 Node.js 依赖）执行完整 PoW / Turnstile `dx` / Session Observer `so` 证明：
+Sentinel 不是纯 Python 简化实现，而是通过进程内纯 Rust `cdylib`（`native/sentinel_vm/`，编译产出 `sms_tool/sentinel/runtime/sentinel_vm.dll`，零 Node.js 依赖）执行完整 PoW / Turnstile `dx` / Session Observer `so` 证明（纯 Python 只在 native 加载失败时兜底：`sentinel/pow.py::forge_token` 能独立拼出完整 token，但仅限 challenge 不要求 `dx` / `so` 的情形，否则保留原生失败）：
 
 - 后端选择：环境变量 `OPENAI_SENTINEL_BACKEND`（在 `sms_tool/sentinel/client.py:59` 读取，默认 `node_runner`），对应 `config.example.json` 的 `sentinel_backend: "node_runner"`（保留历史配置名，实际经 `sms_tool/sentinel/native_ffi.py` / `runner.py` 走进程内 Rust FFI，SHA-256 由 `sms_tool/sentinel/bundle.py` 与 `scripts/sentinel_asset_guard.py` 锁定）。
 - **线程安全缓存**：`_get_cached_sentinel()`（`registration/sentinel_tokens.py:95`）/ `_save_sentinel_cache()`（`registration/sentinel_tokens.py:113`）带锁，调用方保留 single-flight 填充语义。

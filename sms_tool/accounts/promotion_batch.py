@@ -19,7 +19,6 @@ Callers import :func:`refresh_promotion_statuses` from here.
 
 from __future__ import annotations
 
-import json
 import logging
 import time
 import uuid
@@ -67,26 +66,13 @@ def _load_promotion_accounts(
     get_account_record: Any,
     list_paypal_accounts: Any,
 ) -> list[dict[str, Any]]:
-    requested = [str(e or "").strip().lower() for e in (emails or []) if str(e or "").strip()]
-    if not requested:
-        requested = [str(row.get("email") or "").strip().lower() for row in list_paypal_accounts()]
-    requested = list(dict.fromkeys(e for e in requested if e))
-    accounts: list[dict[str, Any]] = []
-    for email in requested:
-        record = get_account_record(email)
-        data: dict[str, Any] = {"email": email}
-        if record:
-            try:
-                data.update(json.loads(record.get("raw_json") or "{}"))
-            except (ValueError, TypeError):
-                pass
-            data.setdefault("access_token", record.get("access_token") or "")
-            if not str(data.get("device_id") or "").strip():
-                data["device_id"] = record.get("device_id") or ""
-            if not str(data.get("cookie_header") or "").strip():
-                data["cookie_header"] = record.get("cookie_header") or ""
-        accounts.append(data)
-    return accounts
+    from ..storage import account_payloads
+
+    return account_payloads(
+        emails,
+        list_accounts=list_paypal_accounts,
+        get_record=get_account_record,
+    )
 
 
 def _should_skip_promotion_preflight(
@@ -411,23 +397,16 @@ def _promotion_proxy_candidates(
 ) -> list[str | None]:
     """Return candidates from the canonical operation-proxy decision point.
 
-    The desktop forwards the pool's first entry as ``--proxy`` alongside the full
-    ``--proxy-pool`` (``BackendCommandPlanner.AppendProxyPool``). Treating that
-    duplicate as a dedicated explicit egress pinned every account in a batch to
-    one sticky session (measured 2026-12-16: 48/48 ``代理 1/10``) and defeated
-    the pool's own per-account rotation, so an explicit value already covered by
-    the pool is dropped to it. A genuinely separate explicit proxy keeps
+    A ``--proxy`` that the ``--proxy-pool`` already carries is dropped once, in
+    ``commands.cli_dispatch.drop_pool_member_explicit``, so the pool's
+    per-account rotation decides. A genuinely separate explicit proxy keeps
     precedence, as does an enabled registration affinity.
     """
-    pool = parse_lane_proxy_pool(proxy_pool)
-    explicit = parse_lane_proxy_pool(proxy)
-    if pool and explicit and all(item in pool for item in explicit):
-        explicit = []
     candidates = operation_proxy_candidates(
         account,
         operation="promotion",
-        explicit=explicit or None,
-        pool=pool or None,
+        explicit=parse_lane_proxy_pool(proxy) or None,
+        pool=parse_lane_proxy_pool(proxy_pool) or None,
         config=CFG,
     )
     return [item.proxy for item in candidates] or [None]

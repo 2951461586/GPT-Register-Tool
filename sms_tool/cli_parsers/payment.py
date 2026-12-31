@@ -201,7 +201,7 @@ def _register_protocol_card_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--stripe-publishable-key",
         default=None,
-        help="Stripe publishable key (pk_live_... / pk_test_...) for --protocol-card-quote / --protocol-card-pay",
+        help="Stripe publishable key (pk_live_... / pk_test_...) for --protocol-card-quote / --protocol-card-pay; defaults to the shared Stripe publishable key",
     )
     parser.add_argument(
         "--payment-method-id",
@@ -214,7 +214,49 @@ def _register_protocol_card_args(parser: argparse.ArgumentParser) -> None:
         help="Path to local JSON file with card fields (number, exp_month, exp_year, cvc); falls back to GPT_CARD_JSON",
     )
     parser.add_argument(
+        "--checkout-plan",
+        default=None,
+        help="Plan whose catalog price guards --protocol-card-pay (checkout_pricing_config for the billing country)",
+    )
+    parser.add_argument(
         "--protocol-read-only",
         action="store_true",
         help="Inspect/reconcile an existing oaics_ custom checkout without submitting payment",
+    )
+    parser.add_argument(
+        "--protocol-auto-3ds",
+        action="store_true",
+        help="Submit the 3DS device fingerprint for a requires_action intent instead of stopping at challenge_required",
+    )
+    parser.add_argument(
+        "--upgrade-plan",
+        default=None,
+        help="Preview a subscription upgrade (proration) to this plan; submit only with --upgrade-confirm",
+    )
+    parser.add_argument(
+        "--upgrade-confirm",
+        action="store_true",
+        help="Actually submit --upgrade-plan (charges the default card the prorated difference)",
+    )
+    parser.add_argument(
+        "--buy-credits",
+        type=int,
+        default=None,
+        help="Create a Codex-credit checkout for this quantity (multiple of 250); quote only",
+    )
+    parser.add_argument(
+        "--redeem-plan",
+        default=None,
+        help="Create the promo-free paid checkout (direct_purchase_redirect) for this plan; quote only",
+    )
+    parser.add_argument(
+        "--create-plan-checkout",
+        default=None,
+        metavar="PLAN",
+        help="Create the subscription checkout link (cs_/oaics_) for this plan: plus / go / pro_lite / pro / pro_max / team",
+    )
+    parser.add_argument(
+        "--plan-promo",
+        action="store_true",
+        help="Attach the Plus trial promo campaign to --create-plan-checkout",
     )

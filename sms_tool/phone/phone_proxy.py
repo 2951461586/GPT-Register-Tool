@@ -294,8 +294,8 @@ def _prune_probe_cache_entries(entries: dict[str, Any], *, now: float, ttl: int)
 
 
 def _state_file_io():
-    """Delayed import: ``phone -> proxy`` is not an existing module-level edge."""
-    from ..proxy.state_file import read_state_file, write_state_file
+    """Delayed import: the probe cache is off the CLI/desktop hot start path."""
+    from ..kernel.state_file import read_state_file, write_state_file
 
     return read_state_file, write_state_file
 

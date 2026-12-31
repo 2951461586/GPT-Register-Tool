@@ -46,6 +46,21 @@ def test_zero_decimal_currencies_match_across_python_rust_and_csharp() -> None:
     assert cs_codes == py_codes
 
 
+def test_checkout_plan_catalog_matches_csharp_price_guard_options() -> None:
+    """The plan list the WPF price-guard combo offers is Python's own plan table."""
+    cs_text = CS_MODELS.read_text(encoding="utf-8")
+    match = re.search(r"CheckoutPlans\s*\{ get; \} =\s*\[(.*?)\];", cs_text, re.DOTALL)
+    assert match, "CheckoutPlans missing in ProtocolCardPaymentModels.cs"
+    cs_plans = set(re.findall(r'"([a-z_]+)"', match.group(1)))
+    assert cs_plans == set(checkout_contract.CHECKOUT_PLAN_NAMES)
+
+    # The dialog's direct-purchase list offers only real plans, and covers all of them.
+    vm_text = (ROOT / "SmsWorkbench" / "ViewModels" / "ProtocolCardPaymentViewModel.cs").read_text(encoding="utf-8")
+    offered = re.findall(r'new\("([a-z_]+)",\s*(?:true|false),', vm_text)
+    assert offered, "CheckoutOptions entries missing in ProtocolCardPaymentViewModel.cs"
+    assert set(offered) == set(checkout_contract.CHECKOUT_PLAN_NAMES)
+
+
 def test_billing_regions_match_csharp_catalog_and_shared_python_tables() -> None:
     cs_text = CS_MODELS.read_text(encoding="utf-8")
     assert "COUNTRY_PROFILES" not in cs_text, "stale symbol reference in ProtocolCardPaymentModels.cs"

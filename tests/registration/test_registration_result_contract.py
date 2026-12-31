@@ -21,6 +21,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 HANDLERS = REPO_ROOT / "sms_tool" / "registration/handlers.py"
 FINALIZE = REPO_ROOT / "sms_tool" / "registration/finalize.py"
 ORCHESTRATOR = REPO_ROOT / "sms_tool" / "registration_drivers" / "browser_flow" / "orchestrator.py"
+RESULT_ASSEMBLY = REPO_ROOT / "sms_tool" / "registration_drivers" / "browser_flow" / "result_assembly.py"
 
 # The protocol path's result assembly moved from HANDLERS to FINALIZE in a2349d7
 # ("extract result-assembly stages into registration_finalize"), which left
@@ -28,6 +29,9 @@ ORCHESTRATOR = REPO_ROOT / "sms_tool" / "registration_drivers" / "browser_flow" 
 # builder must be called exactly once across the pair -- that keeps the guard
 # meaningful wherever the assembly lives next.
 PROTOCOL_PATH = (HANDLERS, FINALIZE)
+# Same story for the browser path (2026-12-31): the assembly moved to
+# result_assembly.py and orchestrator keeps the forwarder.
+BROWSER_PATH = (ORCHESTRATOR, RESULT_ASSEMBLY)
 
 
 class BuildRegistrationFailureResultTests(unittest.TestCase):
@@ -178,7 +182,7 @@ class SharedAssemblyGuardTests(unittest.TestCase):
     """Both paths must assemble results through the shared builder."""
 
     def test_both_paths_call_the_shared_builder(self):
-        for label, paths in (("protocol", PROTOCOL_PATH), ("browser", (ORCHESTRATOR,))):
+        for label, paths in (("protocol", PROTOCOL_PATH), ("browser", BROWSER_PATH)):
             with self.subTest(path=label):
                 calls = [
                     path.name

@@ -313,6 +313,9 @@ class ProtocolCancelTests(unittest.TestCase):
         workflow._close_sessions = Mock()
         workflow._bootstrap = Mock()
         workflow._resume_post_create = Mock(return_value=None)
+        # The sentinel/identity stages lead PROTOCOL_PIPELINE since 2026-12-31.
+        workflow.extract_sentinel = Mock()
+        workflow.prepare_identity = Mock()
 
         def auth_flow():
             request_registration_cancel()

@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import Any
 
 from .upi_identity import token_account_id, token_claims
-from ..kernel import env_values
+from ..kernel import env_values, state_file
 
 #: Ledger file name inside the runtime directory.
 STORE_FILENAME = "upi_identity.json"
@@ -203,18 +203,14 @@ def read_ledger(path: Path | None = None, *, cfg: Mapping[str, Any] | None = Non
     return ledger
 
 
-def write_ledger(payload: dict[str, Any], path: Path | None = None, *, cfg: Mapping[str, Any] | None = None) -> None:
-    """Atomically replace the ledger (temp file is pid-tagged, then renamed)."""
+def write_ledger(
+    payload: dict[str, Any], path: Path | None = None, *, cfg: Mapping[str, Any] | None = None, locked: bool = True
+) -> None:
+    """Atomically replace the ledger through the one shared state-file writer."""
     target = path or store_path(cfg)
-    target.parent.mkdir(parents=True, exist_ok=True)
     body = dict(payload)
     body["version"] = STORE_VERSION
-    temporary = target.with_name(f"{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    temporary.write_text(
-        json.dumps(body, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
-        encoding="utf-8",
-    )
-    os.replace(temporary, target)
+    state_file.write_state_file(target, body, ensure_ascii=False, compact=True, sort_keys=True, locked=locked)
 
 
 @contextmanager
@@ -237,7 +233,8 @@ def ledger_transaction(path: Path | None = None, *, cfg: Mapping[str, Any] | Non
         with cross_process_write_lock(lock_file):
             ledger = read_ledger(target)
             yield ledger
-            write_ledger(ledger, target)
+            # The transaction already holds the thread + cross-process lock.
+            write_ledger(ledger, target, locked=False)
 
 
 def account_entry(ledger: dict[str, Any], key: str) -> dict[str, Any]:

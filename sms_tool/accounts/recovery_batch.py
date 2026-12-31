@@ -136,6 +136,9 @@ def _heavy_lane_slots(max_workers: int) -> int:
     heavy lane 的作用就是给便宜的 HTTP probe 留出余量；一旦它等于池大小，
     慢恢复就能占满所有 worker，semaphore 形同虚设。
 
+    这条不变量现在只约束 **browser** lane（``_liveness_slots``）；relogin lane
+    用满整个池 —— 理由见 ``_liveness_slots`` 的 docstring。
+
     旧公式 ``max(1, min(max_workers, max(2, max_workers // 2)))`` 里的
     ``max(2, ...)`` 下限会在小并发下**反向压过** ``max_workers``：
     ``max_workers=2``（配置默认，见 ``account_health_queue.py:121``）算出来是 2，
@@ -193,13 +196,22 @@ def _prepare_liveness_targets(emails, *, relogin_on_401: bool, proxy, proxy_pool
 
 
 def _liveness_slots(workers, account_count: int):
-    """Worker cap plus the heavy-lane semaphores the browser/relogin paths share."""
+    """Worker cap plus the browser/relogin semaphores.
+
+    The relogin lane gets the **whole** pool, the browser lane keeps the
+    ``_heavy_lane_slots`` cap.  A measured 2026-12-30 batch (100 accounts, all
+    401, 8 workers) finished 73 accounts in the 1680 s budget at 6 relogin slots
+    (mean 138 s per relogin) and left 27 ``batch_timeout``; the 2 spare workers
+    were blocked on the relogin semaphore for the whole run, so the "keep room
+    for cheap probes" isolation only cost throughput -- when every account needs
+    a relogin there are no cheap probes to protect.  Browser fallbacks stay
+    capped because those launches are the ones that must not fill the pool.
+    """
     max_workers = max(1, min(int(workers or 1), 16, account_count or 1))
-    heavy_lane_slots = _heavy_lane_slots(max_workers)
     return (
         max_workers,
-        threading.BoundedSemaphore(heavy_lane_slots),
-        threading.BoundedSemaphore(heavy_lane_slots),
+        threading.BoundedSemaphore(_heavy_lane_slots(max_workers)),
+        threading.BoundedSemaphore(max_workers),
     )
 
 

@@ -24,6 +24,7 @@ are omitted.
 | `--browser-headless` | — | Run Playwright registration headless |
 | `--browser-visible` | — | Run Playwright registration with a visible browser |
 | `--buy-cfworker-mailbox` | — | Use CF Worker temp mailboxes before registration |
+| `--buy-credits` | value | Create a Codex-credit checkout for this quantity (multiple of 250); quote only |
 | `--buy-remail-mailbox` | — | Buy ReMail long-term mailbox before registration |
 | `--buy-smailr-mailbox` | — | Use Smailr disposable mailboxes before registration |
 | `--card-file` | value | Path to local JSON file with card fields (number, exp_month, exp_year, cvc); falls back to GPT_CARD_JSON |
@@ -35,6 +36,7 @@ are omitted.
 | `--check-promotion` | — | Probe accounts/check plan and Plus-trial/discount (优惠) eligibility and persist promotion_status |
 | `--check-promotion-after-registration` | — | After registration, probe saved successful accounts for Plus trial/discount eligibility |
 | `--checkout-country`, `--billing-country` | value | Hosted/UPI checkout billing country/currency, e.g. US or JP |
+| `--checkout-plan` | value | Plan whose catalog price guards --protocol-card-pay (checkout_pricing_config for the billing country) |
 | `--checkout-proxy` | value | Stage 1 proxy for checkout (JP/TH exit) |
 | `--checkout-proxy-country` | choices: `US`, `GB`, `DE`, `ES`, `JP`, `BR`, `TR`, `VN`, `ID`, `IN`, `NL`, `KR`, `PL`, `CH`, `PH`, `TH` | Rotate checkout proxy credentials to this exit country |
 | `--checkout-proxy-pool` | value | Checkout proxy pool; comma or newline separated |
@@ -46,6 +48,7 @@ are omitted.
 | `--convert-session-json` | value | Convert ChatGPT/Codex session JSON file to another import format |
 | `--cpa-api-token` | value | CPA API token, defaults to cpa/cpa_mode.api_token in config.json |
 | `--cpa-api-url` | value | CPA API base URL, defaults to cpa/cpa_mode.api_url in config.json |
+| `--create-plan-checkout` | `PLAN` | Create the subscription checkout link (cs_/oaics_) for this plan: plus / go / pro_lite / pro / pro_max / team |
 | `--delete-account` | — | Delete/archive one or more accounts through the lifecycle adapter |
 | `--device-id` | value | oai-did (device UUID) for the UPI lane; derived from --session-token's account when omitted |
 | `--doctor` | — | Offline environment self-check (python/node/playwright/curl_cffi/config), then exit |
@@ -112,9 +115,11 @@ are omitted.
 | `--phone-reuse` | — | Enable phone number reuse: one phone verifies up to N accounts |
 | `--phone-send-cooldown` | value | Seconds to wait before sending another OTP to the same phone |
 | `--phone-source` | choices: `smsbower`, `herosms`, `grizzly`, `nexsms` | Override the SMS provider for registration/one-click SMS |
+| `--plan-promo` | — | Attach the Plus trial promo campaign to --create-plan-checkout |
 | `--process-paypal-ba-queue` | — | Process pending PayPal BA authorization jobs |
 | `--promotion-proxy` | value | Promotion-update proxy (promo-eligible region exit, e.g. VN/TH) for /checkout/update to make the checkout 0-due |
 | `--promotion-proxy-country`, `--update-proxy-country` | choices: `US`, `GB`, `DE`, `ES`, `JP`, `BR`, `TR`, `VN`, `ID`, `IN`, `NL`, `KR`, `PL`, `CH`, `PH`, `TH` | Rotate checkout/update proxy credentials to this exit country |
+| `--protocol-auto-3ds` | — | Submit the 3DS device fingerprint for a requires_action intent instead of stopping at challenge_required |
 | `--protocol-card-pay` | — | Execute non-CAPTCHA Stripe Hosted (cs_) or Custom (oaics_) protocol card payment (card from --card-file or GPT_CARD_JSON) |
 | `--protocol-card-quote` | — | Read-only Stripe Hosted Checkout quote (init + billing/tax sync) for a cs_ checkout URL |
 | `--protocol-read-only` | — | Inspect/reconcile an existing oaics_ custom checkout without submitting payment |
@@ -137,6 +142,7 @@ are omitted.
 | `--quota-usage` | — | Fetch wham/usage 5h/7d quota for a single account and return structured JSON (no SQLite write) |
 | `--quota-workers` | value | Concurrent workers for quota refresh |
 | `--rebuild-sqlite` | — | Rebuild SQLite account index from session JSON files |
+| `--redeem-plan` | value | Create the promo-free paid checkout (direct_purchase_redirect) for this plan; quote only |
 | `--redirect-proxy` | value | Explicit final provider redirect proxy |
 | `--refresh-cpa-quota` | — | Refresh quota status and update SQLite; defaults to local access_token probing |
 | `--refresh-local-quota` | — | Refresh quota status locally with saved access_token and update SQLite |
@@ -168,7 +174,7 @@ are omitted.
 | `--smailr-domain` | value | Smailr mailbox domain, default smailr.default_domain in config.json |
 | `--smsbower-country` | value | SMSBower country ID for phone registration (default: from config) |
 | `--stripe-init-proxy` | value | Explicit Stripe init proxy (falls back to provider proxy) |
-| `--stripe-publishable-key` | value | Stripe publishable key (pk_live_... / pk_test_...) for --protocol-card-quote / --protocol-card-pay |
+| `--stripe-publishable-key` | value | Stripe publishable key (pk_live_... / pk_test_...) for --protocol-card-quote / --protocol-card-pay; defaults to the shared Stripe publishable key |
 | `--sub2api-auth-mode` | choices: `auto`, `oauth`, `agent_identity` | SUB2API credential mode; auto prefers Agent Identity for free accounts |
 | `--sub2api-concurrency` | value | SUB2API account concurrency, defaults to config or 10 |
 | `--sub2api-email` | value | SUB2API login email when no bearer token is configured |
@@ -187,6 +193,8 @@ are omitted.
 | `--team-seat-quantity` | value | Seat count for --payment-method team_trial (2..5, default: 5) |
 | `--team-workspace-name` | value | Workspace name for --payment-method team_trial hosted checkout (default: MyTeam) |
 | `--test-payment-proxies` | — | Probe checkout/approve/update proxy exits and print JSON |
+| `--upgrade-confirm` | — | Actually submit --upgrade-plan (charges the default card the prorated difference) |
+| `--upgrade-plan` | value | Preview a subscription upgrade (proration) to this plan; submit only with --upgrade-confirm |
 | `--view-inbox` | — | Fetch recent mailbox messages for --email/--session-file and print JSON |
 | `--wait-paid` | — | Keep the UPI checkout session open and poll until the QR is paid or timed out |
 | `--workers` | value | Concurrent workers for batch registration and account operations |

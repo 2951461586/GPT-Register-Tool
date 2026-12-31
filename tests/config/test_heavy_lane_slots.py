@@ -3,11 +3,15 @@
 ``recovery_batch._heavy_lane_slots`` 必须保证：**只要 worker 池 >= 2，
 heavy lane 就严格小于池大小**。
 
-heavy lane（browser fallback / 401 relogin）存在的意义是给便宜的 HTTP probe
-留余量。一旦它的容量等于池大小，慢恢复就能占满所有 worker，
-``browser_slots`` / ``relogin_slots`` 两个 semaphore 形同虚设 ——
-而 acquire 是阻塞式的（``recovery_batch.py:270/320``），所以表现不是"丢账号"，
+heavy lane（browser fallback）存在的意义是给便宜的 HTTP probe 留余量。一旦它的
+容量等于池大小，慢恢复就能占满所有 worker，``browser_slots`` semaphore 形同虚设
+—— 而 acquire 是阻塞式的（``recovery_batch.py:270/320``），所以表现不是"丢账号"，
 而是**轻 probe 排队等重活**。
+
+2026-12-30: 这条不变量现在只约束 browser lane。relogin lane 在
+``_liveness_slots`` 里用满整个池 —— 100 个全 401 账号的批次里，6 个 relogin 槽
+把 8 个 worker 中的 2 个整批阻塞在信号量上，73/100 完成后 27 个 ``batch_timeout``
+（每个 relogin 均值 138 s）。全是 relogin 的批次里没有轻 probe 需要保护。
 
 旧公式 ``max(1, min(max_workers, max(2, max_workers // 2)))`` 里的 ``max(2, ...)``
 下限在小并发下会反向压过 ``max_workers``：``max_workers=2`` 算出来是 2。
@@ -17,7 +21,7 @@ heavy lane（browser fallback / 401 relogin）存在的意义是给便宜的 HTT
 
 import pytest
 
-from sms_tool.accounts.recovery_batch import _heavy_lane_slots
+from sms_tool.accounts.recovery_batch import _heavy_lane_slots, _liveness_slots
 
 
 # (max_workers, expected) —— 覆盖边界（1/2/3）与大池等比放大
@@ -65,3 +69,16 @@ def test_capacity_scales_with_large_pools():
     """负向测试：不能退化成常量。大池必须等比放大，否则并发上不去。"""
     assert _heavy_lane_slots(32) > _heavy_lane_slots(8)
     assert _heavy_lane_slots(8) > _heavy_lane_slots(2)
+
+
+@pytest.mark.parametrize("workers, accounts", [(8, 100), (8, 8), (5, 5), (1, 1), (16, 50)])
+def test_relogin_lane_uses_the_whole_pool(workers, accounts):
+    """relogin 槽必须等于池大小，browser 槽必须严格小于池（池 >= 2 时）。
+
+    2026-12-30 的 100 账号全 401 批次：6 个 relogin 槽 → 73 完成 / 27 超时。
+    槽数等于池才能让那 2 个闲置 worker 干活。
+    """
+    max_workers, browser_slots, relogin_slots = _liveness_slots(workers, accounts)
+    assert relogin_slots._value == max_workers
+    if max_workers >= 2:
+        assert browser_slots._value < max_workers

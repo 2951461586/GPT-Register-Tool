@@ -176,6 +176,53 @@ def test_client_fetches_challenge_and_passes_same_identity_to_runner():
     assert f"oai-did={DEVICE_ID}" in runner.call_args.kwargs["cookie"]
 
 
+def test_client_forges_the_complete_token_in_pure_python_when_the_vm_is_unavailable():
+    """No Turnstile/SO program in the challenge: the token is forgeable without the VM."""
+    challenge = {
+        "token": "challenge-test",
+        "proofofwork": {"required": True, "seed": "1699999999.4242", "difficulty": "0f"},
+        "turnstile": {"required": False},
+        "so": {"required": False},
+    }
+    with (
+        patch(
+            "sms_tool.sentinel.client.run_sentinel_sdk",
+            side_effect=SentinelRunnerError("sentinel_runner_failed:native:sentinel_runtime_missing"),
+        ),
+        patch("sms_tool.sentinel.client._challenge", return_value=(challenge, "gAAAAACproof~S")),
+    ):
+        result = client.issue_sentinel_token(
+            flow="authorize_continue", device_id=DEVICE_ID, session=_Session(), profile=PROFILE
+        )
+
+    token = json.loads(result.token)
+    assert token["c"] == "challenge-test"
+    assert token["id"] == DEVICE_ID
+    assert token["flow"] == "authorize_continue"
+    assert token["t"] is None
+    assert token["p"].startswith("gAAAAAB")
+
+
+def test_client_keeps_failing_closed_when_the_challenge_needs_the_vm():
+    challenge = {
+        "token": "challenge-test",
+        "proofofwork": {"required": True, "seed": "1699999999.4242", "difficulty": "0f"},
+        "turnstile": {"required": True, "dx": "Z2FybWFnZQ=="},
+        "so": {"required": False},
+    }
+    with (
+        patch(
+            "sms_tool.sentinel.client.run_sentinel_sdk",
+            side_effect=SentinelRunnerError("sentinel_runner_failed:native:sentinel_runtime_missing"),
+        ),
+        patch("sms_tool.sentinel.client._challenge", return_value=(challenge, "gAAAAACproof~S")),
+    ):
+        with pytest.raises(SentinelRunnerError, match="sentinel_runner_failed:native"):
+            client.issue_sentinel_token(
+                flow="authorize_continue", device_id=DEVICE_ID, session=_Session(), profile=PROFILE
+            )
+
+
 def test_client_splits_runner_so_out_of_main_token():
     """runner 的 ``_so`` 必须从主 token 中剥离，并改包成 SO-Token 头的 JSON。"""
     session = _Session()

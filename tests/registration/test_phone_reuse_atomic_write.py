@@ -67,11 +67,11 @@ class TestPhoneReuseAtomicWriteTests:
 
 
 def phone_reuse_os():
-    # _atomic_write_text calls os.replace on the os module imported by phone_pool
-    # (the pool persistence module), so patching that module's replace is enough.
-    import sms_tool.phone.pool as pp
+    # save_state writes through sms_tool.kernel.state_file, so that is the module
+    # whose os.replace a failed-replace test has to patch.
+    import sms_tool.kernel.state_file as state_file
 
-    return pp.os
+    return state_file.os
 
 
 if __name__ == "__main__":

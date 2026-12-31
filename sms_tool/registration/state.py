@@ -69,7 +69,12 @@ class ProtocolPipelineStep:
 
 #: Single post-bootstrap sequence owner for ``handlers.run`` and ``resume_post_create``.
 #: New post-create steps belong here so resumed runs never drift from fresh runs.
+#: The first two entries are the stages bootstrap used to run inline (2026-12-31),
+#: so this tuple is the one declared stage order; ``resume`` skips them because a
+#: resumable checkpoint short-circuits before the pipeline runs.
 PROTOCOL_PIPELINE: tuple[ProtocolPipelineStep, ...] = (
+    ProtocolPipelineStep("extract_sentinel", RegistrationState.SENTINEL, "0-Extract sentinel token"),
+    ProtocolPipelineStep("prepare_identity", RegistrationState.IDENTITY_READY, "1-Prepare registration identity"),
     ProtocolPipelineStep("auth_flow", RegistrationState.AUTH_FLOW, "2-Auth flow"),
     ProtocolPipelineStep("user_register", RegistrationState.USER_REGISTER, "3-User register (email+password)"),
     ProtocolPipelineStep("send_email_otp", RegistrationState.EMAIL_OTP_SEND, "4-Trigger email OTP"),

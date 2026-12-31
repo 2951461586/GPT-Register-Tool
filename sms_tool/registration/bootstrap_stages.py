@@ -83,10 +83,9 @@ def run_bootstrap(workflow: RegistrationWorkflow) -> None:
     except Exception as exc:
         raise RegistrationAbort(f"bootstrap_transport:{exc}") from exc
     finally:
-        # ``_bootstrap`` runs two nested ``_run_stage`` calls whose own
-        # ``finally`` blocks close their entries and clear the shared
-        # ``_timing_open`` flag, so this outer row must be closed *by name*:
-        # by now the last entry is the identity stage, not this one.
+        # The sentinel and identity stages run from ``PROTOCOL_PIPELINE`` now, so
+        # this row is the only open one here; closing it by name keeps the
+        # 0-Bootstrap duration free of the two stages that follow.
         tock_named(r._tl(), "0-Bootstrap")
 
 
@@ -165,8 +164,6 @@ def bootstrap(workflow: RegistrationWorkflow) -> None:
     _emit(_LOGGER, "[*] Snapshotting mailbox (pre-OTP baseline)")
     r.snapshot_mailbox_message(s.mailbox, proxy=s.proxy)
     _emit(_LOGGER, "[*] ChatGPT Email Registration Started")
-    # Close 0-Bootstrap before the nested sentinel and identity stages so its
-    # duration and timing.total_seconds do not double-count those two stages.
-    tock_named(r._tl(), "0-Bootstrap")
-    workflow._run_stage(RegistrationState.SENTINEL, "0-Extract sentinel token", workflow.extract_sentinel)
-    workflow._run_stage(RegistrationState.IDENTITY_READY, "1-Prepare registration identity", workflow.prepare_identity)
+    # The sentinel and identity stages are the first two entries of
+    # ``registration.state.PROTOCOL_PIPELINE`` (2026-12-31): the pipeline is the
+    # one declared stage order, and bootstrap stops owning a second copy of it.

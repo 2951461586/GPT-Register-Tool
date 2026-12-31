@@ -7,11 +7,24 @@ namespace SmsWorkbench.Services
         private static readonly string[] PoolTextSeparators = { "\r\n", "\n", ",", ";" };
         private const string PoolLineSeparator = ProxyInputNormalizer.LineSeparator;
 
+        // Mirrors sms_tool/proxy/entry.py::infer_region (Rule 13): same four patterns,
+        // same order, same case sensitivity. tests/governance/test_proxy_region_parity.py
+        // pins both sides to each other, so a pattern added there must land here too.
+        private static readonly Regex UserRegionPattern =
+            new(@"(?:region|geo|country|cc)-([A-Za-z]{2})(?=$|[-_:])", RegexOptions.Compiled);
+        private static readonly Regex CustomZonePattern =
+            new(@"(?:^|[_-])custom[_-]zone[_-]([A-Za-z]{2})(?=$|[_-])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex KookeeyPasswordPattern =
+            new(@"^.+?-([A-Za-z]{2})-[A-Za-z0-9]+-\d+[smhd]$", RegexOptions.Compiled);
+        private static readonly Regex UserTailPattern =
+            new(@"-([A-Za-z]{2})(?:-[A-Za-z0-9]+)?$", RegexOptions.Compiled);
+
         public static string InferProxyRegion(string proxy)
         {
             string text = (proxy ?? "").Trim();
             if (text.Length == 0) return "";
             string username = "";
+            string password = "";
             int at = text.IndexOf('@');
             if (at >= 0)
             {
@@ -20,18 +33,27 @@ namespace SmsWorkbench.Services
                 if (schemeSep >= 0) auth = auth.Substring(schemeSep + 3);
                 int colon = auth.IndexOf(':');
                 username = colon >= 0 ? auth.Substring(0, colon) : auth;
+                password = colon >= 0 ? auth.Substring(colon + 1) : "";
             }
             else
             {
                 string[] parts = text.Split(':');
-                if (parts.Length >= 4) username = parts[2];
+                if (parts.Length >= 4)
+                {
+                    username = parts[2];
+                    password = parts[3];
+                }
             }
             try { username = Uri.UnescapeDataString(username); } catch { }
-            Match match = Regex.Match(username, @"(?:^|[_-])custom[_-]zone[_-]([A-Za-z]{2})(?=$|[_-])", RegexOptions.IgnoreCase);
+            try { password = Uri.UnescapeDataString(password); } catch { }
+            Match match = UserRegionPattern.Match(username);
             if (match.Success) return match.Groups[1].Value.ToUpperInvariant();
-            Match cliproxy = Regex.Match(username, @"region-([A-Za-z]{2})(?=$|[-_:])", RegexOptions.IgnoreCase);
-            if (cliproxy.Success) return cliproxy.Groups[1].Value.ToUpperInvariant();
-            return "";
+            match = CustomZonePattern.Match(username);
+            if (match.Success) return match.Groups[1].Value.ToUpperInvariant();
+            match = KookeeyPasswordPattern.Match(password);
+            if (match.Success) return match.Groups[1].Value.ToUpperInvariant();
+            match = UserTailPattern.Match(username);
+            return match.Success ? match.Groups[1].Value.ToUpperInvariant() : "";
         }
 
         public static string[] SplitPoolText(string value)

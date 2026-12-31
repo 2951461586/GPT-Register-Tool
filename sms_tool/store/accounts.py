@@ -4,6 +4,7 @@ import logging
 
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 import json
 import sqlite3
 import time
@@ -390,6 +391,53 @@ def get_account_record(email, *, runtime_config: ConfigInput = None):
     return dict(row) if row else {}
 
 
+def account_payloads(
+    emails: Any = None,
+    *,
+    list_accounts: Any = None,
+    get_record: Any = None,
+    runtime_config: ConfigInput = None,
+) -> list[dict]:
+    """Merged payloads for a batch of emails (explicit list, else every saved account).
+
+    One owner for the "load N accounts for a batch probe" loop: promotion and
+    payment-qualification both re-implemented it, and both had to remember the
+    ``raw_json`` merge that :func:`get_account_payload` exists for.
+    ``get_record``/``list_accounts`` default to the store readers; tests inject
+    their own.
+    """
+    reader = get_record or get_account_record
+    requested = [str(e or "").strip().lower() for e in (emails or []) if str(e or "").strip()]
+    if not requested and list_accounts is not None:
+        requested = [str(row.get("email") or "").strip().lower() for row in list_accounts()]
+    out: list[dict] = []
+    for email in dict.fromkeys(item for item in requested if item):
+        record = reader(email) if get_record is not None else reader(email, runtime_config=runtime_config)
+        data = _merge_account_payload(record)
+        data["email"] = email
+        out.append(data)
+    return out
+
+
+def _merge_account_payload(record: Any) -> dict:
+    """``raw_json`` payload with the row's non-empty columns layered over it."""
+    if not record:
+        return {}
+    data: dict = {}
+    raw_json = str(record.get("raw_json") or "").strip()
+    if raw_json:
+        try:
+            parsed = json.loads(raw_json)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            data.update(parsed)
+    for key, value in record.items():
+        if value not in (None, ""):
+            data[key] = value
+    return data
+
+
 def get_account_payload(email, *, runtime_config: ConfigInput = None) -> dict:
     """Account row with its ``raw_json`` payload merged in.
 
@@ -407,24 +455,9 @@ def get_account_payload(email, *, runtime_config: ConfigInput = None) -> dict:
     Row columns win over the payload on conflict, and empty columns do not
     overwrite a payload value -- the same merge order as
     ``accounts.account_recovery._local_account_data`` and
-    ``accounts.promotion_batch.refresh_promotion_statuses``.
+    :func:`account_payloads`.
     """
-    record = get_account_record(email, runtime_config=runtime_config)
-    if not record:
-        return {}
-    data: dict = {}
-    raw_json = str(record.get("raw_json") or "").strip()
-    if raw_json:
-        try:
-            parsed = json.loads(raw_json)
-        except ValueError:
-            parsed = None
-        if isinstance(parsed, dict):
-            data.update(parsed)
-    for key, value in record.items():
-        if value not in (None, ""):
-            data[key] = value
-    return data
+    return _merge_account_payload(get_account_record(email, runtime_config=runtime_config))
 
 
 def get_account_record_by_id(account_id, *, runtime_config: ConfigInput = None):  # noqa: E302

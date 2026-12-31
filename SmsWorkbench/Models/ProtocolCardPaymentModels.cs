@@ -4,6 +4,19 @@ namespace SmsWorkbench.Models
 {
     public sealed record ProtocolCardCountryOption(string Code, string DisplayName);
 
+    public sealed record ProtocolCardPlanOption(string Code, string DisplayName);
+
+    public sealed record ProtocolCardCheckoutOption(string Plan, bool Promo, string DisplayName);
+
+    public sealed record ProtocolCardCheckoutLinkRequest(
+        string Plan,
+        bool Promo,
+        string BillingCountry,
+        string Proxy,
+        string Email,
+        string SessionFile,
+        int TimeoutSeconds = 60);
+
     public sealed record ProtocolCardPaymentRequest(
         string CheckoutUrl,
         string PublishableKey,
@@ -18,7 +31,9 @@ namespace SmsWorkbench.Models
         string Email,
         string SessionFile,
         bool QuoteOnly,
-        int TimeoutSeconds = 60);
+        int TimeoutSeconds = 60,
+        string CheckoutPlan = "",
+        bool Auto3ds = false);
 
     public sealed record ProtocolCardPaymentResult(
         bool Ok,
@@ -41,7 +56,10 @@ namespace SmsWorkbench.Models
         string ErrorStage,
         string Message,
         string FailureDetail,
-        string RawJson)
+        string RawJson,
+        string PublishableKey = "",
+        string Plan = "",
+        long? PlanAmountMinor = null)
     {
         private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
 
@@ -88,6 +106,82 @@ namespace SmsWorkbench.Models
             }
         }
 
+        /// <summary>
+        /// 可读的执行结果：把后端返回的字段名与枚举值翻成中文逐行展示，
+        /// 不再直接丢一段 JSON 元数据给操作者看。
+        /// </summary>
+        public string DisplayText
+        {
+            get
+            {
+                var lines = new List<string>();
+                void Add(string label, string value)
+                {
+                    if (!string.IsNullOrWhiteSpace(value))
+                        lines.Add($"{label}: {value}");
+                }
+
+                Add(Loc.T("状态"), BadgeLabel);
+                Add(Loc.T("计划"), Plan);
+                Add(Loc.T("金额"), AmountLine);
+                Add(Loc.T("结账方式"), ModeLabel(Mode));
+                Add(Loc.T("会话"), SessionId);
+                Add(Loc.T("支付意图"), IntentLabel(IntentStatus));
+                Add(Loc.T("挑战类型"), ChallengeLabel(ChallengeType));
+                Add(Loc.T("支付方式"), PaymentMethodId);
+                Add(Loc.T("交易号"), ChargeId);
+                Add(Loc.T("结账链接"), CheckoutUrl);
+                Add(Loc.T("错误码"), ErrorCode);
+                Add(Loc.T("结果代码"), Code);
+                Add(Loc.T("错误阶段"), ErrorStage);
+                Add(Loc.T("拒绝码"), DeclineCode);
+                Add(Loc.T("说明"), Message);
+                Add(Loc.T("失败详情"), FailureDetail);
+                return string.Join(Environment.NewLine, lines);
+            }
+        }
+
+        /// <summary>目录价（计划价格）与应付金额并列，例如 ``20.00 USD / 0.00 USD``。</summary>
+        public string PlanAmountDisplay => FormatAmount(PlanAmountMinor, Currency);
+
+        public string AmountLine
+        {
+            get
+            {
+                if (PlanAmountMinor is null) return AmountDisplay;
+                if (PlanAmountMinor == AmountMinor) return AmountDisplay;
+                return $"{PlanAmountDisplay} / {AmountDisplay}";
+            }
+        }
+
+        private static string ModeLabel(string mode) => mode.Trim().ToLowerInvariant() switch
+        {
+            "hosted_checkout" => Loc.T("Stripe Hosted 结账 (cs_)"),
+            "custom_checkout" => Loc.T("ChatGPT 自定义结账 (oaics_)"),
+            _ => mode,
+        };
+
+        private static string IntentLabel(string status) => status.Trim().ToLowerInvariant() switch
+        {
+            "requires_action" => Loc.T("需要验证"),
+            "requires_confirmation" => Loc.T("待确认"),
+            "requires_payment_method" => Loc.T("等待支付方式"),
+            "processing" => Loc.T("处理中"),
+            "succeeded" => Loc.T("已成功"),
+            "canceled" or "cancelled" => Loc.T("已取消"),
+            _ => status,
+        };
+
+        private static string ChallengeLabel(string challengeType)
+        {
+            string raw = challengeType.Trim().ToLowerInvariant();
+            if (raw.StartsWith("three_d_secure", StringComparison.Ordinal) || raw == "3ds")
+                return Loc.T("3DS 验证");
+            if (raw is "captcha" or "turnstile")
+                return Loc.T("人机验证");
+            return challengeType;
+        }
+
         public static ProtocolCardPaymentResult Parse(
             JsonElement payload,
             bool quoteOnly,
@@ -131,6 +225,7 @@ namespace SmsWorkbench.Models
             long? amountMinor = ReadNullableLong(payload, "amount_minor");
             string currency = ReadString(payload, "currency").ToUpperInvariant();
             string amountDisplay = FormatAmount(amountMinor, currency);
+            long? planAmountMinor = ReadNullableLong(payload, "plan_amount_minor");
 
             string paymentMethodId = ReadString(payload, "payment_method_id");
             string intentStatus = ReadString(payload, "intent_status");
@@ -146,6 +241,8 @@ namespace SmsWorkbench.Models
             string message = ReadString(payload, "message");
             if (message.Length == 0) message = ReadString(payload, "error");
             string failureDetail = ReadString(payload, "failure_detail");
+            string publishableKey = ReadString(payload, "publishable_key");
+            string plan = ReadString(payload, "plan");
 
             string resolvedState;
             if (quoteOnly)
@@ -186,7 +283,10 @@ namespace SmsWorkbench.Models
                 ErrorStage: errorStage,
                 Message: SensitiveDataSanitizer.Redact(message),
                 FailureDetail: SensitiveDataSanitizer.Redact(failureDetail),
-                RawJson: rawJson);
+                RawJson: rawJson,
+                PublishableKey: publishableKey,
+                Plan: plan,
+                PlanAmountMinor: planAmountMinor);
         }
 
         public static string FormatAmount(long? amountMinor, string currency)
@@ -234,6 +334,20 @@ namespace SmsWorkbench.Models
     /// </summary>
     public static class ProtocolCardPaymentCatalog
     {
+        /// <summary>
+        /// Plans accepted by <c>--checkout-plan</c> (the catalog price guard),
+        /// aligned with <c>sms_tool/payment/checkout_contract.py::CHECKOUT_PLAN_NAMES</c>.
+        /// </summary>
+        public static IReadOnlyList<string> CheckoutPlans { get; } =
+        [
+            "plus",
+            "go",
+            "pro_lite",
+            "pro",
+            "pro_max",
+            "team",
+        ];
+
         public static IReadOnlyList<ProtocolCardCountryOption> BillingCountries { get; } =
         [
             new("US", "US (USD)"),

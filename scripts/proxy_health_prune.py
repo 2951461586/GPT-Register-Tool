@@ -30,6 +30,8 @@ from sms_tool.proxy import registry as proxy_registry  # noqa: E402
 from sms_tool.config import load_merged_config  # noqa: E402
 from sms_tool.kernel.cross_process_gate import cross_process_write_lock  # noqa: E402
 from sms_tool.kernel.paths import runtime_file  # noqa: E402
+from sms_tool.kernel.state_file import write_state_file  # noqa: E402
+from sms_tool.payment import egress_state  # noqa: E402
 from sms_tool.proxy.health import ProxyHealthTracker  # noqa: E402
 
 
@@ -70,17 +72,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"    - {endpoint}  {count} key(s)")
 
     if not args.apply:
+        # Payment-side stores prune through their own policies; show what would go.
+        print(f"payment egress state: {egress_state.summary(config)}")
         print("(dry-run; pass --apply to rewrite)")
         return 0
 
     lock_path = path.with_suffix(path.suffix + ".lock")
     with cross_process_write_lock(lock_path):
-        temp = path.with_suffix(path.suffix + ".tmp")
-        temp.write_text(json.dumps(kept, ensure_ascii=True, separators=(",", ":")), encoding="utf-8")
-        temp.replace(path)
+        write_state_file(path, kept, compact=True, locked=False)
+    removed_pay_state = egress_state.prune(config)
     # Keep the tracker import referenced so the file/format contract stays obvious.
     _ = ProxyHealthTracker
     print(f"applied: {path} now holds {len(kept)} key(s)")
+    print(f"applied: payment egress state pruned {removed_pay_state}")
     return 0
 
 

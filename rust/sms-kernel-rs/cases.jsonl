@@ -5309,7 +5309,7 @@
 {"fn": "sanitize_text", "args": ["https://x.example/cb?token=ZZFAKE123456"], "ok": "https://x.example/cb?token=[REDACTED]"}
 {"fn": "sanitize_text", "args": ["set-cookie: session=ZZFAKE123456; Path=/"], "ok": "set-cookie: [REDACTED] Path=/"}
 {"fn": "sanitize_text", "args": ["Authorization: Bearer abc.DEF_123~+/=--"], "ok": "Authorization: [REDACTED] [REDACTED]"}
-{"fn": "sanitize_text", "args": ["stripe sk_live_TestKey99887766 and pk_test_AnotherKey112233"], "ok": "stripe [REDACTED] and [REDACTED]"}
+{"fn": "sanitize_text", "args": ["stripe sk_live_TestKey99887766 and pk_test_AnotherKey112233"], "ok": "stripe [REDACTED] and pk_test_AnotherKey112233"}
 {"fn": "sanitize_text", "args": ["user:pw123@host.example.com:8080"], "ok": "[REDACTED]@host.example.com:8080"}
 {"fn": "sanitize_text", "args": ["\"api_key\": \"secret_value_123\", \"password\": \"my pass\""], "ok": "\"api_key\": \"secret_value_123\", \"password\": \"my pass\""}
 {"fn": "sanitize_text", "args": ["card_cvv: 999, blik-code=123456, oauth_refresh_token=rt_12345"], "ok": "card_cvv: [REDACTED], blik-code=[REDACTED], oauth_refresh_token=[REDACTED]"}

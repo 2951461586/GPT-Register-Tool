@@ -59,6 +59,11 @@ CHATGPT_CHECKOUT_TAXES = f"{CHATGPT_CHECKOUT_API}/taxes"
 CHATGPT_CHECKOUT_UPDATE_TAX_ID = f"{CHATGPT_CHECKOUT_API}/update_tax_id"
 CHATGPT_CHECKOUT_SESSION_ACK = f"{CHATGPT_BACKEND_API}/payments/checkout_session"
 CHATGPT_SUBSCRIPTIONS = f"{CHATGPT_BACKEND_API}/subscriptions"
+#: Subscription upgrade (proration preview is the 0-cost hard stop before it).
+CHATGPT_SUBSCRIPTION_UPDATE_PREVIEW = f"{CHATGPT_SUBSCRIPTIONS}/update/preview"
+CHATGPT_SUBSCRIPTION_UPDATE = f"{CHATGPT_SUBSCRIPTIONS}/update"
+#: Per-country price table (anonymous; the amount guard for a checkout quote).
+CHATGPT_CHECKOUT_PRICING_CONFIG = f"{CHATGPT_BACKEND_ANON}/checkout_pricing_config/configs"
 CHATGPT_SENTINEL_PING = f"{CHATGPT_BACKEND_API}/sentinel/ping"
 
 # Stripe API paths
@@ -68,6 +73,8 @@ STRIPE_ELEMENTS_SESSIONS = f"{STRIPE_API_BASE}/v1/elements/sessions"
 STRIPE_CONFIRMATION_TOKENS = f"{STRIPE_API_BASE}/v1/confirmation_tokens"
 STRIPE_PAYMENT_INTENTS = f"{STRIPE_API_BASE}/v1/payment_intents"
 STRIPE_SETUP_INTENTS = f"{STRIPE_API_BASE}/v1/setup_intents"
+#: 3DS device fingerprint (not the challenge window) for ``requires_action`` intents.
+STRIPE_3DS2_AUTHENTICATE = f"{STRIPE_API_BASE}/v1/3ds2/authenticate"
 
 # Auth pages that serve as the flow-binding target for Sentinel issuance and as
 # the landing page a step settles on.
@@ -122,8 +129,12 @@ __all__ = [
     "CHATGPT_PAYMENT_METHODS",
     "CHATGPT_SENTINEL_PING",
     "CHATGPT_SUBSCRIPTIONS",
+    "CHATGPT_SUBSCRIPTION_UPDATE",
+    "CHATGPT_SUBSCRIPTION_UPDATE_PREVIEW",
+    "CHATGPT_CHECKOUT_PRICING_CONFIG",
     "OPENAI_PAY_BASE",
     "STRIPE_API_BASE",
+    "STRIPE_3DS2_AUTHENTICATE",
     "STRIPE_CHECKOUT_BASE",
     "STRIPE_CONFIRMATION_TOKENS",
     "STRIPE_ELEMENTS_SESSIONS",

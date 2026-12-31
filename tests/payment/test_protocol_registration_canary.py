@@ -94,7 +94,10 @@ def test_protocol_identity_bootstrap_canary_is_offline():
         patch("sms_tool.registration.identity_stages._new_registration_session", return_value=Mock()),
         patch("sms_tool.registration.identity_stages._apply_protocol_fingerprint"),
     ):
+        # 2026-12-31: the sentinel/identity stages lead PROTOCOL_PIPELINE now, so
+        # device_id is produced by prepare_identity rather than by bootstrap.
         workflow._bootstrap()
+        workflow.prepare_identity()
 
     assert workflow.runtime.username == "bootstrap@example.com"
     assert workflow.runtime.device_id == "device-bootstrap"

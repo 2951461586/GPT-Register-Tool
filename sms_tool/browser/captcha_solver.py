@@ -20,7 +20,7 @@ import threading
 import time
 import uuid
 from typing import Any, Callable, Optional
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, unquote, urlparse
 from ..kernel.native_loader import load_native_module
 
 logger = logging.getLogger(__name__)
@@ -305,9 +305,9 @@ def _playwright_proxy(proxy_url: str | None) -> Optional[dict]:
             server += f":{parsed.port}"
         proxy = {"server": server, "bypass": "127.0.0.1,localhost"}
         if parsed.username:
-            proxy["username"] = parsed.username
+            proxy["username"] = unquote(parsed.username)
         if parsed.password:
-            proxy["password"] = parsed.password
+            proxy["password"] = unquote(parsed.password)
         return proxy
     except (ValueError, TypeError, AttributeError):
         return None

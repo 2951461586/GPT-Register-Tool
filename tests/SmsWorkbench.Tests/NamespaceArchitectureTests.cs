@@ -200,6 +200,8 @@ namespace SmsWorkbench.Tests
             PaymentProxyRegionPlanner.InitializeBuckets(rawPool, buckets, order);
             Assert.Equal("US", PaymentProxyRegionPlanner.InferProxyRegion("http://user_custom_zone_US:pass@1.2.3.4:8080"));
             Assert.Equal("JP", PaymentProxyRegionPlanner.InferProxyRegion("http://user_region-jp:pass@5.6.7.8:8080"));
+            Assert.Equal("US", PaymentProxyRegionPlanner.InferProxyRegion("http://acct:abc123-us-sess1-1h@1.2.3.4:8080"));
+            Assert.Equal("DE", PaymentProxyRegionPlanner.InferProxyRegion("http://user123-de@1.2.3.4:8080"));
             Assert.Equal("", PaymentProxyRegionPlanner.InferProxyRegion("http://plainuser:pass@9.9.9.9:8080"));
 
             string usDisplay = PaymentProxyRegionPlanner.ComputeDisplay("US", buckets, order);

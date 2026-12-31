@@ -22,6 +22,23 @@ namespace SmsWorkbench.ViewModels
         public IReadOnlyList<ProtocolCardCountryOption> BillingCountryOptions { get; }
             = ProtocolCardPaymentCatalog.BillingCountries;
 
+        public IReadOnlyList<ProtocolCardPlanOption> CheckoutPlanOptions { get; }
+            = new[] { new ProtocolCardPlanOption("", Loc.T("不校验价格护栏")) }
+                .Concat(ProtocolCardPaymentCatalog.CheckoutPlans.Select(code => new ProtocolCardPlanOption(code, code)))
+                .ToList();
+
+        /// <summary>订阅直充选项：生成对应计划的结账链接（不扣款）。</summary>
+        public IReadOnlyList<ProtocolCardCheckoutOption> CheckoutOptions { get; } =
+        [
+            new("plus", true, Loc.T("Plus 试用")),
+            new("plus", false, Loc.T("Plus 直充")),
+            new("go", false, Loc.T("Go 直充")),
+            new("pro_lite", false, Loc.T("Pro 5x 直充")),
+            new("pro", false, Loc.T("Pro 20x 直充")),
+            new("pro_max", false, Loc.T("Pro Max 直充")),
+            new("team", false, Loc.T("Team 直充")),
+        ];
+
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(HasChallengeUrl))]
         [NotifyCanExecuteChangedFor(nameof(OpenCheckoutUrlCommand))]
@@ -32,6 +49,15 @@ namespace SmsWorkbench.ViewModels
 
         [ObservableProperty]
         private ProtocolCardCountryOption selectedCountry;
+
+        [ObservableProperty]
+        private ProtocolCardPlanOption selectedPlan;
+
+        [ObservableProperty]
+        private ProtocolCardCheckoutOption selectedCheckoutOption;
+
+        [ObservableProperty]
+        private bool auto3ds;
 
         [ObservableProperty]
         private string proxy = "";
@@ -103,10 +129,14 @@ namespace SmsWorkbench.ViewModels
         [NotifyCanExecuteChangedFor(nameof(OpenCheckoutUrlCommand))]
         private string challengeCheckoutUrl = "";
 
+        /// <summary>人工验证横幅文案：区分 passive CAPTCHA 与 3DS，不再一句笼统提示。</summary>
         [ObservableProperty]
-        [NotifyPropertyChangedFor(nameof(HasResultJson))]
-        [NotifyCanExecuteChangedFor(nameof(CopyResultJsonCommand))]
-        private string resultJson = "";
+        private string challengeHint = "";
+
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(HasResultText))]
+        [NotifyCanExecuteChangedFor(nameof(CopyResultCommand))]
+        private string resultText = "";
 
         [ObservableProperty]
         private int activeStepIndex;
@@ -122,7 +152,7 @@ namespace SmsWorkbench.ViewModels
 
         public bool HasChallengeUrl => ManualActionRequired && TryValidateHttpsUrl(EffectiveCheckoutUrl, out _);
 
-        public bool HasResultJson => !string.IsNullOrWhiteSpace(ResultJson);
+        public bool HasResultText => !string.IsNullOrWhiteSpace(ResultText);
 
         private string EffectiveCheckoutUrl => !string.IsNullOrWhiteSpace(ChallengeCheckoutUrl)
             ? ChallengeCheckoutUrl
@@ -140,6 +170,8 @@ namespace SmsWorkbench.ViewModels
             _openUrl = openUrl;
             _copyText = copyText;
             selectedCountry = BillingCountryOptions[0];
+            selectedPlan = CheckoutPlanOptions[0];
+            selectedCheckoutOption = CheckoutOptions[1];
             checkoutUrl = (initialCheckoutUrl ?? "").Trim();
             accountEmail = (initialAccountEmail ?? "").Trim();
             sessionFile = (initialSessionFile ?? "").Trim();
@@ -153,7 +185,7 @@ namespace SmsWorkbench.ViewModels
 
         private bool CanOpenCheckoutUrl() => HasChallengeUrl && _openUrl != null;
 
-        private bool CanCopyResultJson() => HasResultJson && _copyText != null;
+        private bool CanCopyResult() => HasResultText && _copyText != null;
 
         [RelayCommand(CanExecute = nameof(CanRun), IncludeCancelCommand = true)]
         private async Task QuoteAsync(CancellationToken cancellationToken)
@@ -239,18 +271,80 @@ namespace SmsWorkbench.ViewModels
             }
         }
 
-        [RelayCommand(CanExecute = nameof(CanCopyResultJson))]
-        private void CopyResultJson()
+        [RelayCommand(CanExecute = nameof(CanCopyResult))]
+        private void CopyResult()
         {
-            if (string.IsNullOrWhiteSpace(ResultJson)) return;
+            if (string.IsNullOrWhiteSpace(ResultText)) return;
             try
             {
-                _copyText?.Invoke(ResultJson);
+                _copyText?.Invoke(ResultText);
                 StatusText = Loc.T("已复制结果 JSON。");
             }
             catch (Exception ex)
             {
                 StatusText = Loc.T("复制失败：") + ex.Message;
+            }
+        }
+
+        [RelayCommand(CanExecute = nameof(CanRun))]
+        private async Task CreateCheckoutAsync(CancellationToken cancellationToken)
+        {
+            ProtocolCardCheckoutOption option = SelectedCheckoutOption ?? CheckoutOptions[0];
+            if (!TryValidateTimeout(out int timeoutSeconds, out string error))
+            {
+                StatusText = error;
+                return;
+            }
+
+            IsRunning = true;
+            ActiveStepIndex = 0;
+            StepState = "running";
+            StatusText = Loc.T("正在生成结账链接…");
+            try
+            {
+                var request = new ProtocolCardCheckoutLinkRequest(
+                    Plan: option.Plan,
+                    Promo: option.Promo,
+                    BillingCountry: SelectedCountry?.Code ?? "US",
+                    Proxy: Proxy.Trim(),
+                    Email: AccountEmail.Trim(),
+                    SessionFile: SessionFile.Trim(),
+                    TimeoutSeconds: timeoutSeconds);
+                ProtocolCardPaymentResult result = await _service
+                    .CreateCheckoutLinkAsync(request, cancellationToken)
+                    .ConfigureAwait(true);
+                ApplyResult(result);
+                if (result.Ok && !string.IsNullOrWhiteSpace(result.CheckoutUrl))
+                {
+                    CheckoutUrl = result.CheckoutUrl;
+                    if (!string.IsNullOrWhiteSpace(result.PublishableKey))
+                        PublishableKey = result.PublishableKey;
+                    ResultBadgeText = Loc.T("已生成结账链接");
+                    ResultBadgeSeverity = "success";
+                    StatusText = Loc.T("已生成结账链接并填入下方；可继续查询报价或执行协议支付。");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                StepState = "idle";
+                StatusText = Loc.T("已取消");
+            }
+            catch (Exception ex)
+            {
+                HasResult = true;
+                ResultBadgeText = Loc.T("执行失败");
+                ResultBadgeSeverity = "danger";
+                StepState = "danger";
+                ManualActionRequired = false;
+                ChallengeCheckoutUrl = "";
+                ChallengeHint = "";
+                ResultMessage = SensitiveDataSanitizer.Redact(ex.Message);
+                ResultText = ResultMessage;
+                StatusText = Loc.T("失败：") + ResultMessage;
+            }
+            finally
+            {
+                IsRunning = false;
             }
         }
 
@@ -285,7 +379,9 @@ namespace SmsWorkbench.ViewModels
                 AmountSummary = "";
                 ManualActionRequired = false;
                 ChallengeCheckoutUrl = "";
+                ChallengeHint = "";
                 ResultMessage = SensitiveDataSanitizer.Redact(ex.Message);
+                ResultText = ResultMessage;
                 StatusText = Loc.T("失败：") + ResultMessage;
             }
             finally
@@ -302,11 +398,12 @@ namespace SmsWorkbench.ViewModels
             ResultBadgeText = result.BadgeLabel;
             ResultBadgeSeverity = result.BadgeSeverity;
             ResultModeText = FormatModeAndSession(result);
-            AmountSummary = result.AmountDisplay;
+            AmountSummary = result.AmountLine;
             ResultMessage = result.SummaryMessage;
             ManualActionRequired = result.ManualActionRequired;
             ChallengeCheckoutUrl = result.CheckoutUrl;
-            ResultJson = result.RawJson;
+            ChallengeHint = result.ManualActionRequired ? ChallengeHintFor(result) : "";
+            ResultText = result.DisplayText;
 
             if (result.ManualActionRequired)
             {
@@ -328,6 +425,16 @@ namespace SmsWorkbench.ViewModels
                 StepState = "danger";
                 StatusText = $"{result.BadgeLabel} · {result.SummaryMessage}";
             }
+        }
+
+        private static string ChallengeHintFor(ProtocolCardPaymentResult result)
+        {
+            if (string.Equals(result.Code, "passive_captcha_required", StringComparison.OrdinalIgnoreCase))
+                return Loc.T("Stripe Elements 被动人机验证 (passive CAPTCHA) 拦截：协议引擎不破解验证码，请在浏览器完成本次支付。");
+            if (result.ChallengeType.StartsWith("three_d_secure", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(result.ChallengeType, "3ds", StringComparison.OrdinalIgnoreCase))
+                return Loc.T("3DS 验证需在浏览器完成：未勾选“自动提交 3DS 指纹”时协议引擎会停在此处。");
+            return Loc.T("检测到 3DS 或人机验证挑战，协议引擎已安全中止，请在浏览器手动完成。");
         }
 
         private static string FormatModeAndSession(ProtocolCardPaymentResult result)
@@ -357,7 +464,9 @@ namespace SmsWorkbench.ViewModels
                 Email: AccountEmail.Trim(),
                 SessionFile: SessionFile.Trim(),
                 QuoteOnly: quoteOnly,
-                TimeoutSeconds: timeoutSeconds);
+                TimeoutSeconds: timeoutSeconds,
+                CheckoutPlan: SelectedPlan?.Code ?? "",
+                Auto3ds: Auto3ds);
 
         private bool TryValidateCommon(out int timeoutSeconds, out string error)
         {
@@ -371,12 +480,19 @@ namespace SmsWorkbench.ViewModels
             }
 
             string pk = (PublishableKey ?? "").Trim();
-            if (pk.Length == 0 || !pk.StartsWith("pk_", StringComparison.OrdinalIgnoreCase))
+            if (pk.Length > 0 && !pk.StartsWith("pk_", StringComparison.OrdinalIgnoreCase))
             {
-                error = Loc.T("请填写有效的 Stripe 公钥（pk_ 开头）。");
+                error = Loc.T("Stripe 公钥必须以 pk_ 开头，或留空使用默认公钥。");
                 return false;
             }
 
+            return TryValidateTimeout(out timeoutSeconds, out error);
+        }
+
+        private bool TryValidateTimeout(out int timeoutSeconds, out string error)
+        {
+            timeoutSeconds = 60;
+            error = "";
             string rawTimeout = (TimeoutText ?? "").Trim();
             if (rawTimeout.Length > 0)
             {

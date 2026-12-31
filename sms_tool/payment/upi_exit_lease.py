@@ -40,6 +40,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from ..kernel.state_file import atomic_write_text
+
 
 LEASE_DIRNAME = "upi_lease"
 DEFAULT_TTL_SECONDS = 1800
@@ -143,16 +145,9 @@ def _read_holder(path: Path) -> tuple[str, float]:
 
 
 def _write_holder(path: Path, owner: str) -> None:
-    temporary = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    try:
-        temporary.write_text(f"{owner}\n{time.time()}", encoding="utf-8")
-        os.replace(temporary, path)
-    finally:
-        if temporary.exists():
-            try:
-                temporary.unlink()
-            except OSError:
-                pass
+    # The caller already holds the lease lock; ``atomic_write_text`` only has to
+    # make the swap atomic.
+    atomic_write_text(path, f"{owner}\n{time.time()}", locked=False)
 
 
 def holder(proxy: Any, cfg: Mapping[str, Any] | None = None) -> str:

@@ -150,25 +150,44 @@ def test_liveness_candidates_drop_the_desktop_pool_prefix_and_rotate_by_offset()
     """Desktop forwards pool[0] as --proxy next to the whole pool.
 
     Regression 2026-12-16: that duplicate pinned all 25 accounts in a batch to
-    sessid-1 and skipped the pool rotation.
+    sessid-1 and skipped the pool rotation. The duplicate is now dropped once in
+    ``cli_dispatch.drop_pool_member_explicit`` so no candidate builder has to
+    re-derive it.
     """
+    from argparse import Namespace
+
+    from sms_tool.commands.cli_dispatch import drop_pool_member_explicit
+
     pool = [f"http://sess{i}.example:10000" for i in range(1, 11)]
     account = {"email": "cand@example.com", "access_token": "at"}
+    args = Namespace(proxy=pool[0], proxy_pool="\n".join(pool))
+    drop_pool_member_explicit(args)
+    assert args.proxy is None
 
-    assert account_liveness.liveness_probe_candidates(account, proxy=pool[0], configured=pool, pool_offset=0) == [
+    assert account_liveness.liveness_probe_candidates(account, proxy=args.proxy, configured=pool, pool_offset=0) == [
         (pool[0], "operation_pool"),
         (pool[1], "operation_pool"),
         (pool[2], "operation_pool"),
     ]
-    assert account_liveness.liveness_probe_candidates(account, proxy=pool[0], configured=pool, pool_offset=1)[0] == (
+    assert account_liveness.liveness_probe_candidates(account, proxy=args.proxy, configured=pool, pool_offset=1)[0] == (
         pool[1],
         "operation_pool",
     )
     starts = {
-        account_liveness.liveness_probe_candidates(account, proxy=pool[0], configured=pool, pool_offset=i)[0][0]
+        account_liveness.liveness_probe_candidates(account, proxy=args.proxy, configured=pool, pool_offset=i)[0][0]
         for i in range(10)
     }
     assert len(starts) == 10
+
+
+def test_drop_pool_member_explicit_keeps_a_dedicated_proxy():
+    from argparse import Namespace
+
+    from sms_tool.commands.cli_dispatch import drop_pool_member_explicit
+
+    args = Namespace(proxy="http://dedicated.example:3", proxy_pool="http://pool-a.example:1\nhttp://pool-b.example:2")
+    drop_pool_member_explicit(args)
+    assert args.proxy == "http://dedicated.example:3"
 
 
 def test_liveness_candidates_keep_a_dedicated_explicit_proxy_first():

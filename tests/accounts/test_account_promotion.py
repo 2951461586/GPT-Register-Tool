@@ -570,15 +570,24 @@ def test_promotion_desktop_pool_prefix_rotates_instead_of_pinning_session_one():
 
     Regression 2026-12-16: that duplicate was treated as a dedicated explicit
     egress, so every account in a 100-account batch ran ``代理 1/10`` on the same
-    sticky session instead of the pool's own per-account rotation.
+    sticky session instead of the pool's own per-account rotation. The duplicate
+    is dropped once in ``cli_dispatch.drop_pool_member_explicit``.
     """
+    from argparse import Namespace
+
+    from sms_tool.commands.cli_dispatch import drop_pool_member_explicit
     from sms_tool.proxy.routing import operation_proxy_candidates
 
     pool = [f"http://user-{i}:pw@pr.example:7777" for i in range(10)]
     pool_text = "\n".join(pool)
     accounts = [{"email": f"user{n}@example.com"} for n in range(10)]
+    args = Namespace(proxy=pool[0], proxy_pool=pool_text)
+    drop_pool_member_explicit(args)
+    assert args.proxy is None
     with patch.object(promotion_batch, "CFG", {}):
-        candidates = [promotion_batch._promotion_proxy_candidates(account, pool[0], pool_text) for account in accounts]
+        candidates = [
+            promotion_batch._promotion_proxy_candidates(account, args.proxy, pool_text) for account in accounts
+        ]
         expected = [
             [
                 item.proxy

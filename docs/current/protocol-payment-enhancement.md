@@ -34,7 +34,8 @@ for read-only capability and payment-qualification checks.
 
 Offline codecs and protocol card-payment workflows live in focused modules under `sms_tool/payment/`:
 
-- `payment/protocol_codec/` (`js_codec`, `money`, `card`, `billing`, `checkout`, `elements`) owns Hosted Checkout `rv_timestamp` encode/decode, Stripe.js build-field extraction, deep quote parsing, billing catalog lookups (`BILLING_REGIONS` from `kernel/payment_contract.py`, shared with `payment/wire.py::CURRENCY_MAP` and `checkout_contract.COUNTRY_BROWSER_PROFILES`), `project_elements_context` (`/v1/elements/sessions` response projection & `passive_captcha` presence sensing without exposing raw `rqdata`), card secret scrubbing, and Stripe outcome classification (with optional PyO3 acceleration via `rust/sms-payment-rs/`, zero-DOM `raw_json=True` + `py.detach` raw HTTP JSON parsing, pure-Python fallback preserved, zero network I/O, zero CAPTCHA solving). Transport interruptions (`payment_outcome_unknown`) and HTTP 408/5xx gateway errors during `/confirm` classify as `unknown` (requiring reconciliation), while HTTP 429 classifies as `confirm_error` rather than `card_declined`.
+- `payment/protocol_codec/` (`js_codec`, `money`, `card`, `billing`, `checkout`, `elements`) owns Hosted Checkout `rv_timestamp` encode/decode, Stripe.js build-field extraction, deep quote parsing, billing catalog lookups (`BILLING_REGIONS` from `kernel/payment_contract.py`, shared with `payment/wire.py::CURRENCY_MAP` and `checkout_contract.COUNTRY_BROWSER_PROFILES`), `project_elements_context` (`/v1/elements/sessions` response projection & `passive_captcha` presence sensing without exposing raw `rqdata`), card secret scrubbing, and Stripe outcome classification (with optional PyO3 acceleration via `rust/sms-payment-rs/`, zero-DOM `raw_json=True` + `py.detach` raw HTTP JSON parsing, pure-Python fallback preserved, zero network I/O, zero CAPTCHA solving in the codec itself —
+  the Radar passive hCaptcha is solved in `payment/protocol_pay_common.solve_passive_captcha`, see §5). Transport interruptions (`payment_outcome_unknown`) and HTTP 408/5xx gateway errors during `/confirm` classify as `unknown` (requiring reconciliation), while HTTP 429 classifies as `confirm_error` rather than `card_declined`.
 - `payment/protocol_pay.py` (with sibling `protocol_pay_common.py`, `protocol_pay_hosted.py`, and `protocol_pay_custom.py`) owns the protocol card-payment execution flow and result assembly, dispatched via CLI (`--protocol-card-pay` / `--protocol-card-quote` / `--protocol-read-only`, `sms_tool/commands/payment.py`) and the desktop `ProtocolCardPaymentWindow` (`SmsWorkbench/Views/ProtocolCardPaymentWindow.xaml` + `ProtocolCardPaymentViewModel`). Both Hosted and Custom Stripe sessions use `payment/wire.py::_new_session`, which builds a stateless per-handshake `curl_cffi` Windows Chrome impersonation session (`_CHECKOUT_FINGERPRINT`, UA + `Sec-CH-UA*`) alongside thread-safe TTL attestation caching and strict URL attestation guards in `payment/wire.py`.
 - Key safety and contract guarantees:
   - **Durable idempotency (`PaymentOperationStore`)**: non-read-only runs record `side_effect_started` before `/confirm` leaves the process; completed or `unknown` runs block blind replay until reconciled, while conclusive non-paid outcomes (`card_declined`, `challenge_required`, `request_rejected`) remain retryable with a replacement card.
@@ -177,3 +178,105 @@ persisted the moment it finishes (`mark_payment_qualification_status`), so a
 restart loses only the in-flight accounts; rerunning with the same email list is
 the resume path. This keeps the desktop task model (one IPC run, per-account
 progress events) without a second source of truth.
+
+## 5. Product lines beyond the subscription checkout (2026-12-31)
+
+- **Codex credits** — `payment/checkout_variants.py::create_credit_checkout`
+  posts `entry_point=codex_credit_purchase_modal` + `credit_purchase_data`
+  (`quantity` in credits, `unit=credit`, multiple of 250) and returns a hosted
+  `cs_*` checkout that `execute_protocol_card_payment` pays unchanged.
+  CLI: `--buy-credits N` (quote only).
+- **Redeem** — `checkout_variants.py::create_redeem_checkout` posts
+  `entry_point=direct_purchase_redirect` with an explicit empty `promo_code`
+  (an absent field lets the account-level promo apply) and
+  `shouldUsePaidSubscriptionBillingCurrency`. CLI: `--redeem-plan PLAN`.
+- **Subscription upgrade (proration)** — `payment/upgrade.py`: `fetch_subscription`
+  → `preview_upgrade` (0-cost hard stop) → `submit_upgrade(confirm=True)` which
+  posts `{updated_plan, flow_id, mutation_attempt_id[, payment_method_id]}`.
+  `confirm` defaults to **false**; the CLI is `--upgrade-plan PLAN` plus
+  `--upgrade-confirm`.
+- **3DS continuation** — `CustomCheckoutProtocolClient._authenticate_3ds` posts
+  the 3DS device fingerprint (`/v1/3ds2/authenticate`) for a `requires_action`
+  intent and re-classifies the refreshed intent. Opt-in: `--protocol-auto-3ds`
+  (`auto_3ds=True`); default stays `challenge_required`.
+- **Catalog price guard** — `payment/pricing_config.py` reads the anonymous
+  `checkout_pricing_config/configs/{CC}` table and computes the expected amount
+  (`psp_override` when present, else the displayed amount, honouring
+  zero-decimal currencies). `--checkout-plan PLAN` on `--protocol-card-pay`
+  passes it as `expected_amount_minor`; `_sync_quote` stops with
+  `checkout_amount_mismatch` before confirm when the quote differs.
+- **Stripe.js build salt** — `STRIPE_JS_BUILD` in `payment/protocol_pay_common.py`
+  is the single owner; `scripts/stripe_js_probe.py` compares it with
+  `js.stripe.com/v3/` (the `STRIPE_JS_BUILD_SALT` annotation) and exits non-zero
+  on drift.
+- **Account-less (T0) canary** — `payment/canary.py` + `scripts/payment_canary.py`:
+  egress country, sentinel mint, anonymous 401 shape on `checkout/taxes|confirm`,
+  `api.stripe.com` reachability and the Stripe.js salt, with no account and no
+  card. A 200 on an anonymous endpoint is a failure, and a 0/5xx `unknown` counts
+  as one too (an unproven chain is not a working chain).
+- **Card source port** — `payment/card_source.py`: `FileCardSource` (the shipped
+  file/env source) and `CardPlatformSource` (wraps a `CardPlatformClient`-shaped
+  object, one fresh card per attempt). A platform that does not implement the
+  port answers `CARD_PLATFORM_NOT_CONFIGURED`.
+- **Sealed crash-recovery records** — `kernel/secret_envelope.py` seals
+  `registration_checkpoints.payload_json` with a host-local 0600 key
+  (`config_dir()/envelope.key`) when PyNaCl is installed; a legacy plaintext
+  record still parses.
+- **Sentinel PoW** — `sentinel/pow.py` owns the FNV-1a-32/fmix32 answer and the
+  `gAAAAAC` / `gAAAAAB` token shapes; `_requirements_token_python` now emits a
+  proof that satisfies the difficulty prefix. `forge_token()` assembles the
+  complete `{p,t,c,id,flow}` token in pure Python (enforcement `p` from the
+  challenge's own `proofofwork`), and `sentinel/client._forge_token_python`
+  falls back to it when the native VM cannot be loaded — only for a challenge
+  that requires neither Turnstile `dx` nor Session Observer `so`, so a half
+  token is never sent and the native failure stands otherwise.
+  `payment/wire._checkout_sentinel_headers` logs a warning instead of returning
+  `{}` silently.
+- **Radar passive CAPTCHA solving (2026-12-31)** — reference parity with the
+  `paycore` lanes: when `/v1/elements/sessions` reports `passive_captcha`,
+  `payment/protocol_pay_common.solve_passive_captcha` runs the shared Playwright
+  hCaptcha bridge (`browser/captcha_solver._solve_hcaptcha`, the same solver the
+  UPI lane uses) with the session's `site_key` + enterprise `rqdata`, and the
+  solved token is sent as `payment_method_data[radar_options][hcaptcha_token]`
+  (custom: `/v1/confirmation_tokens`) or `radar_options[hcaptcha_token]`
+  (hosted: `/v1/payment_methods`) so the PaymentMethod is actually created
+  instead of stopping at `passive_captcha_required`. `rqdata` is projected only
+  with `include_rqdata=True` and stays in the private context (never in results
+  or logs). Switch: `PROTOCOL_PASSIVE_CAPTCHA=0` disables, budget
+  `PROTOCOL_PASSIVE_CAPTCHA_TIMEOUT_MS` (default 120 s, capped by the command
+  timeout; the desktop planner adds 150 s of headroom). A failed solve keeps the
+  old `challenge_required / passive_captcha_required` stop. The solver browser
+  rides the **payment proxy** (the pool entry the dialog/CLI uses) first and
+  falls back to a **direct** solve when the pool exit yields no token (measured
+  2026-12-31: pool 45 s timeout, direct 5-10 s, 51 s end to end);
+  `PROTOCOL_CAPTCHA_DIRECT=1` forces direct only. Per-attempt budget:
+  `PROTOCOL_PASSIVE_CAPTCHA_TIMEOUT_MS` (default 45 s; two attempts stay inside
+  the 210 s command timeout). The Rust `captcha_config::_playwright_proxy` now
+  unquotes percent-encoded proxy credentials (`4%26E%23O8` was being sent
+  literally, so the browser never authenticated and the hCaptcha frame never
+  loaded).
+- **Pre-confirm transport retry (2026-12-31)** — a `ProxyError` blip on the
+  idempotent pre-confirm reads (`_read_checkout` / `_sync_quote` /
+  `_read_elements` in the custom lane) used to reject the whole run with
+  `pre-confirm failure (ProxyError)` before any side effect. Those three calls
+  now retry up to 3 times with a short backoff, and the failure message names
+  the exit (`pre-confirm failure (OSError) via host:port`) with no credentials.
+- **Desktop dialog parity** — `ProtocolCardPaymentWindow` now carries the two
+  pay-only switches the CLI grew: a price-guard plan combo
+  (`--checkout-plan`, options pinned to `checkout_contract.CHECKOUT_PLAN_NAMES`
+  by `tests/governance/test_protocol_payment_contracts_parity.py`) and
+  auto-3DS (`--protocol-auto-3ds`). Both are omitted on `--protocol-card-quote`.
+  The Stripe publishable key field is optional: an empty value lets the backend
+  use the shared `DEFAULT_STRIPE_PK` (`PP_STRIPE_PUBLISHABLE_KEY` overrides it).
+  The dialog also offers **协议直充** (Plus trial / Plus / Go / Pro 5x / Pro 20x /
+  Pro Max / Team): `--create-plan-checkout PLAN` (+ `--plan-promo` for the Plus
+  trial campaign) wraps `protocol_pay.create_plan_checkout` and returns the
+  checkout URL plus its `publishable_key`, which the dialog fills in for the
+  quote/pay step. A selected plan now rides along on quotes too, so the result
+  shows the catalog price next to the amount due (`plan_amount_minor` ->
+  `20.00 USD / 0.00 USD` for a Plus trial); only a real payment uses it as the
+  guard, and a zero-due trial quote is never a `checkout_amount_mismatch`. The dialog is reached from the sidebar's `协议直充` entry and
+  from the account-grid context menu (`协议直充`). The result panel renders a
+  translated field list (`ProtocolCardPaymentResult.DisplayText`: status, plan,
+  amount, checkout mode, session, intent, challenge, error/decline codes) instead
+  of the raw backend JSON; the copy button copies that readable text.

@@ -5,10 +5,10 @@
         xmlns:loc="clr-namespace:SmsWorkbench.Localization"
         xmlns:local="clr-namespace:SmsWorkbench.Views"
         Title="{loc:Tr Key='协议卡付 / 报价'}"
-        Width="940"
-        Height="780"
-        MinWidth="800"
-        MinHeight="680"
+        Width="960"
+        Height="900"
+        MinWidth="820"
+        MinHeight="760"
         ResizeMode="CanResize"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource Surface.Chrome}"
@@ -47,13 +47,22 @@
             ClipToBounds="True">
       <Grid Margin="18,14,18,16">
         <Grid.RowDefinitions>
-          <RowDefinition Height="Auto"/>
-          <RowDefinition Height="Auto"/>
-          <RowDefinition Height="Auto"/>
-          <RowDefinition Height="Auto"/>
           <RowDefinition Height="*"/>
           <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
+
+        <!-- Scrollable body: the footer stays pinned so the actions are never clipped. -->
+        <ScrollViewer Grid.Row="0"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+          <Grid>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
 
         <!-- Subtitle + 3-step react-bits inspired workflow stepper -->
         <TextBlock Grid.Row="0"
@@ -84,9 +93,34 @@
               <RowDefinition Height="Auto"/>
               <RowDefinition Height="Auto"/>
               <RowDefinition Height="Auto"/>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <StackPanel Grid.Row="0" Margin="0,0,0,10">
+            <Grid Grid.Row="0" Margin="0,0,0,10">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.4*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                <TextBlock Text="{loc:Tr Key='协议直充'}" Style="{StaticResource FieldLabel}"/>
+                <ComboBox ItemsSource="{Binding CheckoutOptions}"
+                          DisplayMemberPath="DisplayName"
+                          SelectedItem="{Binding SelectedCheckoutOption}"/>
+              </StackPanel>
+              <Button Grid.Column="1"
+                      Style="{StaticResource SecondaryButton}"
+                      Command="{Binding CreateCheckoutCommand}"
+                      VerticalAlignment="Bottom"
+                      MinWidth="112">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <Path Style="{StaticResource CompactIconPath}" Data="{StaticResource Glyph.PayLink}"/>
+                  <TextBlock Text="{loc:Tr Key='生成结账链接'}" Margin="5,0,0,0" VerticalAlignment="Center"/>
+                </StackPanel>
+              </Button>
+            </Grid>
+
+            <StackPanel Grid.Row="1" Margin="0,0,0,10">
               <TextBlock Text="{loc:Tr Key='结账链接 (cs_ / oaics_)'}" Style="{StaticResource FieldLabel}"/>
               <TextBox x:Name="CheckoutUrlBox"
                        Text="{Binding CheckoutUrl, UpdateSourceTrigger=PropertyChanged}"
@@ -95,7 +129,7 @@
                        FontSize="{StaticResource Type.Mono.Size}"/>
             </StackPanel>
 
-            <Grid Grid.Row="1" Margin="0,0,0,10">
+            <Grid Grid.Row="2" Margin="0,0,0,10">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="2.1*"/>
                 <ColumnDefinition Width="1.1*"/>
@@ -104,10 +138,10 @@
               </Grid.ColumnDefinitions>
 
               <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                <TextBlock Text="{loc:Tr Key='Stripe 公钥 (pk_...)'}" Style="{StaticResource FieldLabel}"/>
+                <TextBlock Text="{loc:Tr Key='Stripe 公钥 (pk_...，可留空用默认)'}" Style="{StaticResource FieldLabel}"/>
                 <TextBox x:Name="PublishableKeyBox"
                          Text="{Binding PublishableKey, UpdateSourceTrigger=PropertyChanged}"
-                         local:MotionBehaviors.Placeholder="{loc:Tr Key='输入 pk_live_... 或 pk_test_...'}"
+                         local:MotionBehaviors.Placeholder="{loc:Tr Key='留空用默认公钥，或输入 pk_live_... / pk_test_...'}"
                          FontFamily="{StaticResource Font.Mono}"
                          FontSize="{StaticResource Type.Mono.Size}"/>
               </StackPanel>
@@ -133,7 +167,24 @@
               </StackPanel>
             </Grid>
 
-            <CheckBox Grid.Row="2"
+            <Grid Grid.Row="3" Margin="0,0,0,8">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.4*"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                <TextBlock Text="{loc:Tr Key='价格护栏（计划）'}" Style="{StaticResource FieldLabel}"/>
+                <ComboBox ItemsSource="{Binding CheckoutPlanOptions}"
+                          DisplayMemberPath="DisplayName"
+                          SelectedItem="{Binding SelectedPlan}"/>
+              </StackPanel>
+              <CheckBox Grid.Column="1"
+                        Content="{loc:Tr Key='自动提交 3DS 指纹（不停在人工验证）'}"
+                        IsChecked="{Binding Auto3ds}"
+                        VerticalAlignment="Bottom"/>
+            </Grid>
+
+            <CheckBox Grid.Row="4"
                       Content="{loc:Tr Key='仅只读核账（不创建支付方式，不扣款）'}"
                       IsChecked="{Binding ReadOnlyMode}"/>
           </Grid>
@@ -241,7 +292,7 @@
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
-          <RowDefinition Height="*"/>
+          <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <Grid Grid.Row="0" Margin="0,0,0,6">
@@ -278,7 +329,7 @@
 
           <Button Grid.Column="1"
                   Style="{StaticResource GhostToolbarButton}"
-                  Command="{Binding CopyResultJsonCommand}"
+                  Command="{Binding CopyResultCommand}"
                   Click="CopyResultButton_Click">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
               <Path Style="{StaticResource CompactIconPath}" Data="{StaticResource Glyph.Copy}"/>
@@ -311,7 +362,7 @@
                     Stroke="{DynamicResource BadgeWarnFg}"
                     Data="{StaticResource Glyph.AlertTriangle}"
                     VerticalAlignment="Center"/>
-              <TextBlock Text="{loc:Tr Key='检测到 3DS 或人机验证挑战，协议引擎已安全中止，请在浏览器手动完成。'}"
+              <TextBlock Text="{Binding ChallengeHint}"
                          Foreground="{DynamicResource BadgeWarnFg}"
                          Margin="8,0,12,0"
                          TextWrapping="Wrap"
@@ -333,20 +384,25 @@
         <TextBox Grid.Row="3"
                  Style="{StaticResource MultilineTextBox}"
                  IsReadOnly="True"
-                 Text="{Binding ResultJson, Mode=OneWay}"
-                 local:MotionBehaviors.Placeholder="{loc:Tr Key='查询报价或执行支付后，此处将显示脱敏结构化 JSON 结果…'}"
+                 Text="{Binding ResultText, Mode=OneWay}"
+                 local:MotionBehaviors.Placeholder="{loc:Tr Key='协议直充、查询报价或执行支付后，此处将显示可读的执行结果…'}"
                  Background="{DynamicResource Surface.Terminal}"
                  FontFamily="{StaticResource Font.Mono}"
                  FontSize="{StaticResource Type.Mono.Size}"
                  Padding="10,8"
                  TextWrapping="NoWrap"
+                 MinHeight="220"
+                 MaxHeight="360"
                  VerticalScrollBarVisibility="Auto"
                  HorizontalScrollBarVisibility="Auto"/>
       </Grid>
     </Border>
 
+          </Grid>
+        </ScrollViewer>
+
     <!-- Footer -->
-    <Border Grid.Row="5"
+    <Border Grid.Row="1"
             BorderBrush="{DynamicResource Divider}"
             BorderThickness="0,1,0,0"
             Padding="0,10,0,0">

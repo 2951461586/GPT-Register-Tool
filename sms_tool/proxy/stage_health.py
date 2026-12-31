@@ -18,9 +18,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from ..kernel.cross_process_gate import cross_process_write_lock  # noqa: F401  (re-exported for tests)
-from .state_file import write_state_file
 from ..kernel.native_loader import load_native_module
+from ..kernel.state_file import write_state_file
 from .entry import (
     normalize_proxy_url,
     redact_proxy_url as _canon_redact_proxy_url,
@@ -157,6 +156,28 @@ class StageProxyState:
             serialized = json.dumps(data, ensure_ascii=True, indent=2, sort_keys=True)
             write_state_file(self.path, data, ensure_ascii=True, indent=2, sort_keys=True)
             self._raw_json = serialized
+
+    def snapshot(self) -> dict[str, int]:
+        """Credential-free row counts for the operator census (never the rows)."""
+        data = self._load()
+        stages = data.get("stages") or {}
+        return {
+            "stage_rows": sum(len(group) for group in stages.values() if isinstance(group, Mapping)),
+            "pair_rows": len(data.get("pairs") or {}),
+            "probe_rows": len(data.get("probes") or {}),
+        }
+
+    def prune(self) -> int:
+        """Apply the 7-day stale-row prune now; returns rows removed."""
+        if not self.enabled:
+            return 0
+        with self._lock:
+            before = self.snapshot()
+            data = self._load()
+            _prune_stale_entries(data)
+            self._save()
+            after = self.snapshot()
+        return sum(before[key] - after[key] for key in before)
 
     def _record(self, stage: str, proxy: str) -> dict[str, Any]:
         self._raw_json = None

@@ -90,7 +90,7 @@
       "silent": 0
     },
     "sms_tool/browser/pool.py": {
-      "broad": 9,
+      "broad": 8,
       "silent": 0
     },
     "sms_tool/cli.py": {
@@ -266,8 +266,8 @@
       "silent": 0
     },
     "sms_tool/payment/qualification_batch.py": {
-      "broad": 6,
-      "silent": 2
+      "broad": 5,
+      "silent": 1
     },
     "sms_tool/payment/upi_billing.py": {
       "broad": 1,
@@ -354,7 +354,7 @@
       "silent": 1
     },
     "sms_tool/phone/pool.py": {
-      "broad": 2,
+      "broad": 1,
       "silent": 0
     },
     "sms_tool/phone/provider_lifecycle.py": {
@@ -534,7 +534,7 @@
       "silent": 0
     },
     "sms_tool/registration_drivers/browser_flow/dom_fields.py": {
-      "broad": 15,
+      "broad": 12,
       "silent": 1
     },
     "sms_tool/registration_drivers/browser_flow/flow_steps.py": {
@@ -546,11 +546,15 @@
       "silent": 3
     },
     "sms_tool/registration_drivers/browser_flow/orchestrator.py": {
-      "broad": 9,
+      "broad": 8,
       "silent": 2
     },
     "sms_tool/registration_drivers/browser_flow/page_state.py": {
       "broad": 14,
+      "silent": 0
+    },
+    "sms_tool/registration_drivers/browser_flow/post_totp_session.py": {
+      "broad": 1,
       "silent": 0
     },
     "sms_tool/registration_drivers/browser_flow/session.py": {
@@ -708,12 +712,12 @@
         "reason": "The protocol lane is where a swallowed exception is indistinguishable from a protocol failure: it lands in the funnel as 'unknown' while the batch keeps spending mailboxes. Silent handlers are 0 here and the broad count may only shrink."
       }
     },
-    "max_broad": 691,
-    "max_silent": 64
+    "max_broad": 685,
+    "max_silent": 63
   },
   "totals": {
-    "broad": 691,
-    "silent": 64
+    "broad": 685,
+    "silent": 63
   },
   "whitelist": {
     "sms_tool/browser/pool.py": {

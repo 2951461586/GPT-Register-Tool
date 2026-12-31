@@ -54,7 +54,13 @@ def test_liveness_spreads_rotated_pool_when_the_explicit_proxy_is_the_pool_prefi
 
     Regression 2026-12-16: that duplicate pinned every account in a batch to
     sessid-1 and skipped the pool rotation, so 8 workers shared one session.
+    ``commands.cli_dispatch.drop_pool_member_explicit`` drops it once, so the
+    batch worker sees ``proxy=None`` and the pool rotates.
     """
+    from argparse import Namespace
+
+    from sms_tool.commands.cli_dispatch import drop_pool_member_explicit
+
     pool = [f"http://sess{i}.example:10000" for i in range(1, 4)]
     calls = []
 
@@ -65,9 +71,12 @@ def test_liveness_spreads_rotated_pool_when_the_explicit_proxy_is_the_pool_prefi
     monkeypatch.setattr(account_recovery, "CFG", {"proxy": {"pool": pool}})
     monkeypatch.setattr(account_recovery, "probe_account_liveness", fake_probe)
     account = {"email": "spread@example.com", "access_token": "at"}
+    args = Namespace(proxy=pool[0], proxy_pool="\n".join(pool))
+    drop_pool_member_explicit(args)
+    assert args.proxy is None
 
-    recovery_batch._probe_liveness_with_retries(account, proxy=pool[0], timeout=5, pool_offset=0)
-    recovery_batch._probe_liveness_with_retries(account, proxy=pool[0], timeout=5, pool_offset=1)
+    recovery_batch._probe_liveness_with_retries(account, proxy=args.proxy, timeout=5, pool_offset=0)
+    recovery_batch._probe_liveness_with_retries(account, proxy=args.proxy, timeout=5, pool_offset=1)
 
     assert calls == [pool[0], pool[1]]
 
@@ -91,7 +100,7 @@ def test_liveness_prefix_dropped_still_retries_transport_failures_across_the_poo
     monkeypatch.setattr(account_recovery, "probe_account_liveness", fake_probe)
     account = {"email": "retry@example.com", "access_token": "at"}
 
-    result = recovery_batch._probe_liveness_with_retries(account, proxy=pool[0], timeout=5, pool_offset=0)
+    result = recovery_batch._probe_liveness_with_retries(account, proxy=None, timeout=5, pool_offset=0)
 
     assert result["ok"]
     assert calls == [pool[0], pool[1]]

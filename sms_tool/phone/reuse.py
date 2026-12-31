@@ -58,7 +58,6 @@ from .config import (
 from .pool import (
     PhonePool,
     PhoneSlot,
-    _atomic_write_text,  # noqa: F401
     _saved_state_matches_slot,  # noqa: F401
     _state_for_phone,  # noqa: F401
     rental_handle_for,

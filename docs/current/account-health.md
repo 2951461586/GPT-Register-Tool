@@ -290,12 +290,13 @@ any-200 rule) — without that comparison any stale quota 200 erased a same-day
   `.promotion_pool` are no longer needed; `health_browser` keeps its own chain
   and still resolves to the browser pool.
 - **Proxy health/geo state persistence has one owner**,
-  `sms_tool/proxy/state_file.py` (`read_state_file` / `write_state_file`: unique
-  temp file, `os.replace`, cross-process write lock). It backs
-  `paypal_proxy_state.json`, `registration_proxy_health.json`,
-  `remail_proxy_health.json` and `phone_proxy_probe_cache.json`; the phone cache
-  previously had no cross-process lock. `StageProxyState` prunes stage rows and
-  cached probes untouched for 7 days on write.
+  `sms_tool/kernel/state_file.py` (`read_state_file` / `write_state_file` /
+  `update_state_file`: unique temp file, `os.replace`, cross-process write
+  lock). It backs `paypal_proxy_state.json`,
+  `registration_proxy_health.json`, `remail_proxy_health.json` and
+  `phone_proxy_probe_cache.json`; the phone cache previously had no
+  cross-process lock. `StageProxyState` prunes stage rows and cached probes
+  untouched for 7 days on write.
 
 ## Proxy precedence
 
@@ -309,11 +310,12 @@ Operation-specific callers must resolve proxies in this order:
 The selected source should be retained in diagnostics as a non-sensitive label.
 
 The desktop forwards `pool[0]` as `--proxy` next to `--proxy-pool`
-(`BackendCommandPlanner.AppendProxyPool`). Promotion (`_promotion_proxy_candidates`)
-and liveness (`liveness_probe_candidates`) drop such an explicit value because it
-is already a pool member, so the pool's per-account rotation and registration
-affinity still decide; a dedicated explicit proxy (not in the pool) keeps its
-priority.
+(`BackendCommandPlanner.AppendProxyPool`). That duplicate is dropped once, in
+`commands.cli_dispatch.drop_pool_member_explicit`, before any command resolves
+its egress, so the pool's per-account rotation and registration affinity still
+decide; a dedicated explicit proxy (not in the pool) keeps its priority. The
+promotion (`_promotion_proxy_candidates`) and liveness
+(`liveness_probe_candidates`) candidate builders no longer strip it themselves.
 
 `proxy_routing.operation_proxy_candidates` is the single owner of this order.
 Promotion retries consume that ordered list rather than rebuilding their own

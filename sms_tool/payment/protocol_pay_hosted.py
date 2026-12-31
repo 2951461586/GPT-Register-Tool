@@ -51,6 +51,7 @@ from .protocol_pay_common import (
     _resolve_billing,
     _safe_json,
     _stripe_error_fields,
+    solve_passive_captcha,
 )
 from .wire import _compact_diagnostic, _new_session
 
@@ -160,8 +161,8 @@ class HostedCheckoutProtocolClient:
                 return self._parse_response(response, stage=stage)
             raw_text = raw_json_text_of_response(response)
             if raw_text is not None:
-                return project_elements_context(raw_text, raw_json=True)
-            return project_elements_context(_safe_json(response))
+                return project_elements_context(raw_text, raw_json=True, include_rqdata=True)
+            return project_elements_context(_safe_json(response), include_rqdata=True)
         raise ProtocolPaymentError("Stripe request loop exhausted", error_stage=stage)
 
     @staticmethod
@@ -386,6 +387,8 @@ class HostedCheckoutProtocolClient:
             "elements_context": elements_ctx,
             "passive_captcha_present": elements_ctx["passive_captcha_present"],
             "passive_captcha_site_key": elements_ctx["passive_captcha_site_key"],
+            # Private context only (never projected into the result).
+            "passive_captcha_rqdata": str(elements_ctx.get("passive_captcha_rqdata") or ""),
             "client_session_id": device["client_session_id"],
             "guid": device["guid"],
             "muid": device["muid"],
@@ -404,6 +407,7 @@ class HostedCheckoutProtocolClient:
         session_id: str,
         checkout_config_id: str = "",
         device: Mapping[str, str] | None = None,
+        hcaptcha_token: str = "",
     ) -> str:
         """Tokenize a card on Stripe's ``/v1/payment_methods`` surface and return only ``pm_...``."""
         key = str(publishable_key or "").strip()
@@ -449,6 +453,8 @@ class HostedCheckoutProtocolClient:
             "key": key,
             "_stripe_version": HOSTED_API_VERSION,
         }
+        if hcaptcha_token:
+            form["radar_options[hcaptcha_token]"] = str(hcaptcha_token)
         headers = {
             "Origin": OPENAI_PAY_BASE,
             "Referer": f"{OPENAI_PAY_BASE}/",
@@ -587,6 +593,15 @@ class HostedCheckoutProtocolClient:
 
     def _passive_captcha_stop(self, ctx: dict[str, Any], *, pm_id: str, ekey: str) -> dict[str, Any] | None:
         token = str(ekey or ctx.get("passive_captcha_ekey") or "").strip()
+        if not token and ctx.get("passive_captcha_present"):
+            # Reference parity: solve the Radar passive hCaptcha and send it as
+            # radar_options[hcaptcha_token] when the PaymentMethod is created.
+            token = solve_passive_captcha(
+                str(ctx.get("passive_captcha_site_key") or ""),
+                str(ctx.get("passive_captcha_rqdata") or ""),
+                proxy=self.proxy,
+                locale=billing_locale_for(str((ctx.get("billing") or {}).get("country") or "US")),
+            )
         if token:
             ctx["passive_captcha_ekey"] = token
             return None
@@ -661,6 +676,7 @@ class HostedCheckoutProtocolClient:
                 session_id=cs_id,
                 checkout_config_id=ctx["checkout_config_id"],
                 device=ctx,
+                hcaptcha_token=str(ctx.get("passive_captcha_ekey") or ""),
             )
 
         confirm_payload, error_outcome = self._confirm_with_mismatch_retry(

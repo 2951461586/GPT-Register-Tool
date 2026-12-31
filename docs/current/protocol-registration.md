@@ -181,7 +181,7 @@ Registration flows registered there are `username_password_create`
 Registered there are both checkout flows, and they are
 **not** interchangeable:
 
-- **Checkout create** mints `chatgpt_checkout` — `CHECKOUT_SENTINEL_FLOW` at `sms_tool/sentinel/client.py:63`, issued by `issue_checkout_sentinel` at `sms_tool/sentinel/client.py:842`.
+- **Checkout create** mints `chatgpt_checkout` — `CHECKOUT_SENTINEL_FLOW` at `sms_tool/sentinel/client.py:65`, issued by `issue_checkout_sentinel` at `sms_tool/sentinel/client.py:884`.
 - **Checkout approve** mints `checkout_session_approval` — `PPLinkExtractor._fresh_approval_sentinel` (delegate in `sms_tool/paypal/extract.py:239`) mints it in `sms_tool/paypal/extract_proxy.py:71` (the retired UPI approve lane previously used the same flow).
 
   🔴 **How to write a guardable pointer here** — two rules, both learned the hard

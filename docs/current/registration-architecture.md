@@ -92,7 +92,10 @@ post-bootstrap sequence (including post-create tail order for outcome, OAuth,
 TOTP, warm-up and finalize) is owned once by `state.py::PROTOCOL_PIPELINE` and
 executed via `run_protocol_pipeline` by both `handlers.run` and
 `resume_post_create`; resumed-only step guards and session restoration hooks
-stay in `resume.py`.
+stay in `resume.py`. Since 2026-12-31 that tuple also leads with the
+`SENTINEL` / `IDENTITY_READY` stages `bootstrap_stages.bootstrap` used to run
+inline, so the pipeline is the one declared stage order (bootstrap now ends at
+`MAILBOX_READY`).
 
 ## Browser drivers
 

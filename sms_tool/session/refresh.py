@@ -272,7 +272,8 @@ def _fetch_protocol_auth_session(cookie_header, timeout=300, proxy=None, detail=
     response at all) this exit gets before the loop gives up.  A dead exit used
     to burn the strategy's whole budget -- measured 124s before the recovery
     chain moved to another exit -- while an HTTP-level failure such as a 403 is
-    allowed to keep retrying, because those are observed to clear.
+    allowed to keep retrying, because those are observed to clear.  A 200 with no
+    accessToken is a dead session, not an HTTP-level failure, and stops at once.
     """
     chat_base = CFG["chatgpt"].get("chat_base_url", endpoints.CHATGPT_BASE).rstrip("/")
     deadline = time.time() + max(5, int(timeout or 30))
@@ -314,6 +315,14 @@ def _fetch_protocol_auth_session(cookie_header, timeout=300, proxy=None, detail=
                             }
                         )
                     return body
+                # A 200 with no accessToken is this function's own definition of a
+                # dead session (see ``refresh_session_protocol``), so polling it for
+                # the rest of the budget cannot change the answer. Measured
+                # 2026-12-30: 46 of 232 ``web_session`` attempts ended
+                # ``auth_session_missing_access_token`` after sleeping the whole 60 s
+                # strategy budget, delaying the OTP that was the only strategy that
+                # actually worked (187 of the 189 successful relogins that day).
+                break
             elif response.status_code in {403, 429}:
                 # The edge answers a blocked/rate-limited exit with Retry-After.
                 # Retrying every 3s regardless is what turns a short block into a

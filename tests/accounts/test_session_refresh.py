@@ -137,7 +137,12 @@ def test_blocked_exit_is_reported_and_aborts_instead_of_burning_the_budget():
 def test_dead_session_is_reported_as_status_200_without_a_retry_after():
     """Positive control for the blocked-exit case: a 200 that simply carries no
     accessToken is a dead session, and must be reported as such so callers do not
-    go looking for another exit."""
+    go looking for another exit.
+
+    2026-12-30: the loop used to sleep the whole strategy budget on this answer
+    (46 of 232 ``web_session`` attempts), delaying the OTP that was the only
+    strategy with a real yield.  A dead session is answered once, not polled.
+    """
     clock = _Clock(step=2.0)
     calls = []
     detail = {}
@@ -153,7 +158,8 @@ def test_dead_session_is_reported_as_status_200_without_a_retry_after():
         body = session_refresh._fetch_protocol_auth_session("cookie=1", timeout=30, detail=detail)
 
     assert body == {}
-    assert len(calls) >= 2
+    assert len(calls) == 1, "a dead session must not be polled for the rest of the budget"
+    assert clock.waits == [], "no wait between the single request and the verdict"
     assert detail["last_status"] == "200"
     assert detail["retry_after"] == 0.0
 

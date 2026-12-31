@@ -663,7 +663,48 @@ def test_summary_facts_are_pinned():
         # imports (function-local provider-classified imports instead); the
         # former also dropped an unused `account_creation -> codex.sentinel`
         # module import. Both directory mutual pairs disappeared.
-        "total_module_edges": 681,
+        # 2026-12-31 (state-file convergence): 681 -> 685 edges (+4),
+        # ordered_pairs=135, mutual_pairs=4, minority_edges=7 unchanged,
+        # delayed_cross_dir_edges 350 -> 349 (-1). `proxy/state_file.py` moved
+        # to `kernel/state_file.py` (one owner for the temp-file + os.replace
+        # idiom, plus `atomic_write_bytes` / `update_state_file`) and the six
+        # hand-rolled copies (billing cursor, UPI identity ledger, UPI exit
+        # lease, config-usage cache, phone pool state, mailbox pool write-back,
+        # imported-session files) now import it. The four added module edges are
+        # the callers that had no kernel import to extend (`config.usage`,
+        # `accounts.account_import`, `mailbox.pool_writer`,
+        # `payment.upi_exit_lease`); `phone.pool`, `payment.pp_link_helpers` and
+        # `payment.upi_identity_store` reused an existing kernel import, and
+        # `proxy.health` / `proxy.stage_health` dropped an unused or now-covered
+        # `cross_process_gate` import, so the proxy pair stayed at 11. The two
+        # delayed edges the 2026-12-30 merge had added (`phone_proxy ->
+        # proxy.state_file`, `proxy.state_file -> kernel.cross_process_gate`)
+        # collapsed into one, which is the -1.
+        # 2026-12-31 (browser_flow split, P4): 685 -> 693 edges (+8),
+        # ordered_pairs=135, mutual_pairs=4, minority_edges=7 and
+        # delayed_cross_dir_edges=352 unchanged. `browser_flow/orchestrator.py`
+        # (2145 lines) split into `post_totp_session.py` (relogin + token
+        # refresh) and `result_assembly.py` (finalize + error mapping), with
+        # two-line forwarders left in orchestrator so every
+        # `patch.object(orchestrator, ...)` target still intercepts. The eight
+        # added statements are the moved bodies' own leaf imports
+        # (`registration_drivers -> registration` +7: chatgpt_bootstrap,
+        # outcome, progress, result, state; `-> mailbox` +1: router) which the
+        # single module used to declare once and three modules now need.
+        # 2026-12-31 (payment egress state census, P5): 693 -> 694 (+1).
+        # `payment/egress_state.py` aggregates the payment lane's four egress
+        # state stores for `scripts/proxy_census.py` and
+        # `scripts/proxy_health_prune.py`; it imports `proxy.stage_health` at
+        # module scope (`payment -> proxy` 2 -> 3) instead of re-reading the
+        # stage-health JSON shape.
+        # 2026-12-31 (protocol-payment alignment, 9 items): 694 -> 696 (+2).
+        # `payment/canary.py` imports `transport.endpoints` at module scope
+        # (`payment -> transport` 6 -> 7) and `store/checkpoints.py` imports
+        # `kernel.secret_envelope` (`store -> kernel` 8 -> 9). The five new
+        # payment modules (canary, card_source, checkout_variants, pricing_config,
+        # upgrade) are declared layer 4 in scripts/layer_manifest.json, which is
+        # what keeps their imports of the layer-4 payment siblings inward.
+        "total_module_edges": 696,
         "ordered_pairs": 135,
         "mutual_pairs": 4,
         "minority_edges": 7,
@@ -888,7 +929,22 @@ def test_summary_facts_are_pinned():
         # cache writes through `proxy.state_file` (delayed: `phone -> proxy` is
         # not a module-level pair) and that helper takes the cross-process lock
         # lazily (delayed: `proxy -> kernel` was at its frozen 11).
-        "delayed_cross_dir_edges": 350,
+        # 2026-12-31 (batch probe convergence, P3): 349 -> 352 (+3) delayed,
+        # module-level counts unchanged. `store.account_payloads` is the one
+        # owner of the "load N accounts for a batch probe" loop (both
+        # promotion_batch and qualification_batch re-implemented it, and both
+        # had to remember the raw_json merge), and `cli_dispatch.
+        # drop_pool_member_explicit` is the one owner of "a --proxy the
+        # --proxy-pool already carries is not a pin". All three imports are
+        # function-local against targets those files already imported late
+        # (`..storage`, `..proxy.routing`), so no module-level pair grew.
+        # 2026-12-31 (protocol card payment CAPTCHA solving): 362 -> 363 (+1)
+        # delayed, module-level counts unchanged. `payment/protocol_pay_common.
+        # solve_passive_captcha` imports `browser.captcha_solver` inside the
+        # function (reason: ``provider``): the payment layer (layer 5) must not
+        # import the layer-4 browser adapter at module scope, and Playwright
+        # must not load on every payment import.
+        "delayed_cross_dir_edges": 363,
         # Imports under `if TYPE_CHECKING:` never run, so they are not runtime
         # edges. 1 here since 2026-10-23: `payment/link_manager.py` declares its
         # `pay_link` re-exports type-only (the module is not a package, so the

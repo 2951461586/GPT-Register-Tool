@@ -112,19 +112,30 @@ def _elements_passive_captcha(data: Mapping[str, Any]) -> tuple[str, bool]:
     return site_key, rqdata_present
 
 
-def project_elements_context(payload: Any, *, raw_json: bool = False) -> dict[str, Any]:
+def project_elements_context(payload: Any, *, raw_json: bool = False, include_rqdata: bool = False) -> dict[str, Any]:
     """Project a Stripe ``/v1/elements/sessions`` JSON response into a sanitized context.
 
     Pure and total: never raises on partial payloads and never exposes raw
-    ``passive_captcha.rqdata`` (only its boolean presence).
+    ``passive_captcha.rqdata`` unless the caller asks for it (``include_rqdata``,
+    used only on the solver path -- the value is an enterprise hCaptcha payload,
+    not a credential, but it is large and per-session so it stays out of results).
     """
-    payload, projected = _native_or_decoded(payload, raw_json)
+    if include_rqdata:
+        # The native projection drops rqdata by contract, so ask for it here.
+        if raw_json and isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except ValueError:
+                payload = {}
+        projected = None
+    else:
+        payload, projected = _native_or_decoded(payload, raw_json)
     if projected is not None:
         return projected
     data: Mapping[str, Any] = payload if isinstance(payload, Mapping) else {}
     session_id = str(data.get("session_id") or "").strip()
     site_key, rqdata_present = _elements_passive_captcha(data)
-    return {
+    out = {
         "session_id": session_id,
         "config_id": str(data.get("config_id") or "").strip(),
         "customer_id": _elements_customer_id(data.get("customer")),
@@ -142,3 +153,8 @@ def project_elements_context(payload: Any, *, raw_json: bool = False) -> dict[st
         "passive_captcha_site_key": site_key,
         "passive_captcha_rqdata_present": rqdata_present,
     }
+    if include_rqdata:
+        passive = data.get("passive_captcha")
+        passive_map = passive if isinstance(passive, Mapping) else {}
+        out["passive_captcha_rqdata"] = str(passive_map.get("rqdata") or "").strip()
+    return out

@@ -192,14 +192,12 @@ def liveness_probe_candidates(
 ) -> list[tuple[str | None, str]]:
     """Ordered ``(proxy, source)`` egress candidates for one liveness probe.
 
-    The desktop forwards the pool's first entry as ``--proxy`` next to the whole
-    ``--proxy-pool`` (``BackendCommandPlanner.AppendProxyPool``). An explicit
-    value that is already a configured pool member is therefore dropped to the
-    pool: pinning it as a dedicated egress sent every account in a batch to the
-    same sticky session and skipped the pool rotation (measured 2026-12-16:
-    25/25 accounts probed sessid-1 through the dead ``:7777`` gateway, and
-    Oxylabs on ``:10000`` aborts ~10% of CONNECTs). A genuinely separate
-    explicit proxy keeps precedence.
+    A ``--proxy`` that the ``--proxy-pool`` already carries is dropped once, in
+    ``commands.cli_dispatch.drop_pool_member_explicit``, so the pool's
+    per-account rotation decides instead of pinning every account of a batch to
+    one sticky session (measured 2026-12-16: 25/25 accounts probed sessid-1
+    through the dead ``:7777`` gateway). A genuinely separate explicit proxy
+    keeps precedence.
 
     The pool tail is rotated by ``pool_offset`` (the account's row index in the
     batch) so concurrent workers spread across sessions, capped at ``limit``.
@@ -209,8 +207,6 @@ def liveness_probe_candidates(
     pool = [normalize_proxy_url(item) for item in (configured or [])]
     pool = [item for item in pool if item]
     explicit = normalize_proxy_url(proxy or "")
-    if explicit and pool and explicit in pool:
-        explicit = ""
 
     candidates: list[tuple[str | None, str]] = []
     if explicit:

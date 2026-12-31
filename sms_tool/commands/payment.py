@@ -971,10 +971,10 @@ def protocol_card_payment(args: Any, context: PaymentCommandContext) -> None:
     ).strip()
     timeout = max(5, _safe_int(getattr(args, "refresh_timeout", 30) or 30, 30))
 
-    if not checkout_url or not publishable_key:
+    if not checkout_url:
         payload = {
             "ok": False,
-            "error": "--checkout-url and --stripe-publishable-key are required",
+            "error": "--checkout-url is required",
             "error_code": "missing_protocol_payment_args",
         }
         _emit_desktop_ipc(payload, args)
@@ -983,8 +983,10 @@ def protocol_card_payment(args: Any, context: PaymentCommandContext) -> None:
 
     card: dict[str, str] | None = None
     if not read_only and not payment_method_id:
+        from ..payment.card_source import resolve_card_source
+
         try:
-            card = lm.load_card_from_env_or_file(card_file)
+            card = resolve_card_source(card_file).next_card()
         except lm.ProtocolPaymentError as exc:
             payload = {"ok": False, "error": str(exc), "error_code": exc.error_code}
             _emit_desktop_ipc(payload, args)
@@ -1013,6 +1015,24 @@ def protocol_card_payment(args: Any, context: PaymentCommandContext) -> None:
     runtime_cfg = (
         None if read_only else (context.runtime_config if context.runtime_config is not None else lm._config_data())
     )
+    expected_minor: int | None = None
+    plan_amount_minor: int | None = None
+    checkout_plan = str(getattr(args, "checkout_plan", None) or "").strip()
+    if checkout_plan:
+        # Also resolved for quotes: the result shows the catalog price next to the
+        # amount actually due (e.g. "20.00 USD / 0.00 USD" for a Plus trial). Only
+        # a real payment passes it on as the guard.
+        from ..payment.pricing_config import expected_amount_minor, fetch_pricing_config
+
+        try:
+            rows = fetch_pricing_config(country, proxy=proxy, timeout=timeout)
+            plan_amount_minor = expected_amount_minor(rows, checkout_plan, country=country)
+        except lm.ProtocolPaymentError:
+            # Advisory: a missing price table must not block a checkout the
+            # operator already has in hand.
+            plan_amount_minor = None
+        if not read_only:
+            expected_minor = plan_amount_minor
     fp_kw = {"fingerprint_profile": fingerprint_profile} if fingerprint_profile else {}
     try:
         result = lm.execute_protocol_card_payment(
@@ -1030,6 +1050,8 @@ def protocol_card_payment(args: Any, context: PaymentCommandContext) -> None:
             read_only=read_only,
             quote_only=quote_only,
             runtime_config=runtime_cfg,
+            auto_3ds=bool(getattr(args, "protocol_auto_3ds", False)),
+            expected_amount_minor=expected_minor,
             **fp_kw,
         )
     except lm.ProtocolPaymentError as exc:
@@ -1042,7 +1064,179 @@ def protocol_card_payment(args: Any, context: PaymentCommandContext) -> None:
             "retryable": exc.retryable,
             "status_code": exc.status_code,
         }
+    if plan_amount_minor is not None and isinstance(result, dict):
+        # Catalog price of the selected plan, so the dialog can show
+        # "catalog / due" instead of a bare due amount.
+        result.setdefault("plan_amount_minor", plan_amount_minor)
     _emit_desktop_ipc(result, args)
     sys.stdout.write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
     if not result.get("ok"):
         raise SystemExit(3)
+
+
+# ─── Product lines beyond the subscription checkout ─────────────────────────
+
+
+def _product_line_context(args: Any, context: PaymentCommandContext) -> tuple[str, dict[str, Any]]:
+    """Access token + the credential-free route fields the three product lines share."""
+    access_token, auth_ctx = context.resolve_access_token(args)
+    ctx = auth_ctx if isinstance(auth_ctx, Mapping) else {}
+    identity = ctx.get("identity_context")
+    identity_map: Mapping[str, Any] = identity if isinstance(identity, Mapping) else {}
+    return str(access_token or ""), {
+        "account_id": str(ctx.get("account_id") or ""),
+        "cookie_header": str(ctx.get("cookie_header") or ""),
+        "device_id": str(
+            getattr(args, "device_id", None) or ctx.get("device_id") or identity_map.get("device_id") or ""
+        ),
+        "fingerprint_profile": str(ctx.get("auth_fingerprint_profile") or identity_map.get("fingerprint_key") or ""),
+        "proxy": str(getattr(args, "proxy", None) or ""),
+        "timeout": max(5, _safe_int(getattr(args, "refresh_timeout", 30) or 30, 30)),
+    }
+
+
+def _emit_product_line(result: Mapping[str, Any], args: Any) -> None:
+    _emit_desktop_ipc(result, args)
+    sys.stdout.write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    if not result.get("ok"):
+        raise SystemExit(3)
+
+
+def upgrade_plan(args: Any, context: PaymentCommandContext) -> None:
+    """Preview (default) or submit a subscription plan upgrade (proration)."""
+    from ..payment import upgrade as upgrade_proto
+    from ..payment.protocol_pay_common import ProtocolPaymentError
+
+    plan = str(getattr(args, "upgrade_plan", None) or "").strip()
+    token, ctx = _product_line_context(args, context)
+    if not plan or not token:
+        _emit_product_line(
+            {
+                "ok": False,
+                "error": "--upgrade-plan needs a plan and an access token (--at / --email / --session-file)",
+                "error_code": "missing_upgrade_args",
+            },
+            args,
+        )
+        return
+    try:
+        result = upgrade_proto.submit_upgrade(
+            plan=plan,
+            access_token=token,
+            confirm=bool(getattr(args, "upgrade_confirm", False)),
+            account_id=ctx["account_id"],
+            payment_method_id=str(getattr(args, "payment_method_id", None) or ""),
+            cookie_header=ctx["cookie_header"],
+            device_id=ctx["device_id"],
+            proxy=ctx["proxy"],
+            timeout=ctx["timeout"],
+        )
+    except ProtocolPaymentError as exc:
+        result = {"ok": False, "state": "failed", "error": str(exc), "error_code": exc.error_code}
+    _emit_product_line(result, args)
+
+
+def buy_credits(args: Any, context: PaymentCommandContext) -> None:
+    """Create a hosted checkout for Codex credits (quote only; pays nothing)."""
+    from ..payment.checkout_variants import create_credit_checkout
+    from ..payment.protocol_pay_common import ProtocolPaymentError
+
+    token, ctx = _product_line_context(args, context)
+    if not token:
+        _emit_product_line(
+            {"ok": False, "error": "--buy-credits needs an access token", "error_code": "missing_credits_args"},
+            args,
+        )
+        return
+    country = (
+        str(getattr(args, "checkout_country", None) or getattr(args, "target_country", None) or "US").strip().upper()
+    )
+    try:
+        result = create_credit_checkout(
+            quantity=_safe_int(getattr(args, "buy_credits", 500) or 500, 500),
+            access_token=token,
+            country=country,
+            account_id=ctx["account_id"],
+            cookie_header=ctx["cookie_header"],
+            device_id=ctx["device_id"],
+            fingerprint_profile=ctx["fingerprint_profile"],
+            proxy=ctx["proxy"],
+            timeout=ctx["timeout"],
+        )
+    except ProtocolPaymentError as exc:
+        result = {"ok": False, "state": "failed", "error": str(exc), "error_code": exc.error_code}
+    _emit_product_line(result, args)
+
+
+def redeem_plan(args: Any, context: PaymentCommandContext) -> None:
+    """Create the promo-free paid checkout used by the redeem flow (quote only)."""
+    from ..payment.checkout_variants import create_redeem_checkout
+    from ..payment.protocol_pay_common import ProtocolPaymentError
+
+    token, ctx = _product_line_context(args, context)
+    plan = str(getattr(args, "redeem_plan", None) or "").strip()
+    if not token or not plan:
+        _emit_product_line(
+            {
+                "ok": False,
+                "error": "--redeem-plan needs a plan and an access token",
+                "error_code": "missing_redeem_args",
+            },
+            args,
+        )
+        return
+    country = (
+        str(getattr(args, "checkout_country", None) or getattr(args, "target_country", None) or "US").strip().upper()
+    )
+    try:
+        result = create_redeem_checkout(
+            plan=plan,
+            access_token=token,
+            country=country,
+            account_id=ctx["account_id"],
+            cookie_header=ctx["cookie_header"],
+            device_id=ctx["device_id"],
+            fingerprint_profile=ctx["fingerprint_profile"],
+            proxy=ctx["proxy"],
+            timeout=ctx["timeout"],
+        )
+    except ProtocolPaymentError as exc:
+        result = {"ok": False, "state": "failed", "error": str(exc), "error_code": exc.error_code}
+    _emit_product_line(result, args)
+
+
+def create_plan_checkout_link(args: Any, context: PaymentCommandContext) -> None:
+    """Create a subscription checkout link (cs_/oaics_) for a plan; pays nothing."""
+    lm = _link_manager()
+
+    plan = str(getattr(args, "create_plan_checkout", None) or "").strip()
+    token, ctx = _product_line_context(args, context)
+    if not token or not plan:
+        _emit_product_line(
+            {
+                "ok": False,
+                "error": "--create-plan-checkout needs a plan and an access token",
+                "error_code": "missing_plan_checkout_args",
+            },
+            args,
+        )
+        return
+    country = (
+        str(getattr(args, "checkout_country", None) or getattr(args, "target_country", None) or "US").strip().upper()
+    )
+    try:
+        result = lm.create_plan_checkout(
+            plan=plan,
+            access_token=token,
+            country=country,
+            promo=bool(getattr(args, "plan_promo", False)),
+            account_id=ctx["account_id"],
+            cookie_header=ctx["cookie_header"],
+            device_id=ctx["device_id"],
+            fingerprint_profile=ctx["fingerprint_profile"],
+            proxy=ctx["proxy"],
+            timeout=ctx["timeout"],
+        )
+    except lm.ProtocolPaymentError as exc:
+        result = {"ok": False, "state": "failed", "error": str(exc), "error_code": exc.error_code}
+    _emit_product_line(result, args)

@@ -883,8 +883,11 @@ def test_project_elements_context_extracts_metadata_and_redacts_rqdata() -> None
     assert project_elements_context(None)["passive_captcha_present"] is False
 
 
-def test_hosted_prepare_and_pay_surface_elements_context_and_passive_captcha() -> None:
+def test_hosted_prepare_and_pay_surface_elements_context_and_passive_captcha(monkeypatch) -> None:
     from sms_tool.payment.protocol_pay import HOSTED_ELEMENTS_VERSION
+
+    # No solver in the unit test: the passive CAPTCHA is unsolved, so pay() must stop.
+    monkeypatch.setattr("sms_tool.payment.protocol_pay_hosted.solve_passive_captcha", lambda *_a, **_k: "")
 
     assert CUSTOM_STRIPE_API_VERSION == HOSTED_ELEMENTS_VERSION == "2026-03-25.dahlia"
 
@@ -962,7 +965,7 @@ def test_hosted_prepare_and_pay_surface_elements_context_and_passive_captcha() -
     assert confirm_body["passive_captcha_ekey"] == ["ekey_hosted_ok"]
 
 
-def test_custom_checkout_sends_oaics_protocol_fields_and_consumes_confirm_response() -> None:
+def test_custom_checkout_sends_oaics_protocol_fields_and_consumes_confirm_response(monkeypatch) -> None:
     open_us = {
         "checkout_session_id": SYNTHETIC_OAICS,
         "publishable_key": SYNTHETIC_PK,
@@ -1004,6 +1007,7 @@ def test_custom_checkout_sends_oaics_protocol_fields_and_consumes_confirm_respon
         stripe_session=blocked_stripe,
         sleep_fn=lambda _: None,
     )
+    monkeypatch.setattr("sms_tool.payment.protocol_pay_custom.solve_passive_captcha", lambda *_a, **_k: "")
     blocked_spec = {k: v for k, v in spec.items() if k != "passive_captcha_ekey"}
     blocked_ctx: dict[str, Any] = {}
     blocked_out = blocked_client.run(blocked_ctx, blocked_spec, card=SYNTHETIC_CARD, billing=billing_address_for("US"))
@@ -1839,3 +1843,371 @@ def test_custom_checkout_rejects_server_requote_that_changed_the_payable_amount(
     assert res["ok"] is False
     assert res["state"] == "pending"
     assert "taxes changed payable amount" in res["message"]
+
+
+# ─── 3DS fingerprint (requires_action continuation) ───────────────────────────
+
+
+def test_custom_checkout_auto_3ds_submits_fingerprint_and_reclassifies() -> None:
+    from sms_tool.payment.checkout_contract import STRIPE_3DS2_AUTHENTICATE
+    from sms_tool.payment.protocol_pay_custom import CustomCheckoutProtocolClient, three_ds_source
+
+    intent = {
+        "id": "pi_3ds_1",
+        "status": "requires_action",
+        "next_action": {"type": "use_stripe_sdk", "use_stripe_sdk": {"three_ds_2_source": "src_abc"}},
+    }
+    assert three_ds_source(intent) == "src_abc"
+    assert three_ds_source({"id": "pi_x", "next_action": {}}) == ""
+
+    def _client(auto_3ds: bool, stripe_http: Any) -> Any:
+        return CustomCheckoutProtocolClient(
+            access_token="at_test",
+            checkout_get_fn=lambda *_a: _FakeResp(200, {}),
+            checkout_post_fn=lambda *_a: _FakeResp(200, {}),
+            stripe_session=stripe_http,
+            sleep_fn=lambda _: None,
+            auto_3ds=auto_3ds,
+        )
+
+    context = {
+        "publishable_key": SYNTHETIC_PK,
+        "intent_id": "pi_3ds_1",
+        "intent_secret": "pi_3ds_1_secret",
+        "currency": "USD",
+        "amount_minor": 2000,
+    }
+
+    # Opt-in: fingerprint submitted, intent re-read and re-classified (succeeded -> pending).
+    stripe_http = MagicMock()
+    stripe_http.headers = {"User-Agent": "UA/1"}
+    stripe_http.post.return_value = _FakeResp(200, {"ok": True})
+    stripe_http.get.return_value = _FakeResp(
+        200, {"id": "pi_3ds_1", "status": "succeeded", "amount": 2000, "currency": "usd"}
+    )
+    out = _client(True, stripe_http)._classify_intent(dict(context), intent, "requires_action")
+    assert out["state"] == "pending"
+    posted = stripe_http.post.call_args
+    assert posted.args[0] == STRIPE_3DS2_AUTHENTICATE
+    assert "source=src_abc" in posted.kwargs["data"]
+    assert "3ds2" in posted.args[0]
+
+    # Default off: stops at challenge_required and never posts the fingerprint.
+    stripe_http_off = MagicMock()
+    stripe_http_off.headers = {}
+    out_off = _client(False, stripe_http_off)._classify_intent(dict(context), intent, "requires_action")
+    assert out_off["state"] == "challenge_required"
+    stripe_http_off.post.assert_not_called()
+
+
+# ─── confirm-body parity fields (additional elements + attempt id) ───────────
+
+
+def test_custom_checkout_sends_additional_elements_and_a_fresh_attempt_id() -> None:
+    from urllib.parse import parse_qs
+
+    from sms_tool.payment.protocol_pay_custom import CustomCheckoutProtocolClient
+
+    stripe_http = MagicMock()
+    stripe_http.headers = {}
+    stripe_http.post.return_value = _FakeResp(200, {"id": "ctoken_parity_1"})
+    posted_bodies: list[dict[str, Any]] = []
+
+    def post(url, body, *_a, **_k):
+        posted_bodies.append(body)
+        return _FakeResp(
+            200,
+            {
+                "payment_intent": {"id": "pi_parity_1", "client_secret": "pi_parity_1_secret"},
+                "confirm_return_url": "https://chatgpt.com/checkout/verify",
+            },
+        )
+
+    client = CustomCheckoutProtocolClient(
+        access_token="at_test",
+        checkout_get_fn=lambda *_a: _FakeResp(200, {}),
+        checkout_post_fn=post,
+        stripe_session=stripe_http,
+        sleep_fn=lambda _: None,
+    )
+    context = {
+        "checkout_url": f"https://chatgpt.com/checkout/openai_llc/{SYNTHETIC_OAICS}",
+        "checkout_id": SYNTHETIC_OAICS,
+        "publishable_key": SYNTHETIC_PK,
+        "confirmation_token": "ctoken_parity_1",
+        "currency": "USD",
+        "country": "US",
+        "amount_minor": 2000,
+    }
+    client._create_confirmation_token(context, SYNTHETIC_CARD, billing_address_for("US"))
+    form = parse_qs(stripe_http.post.call_args.kwargs["data"])
+    elements = [
+        form[f"client_attribution_metadata[merchant_integration_additional_elements][{i}]"][0] for i in range(3)
+    ]
+    assert elements == ["expressCheckout", "payment", "address"]
+    assert form["payment_method_data[client_attribution_metadata][merchant_integration_additional_elements][0]"] == [
+        "expressCheckout"
+    ]
+
+    client._app_confirm(context)
+    first = posted_bodies[0]
+    assert first["checkout_attempt_id"]
+    assert first["save_payment_method_for_reuse"] is True
+    client._app_confirm(dict(context, confirmation_token="ctoken_parity_2"))
+    assert posted_bodies[1]["checkout_attempt_id"] != first["checkout_attempt_id"]
+
+
+def test_elements_projection_exposes_rqdata_only_when_asked() -> None:
+    payload = {
+        "session_id": "elements_rq_01",
+        "config_id": "cfg_rq",
+        "passive_captcha": {"site_key": "hcap_site_rq", "rqdata": "rq_secret_value"},
+    }
+    default = project_elements_context(payload)
+    assert "passive_captcha_rqdata" not in default
+    assert default["passive_captcha_rqdata_present"] is True
+
+    asked = project_elements_context(payload, include_rqdata=True)
+    assert asked["passive_captcha_rqdata"] == "rq_secret_value"
+    assert asked["passive_captcha_site_key"] == "hcap_site_rq"
+
+
+def test_solve_passive_captcha_is_env_gated_and_fails_closed(monkeypatch) -> None:
+    from sms_tool.payment import protocol_pay_common as common
+
+    monkeypatch.setenv("PROTOCOL_PASSIVE_CAPTCHA", "0")
+    assert common.solve_passive_captcha("site_key_1") == ""
+
+    monkeypatch.setenv("PROTOCOL_PASSIVE_CAPTCHA", "1")
+    assert common.solve_passive_captcha("") == ""
+
+    calls: list[dict[str, Any]] = []
+
+    def fake_solver(**kwargs: Any) -> tuple[str, str]:
+        calls.append(kwargs)
+        return "P1_solved_token", "ekey_1"
+
+    import sms_tool.browser.captcha_solver as solver_mod
+
+    monkeypatch.setattr(solver_mod, "_solve_hcaptcha", fake_solver)
+    assert common.solve_passive_captcha("site_key_1", "rq_1", proxy="http://p:1", locale="ja") == "P1_solved_token"
+    assert calls and calls[0]["site_key"] == "site_key_1" and calls[0]["rqdata"] == "rq_1"
+
+    def boom(**_kwargs: Any) -> tuple[str, str]:
+        raise solver_mod.CaptchaError("nope")
+
+    monkeypatch.setattr(solver_mod, "_solve_hcaptcha", boom)
+    assert common.solve_passive_captcha("site_key_1") == ""
+
+
+def test_custom_checkout_solves_passive_captcha_and_sends_radar_token(monkeypatch) -> None:
+    open_us = {
+        "checkout_session_id": SYNTHETIC_OAICS,
+        "publishable_key": SYNTHETIC_PK,
+        "status": "open",
+        "payment_status": "unpaid",
+        "currency": "usd",
+        "checkout_state": {"currency": "usd", "total": {"total": {"minorUnitsAmount": 2000}}},
+    }
+    spec = {
+        "checkout_url": f"https://chatgpt.com/checkout/openai_llc/{SYNTHETIC_OAICS}",
+        "checkout_id": SYNTHETIC_OAICS,
+        "publishable_key": SYNTHETIC_PK,
+        "currency": "USD",
+        "country": "US",
+        "amount_minor": 2000,
+    }
+    seen: dict[str, Any] = {}
+
+    def fake_solve(site_key: str, rqdata: str = "", **kwargs: Any) -> str:
+        seen.update({"site_key": site_key, "rqdata": rqdata, **kwargs})
+        return "P1_custom_token"
+
+    monkeypatch.setattr("sms_tool.payment.protocol_pay_custom.solve_passive_captcha", fake_solve)
+
+    stripe_http = MagicMock()
+    stripe_http.headers = {}
+    stripe_http.get.side_effect = [
+        _FakeResp(
+            200,
+            {
+                "session_id": "elements_custom_solved",
+                "config_id": "cfg_custom_solved",
+                "passive_captcha": {"site_key": "hcap_custom_solved", "rqdata": "rq_custom_secret"},
+            },
+        ),
+        _FakeResp(200, {"id": "pi_custom_2", "status": "requires_confirmation", "amount": 2000, "currency": "usd"}),
+    ]
+    stripe_http.post.side_effect = [
+        _FakeResp(200, {"id": "ctoken_custom_2", "payment_method_preview": {"id": "pm_custom_2"}}),
+        _FakeResp(
+            200,
+            {"id": "pi_custom_2", "status": "requires_action", "next_action": {"type": "use_stripe_sdk"}},
+        ),
+    ]
+    get_seq = [_FakeResp(200, open_us), _FakeResp(200, open_us)]
+    post_seq = [
+        _FakeResp(200, {"checkout_session": open_us}),
+        _FakeResp(200, {"ok": True}),
+        _FakeResp(200, {"payment_intent": {"id": "pi_custom_2", "client_secret": "pi_custom_2_secret_xyz"}}),
+    ]
+    client = CustomCheckoutProtocolClient(
+        access_token="at_test",
+        checkout_get_fn=lambda *_a: get_seq.pop(0),
+        checkout_post_fn=lambda *_a: post_seq.pop(0),
+        stripe_session=stripe_http,
+        sleep_fn=lambda _: None,
+        max_poll_tries=2,
+    )
+    out = client.run({}, spec, card=SYNTHETIC_CARD, billing=billing_address_for("US"))
+
+    # The passive CAPTCHA no longer stops setup: the flow reaches /confirm (3DS challenge here).
+    assert out["state"] == "challenge_required", json.dumps(out, ensure_ascii=False)
+    assert out.get("code") != "passive_captcha_required"
+    assert seen["site_key"] == "hcap_custom_solved" and seen["rqdata"] == "rq_custom_secret"
+    ctoken_data = stripe_http.post.call_args_list[0].kwargs["data"]
+    ctoken_body = parse_qs(ctoken_data) if isinstance(ctoken_data, str) else ctoken_data
+    token_value = ctoken_body["payment_method_data[radar_options][hcaptcha_token]"]
+    assert token_value in ("P1_custom_token", ["P1_custom_token"])
+    assert "rq_custom_secret" not in json.dumps(out)
+
+
+def test_hosted_tokenize_sends_solved_radar_token(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "sms_tool.payment.protocol_pay_hosted.solve_passive_captcha", lambda *_a, **_k: "P1_hosted_token"
+    )
+    session = MagicMock()
+    session.headers = {}
+    session.get.side_effect = [
+        _FakeResp(
+            200,
+            {
+                "session_id": "elements_hosted_solved",
+                "config_id": "cfg_hosted_solved",
+                "passive_captcha": {"site_key": "hcap_hosted_solved", "rqdata": "rq_hosted_secret"},
+            },
+        ),
+        _FakeResp(200, text=""),
+    ]
+    session.post.side_effect = [
+        _FakeResp(200, {"eid": "eid_1", "currency": "usd", "total_summary": {"due": 2500}}),
+        _FakeResp(200, {"total_summary": {"due": 2500}}),
+        _FakeResp(200, {"id": "pm_hosted_solved"}),
+        _FakeResp(200, {"status": "succeeded", "completed": True, "payment_status": "paid"}),
+    ]
+    client = HostedCheckoutProtocolClient(session=session, sleep_fn=lambda _: None)
+    res = client.pay(
+        f"https://pay.openai.com/c/pay/{SYNTHETIC_CS}",
+        publishable_key=SYNTHETIC_PK,
+        card=SYNTHETIC_CARD,
+        country="US",
+    )
+
+    assert res["ok"] is True and res["state"] == "paid"
+    tokenize_data = session.post.call_args_list[2].kwargs["data"]
+    tokenize_body = parse_qs(tokenize_data) if isinstance(tokenize_data, str) else tokenize_data
+    assert tokenize_body["radar_options[hcaptcha_token]"] in ("P1_hosted_token", ["P1_hosted_token"])
+    assert "rq_hosted_secret" not in json.dumps(res)
+
+
+def test_expected_amount_guard_allows_a_zero_due_trial() -> None:
+    """A Plus trial quotes 0 due against a 20 USD catalog price: not a mismatch."""
+    from sms_tool.payment.protocol_pay_custom import CustomCheckoutProtocolClient
+
+    CustomCheckoutProtocolClient._check_expected_amount({"expected_amount_minor": 2000}, 0)
+    with pytest.raises(ProtocolPaymentError) as exc:
+        CustomCheckoutProtocolClient._check_expected_amount({"expected_amount_minor": 2000}, 1500)
+    assert exc.value.error_code == "checkout_amount_mismatch"
+
+
+def test_custom_checkout_retries_a_transient_preconfirm_proxy_error() -> None:
+    """A blipped exit must not reject the run before any side effect (measured 2026-12-31)."""
+    open_us = {
+        "checkout_session_id": SYNTHETIC_OAICS,
+        "publishable_key": SYNTHETIC_PK,
+        "status": "open",
+        "payment_status": "unpaid",
+        "currency": "usd",
+        "checkout_state": {"currency": "usd", "total": {"total": {"minorUnitsAmount": 2000}}},
+    }
+    spec = {
+        "checkout_url": f"https://chatgpt.com/checkout/openai_llc/{SYNTHETIC_OAICS}",
+        "checkout_id": SYNTHETIC_OAICS,
+        "publishable_key": SYNTHETIC_PK,
+        "currency": "USD",
+        "country": "US",
+        "amount_minor": 2000,
+    }
+    calls: list[int] = []
+
+    def flaky_get(*_args: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("ProxyError: tunnel failed")
+        return _FakeResp(200, open_us)
+
+    client = CustomCheckoutProtocolClient(
+        access_token="at_test",
+        checkout_get_fn=flaky_get,
+        checkout_post_fn=lambda *_a: _FakeResp(200, {"checkout_session": open_us}),
+        stripe_session=MagicMock(headers={}),
+        sleep_fn=lambda _: None,
+    )
+    out = client.run({}, spec, read_only=True)
+
+    assert out["ok"] is True and out["state"] == "read_only"
+    assert len(calls) == 2  # first attempt failed, retry succeeded
+
+
+def test_custom_checkout_preconfirm_failure_names_the_exit() -> None:
+    spec = {
+        "checkout_url": f"https://chatgpt.com/checkout/openai_llc/{SYNTHETIC_OAICS}",
+        "checkout_id": SYNTHETIC_OAICS,
+        "publishable_key": SYNTHETIC_PK,
+        "currency": "USD",
+        "country": "US",
+        "amount_minor": 2000,
+    }
+
+    def always_proxy_error(*_args: Any) -> Any:
+        raise OSError("ProxyError: tunnel failed")
+
+    client = CustomCheckoutProtocolClient(
+        access_token="at_test",
+        proxy="http://user:secret@proxy302.example:2222",
+        checkout_get_fn=always_proxy_error,
+        checkout_post_fn=lambda *_a: _FakeResp(200, {}),
+        stripe_session=MagicMock(headers={}),
+        sleep_fn=lambda _: None,
+    )
+    out = client.run({}, spec, read_only=True)
+
+    assert out["ok"] is False and out["state"] == "request_rejected"
+    assert "pre-confirm failure (OSError) via proxy302.example:2222" in out["message"]
+    assert "secret" not in out["message"]
+
+
+def test_solve_passive_captcha_tries_the_pool_then_direct(monkeypatch) -> None:
+    """Pool exit first, direct solve as the fallback; DIRECT=1 forces direct only."""
+    from sms_tool.payment import protocol_pay_common as common
+    import sms_tool.browser.captcha_solver as solver_mod
+
+    seen: list[str] = []
+
+    def pool_fails(**kwargs: Any) -> tuple[str, str]:
+        seen.append(str(kwargs.get("proxy") or ""))
+        if kwargs.get("proxy"):
+            raise solver_mod.CaptchaError("pool timeout")
+        return "P1_direct_fallback", ""
+
+    monkeypatch.setenv("PROTOCOL_CAPTCHA_DIRECT", "0")
+    monkeypatch.setattr(solver_mod, "_solve_hcaptcha", pool_fails)
+    token = common.solve_passive_captcha("site_key_1", "rq", proxy="http://u:p@exit.example:2222")
+
+    assert token == "P1_direct_fallback"
+    assert seen == ["http://u:p@exit.example:2222", ""]
+
+    seen.clear()
+    monkeypatch.setenv("PROTOCOL_CAPTCHA_DIRECT", "1")
+    common.solve_passive_captcha("site_key_1", "rq", proxy="http://u:p@exit.example:2222")
+    assert seen == [""]

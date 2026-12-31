@@ -22,7 +22,7 @@ namespace SmsWorkbench.Views
             ["paymentqualification"] = CheckPaymentQualification,
             ["paylink"] = OpenPayPalLink,
             ["batchpay"] = BatchProtocolPayment,
-            ["protocolcardpay"] = OpenProtocolCardPayment,
+            ["protocoldirect"] = OpenProtocolCardPayment,
             ["importmail"] = ImportChataiMailbox,
             ["inbox"] = ViewInbox,
             ["changeemail"] = ChangeEmail,

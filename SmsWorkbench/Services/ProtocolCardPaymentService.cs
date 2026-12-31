@@ -18,6 +18,10 @@ namespace SmsWorkbench.Services
             ProtocolCardPaymentRequest request,
             CancellationToken cancellationToken);
 
+        Task<ProtocolCardPaymentResult> CreateCheckoutLinkAsync(
+            ProtocolCardCheckoutLinkRequest request,
+            CancellationToken cancellationToken);
+
         string ResolveDefaultProxy();
     }
 
@@ -72,7 +76,9 @@ namespace SmsWorkbench.Services
                 proxy: normalizedProxy,
                 email: request.Email,
                 sessionFile: request.SessionFile,
-                timeoutSeconds: request.TimeoutSeconds);
+                timeoutSeconds: request.TimeoutSeconds,
+                checkoutPlan: request.CheckoutPlan,
+                auto3ds: request.Auto3ds);
 
             BackendCommandResult result = await _backendTasks.RunAsync(
                 BackendCommand.Create(
@@ -91,8 +97,7 @@ namespace SmsWorkbench.Services
             throw new InvalidOperationException(Loc.T("后端未返回协议卡付结果。"));
         }
 
-        private static string? BuildCardJson(ProtocolCardPaymentRequest request)
-        {
+        private static string? BuildCardJson(ProtocolCardPaymentRequest request)        {
             if (request.QuoteOnly || request.ReadOnly || !string.IsNullOrWhiteSpace(request.PaymentMethodId))
                 return null;
 
@@ -122,6 +127,38 @@ namespace SmsWorkbench.Services
                     builder.Append(ch);
             }
             return builder.ToString();
+        }
+
+        public async Task<ProtocolCardPaymentResult> CreateCheckoutLinkAsync(
+            ProtocolCardCheckoutLinkRequest request,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+
+            BackendCommandPlan plan = BackendCommandPlanner.CreateProtocolCardCheckoutLink(
+                plan: request.Plan,
+                promo: request.Promo,
+                billingCountry: request.BillingCountry,
+                proxy: ProxyInputNormalizer.Normalize(request.Proxy),
+                email: request.Email,
+                sessionFile: request.SessionFile,
+                timeoutSeconds: request.TimeoutSeconds);
+
+            BackendCommandResult result = await _backendTasks.RunAsync(
+                BackendCommand.Create(
+                    plan.TaskName,
+                    plan.Arguments,
+                    plan.TimeoutMilliseconds ?? 120_000,
+                    plan.Environment),
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (result.TimedOut)
+                throw new TimeoutException(Loc.T("协议卡付命令超时。"));
+            if (result.Payload.HasValue)
+                return ProtocolCardPaymentResult.Parse(result.Payload.Value, quoteOnly: true);
+            if (!string.IsNullOrWhiteSpace(result.StandardError))
+                throw new InvalidOperationException(SensitiveDataSanitizer.Redact(result.StandardError));
+            throw new InvalidOperationException(Loc.T("后端未返回协议卡付结果。"));
         }
     }
 }

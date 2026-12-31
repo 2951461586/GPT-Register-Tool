@@ -31,7 +31,10 @@ export remain separate workflows.
 | `registration/result.py` | Shared result assembly | Success decisions |
 | `store/` | Persistence and domain facts | Provider side effects |
 | `accounts/account_recovery.py`, `codex/oauth.py` | Existing-account recovery and OAuth | Automatic new signup |
-| `payment_*`, `pay_link/`, `paypal/`, `upi_link/` | Payment planning and explicit execution | Mailbox purchasing or account signup |
+| `payment/protocol_pay*.py`, `payment/protocol_codec/` | The offline Stripe/ChatGPT Checkout codec (`card`, `checkout`, `elements`, `js_codec`, `money`, `billing`, accelerated by `rust/sms-payment-rs/`) and the two non-CAPTCHA card-payment clients (`HostedCheckoutProtocolClient` for `cs_...`, `CustomCheckoutProtocolClient` for `oaics_...`) behind `execute_protocol_card_payment` | Link extraction (`pay_link`), capability/qualification probing, or batch orchestration |
+| `payment/catalog.py`, `flow.py`, `checkout_contract.py`, `wire.py`, `routing.py` | The payment method vocabulary (`PAYMENT_METHODS`, stage order, flow profiles), the Checkout/Stripe contract constants, the cross-lane wire kernel (session factory, country→currency, provider-stage order, shared failure vocabulary) and `PaymentRoutePlanner` — the one owner of per-stage proxy pools, expected countries and exit leases | Per-method extractors, browser automation, or persistence |
+| `payment/capability*.py`, `qualification.py`, `qualification_batch.py`, `qualification_states.py` | The side-effect-limited capability probe (offered methods, no creation/confirmation), the read-only 支付资格 probe and its batch orchestration + state vocabulary | Executing a payment or creating a payment method |
+| `payment/batch.py`, `batch_report.py`, `executor.py`, `link_manager.py`, `pp_link_helpers.py`, `upi_*.py`, `egress.py`, `egress_state.py` | Resumable payment batches and their terminal report contract, the link-manager/execution adapters, UPI per-account billing/fingerprint/identity and per-exit lease + risk-block state, the strong egress-country gate and the one read/prune seam (`egress_state.py`) over the payment egress state stores | Registration, mailbox purchasing, or the catalog/route-planning vocabulary |
 | `pay_link/` | The **registry** (`registry.py`) and shared extraction state machine (`core.py`, `extract_server.py`). Every catalog method routes through the registry: `extract_server` (or a seashore-enabled provider) for the regional/PayPal methods, `native_upi` for `upi` (in-process `sms_tool.upi_link`, restored 2026-12-23) and `team_trial_direct` for `team_trial`. | Per-method in-repo source extractors outside the registry, or bypassing `payment_catalog` |
 | `upi_link/` | In-process UPI protocol QR-link extraction (Checkout / Stripe / Sentinel / approve). Sentinel minting uses `sms_tool.sentinel`, not a vendored Node bridge. | Catalog dispatch (`pay_link`) or PayPal browser automation |
 
@@ -74,7 +77,7 @@ pool moves persistence off its event loop.
 
 ### Known function-level lazy cycles
 
-Three module pairs import each other **inside function bodies** (and four
+Four module pairs import each other **inside function bodies** (and four
 intra-/cross-package workflow loops are closed only through delayed `provider` /
 `deferred` seams). They are not import-time cycles, but they are real coupling.
 They are listed here so a future reader neither re-discovers them as a surprise
@@ -113,6 +116,7 @@ Recompute the exact form before adding a row here.
 | `payment/checkout_contract` ↔ `payment/catalog` | `checkout_contract` reads `catalog.PAYMENT_METHODS`; `catalog.validate_catalog_consistency()` reads `checkout_contract.PAYMENT_METHOD_PROFILES` | The catalog is the method vocabulary; the profile comparison is an on-demand assertion. Lifting it would make the catalog import the contract it validates. |
 | `payment/catalog` ↔ `payment/flow` | `flow` reads `catalog.PAYMENT_METHODS`; `catalog.validate_catalog_consistency()` reads `flow.FLOW_PROFILES` | Same reason as above, for the flow vocabulary. |
 | `transport/auth_headers` ↔ `transport/http_backend` | `auth_headers` filters impersonation profiles through `http_backend`; `http_backend` reads profile tables and current impersonation from `auth_headers` | Both sides stay function-local so `auth_headers` remains transport-agnostic on lightweight CLI paths and neither module closes the cycle at import time. |
+| `registration_drivers/browser_flow/orchestrator` ↔ `post_totp_session` / `result_assembly` | The two split-out modules call back through `_orch()` (a function-local `from . import orchestrator`) for every orchestrator-level helper | The 2026-12-31 split moved the relogin/token-refresh and finalize bodies out of the 2145-line entry module but kept its patch surface: routing the calls through the orchestrator module object is what lets `patch.object(orchestrator, "_goto_with_retry")` still intercept them. Lifting `_orch()` to module scope would close the cycle at import time. |
 
 *Retired cycles (now one-way `deferred` / `provider` edges):* `payment/routing` ↔ `paypal/proxy` was broken when `paypal/proxy` switched to Layer-5 leaf `kernel/payment_contract` and stage-proxy health moved to `proxy/stage_health` (the interim `payment/method_config.py` re-export shell was retired); the five-module cycle through `proxy/routing` → `accounts/account_identity` was broken when `fingerprint_pool` moved to `proxy/entry`; and `registration/sentinel_tokens` ↔ `sentinel/client` became one-way (`provider`) when `sentinel/client` retired its legacy `_extract_sentinel` fallback in favor of native Rust FFI.
 
@@ -210,13 +214,13 @@ above.
 <!-- ratchet-numbers:begin architecture -->
 | Measure | Value |
 | --- | --- |
-| Module-level cross-directory edges | 681 |
+| Module-level cross-directory edges | 696 |
 | Directory pairs | 135 |
 | Mutual pairs / minority-direction edges | 4 / 7 |
-| Delayed cross-directory edges | 350 |
-| Delayed imports in the package | 500 (baseline 500) |
+| Delayed cross-directory edges | 363 |
+| Delayed imports in the package | 518 (baseline 518) |
 | Functions at or above 150 lines | 0 (frozen, `scripts/function_length_ratchet.py`) |
-| Claimed tracked `sms_tool` modules | 376 of 376 (0 unclaimed, 38 directory-map groups) |
+| Claimed tracked `sms_tool` modules | 387 of 387 (0 unclaimed, 38 directory-map groups) |
 <!-- ratchet-numbers:end architecture -->
 
 `tests/config/test_pilens_scope_config.py` pins the scope and the formatting

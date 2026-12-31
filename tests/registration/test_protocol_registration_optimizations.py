@@ -897,7 +897,7 @@ def test_bootstrap_closes_before_sentinel_so_total_does_not_double_count():
     import time as _time
     from sms_tool.registration import bootstrap_stages, orchestrator as reg_orch
     from sms_tool.registration.handlers import RegistrationEmailWorkflow
-    from sms_tool.registration.state import RegistrationStateMachine
+    from sms_tool.registration.state import PROTOCOL_PIPELINE, RegistrationStateMachine
 
     proxy = "http://user-region-us-sess-111111-sessTime-10:pw@gate-us.example:8668"
     ops = replace(
@@ -930,7 +930,13 @@ def test_bootstrap_closes_before_sentinel_so_total_does_not_double_count():
         patch.object(bootstrap_stages.registration_checkpoint, "load_resumable_checkpoint", return_value=None),
         patch.object(wf, "_persist_checkpoint", lambda *_a: None),
     ):
+        # The two stages moved from bootstrap into PROTOCOL_PIPELINE (2026-12-31),
+        # so the timing contract is now asserted over bootstrap + the pipeline's
+        # first two declared steps.
         bootstrap_stages.run_bootstrap(wf)
+        for step in PROTOCOL_PIPELINE[:2]:
+            assert step.state is not None
+            wf._run_stage(step.state, step.label, getattr(wf, step.method))
 
     timings = dict(wf.r._tl())
     assert set(timings.keys()) == {

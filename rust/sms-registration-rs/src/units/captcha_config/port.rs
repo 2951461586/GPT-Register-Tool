@@ -85,7 +85,10 @@ pub fn extract_captcha_config(html: String) -> Result<serde_json::Value, String>
 pub fn _playwright_proxy(
     proxy_url: serde_json::Value,
 ) -> Result<Option<serde_json::Value>, String> {
-    sms_py_common::proxy::playwright_proxy_urlparse(&proxy_url, Some("127.0.0.1,localhost"), false)
+    // ``unquote_creds = true``: the browser must present the real password. A
+    // percent-encoded ``#``/``&`` (``4%26E%23O8``) was sent literally, the proxy
+    // rejected the CONNECT, and the hCaptcha frame never loaded (2026-12-31).
+    sms_py_common::proxy::playwright_proxy_urlparse(&proxy_url, Some("127.0.0.1,localhost"), true)
 }
 
 fn push_py_json_str(out: &mut String, s: &str, ensure_ascii: bool) {

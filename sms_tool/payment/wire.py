@@ -26,7 +26,12 @@ r"""中性支付内核 —— Checkout 原语、会话工厂与共享失败词�
 """
 
 from __future__ import annotations
+
+import logging
+
 from ..transport import endpoints
+
+_LOGGER = logging.getLogger(__name__)
 
 import hashlib
 import json
@@ -470,14 +475,23 @@ def _checkout_sentinel_headers(cookie_header, extra_headers, proxy):
     try:
         from ..sentinel import checkout_sentinel_headers
 
-        return checkout_sentinel_headers(
+        headers = checkout_sentinel_headers(
             device_id=device_id,
             proxy=proxy or "",
             cookie_header=str(cookie_header or ""),
             timeout_seconds=CHATGPT_TIMEOUT,
         )
-    except Exception:
+    except Exception as exc:  # broad-except: compat -- advisory header pair, never fatal
+        _LOGGER.warning(
+            "checkout sentinel unavailable (%s); checkout create will run without the sentinel pair",
+            type(exc).__name__,
+        )
         return {}
+    if not headers:
+        # Empty is the documented "runner missing" answer; log it so a 400
+        # unusual-activity on create has a visible cause instead of a silent gap.
+        _LOGGER.warning("checkout sentinel minted no headers; checkout create will run without them")
+    return headers
 
 
 _ATTESTATION_ENV_KEYS = (

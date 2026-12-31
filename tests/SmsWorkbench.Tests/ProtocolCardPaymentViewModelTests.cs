@@ -13,6 +13,56 @@ namespace SmsWorkbench.Tests
     public sealed class ProtocolCardPaymentViewModelTests
     {
         [Fact]
+        public void Parse_DisplayText_TranslatesFieldsInsteadOfShowingRawJson()
+        {
+            using var doc = JsonDocument.Parse("""
+                {
+                  "ok": true,
+                  "state": "paid",
+                  "mode": "hosted_checkout",
+                  "session_id": "cs_test_1",
+                  "amount_minor": 2000,
+                  "currency": "USD",
+                  "intent_status": "succeeded",
+                  "charge_id": "ch_1"
+                }
+                """);
+            ProtocolCardPaymentResult result = ProtocolCardPaymentResult.Parse(doc.RootElement, quoteOnly: false);
+
+            Assert.Contains("支付成功", result.DisplayText, StringComparison.Ordinal);
+            Assert.Contains("Stripe Hosted 结账 (cs_)", result.DisplayText, StringComparison.Ordinal);
+            Assert.Contains("20.00 USD", result.DisplayText, StringComparison.Ordinal);
+            Assert.Contains("已成功", result.DisplayText, StringComparison.Ordinal);
+            Assert.DoesNotContain("{", result.DisplayText, StringComparison.Ordinal);
+            Assert.DoesNotContain("intent_status", result.DisplayText, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void Parse_QuoteWithPlanAmount_ShowsCatalogPriceNextToDue()
+        {
+            using var doc = JsonDocument.Parse("""
+                {
+                  "ok": true,
+                  "session_id": "cs_trial_1",
+                  "amount_minor": 0,
+                  "plan_amount_minor": 2000,
+                  "currency": "usd"
+                }
+                """);
+            ProtocolCardPaymentResult result = ProtocolCardPaymentResult.Parse(doc.RootElement, quoteOnly: true);
+
+            Assert.Equal("20.00 USD / 0.00 USD", result.AmountLine);
+            Assert.Contains("金额: 20.00 USD / 0.00 USD", result.DisplayText, StringComparison.Ordinal);
+
+            using var plain = JsonDocument.Parse("""
+                {"ok": true, "session_id": "cs_1", "amount_minor": 2000, "currency": "usd"}
+                """);
+            ProtocolCardPaymentResult noPlan =
+                ProtocolCardPaymentResult.Parse(plain.RootElement, quoteOnly: true);
+            Assert.Equal("20.00 USD", noPlan.AmountLine);
+        }
+
+        [Fact]
         public void Parse_FormatsZeroDecimalAndTwoDecimalCurrencies()
         {
             using var jpyDoc = JsonDocument.Parse("""
@@ -102,7 +152,47 @@ namespace SmsWorkbench.Tests
             Assert.True(vm.HasResult);
             Assert.Equal("0.00 USD", vm.AmountSummary);
             Assert.Equal("success", vm.ResultBadgeSeverity);
-            Assert.True(vm.HasResultJson);
+            Assert.True(vm.HasResultText);
+        }
+
+        [Fact]
+        public async Task PayCommand_PassiveCaptchaStopExplainsItIsNot3ds()
+        {
+            var stub = new StubProtocolCardPaymentService(req =>
+            {
+                using var doc = JsonDocument.Parse("""
+                    {
+                      "ok": false,
+                      "status": "challenge_required",
+                      "state": "challenge_required",
+                      "mode": "custom_checkout",
+                      "session_id": "oaics_test",
+                      "checkout_url": "https://chatgpt.com/checkout/openai_llc/oaics_test",
+                      "code": "passive_captcha_required",
+                      "manual_action_required": true,
+                      "message": "Stripe elements session requires passive CAPTCHA verification"
+                    }
+                    """);
+                return ProtocolCardPaymentResult.Parse(doc.RootElement, quoteOnly: req.QuoteOnly, req.CheckoutUrl);
+            });
+
+            var vm = new ProtocolCardPaymentViewModel(
+                stub,
+                initialCheckoutUrl: "https://chatgpt.com/checkout/openai_llc/oaics_test")
+            {
+                PublishableKey = "pk_test_123456",
+                CardNumber = "4242 4242 4242 4242",
+                CardExpMonth = "12",
+                CardExpYear = "2029",
+                CardCvc = "123",
+                Auto3ds = true,
+            };
+
+            await vm.PayCommand.ExecuteAsync(null);
+
+            Assert.True(vm.ManualActionRequired);
+            Assert.Contains("passive CAPTCHA", vm.ChallengeHint, StringComparison.Ordinal);
+            Assert.Contains("passive_captcha_required", vm.ResultText, StringComparison.Ordinal);
         }
 
         [Fact]
@@ -163,10 +253,11 @@ namespace SmsWorkbench.Tests
             vm.OpenCheckoutUrlCommand.Execute(null);
             Assert.Equal("https://checkout.example.test/c/pay/cs_test_3ds", openedUrl);
 
-            Assert.True(vm.CopyResultJsonCommand.CanExecute(null));
-            vm.CopyResultJsonCommand.Execute(null);
+            Assert.True(vm.CopyResultCommand.CanExecute(null));
+            vm.CopyResultCommand.Execute(null);
             Assert.NotNull(copiedJson);
-            Assert.Contains("challenge_required", copiedJson, StringComparison.Ordinal);
+            Assert.Contains("需要人工验证", copiedJson, StringComparison.Ordinal);
+            Assert.DoesNotContain("challenge_required", copiedJson, StringComparison.Ordinal);
         }
 
         [Fact]
@@ -306,6 +397,18 @@ namespace SmsWorkbench.Tests
                 Requests.Add(request);
                 return Task.FromResult(_handler(request));
             }
+
+            public Task<ProtocolCardPaymentResult> CreateCheckoutLinkAsync(
+                ProtocolCardCheckoutLinkRequest request,
+                CancellationToken cancellationToken)
+            {
+                CheckoutRequests.Add(request);
+                return Task.FromResult(ProtocolCardPaymentResult.Parse(
+                    System.Text.Json.JsonDocument.Parse("{\"ok\":false,\"error\":\"not stubbed\"}").RootElement,
+                    quoteOnly: true));
+            }
+
+            public List<ProtocolCardCheckoutLinkRequest> CheckoutRequests { get; } = new();
         }
 
         private sealed class RecordingBackendTaskCoordinator : IBackendTaskCoordinator

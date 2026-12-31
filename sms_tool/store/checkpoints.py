@@ -4,9 +4,25 @@ import json
 import time
 
 from ..config import ConfigInput
+from ..kernel import secret_envelope
 
 from .connection import _connect, init_database
 from .normalize import _normalize_account_email
+
+
+def _decode_checkpoint_payload(raw: object) -> dict:
+    """Both shapes: a ``sealed:v1:`` envelope or the legacy plain JSON."""
+    text = str(raw or "")
+    if secret_envelope.is_sealed(text):
+        try:
+            return secret_envelope.open_sealed(text)
+        except secret_envelope.SecretEnvelopeError:
+            return {}
+    try:
+        parsed = json.loads(text or "{}")
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def save_registration_checkpoint(email, state, payload, *, runtime_config: ConfigInput = None):
@@ -19,6 +35,12 @@ def save_registration_checkpoint(email, state, payload, *, runtime_config: Confi
     safe_payload["email"] = normalized
     safe_payload["registration_state"] = str(state or "")
     encoded = json.dumps(safe_payload, ensure_ascii=False, separators=(",", ":"), default=str)
+    if secret_envelope.available():
+        # Sealed at rest when PyNaCl is present; plain JSON otherwise.
+        try:
+            encoded = secret_envelope.seal(safe_payload)
+        except secret_envelope.SecretEnvelopeError:
+            pass
     now = int(time.time())
     conn = _connect(runtime_config=runtime_config)
     try:
@@ -51,10 +73,7 @@ def get_registration_checkpoint(email, *, runtime_config: ConfigInput = None):
     if not row:
         return {}
     result = dict(row)
-    try:
-        result["payload"] = json.loads(result.get("payload_json") or "{}")
-    except (TypeError, ValueError, json.JSONDecodeError):
-        result["payload"] = {}
+    result["payload"] = _decode_checkpoint_payload(result.get("payload_json"))
     return result
 
 
@@ -78,10 +97,7 @@ def get_registration_checkpoints(emails, *, runtime_config: ConfigInput = None):
     result = {}
     for raw in rows:
         row = dict(raw)
-        try:
-            row["payload"] = json.loads(row.get("payload_json") or "{}")
-        except (TypeError, ValueError, json.JSONDecodeError):
-            row["payload"] = {}
+        row["payload"] = _decode_checkpoint_payload(row.get("payload_json"))
         result[str(row.get("email") or "").strip().casefold()] = row
     return result
 

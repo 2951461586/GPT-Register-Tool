@@ -53,6 +53,7 @@ from .protocol_pay_common import (
 )
 from .protocol_pay_custom import CustomCheckoutProtocolClient as CustomCheckoutProtocolClient
 from .protocol_pay_hosted import HostedCheckoutProtocolClient as HostedCheckoutProtocolClient
+from .pp_link_helpers import DEFAULT_STRIPE_PK as DEFAULT_STRIPE_PK
 from .wire import _checkout_get, _checkout_post
 
 
@@ -103,19 +104,11 @@ def _fetch_bootstrap_publishable_key(
     return key if key.startswith("pk_") else ""
 
 
-def create_plan_checkout(
+def _create_checkout_session(
+    payload: Mapping[str, Any],
     *,
-    plan: str = "plus",
     access_token: str,
-    country: str = "US",
-    currency: str = "",
-    promo: bool = False,
-    promo_campaign_id: str = "",
-    promo_code: str = "",
-    workspace_name: str = "",
-    seat_quantity: int = 5,
-    price_interval: str = "month",
-    checkout_ui_mode: str = "",
+    billing_country: str,
     cookie_header: str = "",
     account_id: str = "",
     device_id: str = "",
@@ -126,33 +119,13 @@ def create_plan_checkout(
     checkout_post_fn: Callable[..., Any] | None = None,
     checkout_get_fn: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
-    """Create a native ChatGPT checkout session for Plus, Go, Pro, Pro Lite, Pro Max, or Team."""
-    token = str(access_token or "").strip()
-    if not token:
-        raise ProtocolPaymentError(
-            "ChatGPT checkout creation requires an access_token",
-            error_code="missing_access_token",
-            error_stage="validation",
-        )
-    try:
-        plan_key, _plan_name = normalize_checkout_plan(plan)
-        payload = build_plan_checkout_payload(
-            plan=plan_key,
-            country=country,
-            currency=currency,
-            promo=promo,
-            promo_campaign_id=promo_campaign_id,
-            promo_code=promo_code,
-            workspace_name=workspace_name,
-            seat_quantity=seat_quantity,
-            price_interval=price_interval,
-            checkout_ui_mode=checkout_ui_mode,
-        )
-    except CheckoutContractError as exc:
-        raise ProtocolPaymentError(
-            str(exc), error_code=exc.error_code, error_stage=exc.error_stage, retryable=exc.retryable
-        ) from exc
+    """POST one ``/backend-api/payments/checkout`` payload and resolve its session.
 
+    Shared by the subscription, Codex-credit and redeem checkout shapes: they
+    differ only in the payload, so the transport, the contract parse and the
+    publishable-key bootstrap live once.
+    """
+    token = str(access_token or "").strip()
     billing_country = str(payload["billing_details"]["country"])
     billing_currency = str(payload["billing_details"]["currency"])
     req_timeout = max(5, int(timeout or 30))
@@ -230,19 +203,90 @@ def create_plan_checkout(
         )
     checkout_url = _resolve_plan_checkout_url(body, contract)
     return {
-        "ok": True,
-        "plan": plan_key,
-        "plan_name": str(payload["plan_name"]),
         "checkout_session_id": contract.checkout_session_id,
         "processor_entity": contract.processor_entity,
         "publishable_key": publishable_key,
         "checkout_url": checkout_url,
-        "country": billing_country,
-        "currency": billing_currency,
-        "checkout_ui_mode": str(payload["checkout_ui_mode"]),
         "customer_session_client_secret": str(body.get("customer_session_client_secret") or ""),
         "confirm_return_url": str(body.get("confirm_return_url") or body.get("return_url") or ""),
         "account_id": clean_account_id,
+    }
+
+
+def create_plan_checkout(
+    *,
+    plan: str = "plus",
+    access_token: str,
+    country: str = "US",
+    currency: str = "",
+    promo: bool = False,
+    promo_campaign_id: str = "",
+    promo_code: str = "",
+    workspace_name: str = "",
+    seat_quantity: int = 5,
+    price_interval: str = "month",
+    checkout_ui_mode: str = "",
+    cookie_header: str = "",
+    account_id: str = "",
+    device_id: str = "",
+    fingerprint_profile: str = "",
+    proxy: str = "",
+    timeout: int = 30,
+    session: Any | None = None,
+    checkout_post_fn: Callable[..., Any] | None = None,
+    checkout_get_fn: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Create a native ChatGPT checkout session for Plus, Go, Pro, Pro Lite, Pro Max, or Team."""
+    token = str(access_token or "").strip()
+    if not token:
+        raise ProtocolPaymentError(
+            "ChatGPT checkout creation requires an access_token",
+            error_code="missing_access_token",
+            error_stage="validation",
+        )
+    try:
+        plan_key, _plan_name = normalize_checkout_plan(plan)
+        payload = build_plan_checkout_payload(
+            plan=plan_key,
+            country=country,
+            currency=currency,
+            promo=promo,
+            promo_campaign_id=promo_campaign_id,
+            promo_code=promo_code,
+            workspace_name=workspace_name,
+            seat_quantity=seat_quantity,
+            price_interval=price_interval,
+            checkout_ui_mode=checkout_ui_mode,
+        )
+    except CheckoutContractError as exc:
+        raise ProtocolPaymentError(
+            str(exc), error_code=exc.error_code, error_stage=exc.error_stage, retryable=exc.retryable
+        ) from exc
+
+    billing_country = str(payload["billing_details"]["country"])
+    billing_currency = str(payload["billing_details"]["currency"])
+    session_info = _create_checkout_session(
+        payload,
+        access_token=token,
+        billing_country=billing_country,
+        cookie_header=str(cookie_header or ""),
+        account_id=str(account_id or ""),
+        device_id=str(device_id or ""),
+        fingerprint_profile=str(fingerprint_profile or ""),
+        proxy=str(proxy or ""),
+        timeout=timeout,
+        session=session,
+        checkout_post_fn=checkout_post_fn,
+        checkout_get_fn=checkout_get_fn,
+    )
+    return {
+        "ok": True,
+        "plan": plan_key,
+        "plan_name": str(payload["plan_name"]),
+        "country": billing_country,
+        "currency": billing_currency,
+        "checkout_ui_mode": str(payload["checkout_ui_mode"]),
+        **session_info,
     }
 
 
@@ -342,11 +386,13 @@ def pay_custom_checkout(
     proxy: str = "",
     timeout: int = 30,
     read_only: bool = False,
+    expected_amount_minor: int | None = None,
     context: dict[str, Any] | None = None,
     max_poll_tries: int = 5,
     poll_interval_seconds: float = 1.0,
     sleep_fn: Callable[[float], None] | None = None,
     on_confirm_start: Callable[[], None] | None = None,
+    auto_3ds: bool = False,
 ) -> dict[str, Any]:
     """Execute or inspect a non-CAPTCHA ChatGPT ``oaics_`` Custom Checkout payment."""
     client = CustomCheckoutProtocolClient(
@@ -361,6 +407,7 @@ def pay_custom_checkout(
         max_poll_tries=max_poll_tries,
         poll_interval_seconds=poll_interval_seconds,
         on_confirm_start=on_confirm_start,
+        auto_3ds=auto_3ds,
     )
     run_ctx = context if context is not None else {}
     resolved_country = str((billing or {}).get("country") or country or "US").strip().upper() or "US"
@@ -371,6 +418,7 @@ def pay_custom_checkout(
         "currency": str(currency or billing_currency_for(resolved_country)).upper(),
         "country": resolved_country,
         "amount_minor": int(amount_minor),
+        "expected_amount_minor": expected_amount_minor,
         "processor": processor_from_checkout_url(checkout_url) or "openai_llc",
     }
     try:
@@ -508,8 +556,13 @@ def execute_protocol_card_payment(
     runtime_config: Mapping[str, Any] | None = None,
     operation_id: str = "",
     idempotency_key: str = "",
+    auto_3ds: bool = False,
+    expected_amount_minor: int | None = None,
 ) -> dict[str, Any]:
     """Auto-route a Stripe Hosted (``cs_``) or ChatGPT Custom (``oaics_``) checkout."""
+    # One owner for the default publishable key: an empty value means "use the
+    # shared Stripe key" (``PP_STRIPE_PUBLISHABLE_KEY`` overrides it).
+    publishable_key = str(publishable_key or "").strip() or DEFAULT_STRIPE_PK
     cs_id = stripe_checkout_id(checkout_url)
     if cs_id:
         if quote_only or read_only:
@@ -577,6 +630,8 @@ def execute_protocol_card_payment(
                 proxy=proxy,
                 timeout=timeout,
                 read_only=True,
+                auto_3ds=auto_3ds,
+                expected_amount_minor=expected_amount_minor,
             )
         return _run_with_operation_journal(
             oaics_id,
@@ -601,6 +656,8 @@ def execute_protocol_card_payment(
                 timeout=timeout,
                 read_only=False,
                 on_confirm_start=on_confirm,
+                auto_3ds=auto_3ds,
+                expected_amount_minor=expected_amount_minor,
             ),
         )
     raise ProtocolPaymentError(

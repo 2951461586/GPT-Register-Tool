@@ -52,6 +52,7 @@ from pathlib import Path
 from typing import Any
 
 from ..kernel.cross_process_gate import GateTimeoutError, cross_process_write_lock
+from ..kernel.state_file import atomic_write_bytes
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -138,18 +139,12 @@ def _replace_anchor(path: Path, email: str, previous: str, current: str) -> str:
 
     # Binary write on purpose: text mode would translate "\n" to "\r\n" on
     # Windows and rewrite every line ending in a file we only meant to touch
-    # once.  ``os.replace`` keeps the swap atomic on the same volume.
-    temporary = path.with_name(path.name + ".rtwrite.tmp")
+    # once.  The caller already holds the cross-process lock, so the shared
+    # writer only has to make the swap atomic on the same volume.
     try:
-        with open(temporary, "wb") as handle:
-            handle.write(data)
-        os.replace(temporary, path)
+        atomic_write_bytes(path, data, locked=False)
     except OSError as exc:
         _LOGGER.warning("mailbox pool write-back failed for %s: %s", path, exc)
-        try:
-            temporary.unlink()
-        except OSError:
-            pass
         return STATUS_ERROR
     return STATUS_UPDATED
 
