@@ -67,6 +67,7 @@
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
 
       <!-- 提链服务器配置（统一对接外部提链服务器；CDK 仅通过环境变量安全传递） -->
@@ -223,6 +224,30 @@
                  FontFamily="{StaticResource Font.Mono}" FontSize="{StaticResource Type.Mono.Size}"
                  VerticalScrollBarVisibility="Auto"
                  ToolTip="{loc:Tr Key='每行一个 JWT Access Token；选择了邮箱时此项不会参与任务'}"/>
+      </StackPanel>
+      <!-- 支付对账台账：查看阻塞重放的幂等记录并人工结案（paid/failed） -->
+      <StackPanel Grid.Row="6" Grid.ColumnSpan="4" Orientation="Horizontal" Margin="0,10,0,0">
+        <Button Content="{loc:Tr Key='查询支付对账台账'}"
+                Command="{Binding ListPaymentOperationsCommand}"
+                ToolTip="{loc:Tr Key='列出幂等台账记录及是否阻塞重放（只读）'}"
+                MinWidth="120"/>
+        <TextBlock Text="{loc:Tr Key='台账记录标识'}" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="14,0,8,0"/>
+        <TextBox Text="{Binding PaymentOperationId, UpdateSourceTrigger=PropertyChanged}"
+                 Width="260"
+                 FontFamily="{StaticResource Font.Mono}" FontSize="{StaticResource Type.Mono.Size}"
+                 ToolTip="{loc:Tr Key='idempotency_key_hash 或 operation_id'}"
+                 VerticalAlignment="Center"/>
+        <ComboBox ItemsSource="{Binding PaymentOperationVerdicts}"
+                  SelectedItem="{Binding PaymentOperationVerdict}"
+                  Width="96"
+                  Margin="8,0,0,0"
+                  ToolTip="{loc:Tr Key='paid 表示已扣款（禁止重放）；failed 表示未扣款（允许重放）'}"
+                  VerticalAlignment="Center"/>
+        <Button Content="{loc:Tr Key='结案'}"
+                Command="{Binding ResolvePaymentOperationCommand}"
+                ToolTip="{loc:Tr Key='按所选结论人工结案该记录'}"
+                MinWidth="72"
+                Margin="8,0,0,0"/>
       </StackPanel>
       <StackPanel Grid.Row="5" Grid.ColumnSpan="4" Orientation="Horizontal">
         <TextBlock Text="{loc:Tr Key='批次 ID'}" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="0,0,10,0"/>

@@ -36,6 +36,12 @@ def test_session_token_from_cookie_matches_python_fallback(monkeypatch):
         {"__Secure-next-auth.session-token": "abc"},
         [{"name": "__Secure-next-auth.session-token", "value": "v"}],
         "__Secure-next-auth.session-token.\u00b2=x",
+        "__Secure-next-auth.session-token.\u0663=x",
+        "__Secure-next-auth.session-token.\u0663\u0664=y",
+        "next-auth.session-token.\u0660=a; next-auth.session-token.\u0661=b",
+        "__Secure-next-auth.session-token.\uff11\uff12=full",
+        "__Secure-next-auth.session-token.\u00bd=x",
+        "__Secure-next-auth.session-token.\u0660\u00b2=x",
     ]
 
     def _run(sample):

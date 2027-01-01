@@ -32,6 +32,8 @@ namespace SmsWorkbench.ViewModels
         [ObservableProperty] private string manualAccessTokens = "";
         [ObservableProperty] private string canaryText = "0";
         [ObservableProperty] private string batchId = "";
+        [ObservableProperty] private string paymentOperationId = "";
+        [ObservableProperty] private string paymentOperationVerdict = "paid";
         [ObservableProperty] private bool resumeCheckpoint;
         [ObservableProperty] private string extractServerApiBase = "";
         [ObservableProperty] private string extractServerCdk = "";
@@ -111,6 +113,8 @@ namespace SmsWorkbench.ViewModels
         }
 
         public IReadOnlyList<PaymentMethodOption> PaymentMethodOptions { get; }
+
+        public IReadOnlyList<string> PaymentOperationVerdicts { get; } = ["paid", "failed"];
 
         public IReadOnlyList<int> WorkerOptions { get; }
 
@@ -265,6 +269,65 @@ namespace SmsWorkbench.ViewModels
             catch (Exception exception)
             {
                 Status = Loc.T("代理探测失败：") + exception.Message;
+            }
+            finally
+            {
+                IsRunning = false;
+            }
+        }
+
+        [RelayCommand(CanExecute = nameof(CanSaveExtractServerConfiguration))]
+        private async Task ListPaymentOperationsAsync(CancellationToken cancellationToken)
+        {
+            Status = Loc.T("正在查询支付对账台账...");
+            IsRunning = true;
+            try
+            {
+                JsonElement report = await _paymentBatchService.ListPaymentOperationsAsync(cancellationToken);
+                Status = PaymentBatchReportParser.FormatPaymentOperations(report);
+            }
+            catch (OperationCanceledException)
+            {
+                Status = Loc.T("支付对账台账查询已取消。");
+            }
+            catch (TimeoutException)
+            {
+                Status = Loc.T("支付对账台账查询超时。");
+            }
+            catch (Exception exception)
+            {
+                Status = Loc.T("支付对账台账查询失败：") + exception.Message;
+            }
+            finally
+            {
+                IsRunning = false;
+            }
+        }
+
+        [RelayCommand(CanExecute = nameof(CanSaveExtractServerConfiguration))]
+        private async Task ResolvePaymentOperationAsync(CancellationToken cancellationToken)
+        {
+            Status = Loc.T("正在提交支付对账结案...");
+            IsRunning = true;
+            try
+            {
+                JsonElement report = await _paymentBatchService.ResolvePaymentOperationAsync(
+                    PaymentOperationId,
+                    PaymentOperationVerdict,
+                    cancellationToken);
+                Status = PaymentBatchReportParser.FormatPaymentOperationResolve(report);
+            }
+            catch (OperationCanceledException)
+            {
+                Status = Loc.T("支付对账结案已取消。");
+            }
+            catch (TimeoutException)
+            {
+                Status = Loc.T("支付对账结案超时。");
+            }
+            catch (Exception exception)
+            {
+                Status = Loc.T("支付对账结案失败：") + exception.Message;
             }
             finally
             {

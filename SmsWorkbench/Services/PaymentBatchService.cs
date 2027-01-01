@@ -25,6 +25,10 @@ namespace SmsWorkbench.Services
             => Task.FromResult(default(JsonElement));
         Task<JsonElement> QuerySeashoreQuotaAsync(CancellationToken cancellationToken)
             => Task.FromResult(default(JsonElement));
+        Task<JsonElement> ListPaymentOperationsAsync(CancellationToken cancellationToken)
+            => Task.FromResult(default(JsonElement));
+        Task<JsonElement> ResolvePaymentOperationAsync(string recordId, string verdict, CancellationToken cancellationToken)
+            => Task.FromResult(default(JsonElement));
     }
 
     public interface IPaymentBatchProgressService
@@ -500,6 +504,47 @@ namespace SmsWorkbench.Services
             if (!string.IsNullOrWhiteSpace(result.StandardError))
                 throw new InvalidOperationException(result.StandardError);
             throw new InvalidOperationException(Loc.T("后端未返回 Seashore 额度结果。"));
+        }
+
+        public async Task<JsonElement> ListPaymentOperationsAsync(CancellationToken cancellationToken)
+        {
+            // The payment idempotency ledger is read-only here: every record with
+            // its replay_blocked flag, so an operator can see which attempt is
+            // waiting for reconciliation without opening runtime/payment_operations.
+            var arguments = new List<string> { "--desktop-ipc", "--payment-operation", "list" };
+            BackendCommandResult result = await _backendTasks.RunAsync(
+                BackendCommand.Create(Loc.T("查询支付对账台账"), arguments, 30000),
+                cancellationToken: cancellationToken);
+
+            if (result.TimedOut)
+                throw new TimeoutException(Loc.T("支付对账台账查询超时（30s）"));
+            if (result.Payload.HasValue)
+                return result.Payload.Value;
+            if (!string.IsNullOrWhiteSpace(result.StandardError))
+                throw new InvalidOperationException(result.StandardError);
+            throw new InvalidOperationException(Loc.T("后端未返回支付对账台账结果。"));
+        }
+
+        public async Task<JsonElement> ResolvePaymentOperationAsync(string recordId, string verdict, CancellationToken cancellationToken)
+        {
+            string id = (recordId ?? "").Trim();
+            string normalized = (verdict ?? "").Trim().ToLowerInvariant();
+            if (id.Length == 0)
+                throw new InvalidOperationException(Loc.T("请先填写要结案的记录标识（idempotency_key_hash 或 operation_id）。"));
+            if (normalized != "paid" && normalized != "failed")
+                throw new InvalidOperationException(Loc.T("结案结论只能是 paid 或 failed。"));
+            var arguments = new List<string> { "--desktop-ipc", "--payment-operation", "resolve", id, normalized };
+            BackendCommandResult result = await _backendTasks.RunAsync(
+                BackendCommand.Create(Loc.T("支付对账结案"), arguments, 30000),
+                cancellationToken: cancellationToken);
+
+            if (result.TimedOut)
+                throw new TimeoutException(Loc.T("支付对账结案超时（30s）"));
+            if (result.Payload.HasValue)
+                return result.Payload.Value;
+            if (!string.IsNullOrWhiteSpace(result.StandardError))
+                throw new InvalidOperationException(result.StandardError);
+            throw new InvalidOperationException(Loc.T("后端未返回支付对账结案结果。"));
         }
 
         private int GetMethodTimeoutMilliseconds(string paymentMethod)

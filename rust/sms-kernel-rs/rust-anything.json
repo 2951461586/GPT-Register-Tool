@@ -1254,7 +1254,7 @@
       "name": "cookie-header-rs",
       "module": "sms_kernel_rs.cookie_header",
       "unit": "sms_tool/kernel/cookie_header.py",
-      "cases": 155,
+      "cases": 164,
       "speedup": "1.7×",
       "exports": [
         {
