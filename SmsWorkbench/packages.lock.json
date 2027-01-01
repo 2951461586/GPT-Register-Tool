@@ -68,11 +68,11 @@
       },
       "Serilog.Sinks.File": {
         "type": "Direct",
-        "requested": "[7.0.0, )",
-        "resolved": "7.0.0",
-        "contentHash": "fKL7mXv7qaiNBUC71ssvn/dU0k9t0o45+qm2XgKAlSt19xF+ijjxyA3R6HmCgfKEKwfcfkwWjayuQtRueZFkYw==",
+        "requested": "[8.0.0, )",
+        "resolved": "8.0.0",
+        "contentHash": "qqLAP6BHLoOLsrwC/zsAFu/D60EyCUNyeYKtXkfF1nP6wVcJIlWRrE8hSZhpjeRrHgpL53lB+BSd1iKgITJ6AA==",
         "dependencies": {
-          "Serilog": "4.2.0"
+          "Serilog": "4.4.2"
         }
       },
       "WPF-UI": {
