@@ -30,7 +30,7 @@
 - **账号与支付工作流**：内置账号测活、401 分层恢复、离线 JWT 巡检、Plus / GPT Team 5 席位试用检测、原生 Team 托管提链、协议绑卡支付与统一外部提链服务器对接，支持 Codex / CPA / SUB2API 导入导出。
 - **高性能与本机隔离**：内置进程内 Rust Sentinel VM（零 Node.js 依赖）与 [5 个领域 PyO3 扩展（89 个热点单元）](docs/current/rust-acceleration.md)；配置分片、Session 与运行数据默认存放在本机用户目录，不写入 Git。
 
-当前发布说明：[release-v2027.01.01.md](docs/releases/release-v2027.01.01.md)（🎉 新年快乐！）
+当前发布说明：[release-v2027.01.02.md](docs/releases/release-v2027.01.02.md)（429 熔断按出口、wreq 传输栈接通与每账号 TLS 扩展重排、支付对账台账）
 
 ## 赞助商
 
@@ -71,7 +71,7 @@
 
 - **五层单向依赖**：按「表面层 → CLI / 命令适配 → 应用工作流 → Provider / 驱动 / 持久化适配 → 标准库内核（`sms_tool/kernel/`）」分层，模块导入严格向内（以 `scripts/layer_manifest.json` 为单一权威）。
 - **桌面读写双通道**：WPF 客户端通过 `PythonBackendClient` 子进程与版本化 `@@SMSWORKBENCH_V2@@` 信封执行写任务（代理凭据仅经环境变量传递，不进 `argv`），通过 `DesktopReadClient` 常驻 JSONL 通道无副作用读取快照。
-- **Rust 原生底座与自动化门禁**：`native/sentinel_vm/` 提供进程内 Sentinel VM FFI，`rust/` 下 5 个领域 PyO3 扩展（89 个 `rust-anything` 热点单元）加速 202 个热点函数（33,360 条录制用例 100% 一致，0 `unsafe`；88 个单单元 bridge crate 全部通过上游 `rust-anything gate` 录制与 held-out fuzz 门禁）；跨语言契约清单与分层棘轮由预提交钩子与 GitHub Actions CI 全程守卫。
+- **Rust 原生底座与自动化门禁**：`native/sentinel_vm/` 提供进程内 Sentinel VM FFI，`rust/` 下 5 个领域 PyO3 扩展（89 个 `rust-anything` 热点单元）加速 202 个热点函数（33,360 条录制用例 100% 一致，0 `unsafe`；89 个单单元 bridge crate 全部通过上游 `rust-anything gate` 录制与 held-out fuzz 门禁）；跨语言契约清单与分层棘轮由预提交钩子与 GitHub Actions CI 全程守卫。
 
 详细设计见 [架构与边界说明](docs/architecture.md)、[桌面端 UI 架构](docs/current/ui-architecture.md)、[Rust 加速架构](docs/current/rust-acceleration.md) 与 [目录职责](docs/directory-map.md)。
 

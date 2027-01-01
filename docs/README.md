@@ -66,6 +66,7 @@ Directory layout (since 2026-09-06):
 
 ## Release notes（docs/releases/，一个发布标签一份，不回写）
 
+- [v2027.01.02 发布说明](releases/release-v2027.01.02.md) - 429 熔断按出口隔离、代理健康冷却分档且只落失败出口、跨账本出口声誉、wreq 传输栈接通与每账号 TLS 扩展重排、支付幂等台账 CLI 与桌面面板、Rust 89 单元（新增 cookie-header-rs / upi-extract-rs，扩展 cfworker-html-rs）。
 - [v2027.01.01 发布说明](releases/release-v2027.01.01.md) - 新年快乐！新增协议直充与价格护栏、被动人机验证求解、可读执行结果、Sentinel 纯 Python 兜底与 T0 支付 canary，修复 IPC 脱敏破坏 JSON、前置读代理重试与求解器代理凭据解码。
 - [v2026.12.24 发布说明](releases/release-v2026.12.24.md) - 新增 Browser302 云端反检测浏览器注册驱动，代理桥统一原生 `proxy-pool-rs` 并退役 Python asyncio 中继，进程内原生 UPI 回归，桌面与后端端到端协作式取消，修复安装器自定义目录卸载保护。
 - [v2026.12.20 发布说明](releases/release-v2026.12.20.md) - 新增 Seashore/CDK 提链适配与 Rust 代理引擎 `https://`/边缘探测，桌面列表读物化列提速，修复密码泳道 OTP 重发、出口国家审计 unknown 与 Rust/Python 解析差异，并回退低倍率 Rust 单元。

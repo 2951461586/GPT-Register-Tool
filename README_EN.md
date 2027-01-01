@@ -29,7 +29,7 @@
 - **Account & Payment Workflows**: Liveness probing, layered 401 recovery, offline JWT inspection, Plus & GPT Team 5-seat trial detection, native Team hosted checkout extraction, protocol card payment, unified external paylink-server integration, and Codex / CPA / SUB2API import-export.
 - **Native Performance & Local-First Data**: In-process Rust Sentinel VM (zero Node.js dependency) paired with [5 domain PyO3 extensions (89 hot-path units)](docs/current/rust-acceleration.md); sharded configs, sessions, and runtime state stay local and Git-ignored.
 
-Current release notes: [v2027.01.01](./docs/releases/release-v2027.01.01.md) (Happy New Year!)
+Current release notes: [v2027.01.02](./docs/releases/release-v2027.01.02.md) (per-exit 429 circuit, wreq transport wired up with per-account TLS extension permutation, payment operation ledger)
 
 ## Sponsor
 
@@ -68,7 +68,7 @@ Current release notes: [v2027.01.01](./docs/releases/release-v2027.01.01.md) (Ha
 
 - **Five inward-only layers**: Surface → CLI / Command Adapters → Application Workflows → Provider / Driver / Persistence Adapters → Stdlib-only Foundation Kernel (`sms_tool/kernel/`), governed by `scripts/layer_manifest.json`.
 - **Dual read/write IPC**: `PythonBackendClient` runs write workflows over versioned `@@SMSWORKBENCH_V2@@` envelopes (passing proxy credentials via environment variables rather than `argv`), while `DesktopReadClient` queries a resident side-effect-free JSONL snapshot server.
-- **Native Rust core & CI gates**: `native/sentinel_vm/` provides the in-process Sentinel VM FFI; 5 consolidated domain PyO3 crates (89 `rust-anything` units) under `rust/` accelerate 202 hot functions (33,360 recorded cases 100% matched, 0 `unsafe`; all 88 single-unit bridge crates pass upstream `rust-anything gate` recorded + held-out fuzz checks), guarded end-to-end by pre-commit and GitHub Actions CI ratchets.
+- **Native Rust core & CI gates**: `native/sentinel_vm/` provides the in-process Sentinel VM FFI; 5 consolidated domain PyO3 crates (89 `rust-anything` units) under `rust/` accelerate 202 hot functions (33,360 recorded cases 100% matched, 0 `unsafe`; all 89 single-unit bridge crates pass upstream `rust-anything gate` recorded + held-out fuzz checks), guarded end-to-end by pre-commit and GitHub Actions CI ratchets.
 
 See [architecture and boundaries](docs/architecture.md), [desktop UI architecture](docs/current/ui-architecture.md), [Rust acceleration](docs/current/rust-acceleration.md), and [directory map](docs/directory-map.md).
 
