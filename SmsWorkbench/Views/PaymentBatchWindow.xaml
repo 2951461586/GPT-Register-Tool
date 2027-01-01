@@ -248,8 +248,13 @@
                       Margin="8,0,0,0"
                       ToolTip="{loc:Tr Key='paid 表示已扣款（禁止重放）；failed 表示未扣款（允许重放）'}"
                       VerticalAlignment="Center"/>
+            <TextBlock Text="{loc:Tr Key='结案备注'}" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="14,0,8,0"/>
+            <TextBox Text="{Binding PaymentOperationNote, UpdateSourceTrigger=PropertyChanged}"
+                     Width="200"
+                     ToolTip="{loc:Tr Key='写入台账记录的人工核对说明（可留空）'}"
+                     VerticalAlignment="Center"/>
             <Button Content="{loc:Tr Key='结案'}"
-                    Command="{Binding ResolvePaymentOperationCommand}"
+                    Click="OnResolvePaymentOperationClick"
                     ToolTip="{loc:Tr Key='按所选结论人工结案该记录'}"
                     MinWidth="72"
                     Margin="8,0,0,0"/>

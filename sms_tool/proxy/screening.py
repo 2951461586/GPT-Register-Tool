@@ -45,7 +45,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from statistics import median
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -583,16 +583,50 @@ def screen_pool(
 
 
 # ── ASN aggregation ───────────────────────────────────────────────────────────
-def aggregate_by_asn(samples: Sequence[ScreeningSample]) -> list[dict[str, Any]]:
+_PASS_FIELDS = tuple(field.name for field in fields(ScreeningPass))
+_SAMPLE_FIELDS = tuple(field.name for field in fields(ScreeningSample) if field.name not in {"first", "second"})
+
+
+def _as_pass(value: Any) -> ScreeningPass:
+    """Accept a ``ScreeningPass`` or the mapping form (``to_dict()`` output)."""
+    if isinstance(value, ScreeningPass):
+        return value
+    if isinstance(value, Mapping):
+        return ScreeningPass(**{key: value[key] for key in _PASS_FIELDS if key in value})
+    return ScreeningPass()
+
+
+def _as_sample(item: Any) -> ScreeningSample:
+    """Accept a ``ScreeningSample`` or its mapping form.
+
+    The mapping form is what the screening CLI/UI already serialises
+    (``ScreeningSample.to_dict()``) and what the JSON case recorder can feed, so
+    the aggregation can be parity-checked against the Rust port on recorded
+    inputs instead of only on live probes.
+    """
+    if isinstance(item, ScreeningSample):
+        return item
+    if not isinstance(item, Mapping):
+        raise AttributeError(f"{type(item).__name__!r} object has no attribute 'asn'")
+    values = {key: item[key] for key in _SAMPLE_FIELDS if key in item}
+    return ScreeningSample(
+        first=_as_pass(item.get("first")),
+        second=_as_pass(item.get("second")),
+        **values,
+    )
+
+
+def aggregate_by_asn(samples: Sequence[ScreeningSample | Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Group samples by ASN and rank the groups an operator should import first.
 
     Ranking is lexicographic, not a weighted sum, so every position can be
     explained: eligible count → median quality → stability rate → latency → ASN.
     """
+    items = [_as_sample(item) for item in samples]
     if _NATIVE_AGGREGATE_BY_ASN is not None:
-        return list(_NATIVE_AGGREGATE_BY_ASN(samples))
+        return list(_NATIVE_AGGREGATE_BY_ASN(items))
     groups: dict[str, list[ScreeningSample]] = {}
-    for sample in samples:
+    for sample in items:
         if sample.asn:
             groups.setdefault(sample.asn, []).append(sample)
     rows: list[dict[str, Any]] = []
@@ -600,10 +634,20 @@ def aggregate_by_asn(samples: Sequence[ScreeningSample]) -> list[dict[str, Any]]
         latencies = [item.latency_ms for item in items if item.latency_ms is not None]
         scores = [item.quality_score for item in items if item.quality_score]
         isps = [item.isp for item in items if item.isp]
+        # Majority ISP, first-seen wins ties. The old ``max(set(isps), key=isps.count)``
+        # broke ties by set iteration order, which is string-hash order -- i.e. a
+        # different answer per process (PYTHONHASHSEED). The Rust port already
+        # picks first-seen, so this is also the parity contract.
+        isp = ""
+        best = 0
+        for candidate in isps:
+            count = isps.count(candidate)
+            if count > best:
+                isp, best = candidate, count
         rows.append(
             {
                 "asn": asn,
-                "isp": max(set(isps), key=isps.count) if isps else "",
+                "isp": isp,
                 "sample_count": len(items),
                 "success_count": sum(1 for item in items if item.first.ok and item.second.ok),
                 "eligible_count": sum(1 for item in items if item.eligible),

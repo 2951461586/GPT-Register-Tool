@@ -26,9 +26,27 @@ fn classify_network_type(intel: Bound<'_, PyAny>) -> PyResult<String> {
     classify_network_type_inner(intel).map_err(error)
 }
 
+/// Read one field from an object (``getattr``) or a mapping (``get_item``).
+///
+/// The Python side accepts ``ScreeningSample`` objects and their ``to_dict()``
+/// mapping form, and the recorded cases are the mapping form, so the port has
+/// to read both. A non-mapping that is not an object still raises
+/// ``AttributeError`` like the Python fallback.
+#[inline]
+fn field<'a, 'py>(obj: &'a Bound<'py, PyAny>, name: &Bound<'py, PyString>) -> PyResult<Bound<'a, PyAny>> {
+    if let Ok(d) = obj.cast::<PyDict>() {
+        let py = obj.py();
+        return Ok(match d.get_item(name)? {
+            Some(value) => value,
+            None => py.None().into_bound(py),
+        });
+    }
+    obj.getattr(name)
+}
+
 #[inline]
 fn attr_bool(obj: &Bound<'_, PyAny>, name: &Bound<'_, PyString>) -> bool {
-    obj.getattr(name)
+    field(obj, name)
         .ok()
         .and_then(|v| v.is_truthy().ok())
         .unwrap_or(false)
@@ -91,7 +109,7 @@ fn aggregate_by_asn(py: Python<'_>, samples: &Bound<'_, PyAny>) -> PyResult<Py<P
 
     for item_res in samples.try_iter()? {
         let item = item_res?;
-        let asn_val = item.getattr(k_asn)?;
+        let asn_val = field(&item, k_asn)?;
         let asn_cow = py_str_cow(&asn_val);
         if asn_cow.is_empty() {
             continue;
@@ -112,18 +130,18 @@ fn aggregate_by_asn(py: Python<'_>, samples: &Bound<'_, PyAny>) -> PyResult<Py<P
         let seen_pos = g.sample_count;
         g.sample_count += 1;
 
-        if let Ok(lat_val) = item.getattr(k_latency_ms)
+        if let Ok(lat_val) = field(&item, k_latency_ms)
             && !lat_val.is_none()
         {
             g.latencies.push(py_as_int(&lat_val, 0));
         }
-        if let Ok(q_val) = item.getattr(k_quality_score) {
+        if let Ok(q_val) = field(&item, k_quality_score) {
             let q = py_as_int(&q_val, 0);
             if q != 0 {
                 g.scores.push(q);
             }
         }
-        if let Ok(isp_val) = item.getattr(k_isp) {
+        if let Ok(isp_val) = field(&item, k_isp) {
             let isp = py_str_cow(&isp_val);
             if !isp.is_empty() {
                 if let Some((cnt, _)) = g.isp_counts.get_mut(isp.as_ref()) {
@@ -136,32 +154,32 @@ fn aggregate_by_asn(py: Python<'_>, samples: &Bound<'_, PyAny>) -> PyResult<Py<P
         if attr_bool(&item, k_eligible) {
             g.eligible_count += 1;
         }
-        if let Ok(nt_val) = item.getattr(k_network_type) {
+        if let Ok(nt_val) = field(&item, k_network_type) {
             let nt = py_str_cow(&nt_val);
             if nt == port::NETWORK_RESIDENTIAL || nt == port::NETWORK_MOBILE {
                 g.residential_count += 1;
             }
         }
 
-        let first = item.getattr(k_first)?;
-        let second = item.getattr(k_second)?;
+        let first = field(&item, k_first)?;
+        let second = field(&item, k_second)?;
         let first_ok = attr_bool(&first, k_ok);
         let second_ok = attr_bool(&second, k_ok);
         if first_ok {
             if second_ok {
                 g.success_count += 1;
             }
-            if let (Ok(f_ip), Ok(s_ip)) = (first.getattr(k_ip), second.getattr(k_ip))
+            if let (Ok(f_ip), Ok(s_ip)) = (field(&first, k_ip), field(&second, k_ip))
                 && py_str_cow(&f_ip) == py_str_cow(&s_ip)
             {
                 g.stable_count += 1;
             }
         }
 
-        if let Ok(c_val) = item.getattr(k_country) {
+        if let Ok(c_val) = field(&item, k_country) {
             let country = py_str_cow(&c_val);
             if !country.is_empty() {
-                let target_val = item.getattr(k_target_country).ok();
+                let target_val = field(&item, k_target_country).ok();
                 let target_cow = target_val
                     .as_ref()
                     .map(py_str_cow)
@@ -169,13 +187,13 @@ fn aggregate_by_asn(py: Python<'_>, samples: &Bound<'_, PyAny>) -> PyResult<Py<P
                 let matched = if !target_cow.is_empty() {
                     country == target_cow
                 } else {
-                    let rc_val = item.getattr(k_reason_code).ok();
+                    let rc_val = field(&item, k_reason_code).ok();
                     let rc = rc_val.as_ref().map(py_str_cow).unwrap_or(Cow::Borrowed(""));
                     if rc == port::REASON_COUNTRY_MISMATCH {
                         false
                     } else {
-                        let fc_val = first.getattr(k_country).ok();
-                        let sc_val = second.getattr(k_country).ok();
+                        let fc_val = field(&first, k_country).ok();
+                        let sc_val = field(&second, k_country).ok();
                         let fc = fc_val.as_ref().map(py_str_cow).unwrap_or(Cow::Borrowed(""));
                         let sc = sc_val.as_ref().map(py_str_cow).unwrap_or(Cow::Borrowed(""));
                         if !fc.is_empty() && fc == sc {

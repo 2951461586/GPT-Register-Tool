@@ -210,8 +210,13 @@ _WREQ_PROFILE_MAP_CACHE: tuple[Any, dict[str, str]] = (None, {})
 _CURL_BROWSER_TYPE_CACHE: tuple[Any, frozenset[str]] = (None, frozenset())
 
 
-def wreq_profile_map() -> dict[str, str]:
-    """``{lowercased profile name: attribute name}`` for the installed ``wreq``."""
+def _wreq_profile_map_view() -> dict[str, str]:
+    """The cached ``{lowercased name: attribute}`` map itself, never a copy.
+
+    Internal: ``supported_impersonations`` asks about ~15 names per call and
+    copying the ~100-entry map per name was most of its cost. Callers must not
+    mutate the result; the public :func:`wreq_profile_map` still returns a copy.
+    """
     global _WREQ_PROFILE_MAP_CACHE
     module = wreq_module()
     if module is None:
@@ -221,11 +226,16 @@ def wreq_profile_map() -> dict[str, str]:
         return {}
     cached_cls, cached_map = _WREQ_PROFILE_MAP_CACHE
     if cached_cls is profile_cls:
-        return dict(cached_map)
+        return cached_map
     names = [name for name in dir(profile_cls) if not name.startswith("_")]
     mapping = {name.lower(): name for name in names}
     _WREQ_PROFILE_MAP_CACHE = (profile_cls, mapping)
-    return dict(mapping)
+    return mapping
+
+
+def wreq_profile_map() -> dict[str, str]:
+    """``{lowercased profile name: attribute name}`` for the installed ``wreq``."""
+    return dict(_wreq_profile_map_view())
 
 
 def _safari_candidates(token: str) -> tuple[str, ...]:
@@ -275,7 +285,7 @@ def wreq_profile(impersonate: str) -> Any:
     answer and the caller drops or rejects the profile.
     """
     module = wreq_module()
-    mapping = wreq_profile_map()
+    mapping = _wreq_profile_map_view()
     if module is None or not mapping:
         return None
     for candidate in _profile_candidates(impersonate):

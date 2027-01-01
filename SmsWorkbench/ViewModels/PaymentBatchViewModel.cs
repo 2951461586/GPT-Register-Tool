@@ -35,6 +35,7 @@ namespace SmsWorkbench.ViewModels
         [ObservableProperty] private string batchId = "";
         [ObservableProperty] private string paymentOperationId = "";
         [ObservableProperty] private string paymentOperationVerdict = "paid";
+        [ObservableProperty] private string paymentOperationNote = "";
         [ObservableProperty] private PaymentOperationRow? selectedPaymentOperation;
         [ObservableProperty] private bool resumeCheckpoint;
         [ObservableProperty] private string extractServerApiBase = "";
@@ -352,6 +353,7 @@ namespace SmsWorkbench.ViewModels
                 JsonElement report = await _paymentBatchService.ResolvePaymentOperationAsync(
                     PaymentOperationId,
                     PaymentOperationVerdict,
+                    PaymentOperationNote,
                     cancellationToken);
                 Status = PaymentBatchReportParser.FormatPaymentOperationResolve(report);
                 if (PaymentBatchReportParser.JsonBool(report, "ok"))

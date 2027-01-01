@@ -58,3 +58,28 @@ def test_success_resets_the_streak_and_the_cooldown(tmp_path):
     row = next(iter(tracker._read().values()))
     assert row["cooldown_until"] == 0
     assert row["fail_streak"] == 0
+
+
+def test_one_session_cooldown_does_not_freeze_its_siblings_on_the_gateway(tmp_path):
+    """The cooldown belongs to the exit that failed, not the shared host:port."""
+    tracker = ProxyHealthTracker({}, path=tmp_path / "health.json")
+    sibling_a = "http://user-sid-aaa:secret@gateway.example.com:8000"
+    sibling_b = "http://user-sid-bbb:secret@gateway.example.com:8000"
+    for _ in range(3):
+        tracker.record(sibling_a, ok=False, error="cf_challenge 403")
+
+    assert tracker.cooldown_remaining(sibling_a) > 0
+    assert tracker.cooldown_remaining(sibling_b) == 0
+    assert tracker.rank([sibling_a, sibling_b])[0] == sibling_b
+
+
+def test_the_gateway_row_still_carries_the_counters(tmp_path):
+    """A brand-new session on a known-bad gateway inherits the record, just not the cooldown."""
+    tracker = ProxyHealthTracker({}, path=tmp_path / "health.json")
+    for _ in range(3):
+        tracker.record("http://user-sid-aaa:secret@gateway.example.com:8000", ok=False, error="cf_challenge 403")
+
+    data = tracker._read()
+    endpoint_row = data["gateway.example.com:8000"]
+    assert endpoint_row["failure"] == 3
+    assert endpoint_row["cooldown_until"] == 0

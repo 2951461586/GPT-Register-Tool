@@ -27,7 +27,7 @@ namespace SmsWorkbench.Services
             => Task.FromResult(default(JsonElement));
         Task<JsonElement> ListPaymentOperationsAsync(CancellationToken cancellationToken)
             => Task.FromResult(default(JsonElement));
-        Task<JsonElement> ResolvePaymentOperationAsync(string recordId, string verdict, CancellationToken cancellationToken)
+        Task<JsonElement> ResolvePaymentOperationAsync(string recordId, string verdict, string note, CancellationToken cancellationToken)
             => Task.FromResult(default(JsonElement));
     }
 
@@ -525,7 +525,11 @@ namespace SmsWorkbench.Services
             throw new InvalidOperationException(Loc.T("后端未返回支付对账台账结果。"));
         }
 
-        public async Task<JsonElement> ResolvePaymentOperationAsync(string recordId, string verdict, CancellationToken cancellationToken)
+        /// <summary>
+        /// Arguments for one ledger resolve, validated before any backend runs.
+        /// Pure so the refusal cases are unit-testable without a subprocess.
+        /// </summary>
+        public static List<string> BuildResolvePaymentOperationArguments(string recordId, string verdict, string note = "")
         {
             string id = (recordId ?? "").Trim();
             string normalized = (verdict ?? "").Trim().ToLowerInvariant();
@@ -534,6 +538,18 @@ namespace SmsWorkbench.Services
             if (normalized != "paid" && normalized != "failed")
                 throw new InvalidOperationException(Loc.T("结案结论只能是 paid 或 failed。"));
             var arguments = new List<string> { "--desktop-ipc", "--payment-operation", "resolve", id, normalized };
+            string trimmedNote = (note ?? "").Trim();
+            if (trimmedNote.Length > 0)
+            {
+                arguments.Add("--payment-operation-note");
+                arguments.Add(trimmedNote);
+            }
+            return arguments;
+        }
+
+        public async Task<JsonElement> ResolvePaymentOperationAsync(string recordId, string verdict, string note, CancellationToken cancellationToken)
+        {
+            List<string> arguments = BuildResolvePaymentOperationArguments(recordId, verdict, note);
             BackendCommandResult result = await _backendTasks.RunAsync(
                 BackendCommand.Create(Loc.T("支付对账结案"), arguments, 30000),
                 cancellationToken: cancellationToken);

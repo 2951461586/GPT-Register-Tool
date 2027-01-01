@@ -1062,6 +1062,11 @@ namespace SmsWorkbench.Localization
             ["支付对账结案超时。"] = "Payment operation resolve timed out.",
             ["记录标识"] = "Record id",
             ["尝试"] = "Attempt",
+            ["结案备注"] = "Resolve note",
+            ["写入台账记录的人工核对说明（可留空）"] = "Operator note stored on the record (optional)",
+            ["结案支付对账记录？"] = "Resolve this payment operation record?",
+            ["将把记录 {0} 结案为 {1}：paid 保持禁止重放，failed 允许用新卡重试。"]
+                = "Record {0} will be closed as {1}: paid keeps replay blocked, failed allows a retry with a new card.",
             ["状态"] = "Status",
             ["阶段"] = "Stage",
             ["重放"] = "Replay",

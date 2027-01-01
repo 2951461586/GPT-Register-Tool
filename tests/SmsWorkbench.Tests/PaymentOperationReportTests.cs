@@ -84,6 +84,26 @@ public sealed class PaymentOperationReportTests
     }
 
     [Fact]
+    public void Resolve_arguments_carry_id_verdict_and_optional_note()
+    {
+        List<string> plain = PaymentBatchService.BuildResolvePaymentOperationArguments(" h1 ", "PAID");
+        Assert.Equal(
+            new[] { "--desktop-ipc", "--payment-operation", "resolve", "h1", "paid" },
+            plain);
+
+        List<string> withNote = PaymentBatchService.BuildResolvePaymentOperationArguments("h2", "failed", "  not charged in dashboard ");
+        Assert.Equal("--payment-operation-note", withNote[^2]);
+        Assert.Equal("not charged in dashboard", withNote[^1]);
+    }
+
+    [Fact]
+    public void Resolve_arguments_refuse_a_blank_id_or_unknown_verdict()
+    {
+        Assert.Throws<InvalidOperationException>(() => PaymentBatchService.BuildResolvePaymentOperationArguments("  ", "paid"));
+        Assert.Throws<InvalidOperationException>(() => PaymentBatchService.BuildResolvePaymentOperationArguments("h1", "maybe"));
+    }
+
+    [Fact]
     public void Resolve_failure_reports_the_error_code()
     {
         string text = PaymentBatchReportParser.FormatPaymentOperationResolve(Parse("""{"ok":false,"error":"payment_operation_not_found"}"""));

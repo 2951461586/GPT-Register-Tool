@@ -11,12 +11,12 @@ This repository uses Rust in three complementary ways to eliminate external runt
 | Crate | Units | Functions | Recorded Cases | Safety |
 | --- | ---: | ---: | ---: | --- |
 | `rust/sms-accounts-rs/` | 21 units | 40 functions | 5,979 / 5,979 | 0 unsafe |
-| `rust/sms-kernel-rs/` | 20 units | 52 functions | 9,499 / 9,499 | 0 unsafe |
+| `rust/sms-kernel-rs/` | 20 units | 52 functions | 9,693 / 9,693 | 0 unsafe |
 | `rust/sms-messaging-rs/` | 10 units | 32 functions | 4,498 / 4,498 | 0 unsafe |
 | `rust/sms-payment-rs/` | 19 units | 45 functions | 6,561 / 6,561 | 0 unsafe |
 | `rust/sms-registration-rs/` | 19 units | 33 functions | 6,629 / 6,629 | 0 unsafe |
 
-Total across all 5 domain crates (89 units): **33,166 / 33,166 recorded cases matched (0.0% fallback)**, **1691 / 1691 `rust-anything gate` checks passing**, **0 `unsafe` blocks**, and **0 external MinGW runtime DLL dependencies**. Upstream `rust-anything` 6.3.0 only accepts single-unit `bridge@1` manifests (the five shipped domain crates remain consolidated `.pyd` aggregates), so `python scripts/generate_unit_bridge_crates.py --clean` materialises git-ignored `rust/unit-bridge/<unit-name>/` views from the checked-in domain manifests, ports, and recorded cases for per-unit gating; `rust/unit-cases/<unit-name>.jsonl` overrides individual unit recordings when two units export the same function name (currently `playwright-proxy-rs`). All five domain crates share their `pyconv` (lazy `PyDict` conversion), `pyerr`, `pytext`, `jwt`, `proxy`, and `sanitize` (single compiled `sensitive_policy.json` engine with ASCII SIMD fast-path) modules through the internal workspace library crate `rust/sms-py-common/` (`0 unsafe`, zero cross-crate duplication, dead `js.rs`/`pynum.rs` removed; `jwt_claims_value` and the shared `mailbox_pool` line grammar live there too); `sms-messaging-rs` shares HTML entity unescaping via `html_common.rs`; large JSON parsers (`protocol_payment` and `account_promotion_parse`) accept raw HTTP JSON text directly via `raw_json=True` + `py.detach` without intermediate Python `json.loads()` DOM materialization; and Python callers share `NATIVE_SCALAR_TYPES` from `sms_tool/kernel/native_loader.py`. The 1691 gate checks are 88 single-unit bridge crates × 19 checks (recorded cases plus default held-out fuzz); upstream `rust-anything` 6.3.0 only accepts single-unit `bridge@1` manifests, so `python scripts/generate_unit_bridge_crates.py --clean` materialises git-ignored `rust/unit-bridge/<unit-name>/` views from the checked-in domain manifests, ports, and recorded cases while the five shipped `.pyd` crates remain consolidated aggregates. `rust/unit-cases/<unit-name>.jsonl` overrides individual unit recordings when two units export the same function name (currently `playwright-proxy-rs`).
+Total across all 5 domain crates (89 units): **33,360 / 33,360 recorded cases matched (0.0% fallback)**, **1691 / 1691 `rust-anything gate` checks passing**, **0 `unsafe` blocks**, and **0 external MinGW runtime DLL dependencies**. Upstream `rust-anything` 6.3.0 only accepts single-unit `bridge@1` manifests (the five shipped domain crates remain consolidated `.pyd` aggregates), so `python scripts/generate_unit_bridge_crates.py --clean` materialises git-ignored `rust/unit-bridge/<unit-name>/` views from the checked-in domain manifests, ports, and recorded cases for per-unit gating; `rust/unit-cases/<unit-name>.jsonl` overrides individual unit recordings when two units export the same function name (currently `playwright-proxy-rs`). All five domain crates share their `pyconv` (lazy `PyDict` conversion), `pyerr`, `pytext`, `jwt`, `proxy`, and `sanitize` (single compiled `sensitive_policy.json` engine with ASCII SIMD fast-path) modules through the internal workspace library crate `rust/sms-py-common/` (`0 unsafe`, zero cross-crate duplication, dead `js.rs`/`pynum.rs` removed; `jwt_claims_value` and the shared `mailbox_pool` line grammar live there too); `sms-messaging-rs` shares HTML entity unescaping via `html_common.rs`; large JSON parsers (`protocol_payment` and `account_promotion_parse`) accept raw HTTP JSON text directly via `raw_json=True` + `py.detach` without intermediate Python `json.loads()` DOM materialization; and Python callers share `NATIVE_SCALAR_TYPES` from `sms_tool/kernel/native_loader.py`. The 1691 gate checks are 88 single-unit bridge crates × 19 checks (recorded cases plus default held-out fuzz); upstream `rust-anything` 6.3.0 only accepts single-unit `bridge@1` manifests, so `python scripts/generate_unit_bridge_crates.py --clean` materialises git-ignored `rust/unit-bridge/<unit-name>/` views from the checked-in domain manifests, ports, and recorded cases while the five shipped `.pyd` crates remain consolidated aggregates. `rust/unit-cases/<unit-name>.jsonl` overrides individual unit recordings when two units export the same function name (currently `playwright-proxy-rs`).
 
 ### Domain Coverage Breakdown
 
@@ -79,10 +79,36 @@ WPF / C# desktop frontend (`SmsWorkbench/` & `SmsWorkbench.Contracts/`) intentio
 - **`_upi_scrape_page_identity` (1.2×) is corpus-size sensitive**: the 1.2×
   figure comes from the 18 KB page recorded in the corpus; a much smaller page
   would drop near the threshold.
-- **`proxy-screening-rs::aggregate_by_asn` has 2 valid recorded cases** (the
-  other 14 of its 16 record the `AttributeError` paths) because the function
-  takes `ScreeningSample` objects the JSON recorder cannot construct; the unit
-  total (267) is above 150 but this export's parity guarantee is thin.
+- **`proxy-screening-rs::aggregate_by_asn` corpus** (2027-01-02, closed): the
+  function now accepts the `ScreeningSample.to_dict()` mapping form as well as
+  the dataclass, in both Python (`_as_sample`) and the Rust port (`field()` reads
+  `get_item` on a dict, `getattr` on an object), so the JSON recorder can drive
+  it: 212 recorded cases (only 2 of them the `AttributeError` paths) replaced the
+  old 16. Recording them exposed a real nondeterminism in the Python fallback —
+  `max(set(isps), key=isps.count)` broke ISP ties by string-hash order
+  (per-process `PYTHONHASHSEED`); it is now first-seen, which is also what the
+  Rust port always did.
+- **Measured at real payload sizes, still not worth porting** (2027-01-02):
+  the three UPI walkers that were dropped before shipping lose by *more* at the
+  sizes actually seen — the runtime's own request dumps (`runtime/upi_dumps/`,
+  1,351 files) have a median of 305 B and a p75 of 613 B, where the JSON
+  crossing dominates a few hundred nanoseconds of Python. `_upi_scrape_page_identity`
+  was re-measured across page sizes instead of trusting the 18 KB sample:
+  1.25× at 308 B, 1.10× at 1 KB, 1.23× at 2 KB, 1.18× at 3 KB, 1.07× at 6 KB,
+  1.10× at 18 KB (warm regex caches) — it stays above the 1.1× threshold from
+  300 B up, so the export keeps shipping.
+- **`transport/http_utils.py::_extract_workspace_id` measured, stays Python**
+  (2027-01-02): 6.6 µs on the cookie path, 2.1 µs on a 0.6 KB page and 12.8 µs
+  on a 14 KB page — below the ~10 µs crossing threshold for the realistic
+  shapes, and it reads `session.cookies` (an object the JSON recorder cannot
+  build), so a port would have no parity corpus either.
+- **`openai_auth_headers` remaining cost** (2027-01-02): 15.2 µs per request
+  (was 34.5 µs before the 2026-12-20 micro-opts). One `supported_impersonations()`
+  call per request accounts for ~6 µs: ~2.2 µs is the live `configured_backend()`
+  config read (must stay live for hot reload) and the rest is the set build. The
+  wreq branch no longer copies the ~100-entry preset map per name
+  (`_wreq_profile_map_view`). Caching the set itself would need a config-version
+  key and would break the tests that patch `wreq_module`, so it stays as is.
 - **wreq TLS extension permutation** (2027-01-02, closed): the per-account
   order now feeds both stacks from the one derivation in
   `transport/tls_fingerprint.py` — `curl_cffi` as `CurlOpt.TLS_EXTENSION_ORDER`,
@@ -175,7 +201,7 @@ Retired rows keep their last measurement for the record and are exempt.
 
 Low-case units were re-recorded with `RUST_ANYTHING_MODE=old rust-anything
 record rust/unit-bridge/<unit> --count 60|150` (old + new merged, deduped) and
-re-gated. Total recorded cases rose from **28,430 to 33,166**:
+re-gated. Total recorded cases rose from **28,430 to 33,360**:
 
 - expanded: `account-promotion-parse-rs` (5→185), `geo-payload-parse-rs`
   (6→165), `imap-rfc822-parse-rs` (12→222), `proxy-health-rank-rs` (14→231),

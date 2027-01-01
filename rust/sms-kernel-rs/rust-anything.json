@@ -809,7 +809,7 @@
       "name": "proxy-screening-rs",
       "module": "sms_kernel_rs.proxy_screening",
       "unit": "sms_tool/proxy/screening.py",
-      "cases": 267,
+      "cases": 461,
       "speedup": "2.6×",
       "exports": [
         {

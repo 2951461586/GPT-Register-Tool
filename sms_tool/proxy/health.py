@@ -125,13 +125,20 @@ class ProxyHealthTracker:
                 keys.append(extra)
         now = time.time()
 
+        # The cooldown belongs to the exit that failed, not to the gateway it
+        # shares: an aggregate row still carries the counters (a brand-new
+        # session on a known-bad endpoint inherits the record and is ranked
+        # down by rate) but only the exact session row arms the cooldown, so
+        # one 403-storm on one sticky session no longer freezes its siblings.
+        exact_key = self.key(proxy)
+
         def mutate(data: dict[str, Any]) -> None:
             for item_key in keys:
                 row = data.setdefault(
                     item_key,
                     {"success": 0, "failure": 0, "cooldown_until": 0, "last_error": "", "updated_at": now},
                 )
-                _record_row(row, ok=ok, error=error, now=now)
+                _record_row(row, ok=ok, error=error, now=now, allow_cooldown=item_key == exact_key)
             self._prune_stale(data, now)
 
         with _FILE_LOCK:
@@ -214,8 +221,13 @@ def cooldown_seconds_for(error: str, fail_streak: int) -> float:
     return min(base * 2**exponent, _COOLDOWN_MAX_SECONDS)
 
 
-def _record_row(row: dict[str, Any], *, ok: bool, error: str, now: float) -> None:
-    """Fold one outcome into one health row (decay, counters, tiered cooldown)."""
+def _record_row(row: dict[str, Any], *, ok: bool, error: str, now: float, allow_cooldown: bool = True) -> None:
+    """Fold one outcome into one health row (decay, counters, tiered cooldown).
+
+    ``allow_cooldown=False`` updates the counters only: that is what the
+    aggregate gateway/template rows get when the proxy carries a session
+    identity, so the cooldown stays on the exit that actually failed.
+    """
     last_ts = float(row.get("updated_at") or 0)
     if last_ts > 0 and (now - last_ts) >= _DECAY_WINDOW_SECONDS:
         row["success"] = int(row.get("success", 0) or 0) // 2
@@ -231,7 +243,7 @@ def _record_row(row: dict[str, Any], *, ok: bool, error: str, now: float) -> Non
         return
     streak = int(row.get("fail_streak", 0) or 0) + 1
     row["fail_streak"] = streak
-    if failure >= 3 and failure > int(row.get("success", 0) or 0):
+    if allow_cooldown and failure >= 3 and failure > int(row.get("success", 0) or 0):
         row["cooldown_until"] = now + cooldown_seconds_for(error, streak)
 
 
