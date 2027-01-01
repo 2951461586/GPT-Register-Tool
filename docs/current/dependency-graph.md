@@ -18,7 +18,7 @@ the *gate* (per-pair, only-down); this file is the *view*.
 | Measure | Value |
 | --- | ---: |
 | Modules | 388 |
-| Module-level import edges | 1394 |
+| Module-level import edges | 1396 |
 | Delayed (function-local) edges | 374 |
 | Type-only (`if TYPE_CHECKING`) edges | 78 |
 | Strongly connected components (size > 1) | 0 |
@@ -44,7 +44,7 @@ None.
 | --- | ---: |
 | `sms_tool.kernel.native_loader` | 80 |
 | `sms_tool.config` | 61 |
-| `sms_tool.transport` | 48 |
+| `sms_tool.transport` | 49 |
 | `sms_tool.transport.endpoints` | 47 |
 | `sms_tool.proxy.entry` | 37 |
 | `sms_tool.kernel.sanitizer` | 33 |

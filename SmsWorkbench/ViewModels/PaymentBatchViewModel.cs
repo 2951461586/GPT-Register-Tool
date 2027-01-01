@@ -5,6 +5,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 
 using SmsWorkbench.Localization;
+using SmsWorkbench.Models;
 
 namespace SmsWorkbench.ViewModels
 {
@@ -34,6 +35,7 @@ namespace SmsWorkbench.ViewModels
         [ObservableProperty] private string batchId = "";
         [ObservableProperty] private string paymentOperationId = "";
         [ObservableProperty] private string paymentOperationVerdict = "paid";
+        [ObservableProperty] private PaymentOperationRow? selectedPaymentOperation;
         [ObservableProperty] private bool resumeCheckpoint;
         [ObservableProperty] private string extractServerApiBase = "";
         [ObservableProperty] private string extractServerCdk = "";
@@ -127,6 +129,14 @@ namespace SmsWorkbench.ViewModels
             Array.Empty<PaymentProxyCountryOption>();
 
         public ObservableCollection<PaymentBatchResultRow> Results { get; } = new();
+
+        public ObservableCollection<PaymentOperationRow> PaymentOperations { get; } = new();
+
+        partial void OnSelectedPaymentOperationChanged(PaymentOperationRow? value)
+        {
+            if (value is not null && value.RecordId.Length > 0)
+                PaymentOperationId = value.RecordId;
+        }
 
         public string AccountSummary => _accounts.Length > 0
             ? Loc.F("账号 {0}  ·  AT 已获取 {1}", _accounts.Length, _accounts.Count(account => account.HasAccessToken))
@@ -276,6 +286,33 @@ namespace SmsWorkbench.ViewModels
             }
         }
 
+        private void ApplyPaymentOperations(JsonElement report)
+        {
+            IReadOnlyList<PaymentOperationRow> rows = PaymentBatchReportParser.ParsePaymentOperations(report);
+            PaymentOperations.Clear();
+            foreach (PaymentOperationRow row in rows)
+                PaymentOperations.Add(row);
+            // Keep the operator's selection when the same record is still listed.
+            if (PaymentOperationId.Length > 0)
+                SelectedPaymentOperation = PaymentOperations.FirstOrDefault(
+                    row => string.Equals(row.RecordId, PaymentOperationId, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private async Task ReloadPaymentOperationsAsync(CancellationToken cancellationToken)
+        {
+            // A resolve changes the record's replay state, so refresh the grid so
+            // the operator sees the new status without pressing the button again.
+            try
+            {
+                JsonElement report = await _paymentBatchService.ListPaymentOperationsAsync(cancellationToken);
+                ApplyPaymentOperations(report);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                Status = Loc.T("支付对账台账查询失败：") + exception.Message;
+            }
+        }
+
         [RelayCommand(CanExecute = nameof(CanSaveExtractServerConfiguration))]
         private async Task ListPaymentOperationsAsync(CancellationToken cancellationToken)
         {
@@ -284,6 +321,7 @@ namespace SmsWorkbench.ViewModels
             try
             {
                 JsonElement report = await _paymentBatchService.ListPaymentOperationsAsync(cancellationToken);
+                ApplyPaymentOperations(report);
                 Status = PaymentBatchReportParser.FormatPaymentOperations(report);
             }
             catch (OperationCanceledException)
@@ -316,6 +354,8 @@ namespace SmsWorkbench.ViewModels
                     PaymentOperationVerdict,
                     cancellationToken);
                 Status = PaymentBatchReportParser.FormatPaymentOperationResolve(report);
+                if (PaymentBatchReportParser.JsonBool(report, "ok"))
+                    await ReloadPaymentOperationsAsync(cancellationToken);
             }
             catch (OperationCanceledException)
             {

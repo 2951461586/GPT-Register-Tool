@@ -226,29 +226,55 @@
                  ToolTip="{loc:Tr Key='每行一个 JWT Access Token；选择了邮箱时此项不会参与任务'}"/>
       </StackPanel>
       <!-- 支付对账台账：查看阻塞重放的幂等记录并人工结案（paid/failed） -->
-      <StackPanel Grid.Row="6" Grid.ColumnSpan="4" Orientation="Horizontal" Margin="0,10,0,0">
-        <Button Content="{loc:Tr Key='查询支付对账台账'}"
-                Command="{Binding ListPaymentOperationsCommand}"
-                ToolTip="{loc:Tr Key='列出幂等台账记录及是否阻塞重放（只读）'}"
-                MinWidth="120"/>
-        <TextBlock Text="{loc:Tr Key='台账记录标识'}" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="14,0,8,0"/>
-        <TextBox Text="{Binding PaymentOperationId, UpdateSourceTrigger=PropertyChanged}"
-                 Width="260"
-                 FontFamily="{StaticResource Font.Mono}" FontSize="{StaticResource Type.Mono.Size}"
-                 ToolTip="{loc:Tr Key='idempotency_key_hash 或 operation_id'}"
-                 VerticalAlignment="Center"/>
-        <ComboBox ItemsSource="{Binding PaymentOperationVerdicts}"
-                  SelectedItem="{Binding PaymentOperationVerdict}"
-                  Width="96"
-                  Margin="8,0,0,0"
-                  ToolTip="{loc:Tr Key='paid 表示已扣款（禁止重放）；failed 表示未扣款（允许重放）'}"
-                  VerticalAlignment="Center"/>
-        <Button Content="{loc:Tr Key='结案'}"
-                Command="{Binding ResolvePaymentOperationCommand}"
-                ToolTip="{loc:Tr Key='按所选结论人工结案该记录'}"
-                MinWidth="72"
-                Margin="8,0,0,0"/>
-      </StackPanel>
+      <Expander Grid.Row="6" Grid.ColumnSpan="4"
+                Header="{loc:Tr Key='支付对账台账'}"
+                IsExpanded="False"
+                Margin="0,10,0,0">
+        <StackPanel Margin="0,8,0,0">
+          <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+            <Button Content="{loc:Tr Key='查询支付对账台账'}"
+                    Command="{Binding ListPaymentOperationsCommand}"
+                    ToolTip="{loc:Tr Key='列出幂等台账记录及是否阻塞重放（只读）'}"
+                    MinWidth="120"/>
+            <TextBlock Text="{loc:Tr Key='台账记录标识'}" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="14,0,8,0"/>
+            <TextBox Text="{Binding PaymentOperationId, UpdateSourceTrigger=PropertyChanged}"
+                     Width="260"
+                     FontFamily="{StaticResource Font.Mono}" FontSize="{StaticResource Type.Mono.Size}"
+                     ToolTip="{loc:Tr Key='idempotency_key_hash 或 operation_id'}"
+                     VerticalAlignment="Center"/>
+            <ComboBox ItemsSource="{Binding PaymentOperationVerdicts}"
+                      SelectedItem="{Binding PaymentOperationVerdict}"
+                      Width="96"
+                      Margin="8,0,0,0"
+                      ToolTip="{loc:Tr Key='paid 表示已扣款（禁止重放）；failed 表示未扣款（允许重放）'}"
+                      VerticalAlignment="Center"/>
+            <Button Content="{loc:Tr Key='结案'}"
+                    Command="{Binding ResolvePaymentOperationCommand}"
+                    ToolTip="{loc:Tr Key='按所选结论人工结案该记录'}"
+                    MinWidth="72"
+                    Margin="8,0,0,0"/>
+          </StackPanel>
+          <DataGrid ItemsSource="{Binding PaymentOperations}"
+                    SelectedItem="{Binding SelectedPaymentOperation, Mode=TwoWay}"
+                    IsReadOnly="True"
+                    AutoGenerateColumns="False"
+                    HeadersVisibility="Column"
+                    RowHeight="34"
+                    MaxHeight="220"
+                    Margin="0">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="{loc:Tr Key='记录标识'}" Binding="{Binding RecordId}" Width="190"/>
+              <DataGridTextColumn Header="{loc:Tr Key='状态'}" Binding="{Binding Status}" Width="90"/>
+              <DataGridTextColumn Header="{loc:Tr Key='阶段'}" Binding="{Binding Stage}" Width="90"/>
+              <DataGridTextColumn Header="{loc:Tr Key='支付方式'}" Binding="{Binding PaymentMethod}" Width="86"/>
+              <DataGridTextColumn Header="{loc:Tr Key='尝试'}" Binding="{Binding Attempt}" Width="52"/>
+              <DataGridTextColumn Header="{loc:Tr Key='重放'}" Binding="{Binding ReplayState}" Width="86"/>
+              <DataGridTextColumn Header="{loc:Tr Key='结案结论'}" Binding="{Binding VerdictDisplay}" Width="86"/>
+              <DataGridTextColumn Header="{loc:Tr Key='错误码'}" Binding="{Binding ErrorCode}" Width="*"/>
+            </DataGrid.Columns>
+          </DataGrid>
+        </StackPanel>
+      </Expander>
       <StackPanel Grid.Row="5" Grid.ColumnSpan="4" Orientation="Horizontal">
         <TextBlock Text="{loc:Tr Key='批次 ID'}" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" Margin="0,0,10,0"/>
         <TextBox Text="{Binding BatchId, UpdateSourceTrigger=PropertyChanged}" Width="300" FontFamily="{StaticResource Font.Mono}" FontSize="{StaticResource Type.Mono.Size}"/>

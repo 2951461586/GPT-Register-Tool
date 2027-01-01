@@ -754,10 +754,15 @@ curl-impersonate — that is the whole point of having it — and it is
 
 `auth_headers.supported_profile_names()` filters the profile table through
 the active backend, so selection never offers a preset the transport cannot
-send. The per-account extension permutation in `transport/tls_fingerprint.py` is a libcurl
-option and therefore curl-only; a `wreq` session reports
-`backend-without-curl-options:wreq` in its fingerprint summary rather than
-claiming a rotation it did not perform. Request kwargs the adapter cannot
+send. The per-account extension permutation in `transport/tls_fingerprint.py`
+feeds **both** stacks from the same derivation: `curl_cffi` takes it as
+`CurlOpt.TLS_EXTENSION_ORDER`, `wreq` as
+`TlsOptions(extension_permutation=[ExtensionType...])` mapped through
+`WREQ_EXTENSION_MEMBERS` (measured 2027-01-02 on wreq 0.13.1 against
+`tls.peet.ws`: preset `6f7889b9…`, two different orders `2a33d0b6…` /
+`f9622bb3…`, all HTTP 200). A session that cannot take the order reports
+`backend-without-extension-order:<backend>` in its fingerprint summary rather
+than claiming a rotation it did not perform. Request kwargs the adapter cannot
 express raise `TypeError` instead of being ignored.
 
 Measured caveats (wreq 0.13.0, 2026-11-19, offline against a local HTTP server):

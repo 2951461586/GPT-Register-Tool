@@ -54,6 +54,32 @@ namespace SmsWorkbench.Models
         // batch validation is ever reintroduced, this is the predicate to revive.
     }
 
+    /// <summary>
+    /// One row of the payment idempotency ledger (``runtime/payment_operations``),
+    /// as returned by ``--payment-operation list``.  ``ReplayBlocked`` rows are
+    /// the ones an operator has to reconcile by hand.
+    /// </summary>
+    public sealed record PaymentOperationRow(
+        string OperationId,
+        string IdempotencyKeyHash,
+        string Status,
+        string Stage,
+        string PaymentMethod,
+        string Operation,
+        int Attempt,
+        bool ReplayBlocked,
+        bool RequiresReconciliation,
+        string ReconciledVerdict,
+        string ErrorCode,
+        string UpdatedAt)
+    {
+        public string RecordId => OperationId.Length > 0 ? OperationId : IdempotencyKeyHash;
+
+        public string ReplayState => ReplayBlocked ? "阻塞重放" : "可重放";
+
+        public string VerdictDisplay => ReconciledVerdict.Length > 0 ? ReconciledVerdict : "-";
+    }
+
     public sealed partial class PaymentBatchResultRow : ObservableObject
     {
         [ObservableProperty] private string accountRef = "";

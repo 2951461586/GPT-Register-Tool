@@ -105,6 +105,13 @@ class _FakeModule:
     TimeoutError = _FakeTimeout
     RequestError = _FakeRequestError
 
+    class ExtensionType:
+        SERVER_NAME = "SERVER_NAME"
+
+    @staticmethod
+    def TlsOptions(**kwargs):  # noqa: N802 - mirrors the upstream factory name
+        return ("tls_options", tuple(sorted(kwargs)))
+
     class Profile:
         Chrome152 = object()
         Firefox144 = object()
@@ -141,6 +148,12 @@ def fake_wreq(monkeypatch):
     monkeypatch.setattr(http_backend, "wreq_profile", lambda name: module.Profile.Chrome152)
     monkeypatch.setattr(http_backend, "wreq_profile_map", lambda: {"chrome152": "Chrome152"})
     return module
+
+
+def _client(monkeypatch, **kwargs):
+    """Build one ``WreqSession`` against the fake module; returns (module, client)."""
+    session, module = _session(monkeypatch, **kwargs)
+    return module, session._client
 
 
 def _session(monkeypatch, **kwargs):
@@ -306,7 +319,8 @@ def test_transport_errors_become_requests_exceptions(monkeypatch) -> None:
     def boom(*_args, **_kwargs):
         raise _FakeTimeout("slow")
 
-    module.Client.request = boom
+    # Patch the instance, not the class: ``_FakeClient`` is a module-level class
+    # shared by every later test in this file.
     session._client.request = boom
     with pytest.raises(exceptions.Timeout):
         session.get("https://auth.openai.com/")
@@ -365,15 +379,58 @@ def test_the_registration_factory_uses_the_seam() -> None:
     assert factory.call_args.kwargs == {"proxy": "http://p:1"}
 
 
-def test_tls_permutation_reports_that_it_cannot_apply_to_wreq() -> None:
+def test_a_wreq_like_session_without_the_seam_reports_no_extension_order() -> None:
     from sms_tool.transport import tls_fingerprint
 
     class _WreqLike:
         _sms_http_backend = "wreq"
 
-    fingerprint = tls_fingerprint.apply_to_session(_WreqLike(), config={"enabled": True, "mode": "seed"})
-    if fingerprint.active:  # a config that drives a permutation must not claim success
-        assert fingerprint.reason.startswith("backend-without-curl-options:wreq")
+    tls_fingerprint.set_tls_fingerprint("acct-1", profile="firefox144")
+    fingerprint = tls_fingerprint.apply_to_session(_WreqLike())
+    if fingerprint.active:
+        assert fingerprint.reason.startswith("backend-without-extension-order:wreq")
+
+
+def test_wreq_client_is_built_without_the_request_only_kwarg(monkeypatch) -> None:
+    """``default_headers`` is a RequestConfig option, not a Client one.
+
+    Passing it to the constructor raised ``TypeError: unexpected keyword
+    argument 'default_headers'`` on wreq 0.13.1, so the whole wreq backend
+    could not build a session at all.
+    """
+    _module, client = _client(monkeypatch)
+    assert "default_headers" not in client.kwargs
+
+
+def test_wreq_requests_carry_default_headers_false(monkeypatch) -> None:
+    session, _module = _session(monkeypatch)
+    session.get("https://auth.openai.com/x")
+    assert session._client.calls[-1][2]["default_headers"] is False
+
+
+def test_set_tls_options_rebuilds_the_client_with_emulation_and_jar(monkeypatch) -> None:
+    session, _module = _session(monkeypatch, proxy="http://p:1")
+    options = ("tls_options", (("extension_permutation", ("SERVER_NAME",)),))
+
+    assert session.set_tls_options(options) is True
+
+    client = session._client
+    assert client.kwargs["tls_options"] == options
+    assert client.kwargs["no_proxy"] is False
+    assert client.kwargs["cookie_provider"] is session._jar
+    # The rebuilt client still carries the request-level default_headers toggle.
+    session.get("https://auth.openai.com/x")
+    assert client.calls[-1][2]["default_headers"] is False
+
+
+def test_reset_transport_keeps_the_installed_tls_options(monkeypatch) -> None:
+    session, _module = _session(monkeypatch)
+    options = ("tls_options", (("extension_permutation", ("SERVER_NAME",)),))
+    session.set_tls_options(options)
+
+    assert session.reset_transport() is True
+
+    assert session._client.kwargs["tls_options"] == options
 
 
 def test_capabilities_never_raises(monkeypatch) -> None:

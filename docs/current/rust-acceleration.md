@@ -83,11 +83,17 @@ WPF / C# desktop frontend (`SmsWorkbench/` & `SmsWorkbench.Contracts/`) intentio
   other 14 of its 16 record the `AttributeError` paths) because the function
   takes `ScreeningSample` objects the JSON recorder cannot construct; the unit
   total (267) is above 150 but this export's parity guarantee is thin.
-- **wreq TLS extension permutation** remains unimplemented and is tracked as a
-  separate round: this wave pins the resolved backend on the account identity
-  (`http_backend.bind_protocol_backend`) so an account can no longer flip
-  between `curl_cffi` and `wreq`, but `wreq` sessions still send the preset
-  order instead of a per-account permutation.
+- **wreq TLS extension permutation** (2027-01-02, closed): the per-account
+  order now feeds both stacks from the one derivation in
+  `transport/tls_fingerprint.py` — `curl_cffi` as `CurlOpt.TLS_EXTENSION_ORDER`,
+  `wreq` as `TlsOptions(extension_permutation=[ExtensionType...])` through
+  `WREQ_EXTENSION_MEMBERS`. Measured against `tls.peet.ws` on wreq 0.13.1:
+  preset `6f7889b9…`, seed-a `3bff4f44…`, seed-b `d5c2800d…`, seed-a again
+  `3bff4f44…` (per-account, stable), all HTTP 200. The same round fixed the
+  wreq adapter itself: `default_headers=False` is a **request** option in wreq,
+  not a client one, so `WreqSession(...)` raised
+  `TypeError: unexpected keyword argument 'default_headers'` on 0.13.1 and the
+  backend could not build a session at all.
 - **WPF**: the payment idempotency ledger is reachable from the desktop
   (`PaymentBatchWindow` → "查询支付对账台账" / "结案") via the same
   `--desktop-ipc --payment-operation list|resolve` contract the CLI exposes.

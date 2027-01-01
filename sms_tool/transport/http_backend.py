@@ -22,9 +22,11 @@ still look identical in the logs while answering a different ClientHello.  So:
   worker);
 * ``wreq`` selected but not installed / not able to run the chosen profile is a
   **fail-closed** error with a stable token, never a downgrade;
-* the per-account extension permutation is curl-only (it is a libcurl option).
-  A ``wreq`` run therefore gets the preset's own order -- the module says so in
-  the fingerprint summary instead of claiming a rotation it did not perform.
+* the per-account extension permutation is installed on both stacks from the
+  same derivation: ``CurlOpt.TLS_EXTENSION_ORDER`` for ``curl_cffi`` and
+  ``TlsOptions(extension_permutation=...)`` for ``wreq`` (rebuilt client). A
+  session that cannot take the order says so in the fingerprint summary instead
+  of claiming a rotation it did not perform.
 """
 
 from __future__ import annotations
@@ -500,11 +502,16 @@ class WreqSession:
         self._module = module
         self.impersonate = requested
         self._jar = module.Jar()
+        self._profile = profile
+        self._no_proxy = not proxy
+        self._tls_options: Any = None
+        # ``default_headers`` is a **request** option in wreq (RequestConfig),
+        # not a client one; passing it to the constructor raised TypeError on
+        # wreq 0.13.1, which made every WreqSession construction fail.
         self._client: Any = client_class(
             emulation=profile,
             cookie_provider=self._jar,
-            default_headers=False,
-            no_proxy=not proxy,
+            no_proxy=self._no_proxy,
         )
         self.cookies = WreqCookies(self._jar, module)
         _warn_platform_caveat(requested)
@@ -531,7 +538,7 @@ class WreqSession:
 
     def _options(self, method: str, url: str, kwargs: dict[str, Any]) -> tuple[dict[str, Any], float]:
         module = self._module
-        options: dict[str, Any] = {}
+        options: dict[str, Any] = {"default_headers": False}
         if "impersonate" in kwargs:
             requested = str(kwargs.pop("impersonate") or "").strip().lower()
             if requested and requested != self.impersonate.lower():
@@ -593,6 +600,30 @@ class WreqSession:
     def post(self, url: str, **kwargs: Any) -> Any:
         return self.request("POST", url, **kwargs)
 
+    def set_tls_options(self, tls_options: Any) -> bool:
+        """(Re)build the blocking client with ``tls_options``.
+
+        The protocol factory calls this before the first request (right after
+        ``new_session``), so rebuilding the client loses nothing: cookies live in
+        the shared ``Jar`` and the proxy mapping stays on the session. Returns
+        ``False`` when there is nothing to rebuild.
+        """
+        if self._client is None or tls_options is None:
+            return False
+        client_class = wreq_client_class()
+        if client_class is None:
+            return False
+        old, self._client = self._client, None
+        old.__exit__(None, None, None)
+        self._tls_options = tls_options
+        self._client = client_class(
+            emulation=self._profile,
+            cookie_provider=self._jar,
+            no_proxy=self._no_proxy,
+            tls_options=tls_options,
+        )
+        return True
+
     def reset_transport(self) -> bool:
         """Rebuild the underlying blocking wreq client while preserving cookies and proxy."""
         if self._client is None:
@@ -603,12 +634,11 @@ class WreqSession:
             return False
         old, self._client = self._client, None
         old.__exit__(None, None, None)
-        proxy = self.proxies.get("https") or self.proxies.get("http") or ""
         self._client = client_class(
             emulation=profile,
             cookie_provider=self._jar,
-            default_headers=False,
-            no_proxy=not proxy,
+            no_proxy=self._no_proxy,
+            **({"tls_options": self._tls_options} if self._tls_options is not None else {}),
         )
         return True
 

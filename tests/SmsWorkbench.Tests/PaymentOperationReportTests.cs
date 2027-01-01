@@ -49,6 +49,41 @@ public sealed class PaymentOperationReportTests
     }
 
     [Fact]
+    public void Ledger_rows_parse_into_grid_rows()
+    {
+        var rows = PaymentBatchReportParser.ParsePaymentOperations(Parse("""
+            {"ok":true,"total":2,"replay_blocked":1,"records":[
+              {"operation_id":"op_abc","idempotency_key_hash":"h1","status":"completed","stage":"completed",
+               "payment_method":"oaics","operation":"protocol_card_pay","attempt":1,
+               "replay_blocked":false,"requires_reconciliation":false,"reconciled_verdict":"paid",
+               "error_code":"","updated_at":1700000000},
+              {"operation_id":"","idempotency_key_hash":"h2","status":"unknown","stage":"confirm",
+               "payment_method":"oaics","operation":"protocol_card_pay","attempt":2,
+               "replay_blocked":true,"requires_reconciliation":true,"reconciled_verdict":"",
+               "error_code":"payment_outcome_unknown","updated_at":1700000100}
+            ]}
+            """));
+
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("op_abc", rows[0].RecordId);
+        Assert.Equal("paid", rows[0].VerdictDisplay);
+        Assert.False(rows[0].ReplayBlocked);
+        // A record without an operation_id falls back to its idempotency key hash.
+        Assert.Equal("h2", rows[1].RecordId);
+        Assert.True(rows[1].ReplayBlocked);
+        Assert.Equal("payment_outcome_unknown", rows[1].ErrorCode);
+        Assert.Equal(2, rows[1].Attempt);
+        Assert.Equal("-", rows[1].VerdictDisplay);
+    }
+
+    [Fact]
+    public void Ledger_rows_are_empty_when_the_report_failed()
+    {
+        Assert.Empty(PaymentBatchReportParser.ParsePaymentOperations(Parse("""{"ok":false,"error":"x"}""")));
+        Assert.Empty(PaymentBatchReportParser.ParsePaymentOperations(Parse("[]")));
+    }
+
+    [Fact]
     public void Resolve_failure_reports_the_error_code()
     {
         string text = PaymentBatchReportParser.FormatPaymentOperationResolve(Parse("""{"ok":false,"error":"payment_operation_not_found"}"""));

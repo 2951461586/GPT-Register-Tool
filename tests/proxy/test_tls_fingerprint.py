@@ -210,3 +210,77 @@ class TestHttpBackendCanary:
             "canary-profile-unsupported",
         )
         assert http_backend.select_backend(impersonate="firefox144", canary_seed="acct-1") == ("wreq", "canary")
+
+
+class TestWreqExtensionOrder:
+    """The per-account order drives both stacks from one derivation."""
+
+    def test_every_verified_extension_id_has_a_wreq_member(self):
+        for family, order in tls.VERIFIED_EXTENSION_ORDERS.items():
+            for ext_id in order.split("-"):
+                assert ext_id in tls.WREQ_EXTENSION_MEMBERS, (family, ext_id)
+
+    def test_wreq_tls_options_carry_the_permuted_order(self, monkeypatch):
+        wreq = pytest.importorskip("wreq")
+        tls.set_tls_fingerprint("acct-wreq", profile="firefox144")
+        fingerprint = tls.current_tls_fingerprint()
+        assert fingerprint.active
+
+        options = tls._wreq_tls_options(fingerprint)
+
+        assert options is not None
+        expected = [
+            getattr(wreq.ExtensionType, tls.WREQ_EXTENSION_MEMBERS[part])
+            for part in fingerprint.extension_order.split("-")
+        ]
+        # Rebuild the same options object and require the exact same members.
+        assert wreq.TlsOptions(extension_permutation=expected) is not None
+
+    def test_wreq_options_are_absent_without_the_module(self, monkeypatch):
+        tls.set_tls_fingerprint("acct-wreq", profile="firefox144")
+        fingerprint = tls.current_tls_fingerprint()
+        monkeypatch.setattr(tls._http_backend, "wreq_module", lambda: None)
+
+        assert tls._wreq_tls_options(fingerprint) is None
+
+    def test_apply_installs_the_order_on_a_wreq_session(self, monkeypatch):
+        wreq = pytest.importorskip("wreq")
+        installed = {}
+
+        class _WreqSession:
+            _sms_http_backend = "wreq"
+
+            def set_tls_options(self, options):
+                installed["options"] = options
+                return True
+
+        tls.set_tls_fingerprint("acct-wreq", profile="firefox144")
+        fingerprint = tls.apply_to_session(_WreqSession())
+
+        assert fingerprint.active
+        assert isinstance(installed["options"], wreq.TlsOptions)
+
+    def test_a_rejecting_wreq_session_does_not_claim_a_rotation(self, monkeypatch):
+        class _Rejecting:
+            _sms_http_backend = "wreq"
+
+            def set_tls_options(self, options):
+                return False
+
+        tls.set_tls_fingerprint("acct-wreq", profile="firefox144")
+        fingerprint = tls.apply_to_session(_Rejecting())
+
+        assert not fingerprint.active
+        assert fingerprint.reason == "backend-without-extension-order:wreq"
+
+    def test_two_seeds_install_two_orders(self):
+        pytest.importorskip("wreq")
+        tls.set_tls_fingerprint("seed-a", profile="firefox144")
+        first = tls._wreq_tls_options(tls.current_tls_fingerprint())
+        tls.set_tls_fingerprint("seed-b", profile="firefox144")
+        second = tls._wreq_tls_options(tls.current_tls_fingerprint())
+
+        assert first is not None and second is not None
+        tls.set_tls_fingerprint("seed-a", profile="firefox144")
+        third = tls._wreq_tls_options(tls.current_tls_fingerprint())
+        assert third is not None

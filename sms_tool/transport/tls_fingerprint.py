@@ -68,6 +68,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from . import http_backend as _http_backend
 from .auth_headers import _device_seed, current_auth_fingerprint
 from ..kernel.native_loader import load_native_module
 
@@ -90,6 +91,30 @@ VERIFIED_EXTENSION_ORDERS: dict[str, str] = {
     # curl-impersonate firefox133/135/144/147/153/154/155 (133 differs by one
     # entry, 34 -> 51 position, hence the list below rather than 133's).
     "firefox": "0-23-65281-10-11-35-16-5-34-18-51-43-13-45-28-27-65037",
+}
+
+#: Extension ids (the numbers in :data:`VERIFIED_EXTENSION_ORDERS`) mapped to the
+#: ``wreq.ExtensionType`` member that names the same extension. The parity test
+#: pins that every id in every verified order has an entry, so a new family
+#: cannot silently fall back to the preset order on the wreq backend.
+WREQ_EXTENSION_MEMBERS: dict[str, str] = {
+    "0": "SERVER_NAME",
+    "5": "STATUS_REQUEST",
+    "10": "SUPPORTED_GROUPS",
+    "11": "EC_POINT_FORMATS",
+    "13": "SIGNATURE_ALGORITHMS",
+    "16": "APPLICATION_LAYER_PROTOCOL_NEGOTIATION",
+    "18": "CERTIFICATE_TIMESTAMP",
+    "23": "EXTENDED_MASTER_SECRET",
+    "27": "CERT_COMPRESSION",
+    "28": "RECORD_SIZE_LIMIT",
+    "34": "DELEGATED_CREDENTIAL",
+    "35": "SESSION_TICKET",
+    "43": "SUPPORTED_VERSIONS",
+    "45": "PSK_KEY_EXCHANGE_MODES",
+    "51": "KEY_SHARE",
+    "65037": "ENCRYPTED_CLIENT_HELLO",
+    "65281": "RENEGOTIATE",
 }
 
 #: ``server_name`` (0) heads every real ClientHello; keep it there.
@@ -314,6 +339,28 @@ def _curl_extension_order_option():
     return CurlOpt.TLS_EXTENSION_ORDER
 
 
+def _wreq_tls_options(fingerprint: TlsFingerprint) -> Any:
+    """``wreq.TlsOptions`` carrying this account's extension order, or ``None``.
+
+    ``None`` means the order cannot be represented here (wreq missing, or an id
+    outside :data:`WREQ_EXTENSION_MEMBERS`); the caller keeps the preset order
+    and says so instead of claiming a rotation.
+    """
+    parts = [part for part in str(fingerprint.extension_order or "").split("-") if part]
+    members = [WREQ_EXTENSION_MEMBERS.get(part) for part in parts]
+    if not members or any(name is None for name in members):
+        return None
+    module = _http_backend.wreq_module()
+    if module is None:
+        return None
+    try:
+        extension_types = [getattr(module.ExtensionType, str(name)) for name in members]
+        return module.TlsOptions(extension_permutation=extension_types)
+    except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
+        logger.debug("tls_fingerprint: wreq TlsOptions unavailable (%s)", type(exc).__name__)
+        return None
+
+
 def apply_to_session(session: Any, config: Mapping[str, Any] | None = None) -> TlsFingerprint:
     """Install the current thread's extension order on an existing session.
 
@@ -322,20 +369,34 @@ def apply_to_session(session: Any, config: Mapping[str, Any] | None = None) -> T
     failure is never fatal: the account simply keeps the preset order, which is
     what every account had before this module existed.
 
-    A session from another backend (``sms_tool.transport.http_backend.WreqSession``) has
-    no ``curl_options`` at all. Assigning one anyway would *look* like success --
-    Python happily grows an attribute nobody reads -- and the run would report a
-    rotated ClientHello it never sent. The presence check below is therefore the
-    guard, and the summary says what actually happened.
+    Both backends install the *same* per-account order. ``wreq`` takes it as a
+    ``TlsOptions(extension_permutation=[...])`` on a rebuilt client (ids mapped
+    through :data:`WREQ_EXTENSION_MEMBERS`), so the LibreSSL-style
+    ``CurlOpt.TLS_EXTENSION_ORDER`` string remains the single derivation and the
+    two stacks cannot drift.
+
+    A session that carries neither seam (a duck-typed stand-in, or a stack whose
+    order cannot be represented) must not *look* like success: assigning an
+    unused attribute would report a rotated ClientHello that was never sent, so
+    the summary keeps the honest ``backend-without-extension-order:<backend>``
+    reason instead.
     """
     fingerprint = current_tls_fingerprint(config)
     if not fingerprint.active:
         return fingerprint
     if not hasattr(session, "curl_options"):
+        options = _wreq_tls_options(fingerprint)
+        setter = getattr(session, "set_tls_options", None)
+        if options is not None and callable(setter):
+            try:
+                if setter(options):
+                    return fingerprint
+            except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
+                logger.debug("tls_fingerprint: wreq tls_options rejected (%s)", type(exc).__name__)
         return TlsFingerprint(
             profile=fingerprint.profile,
             family=fingerprint.family,
-            reason=f"backend-without-curl-options:{getattr(session, '_sms_http_backend', 'unknown')}",
+            reason=f"backend-without-extension-order:{getattr(session, '_sms_http_backend', 'unknown')}",
         )
     try:
         existing = getattr(session, "curl_options", None)
@@ -354,6 +415,7 @@ def apply_to_session(session: Any, config: Mapping[str, Any] | None = None) -> T
 
 __all__ = [
     "VERIFIED_EXTENSION_ORDERS",
+    "WREQ_EXTENSION_MEMBERS",
     "TlsFingerprint",
     "TlsFingerprintConfig",
     "apply_to_session",

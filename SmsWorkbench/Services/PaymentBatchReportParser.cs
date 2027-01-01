@@ -1,5 +1,6 @@
 using System.Text.Json;
 using SmsWorkbench.Localization;
+using SmsWorkbench.Models;
 
 namespace SmsWorkbench.Services
 {
@@ -182,6 +183,34 @@ namespace SmsWorkbench.Services
                 ? quotaElement.GetRawText()
                 : "{}";
             return Loc.T("Seashore 额度：") + quota;
+        }
+
+        public static IReadOnlyList<PaymentOperationRow> ParsePaymentOperations(JsonElement report)
+        {
+            var rows = new List<PaymentOperationRow>();
+            if (report.ValueKind != JsonValueKind.Object
+                || !report.TryGetProperty("records", out JsonElement records)
+                || records.ValueKind != JsonValueKind.Array)
+                return rows;
+            foreach (JsonElement record in records.EnumerateArray())
+            {
+                if (record.ValueKind != JsonValueKind.Object)
+                    continue;
+                rows.Add(new PaymentOperationRow(
+                    OperationId: JsonString(record, "operation_id"),
+                    IdempotencyKeyHash: JsonString(record, "idempotency_key_hash"),
+                    Status: JsonString(record, "status"),
+                    Stage: JsonString(record, "stage"),
+                    PaymentMethod: JsonString(record, "payment_method"),
+                    Operation: JsonString(record, "operation"),
+                    Attempt: JsonInt(record, "attempt"),
+                    ReplayBlocked: JsonBool(record, "replay_blocked"),
+                    RequiresReconciliation: JsonBool(record, "requires_reconciliation"),
+                    ReconciledVerdict: JsonString(record, "reconciled_verdict"),
+                    ErrorCode: JsonString(record, "error_code"),
+                    UpdatedAt: JsonInt(record, "updated_at").ToString()));
+            }
+            return rows;
         }
 
         public static string FormatPaymentOperations(JsonElement report)

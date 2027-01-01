@@ -246,9 +246,9 @@ def _new_registration_session(proxy: str = "", *, config: Any = None) -> Any:
     The per-account TLS ClientHello override is installed here as well, so every
     caller of this factory (the stage runner, the resume path, ``probe``) gets
     the same JA3 rather than only the ones that remember to ask for it.  See
-    :mod:`sms_tool.transport.tls_fingerprint`; a ``wreq`` session reports
-    ``backend-without-curl-options`` there because the permutation is a libcurl
-    option, not a transport-independent idea.
+    :mod:`sms_tool.transport.tls_fingerprint`; a ``wreq`` session takes the same
+    per-account order as ``TlsOptions(extension_permutation=...)`` and only
+    reports ``backend-without-extension-order`` when no order can be installed.
 
     The transport itself comes from :mod:`sms_tool.transport.http_backend`, which is
     ``curl_cffi`` unless ``PROTOCOL_HTTP_CLIENT`` / ``protocol_http_backend``
