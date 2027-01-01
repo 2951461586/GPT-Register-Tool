@@ -147,6 +147,23 @@ fn _normalize_cfworker_messages(
     Ok(PyList::new(py, out)?.into_any().unbind())
 }
 
+/// `_emails_from_value`.
+#[pyfunction]
+#[pyo3(name = "_emails_from_value", signature = (value))]
+fn _emails_from_value(py: Python<'_>, value: Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+    let value: serde_json::Value = crate::pyconv::FromPy::from_py(&value).map_err(error)?;
+    py.detach(move || port::_emails_from_value(value))
+        .map_err(error)
+}
+
+/// `_message_recipients`.
+#[pyfunction]
+#[pyo3(name = "_message_recipients", signature = (msg))]
+fn _message_recipients(py: Python<'_>, msg: Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+    let msg: serde_json::Value = crate::pyconv::FromPy::from_py(&msg).map_err(error)?;
+    py.detach(move || port::_message_recipients(msg)).map_err(error)
+}
+
 pub fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let sub = PyModule::new(parent.py(), "cfworker_html")?;
     sub.add_function(wrap_pyfunction!(_strip_leading_css, &sub)?)?;
@@ -154,6 +171,8 @@ pub fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     sub.add_function(wrap_pyfunction!(_extract_emails, &sub)?)?;
     sub.add_function(wrap_pyfunction!(_decode_rfc822_body, &sub)?)?;
     sub.add_function(wrap_pyfunction!(_normalize_cfworker_messages, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(_emails_from_value, &sub)?)?;
+    sub.add_function(wrap_pyfunction!(_message_recipients, &sub)?)?;
     parent.add_submodule(&sub)?;
     Ok(())
 }

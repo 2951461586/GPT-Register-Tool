@@ -33,6 +33,7 @@ import hashlib
 import importlib.util
 import logging
 import os
+import threading
 from collections.abc import Mapping
 from datetime import timedelta
 from http.client import responses
@@ -120,13 +121,40 @@ def configured_canary_percent() -> int:
     return pct
 
 
+_BOUND_BACKEND = threading.local()
+
+
+def bind_protocol_backend(backend: object) -> str:
+    """Pin one account's transport stack on this worker thread (``""`` clears).
+
+    An account's TLS stack is part of its fingerprint: switching it between
+    registration and a later relogin/probe changes the ClientHello for the same
+    account. The backend chosen at registration is stored on the identity and
+    re-bound here, so the canary cannot flip a recorded account.
+    """
+    name = str(backend or "").strip().lower()
+    value = name if name in BACKENDS else ""
+    _BOUND_BACKEND.name = value
+    return value
+
+
+def bound_protocol_backend() -> str:
+    """The backend pinned to this worker thread by ``bind_protocol_backend``."""
+    return str(getattr(_BOUND_BACKEND, "name", "") or "")
+
+
 def select_backend(*, impersonate: str = "", canary_seed: str = "") -> tuple[str, str]:
     """Resolve ``(backend, reason)`` for one session, honoring opt-in ``wreq`` canary sampling.
 
     Explicit ``PROTOCOL_HTTP_CLIENT=wreq`` remains strictly fail-closed. Canary
     sampling only activates when the base backend is ``curl_cffi`` and ``wreq``
-    is both installed and supports the active impersonation profile.
+    is both installed and supports the active impersonation profile. A backend
+    pinned on the thread (the account's recorded stack) wins over both, so an
+    account never switches stack between registration and relogin.
     """
+    pinned = bound_protocol_backend()
+    if pinned:
+        return pinned, "pinned"
     base = configured_backend()
     if base == "wreq":
         return "wreq", "configured"
@@ -338,6 +366,8 @@ def new_session(*, proxy: str = "", canary_seed: str = "") -> Any:
     session: Any = WreqSession(proxy=proxy) if backend == "wreq" else _new_curl_session(proxy=proxy)
     try:
         setattr(session, "_sms_http_backend_reason", reason)
+        if backend == "curl_cffi":
+            setattr(session, "_sms_http_backend", "curl_cffi")
     except (AttributeError, TypeError):
         pass
     return session
@@ -667,6 +697,8 @@ __all__ = [
     "ProtocolBackendError",
     "WreqCookies",
     "WreqSession",
+    "bind_protocol_backend",
+    "bound_protocol_backend",
     "capabilities",
     "configured_backend",
     "configured_canary_percent",

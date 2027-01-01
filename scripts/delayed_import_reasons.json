@@ -471,6 +471,26 @@
     "sms_tool/payment/canary.py -> sms_tool.paypal.proxy": {
       "reason": "deferred",
       "why": "2026-12-31 T0 canary: the egress probe is the layer-4 PayPal adapter; payment is layer 5, so a module-scope import would be an outward edge (same rule payment/egress.py already follows)."
+    },
+    "sms_tool/transport/backoff.py -> sms_tool.proxy.entry": {
+      "reason": "deferred",
+      "why": "429 熔断按出口隔离 (2027-01-02): egress_key 需要唯一的 session-token 剥离实现 sms_tool.proxy.entry.strip_session_id；transport 与 proxy 同处第 5 层但分属不同包，模块级导入会推高冻结的 transport -> proxy 模块级边计数，所以在函数内导入，只取那一个纯函数。"
+    },
+    "sms_tool/payment/egress_state.py -> sms_tool.proxy.health": {
+      "reason": "deferred",
+      "why": "跨账本只读视图 (2027-01-02): egress_state.reputation 需要按同一个 proxy 字符串询问注册侧账本 (ProxyHealthTracker.cooldown_remaining)。payment 与 proxy 同为第 5 层但分属不同包，模块级导入会推高冻结的 payment -> proxy 模块级边计数，所以在函数内导入。"
+    },
+    "sms_tool/payment/egress_state.py -> sms_tool.proxy.entry": {
+      "reason": "deferred",
+      "why": "跨账本只读视图 (2027-01-02): reputation 输出必须脱敏（代理凭据不得进入报告），redact_proxy_url 的唯一实现在 sms_tool.proxy.entry；模块级导入会推高冻结的 payment -> proxy 边计数，故在函数内导入。"
+    },
+    "sms_tool/accounts/account_identity.py -> sms_tool.transport.http_backend": {
+      "reason": "deferred",
+      "why": "协议后端钉死 (2027-01-02): bind_account_identity 要把账号注册时记录的 protocol_backend 绑定到当前 worker 线程（防止同一账号 curl_cffi/wreq 切换导致 JA3 变化）。accounts -> transport 是冻结的模块级边计数，且 auth_headers 已在函数内延迟导入，因此在函数内导入 http_backend 的 bind_protocol_backend。"
+    },
+    "sms_tool/upi_link/_extract.py -> sms_tool.kernel.native_loader": {
+      "reason": "deferred",
+      "why": "UPI 抽取单元 (2027-01-02): _upi_native() 只在热路径首次调用时加载 upi-extract-rs 句柄；upi_link -> kernel 的模块级边计数已冻结（4 条），函数内导入保持该计数不变，且纯 Python 回退不需要 native loader。"
     }
   }
 }

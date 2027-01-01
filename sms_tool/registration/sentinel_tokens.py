@@ -22,6 +22,7 @@ from ..proxy.entry import (
 from ..observability.operator_output import emit as _emit
 from ..sentinel import client as _sentinel_client
 from ..kernel.native_loader import load_native_module
+from ..kernel.coercion import as_float as _as_float, as_int as _as_int
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,27 +62,6 @@ _sentinel_provider_health: dict[str, dict[str, float]] = {}
 # existing call-sites keep working while the bodies live in one place.
 _redact_proxy_url = _phone_redact_proxy_url
 _redact_proxy_text = _phone_redact_proxy_text
-
-
-def _as_int(value, default: int = 0) -> int:
-    """``int(value)`` that never raises.
-
-    The provider-health / metrics counters are read back from a hand-editable
-    cache; a malformed value must degrade to the default, not abort token
-    issuance. Mirrors the safe-coercion convention used by ``ProxyStateStore``.
-    """
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
-
-
-def _as_float(value, default: float = 0.0) -> float:
-    """``float(value)`` that never raises."""
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _safe_json_loads(text, default=None):

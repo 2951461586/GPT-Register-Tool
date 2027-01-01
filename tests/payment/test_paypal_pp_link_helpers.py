@@ -31,7 +31,6 @@ from sms_tool.payment.pp_link_helpers import (
     find_url_in_value,
     is_paypal_ba_approve_url,
     normalize_proxy_template,
-    proxy_for_country_template,
     reserve_billing_variant,
     resolve_external_redirect,
     stripe_amount_details,
@@ -99,93 +98,6 @@ def test_normalize_proxy_template_passes_blank_input_through_unchanged(value):
 def test_normalize_proxy_template_is_idempotent():
     once = normalize_proxy_template("1.2.3.4:8080:user:pass")
     assert normalize_proxy_template(once) == once
-
-
-# ─────────────────────── proxy_for_country_template ──────────────────────────
-
-
-def test_proxy_for_country_replaces_the_region_token():
-    out = proxy_for_country_template("user-region-us:pass@1.2.3.4:8080", "DE")
-    assert out == "http://user-region-DE:pass@1.2.3.4:8080"
-
-
-def test_proxy_for_country_is_case_insensitive_on_input_and_uppercases_output():
-    out = proxy_for_country_template("user-region-us:pass@1.2.3.4:8080", "de")
-    assert out == "http://user-region-DE:pass@1.2.3.4:8080"
-
-
-def test_proxy_for_country_keeps_jp_sticky_city_suffix():
-    """JP keeps its -st-/-city- sticky routing; every other country drops it."""
-    template = "user-region-jp-st-tokyo-city-tokyo-sid-9:pass@1.2.3.4:8080"
-    assert "st-tokyo-city-tokyo" in proxy_for_country_template(template, "JP")
-    assert "st-tokyo-city-tokyo" not in proxy_for_country_template(template, "US")
-
-
-def test_proxy_for_country_returns_the_template_untouched_when_no_region_token():
-    """A credentialed template carrying no region token is returned unchanged.
-
-    The ``-XX`` fallback can only fire for a password-less proxy:
-    ``rpartition("@")`` leaves ``:password`` at the end of *userinfo*, so
-    ``-[A-Za-z]{2}$`` never matches a credentialed one.
-
-    After the delegation to ``phone_proxy.match_proxy_region`` every *known*
-    provider template (``region-XX`` / ``geo-XX`` / ``custom_zone_XX`` /
-    Kookeey password) is rewritten, so this branch now covers only credentials
-    that genuinely carry no region token.  Returning them untouched is the
-    honest outcome — there is nothing to rewrite, and silently inventing a
-    region would be worse than leaving it be.
-    """
-    template = "user-xx:pass@1.2.3.4:8080"
-    assert proxy_for_country_template(template, "US") == "http://user-xx:pass@1.2.3.4:8080"
-
-
-def test_proxy_for_country_fallback_fires_for_a_passwordless_proxy():
-    out = proxy_for_country_template("user-xx@1.2.3.4:8080", "US")
-    assert out == "http://user-US@1.2.3.4:8080"
-
-
-@pytest.mark.parametrize("country", ["", "   ", None])
-def test_proxy_for_country_returns_the_template_when_no_country_requested(country):
-    template = "user-region-us:pass@1.2.3.4:8080"
-    assert proxy_for_country_template(template, country) == "http://user-region-us:pass@1.2.3.4:8080"
-
-
-def test_proxy_for_country_returns_empty_for_an_empty_template():
-    assert proxy_for_country_template("", "US") == ""
-
-
-def test_proxy_for_country_is_idempotent_for_the_same_country():
-    template = "user-region-us:pass@1.2.3.4:8080"
-    once = proxy_for_country_template(template, "DE")
-    assert proxy_for_country_template(once, "DE") == once
-
-
-def test_proxy_for_country_inherits_9http_geo_template():
-    """The rewrite is delegated, so 9http's ``geo-XX`` routes too.
-
-    This helper used to hard-code ``region-[A-Za-z]{2}``: a 9http credential
-    came back untouched while the caller believed the egress was retargeted.
-    """
-    template = "SYNTHACCT10-geo-VN-sid-mwT3-ttl-5:secret@global.9http.com:9091"
-    out = proxy_for_country_template(template, "US")
-    assert "geo-US" in out
-    assert "geo-VN" not in out
-    # ...and the provider tag must survive, not be rewritten to region-US.
-    assert "region-US" not in out
-
-
-def test_proxy_for_country_inherits_ipwo_custom_zone_template():
-    template = "acct_custom_zone_US_sid_1_time_5:secret@us.ipwo.net:7878"
-    out = proxy_for_country_template(template, "JP")
-    assert "custom_zone_JP" in out
-    assert "custom_zone_US" not in out
-
-
-def test_proxy_for_country_inherits_kookeey_password_template():
-    template = "gate.kookeey.info:1000:user:pass-JP-abc123-5m"
-    out = proxy_for_country_template(template, "GB")
-    assert "pass-GB-abc123-5m" in out
-    assert "pass-JP-abc123-5m" not in out
 
 
 # ──────────────────────── is_paypal_ba_approve_url ───────────────────────────

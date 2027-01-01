@@ -715,40 +715,16 @@
       "name": "pp-link-helpers-rs",
       "module": "sms_payment_rs.pp_link_helpers",
       "unit": "sms_tool/payment/pp_link_helpers.py",
-      "cases": 160,
-      "speedup": "1.6×",
+      "cases": 73,
+      "speedup": "1.4×",
       "exports": [
         {
           "name": "normalize_proxy_template",
           "file": "sms_tool/payment/pp_link_helpers.py",
-          "line": 707,
+          "line": 699,
           "params": [
             {
               "name": "template",
-              "ts_type": "string",
-              "optional": false,
-              "rest": false
-            }
-          ],
-          "returns": "string",
-          "is_async": false,
-          "is_generator": false,
-          "type_params": [],
-          "uses_instanceof": false
-        },
-        {
-          "name": "proxy_for_country_template",
-          "file": "sms_tool/payment/pp_link_helpers.py",
-          "line": 734,
-          "params": [
-            {
-              "name": "template",
-              "ts_type": "string",
-              "optional": false,
-              "rest": false
-            },
-            {
-              "name": "country",
               "ts_type": "string",
               "optional": false,
               "rest": false
@@ -763,7 +739,7 @@
         {
           "name": "is_paypal_ba_approve_url",
           "file": "sms_tool/payment/pp_link_helpers.py",
-          "line": 790,
+          "line": 736,
           "params": [
             {
               "name": "url",
@@ -1045,7 +1021,7 @@
       "module": "sms_payment_rs.qualification_states",
       "unit": "sms_tool/payment/qualification_states.py",
       "cases": 176,
-      "speedup": "1.5×",
+      "speedup": "2.0×",
       "exports": [
         {
           "name": "qualification_state",
@@ -1112,6 +1088,51 @@
             }
           ],
           "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "upi-extract-rs",
+      "module": "sms_payment_rs.upi_extract",
+      "unit": "sms_tool/upi_link/__init__.py",
+      "cases": 130,
+      "speedup": "1.2×",
+      "exports": [
+        {
+          "name": "_upi_scrape_page_identity",
+          "file": "sms_tool/upi_link/session.py",
+          "line": 330,
+          "params": [
+            {
+              "name": "html",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_upi_collect_urls",
+          "file": "sms_tool/upi_link/_extract.py",
+          "line": 537,
+          "params": [
+            {
+              "name": "payload",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string[]",
           "is_async": false,
           "is_generator": false,
           "type_params": [],

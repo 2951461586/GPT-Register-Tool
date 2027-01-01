@@ -16,3 +16,4 @@ pub mod qualification_batch_parse;
 pub mod qualification_parse;
 pub mod qualification_states;
 pub mod team_trial;
+pub mod upi_extract;

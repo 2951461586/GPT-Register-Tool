@@ -39,6 +39,7 @@ from collections.abc import Mapping
 from typing import Any, NamedTuple
 
 from ..kernel import cookie_header
+from ..kernel.coercion import as_text as _text
 
 #: ``auth_context`` keys that carry a device id, most authoritative first.
 #: ``device_id``/``oai_did`` are what ``payment/qualification.py:_auth_context``
@@ -89,14 +90,6 @@ class AccountIdentity(NamedTuple):
     @property
     def has_cookie(self) -> bool:
         return bool(self.cookie_header)
-
-
-def _text(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, str):
-        return value.strip()
-    return str(value).strip()
 
 
 def cookie_pairs(value: Any) -> list[tuple[str, str]]:

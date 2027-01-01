@@ -8,6 +8,7 @@ from typing import Any
 
 from ..store.account_seed import extract_access_token, load_account_seed
 from ..observability.token_telemetry import access_token_telemetry
+from ..kernel.coercion import as_int as _as_int
 
 
 def ensure_payment_access_token(
@@ -192,10 +193,3 @@ def _probe_error_code(probe: dict[str, Any]) -> str:
     if status_code:
         return f"access_token_probe_http_{status_code}"
     return str(probe.get("error") or probe.get("status") or "access_token_probe_failed")
-
-
-def _as_int(value: Any) -> int:
-    try:
-        return int(value or 0)
-    except (TypeError, ValueError):
-        return 0

@@ -224,6 +224,22 @@ def _register_protocol_card_args(parser: argparse.ArgumentParser) -> None:
         help="Inspect/reconcile an existing oaics_ custom checkout without submitting payment",
     )
     parser.add_argument(
+        "--payment-operation",
+        nargs="+",
+        default=None,
+        metavar="ARG",
+        help=(
+            "Payment idempotency ledger: `--payment-operation list` prints every record "
+            "(status, replay_blocked, error_code); `--payment-operation resolve <id> <paid|failed>` "
+            "closes one record after a manual check of the provider side"
+        ),
+    )
+    parser.add_argument(
+        "--payment-operation-note",
+        default=None,
+        help="Operator note stored on the record resolved by --payment-operation",
+    )
+    parser.add_argument(
         "--protocol-auto-3ds",
         action="store_true",
         help="Submit the 3DS device fingerprint for a requires_action intent instead of stopping at challenge_required",

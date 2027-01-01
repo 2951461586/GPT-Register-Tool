@@ -36,23 +36,12 @@ from collections.abc import Mapping
 from typing import Any
 
 from .upi_identity_store import account_entry, ledger_transaction, read_ledger
+from ..kernel.coercion import as_int as _int, as_text as _text
 
 #: How long a ``blocked`` fingerprint stays "cooling" (seconds).  Same 30
 #: minutes the reference uses; long enough to stop hammering one template
 #: inside a batch, short enough that a recovered account is not stuck.
 FINGERPRINT_COOLDOWN_SECONDS = 1800
-
-
-def _text(value: Any) -> str:
-    return "" if value is None else str(value).strip()
-
-
-def _int(value: Any, default: int = 0) -> int:
-    """Parse an int defensively: a hand-edited ledger must not raise here."""
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _fingerprint_entry(ledger: dict[str, Any], key: str) -> dict[str, Any]:

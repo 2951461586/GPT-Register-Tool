@@ -49,19 +49,15 @@ def test_pp_link_helpers_rust_matches_python_fallback(monkeypatch: pytest.Monkey
     ]
 
     rust_norm = [pp_link_helpers.normalize_proxy_template(t) for t in templates]
-    rust_cc = [pp_link_helpers.proxy_for_country_template(t, cc) for t in templates for cc in ("DE", "jp", "")]
     rust_url = [pp_link_helpers.is_paypal_ba_approve_url(u) for u in urls]
 
     monkeypatch.setattr(pp_link_helpers, "_NATIVE_NORMALIZE_PROXY_TEMPLATE", None)
-    monkeypatch.setattr(pp_link_helpers, "_NATIVE_PROXY_FOR_COUNTRY_TEMPLATE", None)
     monkeypatch.setattr(pp_link_helpers, "_NATIVE_IS_PAYPAL_BA_APPROVE_URL", None)
 
     py_norm = [pp_link_helpers.normalize_proxy_template(t) for t in templates]
-    py_cc = [pp_link_helpers.proxy_for_country_template(t, cc) for t in templates for cc in ("DE", "jp", "")]
     py_url = [pp_link_helpers.is_paypal_ba_approve_url(u) for u in urls]
 
     assert rust_norm == py_norm
-    assert rust_cc == py_cc
     assert rust_url == py_url
 
 

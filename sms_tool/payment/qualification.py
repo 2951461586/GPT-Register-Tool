@@ -77,6 +77,7 @@ from .qualification_states import (
     qualification_state,
 )
 from ..kernel.native_loader import load_native_module
+from ..kernel.coercion import as_int as _as_int
 
 logger = logging.getLogger(__name__)
 
@@ -113,13 +114,6 @@ _REASON_CURRENCY_UNKNOWN = "currency_unknown"
 _PROBE_KIND_PAYPAL = "paypal"
 _PROBE_KIND_GCASH = "gcash"
 _PROBE_KIND_STRIPE = "stripe"
-
-
-def _as_int(value: Any, default: int = 0) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 # ── configuration ────────────────────────────────────────────────────────────

@@ -19,6 +19,42 @@ from urllib.parse import urlsplit
 from ..payment.checkout_contract import PLUS_TRIAL_CAMPAIGN_ID
 
 
+_NATIVE_UPI_UNSET = object()
+_NATIVE_UPI: Any = _NATIVE_UPI_UNSET
+
+
+def _upi_native() -> Any:
+    """Lazy handle on the ``upi-extract-rs`` Rust unit (``sms-payment-rs``).
+
+    Imported inside the function: ``upi_link -> kernel`` is a frozen module-level
+    edge count, and ``upi_link`` only needs the loader on the hot path.
+    """
+    global _NATIVE_UPI
+    if _NATIVE_UPI is _NATIVE_UPI_UNSET:
+        try:
+            from ..kernel.native_loader import load_native_module
+
+            _NATIVE_UPI = load_native_module(
+                "sms-payment-rs", "sms_payment_rs.upi_extract", "RUST_ANYTHING_UNIT_UPI_EXTRACT"
+            )
+        except (ImportError, OSError, ValueError):
+            _NATIVE_UPI = None
+    return _NATIVE_UPI
+
+
+def _upi_jsonable(value: Any, depth: int = 0) -> bool:
+    """True for shapes the JSON bridge converts without losing a type (fast check)."""
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return True
+    if depth > 12:
+        return False
+    if isinstance(value, dict):
+        return all(isinstance(key, str) and _upi_jsonable(item, depth + 1) for key, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return all(_upi_jsonable(item, depth + 1) for item in value)
+    return False
+
+
 # ─── UPI 辅助函数 ──────────────────────────────────────────────────────────────
 
 
@@ -536,6 +572,12 @@ def _upi_extract_next_action(data: Any) -> dict:
 
 def _upi_collect_urls(payload: Any, found: list[str] | None = None) -> list[str]:
     """参考实现 ``collect_urls``: 递归收集 payload 里所有 http(s) URL 与 data:image。"""
+    native = _upi_native()
+    if found is None and native is not None and _upi_jsonable(payload):
+        try:
+            return list(native._upi_collect_urls(payload))
+        except (TypeError, ValueError):
+            pass
     if found is None:
         found = []
     if isinstance(payload, str):

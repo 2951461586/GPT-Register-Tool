@@ -52,6 +52,7 @@ from urllib.parse import urlsplit
 
 from .entry import _mask_credentials
 from ..kernel.native_loader import load_native_module
+from ..kernel.coercion import as_int as _as_int
 
 _NATIVE_PROXY_SCREENING = load_native_module(
     "sms-kernel-rs", "sms_kernel_rs.proxy_screening", "RUST_ANYTHING_UNIT_PROXY_SCREENING"
@@ -328,14 +329,6 @@ class ScreeningPass:
             "error_code": self.error_code,
             "error": self.error,
         }
-
-
-def _as_int(value: Any, default: int = 0) -> int:
-    """Coerce an external/optional number without raising (probe data is untrusted)."""
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _elapsed_ms(started: float) -> int:

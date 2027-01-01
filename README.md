@@ -28,7 +28,7 @@
 
 - **自动化注册与接码**：支持协议直连与多浏览器驱动双泳道注册、多供应商邮箱 OTP 与手机接码、断点续跑及 AT 200 验真。
 - **账号与支付工作流**：内置账号测活、401 分层恢复、离线 JWT 巡检、Plus / GPT Team 5 席位试用检测、原生 Team 托管提链、协议绑卡支付与统一外部提链服务器对接，支持 Codex / CPA / SUB2API 导入导出。
-- **高性能与本机隔离**：内置进程内 Rust Sentinel VM（零 Node.js 依赖）与 [5 个领域 PyO3 扩展（88 个热点单元）](docs/current/rust-acceleration.md)；配置分片、Session 与运行数据默认存放在本机用户目录，不写入 Git。
+- **高性能与本机隔离**：内置进程内 Rust Sentinel VM（零 Node.js 依赖）与 [5 个领域 PyO3 扩展（89 个热点单元）](docs/current/rust-acceleration.md)；配置分片、Session 与运行数据默认存放在本机用户目录，不写入 Git。
 
 当前发布说明：[release-v2027.01.01.md](docs/releases/release-v2027.01.01.md)（🎉 新年快乐！）
 
@@ -41,7 +41,6 @@
 | PepeIP | <a href="https://app.pepeip.com/login?ref=YR6T"><img src="./docs/sponsors/pepeip.jpg" width="1024" alt="PepeIP 佩佩代理" /></a><br>**[PepeIP 佩佩代理](https://app.pepeip.com/login?ref=YR6T)** 独享静态 IP 资源，专注住宅 IP 代理服务，满足账号管理、网页自动化、数据采集等多种需求，可定制 IP，企业直采优惠多多！ |
 | 2chat.cc | <a href="https://2chat.cc/register?aff=4GAFVGKUWLAK"><img src="./docs/sponsors/2chat.png" width="1024" alt="2chat.cc" /></a><br>**[2chat.cc](https://2chat.cc/register?aff=4GAFVGKUWLAK)** 一个接口，连接主流 AI 模型。统一 API 接入，灵活 Token 中转，简单高效，不降智，GPT 0.07x。[立即了解 2chat.cc](https://2chat.cc/register?aff=4GAFVGKUWLAK) |
 | IPOasis | <a href="https://www.ipoasis.com/?utm_source=github&utm_medium=sponsor&utm_campaign=github_sponsor&utm_content=GPT-Register-Tool"><img src="./docs/sponsors/ipoasis.png" width="1024" alt="IPOasis 全球代理" /></a><br>**[IPOasis](https://www.ipoasis.com/?utm_source=github&utm_medium=sponsor&utm_campaign=github_sponsor&utm_content=GPT-Register-Tool)** 覆盖全球 195+ 个国家和地区，拥有 8000 万+ IP 资源，提供动态住宅、静态住宅、移动及数据中心代理。 支持灵活的地区定位与购买规格选择，提供稳定可靠的代理连接，满足账号管理、网页自动化和数据采集等多种需求。[立即免费试用 IPOasis](https://www.ipoasis.com/?utm_source=github&utm_medium=sponsor&utm_campaign=github_sponsor&utm_content=GPT-Register-Tool)，解锁灵活可靠的全球代理资源。 |
-| Browser302 | <a href="https://browser302.com/?ref=0a1860d671cd05b69e&utm_source=github&utm_medium=sponsor&utm_campaign=gpt_register_tool"><img src="./docs/sponsors/browser302.png" width="1024" alt="Browser302 云端反检测浏览器" /></a><br>**[Browser302 云端反检测浏览器](https://browser302.com/?ref=0a1860d671cd05b69e&utm_source=github&utm_medium=sponsor&utm_campaign=gpt_register_tool) × [Proxy302 全球住宅代理](https://proxy302.com/?ref=0a1860d671cd05b69e&utm_source=github&utm_medium=sponsor&utm_campaign=gpt_register_tool)** 覆盖 195+ 国家动态粘性与独享静态住宅 IP，提供 C++ 源码级反检测 Chromium 159（Win32 Direct3D11 · 0 Runtime.enable · ?humanize=guard 拟人轨迹）一行 Stealth CDP 免本机内存直连。 GPT-Register-Tool 用户专属首月 $5 开通 Pro 优惠码：`XMAS5` |
 
 [![Buy me AI tokens](https://buymeatokens.com/api/badge/2951461586)](https://buymeatokens.com/2951461586?ref=badge)
 
@@ -61,7 +60,7 @@
 | **协议一致性与风控隔离** | 账号 ↔ 代理会话槽绑定，指纹语言与时区随出口 GeoIP 自动对齐；内置进程内 Sentinel Token 签发、网络三段预检与 403/429 熔断保护，避免无效消耗邮箱或 OTP |
 | **存量测活与账号治理** | Session JSON + SQLite 双层索引；支持并发测活、离线 JWT 快速巡检（`--inspect-accounts`）、401 分层重登恢复、2FA 自动登记、Plus 与 GPT Team 5 席位试用资格探测，以及 Codex / CPA / SUB2API 一键导入导出 |
 | **16 种提链与协议卡付** | 14 种支付方式经 `sms_tool/pay_link/extract_server.py` 对接外部提链服务；`upi` 走进程内原生提取（`native_upi`，`sms_tool/upi_link`）；另内置 GPT Team 5 席位试用托管提链（`team_trial`）与非验证码 Stripe `cs_` / ChatGPT `oaics_` 协议直付引擎，遇 3DS 挑战自动中止并交还链接 |
-| **原生 Rust 加速** | `native/sentinel_vm/` 编译为进程内 `sentinel_vm.dll` FFI，零 Node.js 运行时依赖；5 个领域 PyO3 扩展（88 个热点单元）加速 199 个热点函数，零 `unsafe`、零 MinGW 运行时 DLL，详见 [Rust 原生加速架构](docs/current/rust-acceleration.md) |
+| **原生 Rust 加速** | `native/sentinel_vm/` 编译为进程内 `sentinel_vm.dll` FFI，零 Node.js 运行时依赖；5 个领域 PyO3 扩展（89 个热点单元）加速 202 个热点函数，零 `unsafe`、零 MinGW 运行时 DLL，详见 [Rust 原生加速架构](docs/current/rust-acceleration.md) |
 | **现代化桌面工作台** | 浅色 / 深色 / 跟随系统三态主题与中英双语切换；实时吞吐与失败分类状态栏、可折叠日志/队列底栏、代理池内联测速、关闭隐藏到托盘（`Ctrl+Alt+R` 唤回）及工作区配置/账号库一键备份恢复 |
 
 ## 架构简述
@@ -72,7 +71,7 @@
 
 - **五层单向依赖**：按「表面层 → CLI / 命令适配 → 应用工作流 → Provider / 驱动 / 持久化适配 → 标准库内核（`sms_tool/kernel/`）」分层，模块导入严格向内（以 `scripts/layer_manifest.json` 为单一权威）。
 - **桌面读写双通道**：WPF 客户端通过 `PythonBackendClient` 子进程与版本化 `@@SMSWORKBENCH_V2@@` 信封执行写任务（代理凭据仅经环境变量传递，不进 `argv`），通过 `DesktopReadClient` 常驻 JSONL 通道无副作用读取快照。
-- **Rust 原生底座与自动化门禁**：`native/sentinel_vm/` 提供进程内 Sentinel VM FFI，`rust/` 下 5 个领域 PyO3 扩展（88 个 `rust-anything` 热点单元）加速 199 个热点函数（32,252 条录制用例 100% 一致，0 `unsafe`；88 个单单元 bridge crate 全部通过上游 `rust-anything gate` 录制与 held-out fuzz 门禁）；跨语言契约清单与分层棘轮由预提交钩子与 GitHub Actions CI 全程守卫。
+- **Rust 原生底座与自动化门禁**：`native/sentinel_vm/` 提供进程内 Sentinel VM FFI，`rust/` 下 5 个领域 PyO3 扩展（89 个 `rust-anything` 热点单元）加速 202 个热点函数（33,157 条录制用例 100% 一致，0 `unsafe`；88 个单单元 bridge crate 全部通过上游 `rust-anything gate` 录制与 held-out fuzz 门禁）；跨语言契约清单与分层棘轮由预提交钩子与 GitHub Actions CI 全程守卫。
 
 详细设计见 [架构与边界说明](docs/architecture.md)、[桌面端 UI 架构](docs/current/ui-architecture.md)、[Rust 加速架构](docs/current/rust-acceleration.md) 与 [目录职责](docs/directory-map.md)。
 

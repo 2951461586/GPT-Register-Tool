@@ -317,8 +317,14 @@ class FingerprintPool:
         except Exception:
             return ProxyGeo(country=hint, source="hint") if hint else _EMPTY_GEO
 
-    def next(self, proxy: str | None = None) -> ProtocolEnvironmentProfile:
+    def next(self, proxy: str | None = None, seed: str | None = None) -> ProtocolEnvironmentProfile:
         """Return a weighted profile, geo-aligned to the proxy exit.
+
+        ``seed`` (default: the bound account device seed) makes the draw
+        reproducible per account, the way the browser pool's ``select(seed)``
+        already is: the same account re-selected on a relogin or retry keeps its
+        profile instead of drawing a new one. Without any seed the draw stays
+        weighted-random so a seed-less batch still spreads across the pool.
 
         With ``allowed_countries`` configured, the check runs on the
         geo-bound result: a mismatch is logged (time-rate-limited) and the
@@ -348,7 +354,15 @@ class FingerprintPool:
                 profile = self._profiles[self._index % len(self._profiles)]
                 self._index += 1
             else:
-                profile = random.choices(self._profiles, weights=self._weights, k=1)[0]
+                draw_seed = str(seed if seed is not None else (_device_seed() or "")).strip()
+                if draw_seed:
+                    # Separate hash domain from the hardware/screen derivations
+                    # that key on the same device seed.
+                    digest = hashlib.sha256(f"{draw_seed}:fingerprint-profile".encode("utf-8")).digest()
+                    rng = random.Random(int.from_bytes(digest[:8], "big"))
+                    profile = rng.choices(self._profiles, weights=self._weights, k=1)[0]
+                else:
+                    profile = random.choices(self._profiles, weights=self._weights, k=1)[0]
         aligned = self._with_geo(profile, proxy)
         if allowed and str(aligned.country or "").upper() not in allowed:
             self._warn_allowed_mismatch(allowed, aligned)

@@ -45,17 +45,11 @@ from .screening import (
     screen_pool,
     summarize,
 )
+from ..kernel.coercion import as_int as _as_int
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_LANE = "protocol_registration"
-
-
-def _as_int(value: Any, default: int = 0) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _entries(proxies: Iterable[str]) -> list[str]:

@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from ..kernel.state_file import atomic_write_text
+from ..kernel.coercion import as_int as _int, as_text as _text
 
 
 LEASE_DIRNAME = "upi_lease"
@@ -51,17 +52,6 @@ _LOCK_TIMEOUT_SECONDS = 5.0
 
 _guard = threading.Lock()
 _holdings: dict[str, str] = {}
-
-
-def _text(value: Any) -> str:
-    return "" if value is None else str(value).strip()
-
-
-def _int(value: Any, default: int) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _runtime_file(cfg: Mapping[str, Any] | None, name: str) -> Path:

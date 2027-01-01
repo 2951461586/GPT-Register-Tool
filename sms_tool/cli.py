@@ -1086,6 +1086,9 @@ def _dispatch_payment_cli(args) -> bool:
     if getattr(args, "seashore_quota", False):
         _seashore_quota(args)
         return True
+    if getattr(args, "payment_operation", None):
+        payment_commands.payment_operation(args, _payment_command_context())
+        return True
     if getattr(args, "protocol_card_quote", False) or getattr(args, "protocol_card_pay", False):
         _protocol_card_payment(args)
         return True

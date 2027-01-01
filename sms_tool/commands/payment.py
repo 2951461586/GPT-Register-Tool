@@ -532,6 +532,44 @@ def extract_server_quota(args: Any, context: PaymentCommandContext) -> None:
         raise SystemExit(1)
 
 
+def payment_operation(args: Any, context: PaymentCommandContext) -> None:
+    """List or resolve payment idempotency ledger records (runtime/payment_operations)."""
+    from ..operation_journal import PaymentOperationStore
+
+    action = [str(part).strip() for part in (getattr(args, "payment_operation", None) or [])]
+    store = PaymentOperationStore.from_config(context.runtime_config or {})
+    if action and action[0] == "list":
+        records = store.list_records()
+        blocked = [row for row in records if row["replay_blocked"]]
+        result: dict[str, Any] = {
+            "ok": True,
+            "records": records,
+            "total": len(records),
+            "replay_blocked": len(blocked),
+        }
+    elif action and action[0] == "resolve" and len(action) >= 3:
+        try:
+            result = store.resolve(
+                action[1],
+                verdict=action[2],
+                note=str(getattr(args, "payment_operation_note", None) or ""),
+            )
+        except ValueError as exc:
+            result = {"ok": False, "error": str(exc)}
+    else:
+        result = {
+            "ok": False,
+            "error": "payment_operation_usage",
+            "usage": "--payment-operation list | --payment-operation resolve <id> <paid|failed>",
+        }
+    if bool(getattr(args, "desktop_ipc", False)):
+        _emit_desktop_ipc(result, args)
+    else:
+        _emit(json.dumps(result, ensure_ascii=False, indent=2))
+    if not result.get("ok"):
+        raise SystemExit(1)
+
+
 def seashore_quota(args: Any, context: PaymentCommandContext) -> None:
     """Sign in to the Seashore publisher API and print the CDK quota as JSON."""
     result = _link_manager().query_seashore_quota(runtime_config=context.runtime_config)

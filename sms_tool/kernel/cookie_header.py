@@ -17,13 +17,28 @@ header" had drifted apart:
 pure-Python fallback and the shape used by everything else, so the chunking
 and prefix rules can no longer disagree per caller.
 
-Leaf: imports nothing from ``sms_tool``, so any layer may use it.
+Leaf: imports only ``kernel.native_loader`` (same directory) so any layer may
+use it; the cookie parsing fast path is the ``cookie-header-rs`` Rust unit with
+the pure-Python bodies below as the fallback.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+
+from .native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
+
+_NATIVE_COOKIE_HEADER = load_native_module(
+    "sms-kernel-rs", "sms_kernel_rs.cookie_header", "RUST_ANYTHING_UNIT_COOKIE_HEADER"
+)
+_NATIVE_SESSION_TOKEN = getattr(_NATIVE_COOKIE_HEADER, "session_token_from_cookie", None)
+
+
+def _json_shape(value: Any) -> bool:
+    """True for the JSON-shaped inputs the native bridge can convert."""
+    return value is None or isinstance(value, (_NATIVE_SCALAR_TYPES, list, tuple, dict))
+
 
 #: Cookie names that carry the NextAuth session token. The unprefixed spelling
 #: appears on non-``https`` dev origins.
@@ -39,7 +54,7 @@ def cookie_pairs(value: Any) -> list[tuple[str, str]]:
 
     A ``requests``/``curl_cffi`` cookie jar is a mapping, an account payload
     stores a header string, and a list of name/value mappings also reaches this
-    from parsed session JSON, so neither shape may raise.
+    from parsed session JSON, so every shape is accepted as-is.
     """
     if value is None:
         return []
@@ -123,6 +138,11 @@ def session_token_from_cookie(value: Any) -> str:
     the fast path and parity with it is pinned by
     ``tests/governance/test_wave9_rust_parity.py``.
     """
+    if _NATIVE_SESSION_TOKEN is not None and _json_shape(value):
+        try:
+            return str(_NATIVE_SESSION_TOKEN(value))
+        except (TypeError, ValueError):
+            pass
     chunks: dict[int, str] = {}
     for item in str(value if isinstance(value, str) else cookie_header_text(value)).split(";"):
         name, sep, cookie_value = item.partition("=")

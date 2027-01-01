@@ -37,6 +37,7 @@ from typing import Any
 
 from .upi_identity_store import env_flag, env_number
 from .upi_identity_store import ledger_transaction, read_ledger, store_path
+from ..kernel.coercion import as_int as _int, as_text as _text
 
 #: File name next to ``upi_identity.json``.
 EXIT_HEALTH_FILENAME = "upi_exit_health.json"
@@ -48,17 +49,6 @@ DEFAULT_MAX_BLOCKS = 1
 #: A pool this small is never allowed to be fully poisoned: with three or fewer
 #: candidate exits, skipping "the blocked one" can mean skipping the only exit.
 DEFAULT_MIN_POOL = 3
-
-
-def _text(value: Any) -> str:
-    return "" if value is None else str(value).strip()
-
-
-def _int(value: Any, default: int) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def health_enabled(cfg: Mapping[str, Any] | None = None) -> bool:
@@ -185,6 +175,24 @@ def block_reason(proxy: Any, *, cfg: Mapping[str, Any] | None = None) -> str:
         return ""
     reason = _text(entry.get("last_reason")) or "blocked"
     return f"{reason} ({remaining:.0f}s left)"
+
+
+def block_remaining(proxy: Any, *, cfg: Mapping[str, Any] | None = None) -> float:
+    """Seconds this exit stays risk-blocked (0 when clear)."""
+    key = _key(proxy)
+    if not key or not health_enabled(cfg):
+        return 0.0
+    try:
+        exits = read_health(cfg).get("exits")
+    except (OSError, TypeError, ValueError):
+        return 0.0
+    entry = exits.get(key) if isinstance(exits, Mapping) else None
+    if not isinstance(entry, Mapping):
+        return 0.0
+    try:
+        return max(0.0, float(entry.get("blocked_until") or 0.0) - time.time())
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def should_skip(

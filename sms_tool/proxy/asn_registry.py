@@ -46,6 +46,7 @@ from contextlib import contextmanager
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from ..kernel.coercion import as_int as _as_int
 
 logger = logging.getLogger(__name__)
 
@@ -115,13 +116,6 @@ def _proxy_key(proxy: str | None) -> str:
         return "" if key == ":0" else key
     except Exception:
         return ""
-
-
-def _as_int(value: Any, default: int = 0) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _json_dict(value: Any) -> dict[str, Any]:

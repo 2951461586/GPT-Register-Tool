@@ -28,5 +28,6 @@ fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     units::qualification_parse::register(m)?;
     units::qualification_states::register(m)?;
     units::team_trial::register(m)?;
+    units::upi_extract::register(m)?;
     Ok(())
 }

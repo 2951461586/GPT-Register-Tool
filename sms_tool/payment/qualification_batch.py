@@ -51,6 +51,7 @@ from .qualification_states import (
     QUALIFICATION_UNKNOWN,
 )
 from ..kernel.native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
+from ..kernel.coercion import as_int as _as_int
 
 _NATIVE_QUALIFICATION_BATCH_PARSE = load_native_module(
     "sms-payment-rs",
@@ -586,13 +587,6 @@ def _runtime_config() -> Any:
     from ..config import CFG
 
     return CFG
-
-
-def _as_int(value: Any, default: int = 0) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _breaker() -> "BatchCircuitBreaker":

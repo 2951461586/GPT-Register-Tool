@@ -214,13 +214,13 @@ above.
 <!-- ratchet-numbers:begin architecture -->
 | Measure | Value |
 | --- | --- |
-| Module-level cross-directory edges | 696 |
+| Module-level cross-directory edges | 714 |
 | Directory pairs | 135 |
 | Mutual pairs / minority-direction edges | 4 / 7 |
-| Delayed cross-directory edges | 363 |
-| Delayed imports in the package | 518 (baseline 518) |
+| Delayed cross-directory edges | 370 |
+| Delayed imports in the package | 525 (baseline 525) |
 | Functions at or above 150 lines | 0 (frozen, `scripts/function_length_ratchet.py`) |
-| Claimed tracked `sms_tool` modules | 387 of 387 (0 unclaimed, 38 directory-map groups) |
+| Claimed tracked `sms_tool` modules | 388 of 388 (0 unclaimed, 38 directory-map groups) |
 <!-- ratchet-numbers:end architecture -->
 
 `tests/config/test_pilens_scope_config.py` pins the scope and the formatting

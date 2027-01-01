@@ -22,13 +22,10 @@ from collections.abc import Mapping
 from typing import Any
 
 from .upi_identity_store import account_entry, ledger_transaction
+from ..kernel.coercion import as_text as _text
 
 #: How long an account stays marked "cannot produce a zero-amount link".
 ZERO_INELIGIBLE_SECONDS = 86400
-
-
-def _text(value: Any) -> str:
-    return "" if value is None else str(value).strip()
 
 
 def _record(ledger: dict[str, Any], key: str) -> dict[str, Any]:

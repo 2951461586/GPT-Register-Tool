@@ -26,6 +26,7 @@ from .entry import (
     parse_proxy_list,
     rebuild_proxy_credentials,
 )
+from ..kernel.coercion import as_int as _as_int
 
 _KOOKEEY_PASSWORD_RE = re.compile(r"^(?P<base>.+?)-(?P<cc>[A-Za-z]{2})-(?P<sid>[A-Za-z0-9]+)-(?P<ttl>\d+[smhd])$")
 
@@ -369,13 +370,6 @@ def select_operation_proxy(
     # input and enabled registration affinity still win — they are placed first
     # by ``operation_proxy_candidates`` and have a single member.
     return selected.proxy
-
-
-def _as_int(value: Any, default: int = 0) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def proxy_affinity(proxy: str | None, *, pool_index: int) -> dict[str, Any]:

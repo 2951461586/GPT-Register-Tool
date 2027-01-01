@@ -26,6 +26,7 @@ from typing import Any
 
 from .entry import parse_proxy, rotate_session
 from .screening import ScreeningSample, mask_proxy, screen_proxy
+from ..kernel.coercion import as_int as _as_int
 
 #: Quality floor used by the reference's dynamic path. Kept as a default rather
 #: than a hard-coded 80 so a pool with thinner evidence can opt down explicitly.
@@ -116,13 +117,6 @@ def _first_registration_proxy(proxy: Mapping[str, Any] | None) -> str:
             if str(item or "").strip():
                 return str(item).strip()
     return ""
-
-
-def _as_int(value: Any, default: int) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 @dataclass

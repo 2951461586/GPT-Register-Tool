@@ -162,7 +162,7 @@
       "module": "sms_kernel_rs.env_loader",
       "unit": "sms_tool/kernel/env_loader.py",
       "cases": 205,
-      "speedup": "1.7×",
+      "speedup": "1.4×",
       "exports": [
         {
           "name": "_parse_lines",
@@ -809,7 +809,7 @@
       "name": "proxy-screening-rs",
       "module": "sms_kernel_rs.proxy_screening",
       "unit": "sms_tool/proxy/screening.py",
-      "cases": 137,
+      "cases": 267,
       "speedup": "2.6×",
       "exports": [
         {
@@ -986,7 +986,7 @@
       "module": "sms_kernel_rs.stage_proxy_key",
       "unit": "sms_tool/proxy/stage_health.py",
       "cases": 436,
-      "speedup": "1.7×",
+      "speedup": "1.5×",
       "exports": [
         {
           "name": "proxy_key",
@@ -1013,7 +1013,7 @@
       "module": "sms_kernel_rs.tls_fingerprint",
       "unit": "sms_tool/transport/tls_fingerprint.py",
       "cases": 241,
-      "speedup": "1.3×",
+      "speedup": "1.4×",
       "exports": [
         {
           "name": "permute_extension_order",
@@ -1136,7 +1136,7 @@
       "module": "sms_kernel_rs.proxy_routing",
       "unit": "sms_tool/proxy/routing.py",
       "cases": 748,
-      "speedup": "1.3×",
+      "speedup": "1.3–1.4×",
       "exports": [
         {
           "name": "parse_lane_proxy_pool",
@@ -1243,6 +1243,33 @@
             }
           ],
           "returns": "string[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        }
+      ]
+    },
+    {
+      "name": "cookie-header-rs",
+      "module": "sms_kernel_rs.cookie_header",
+      "unit": "sms_tool/kernel/cookie_header.py",
+      "cases": 155,
+      "speedup": "1.7×",
+      "exports": [
+        {
+          "name": "session_token_from_cookie",
+          "file": "sms_tool/kernel/cookie_header.py",
+          "line": 113,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string",
           "is_async": false,
           "is_generator": false,
           "type_params": [],

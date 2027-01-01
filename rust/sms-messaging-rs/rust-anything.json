@@ -9,13 +9,13 @@
       "name": "cfworker-html-rs",
       "module": "sms_messaging_rs.cfworker_html",
       "unit": "sms_tool/providers/cfworker_client.py",
-      "cases": 413,
+      "cases": 1182,
       "speedup": "4.0×",
       "exports": [
         {
           "name": "_display_text",
           "file": "sms_tool/providers/cfworker_client.py",
-          "line": 469,
+          "line": 518,
           "params": [
             {
               "name": "value",
@@ -33,7 +33,7 @@
         {
           "name": "_strip_leading_css",
           "file": "sms_tool/providers/cfworker_client.py",
-          "line": 488,
+          "line": 542,
           "params": [
             {
               "name": "value",
@@ -51,7 +51,7 @@
         {
           "name": "_extract_emails",
           "file": "sms_tool/providers/cfworker_client.py",
-          "line": 292,
+          "line": 308,
           "params": [
             {
               "name": "data",
@@ -76,7 +76,7 @@
         {
           "name": "_decode_rfc822_body",
           "file": "sms_tool/providers/cfworker_client.py",
-          "line": 441,
+          "line": 472,
           "params": [
             {
               "name": "raw",
@@ -94,7 +94,7 @@
         {
           "name": "_normalize_cfworker_messages",
           "file": "sms_tool/providers/cfworker_client.py",
-          "line": 395,
+          "line": 393,
           "params": [
             {
               "name": "messages",
@@ -132,6 +132,42 @@
             }
           ],
           "returns": "unknown[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_emails_from_value",
+          "file": "sms_tool/providers/cfworker_client.py",
+          "line": 654,
+          "params": [
+            {
+              "name": "value",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string[]",
+          "is_async": false,
+          "is_generator": false,
+          "type_params": [],
+          "uses_instanceof": false
+        },
+        {
+          "name": "_message_recipients",
+          "file": "sms_tool/providers/cfworker_client.py",
+          "line": 634,
+          "params": [
+            {
+              "name": "msg",
+              "ts_type": "unknown",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "string[]",
           "is_async": false,
           "is_generator": false,
           "type_params": [],

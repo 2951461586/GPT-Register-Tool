@@ -102,6 +102,8 @@ are omitted.
 | `--payment-method`, `--payment-link-method` | choices: `paypal`, `gopay`, `go_pay`, `go-pay`, `gcash`, `grabpay`, `grab_pay`, `grab-pay`, `upi`, `upiqr`, `upi_qr`, `upi-qr`, `ideal`, `pix`, `kakao`, `kakao_pay`, `kakao-pay`, `blik`, `twint`, `direct_card`, `direct-card`, `directcard`, `direct`, `zhika`, `card`, `checkout`, `momo`, `momo_qr`, `momo-qr`, `momoqr`, `qris`, `qris_id`, `bizum`, `bizum_es`, `naver_pay`, `naverpay`, `naver-pay`, `team_trial`, `team`, `team_5`, `team-trial`, `team5`, `chatgpt_team` | Protocol payment-link method |
 | `--payment-method-id` | value | Pre-tokenized Stripe PaymentMethod ID (pm_...) to reuse in --protocol-card-pay |
 | `--payment-method-proxy` | value | Explicit payment-method creation proxy |
+| `--payment-operation` | `ARG` | Payment idempotency ledger: `--payment-operation list` prints every record (status, replay_blocked, error_code); `--payment-operation resolve <id> <paid\|failed>` closes one record after a manual check of the provider side |
+| `--payment-operation-note` | value | Operator note stored on the record resolved by --payment-operation |
 | `--payment-probe-only` | — | Create Checkout and run Stripe capability detection without creating a payment method |
 | `--payment-qualification-all-methods` | — | Probe every candidate method instead of stopping at the first eligible one. Each candidate is its own Checkout create, so this is a diagnostic mode. |
 | `--payment-qualification-country` | value | Force the ISO country used as billing/request country (default: measure the exit, then fall back to the account's registration_country) |

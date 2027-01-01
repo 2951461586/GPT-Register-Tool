@@ -20,18 +20,12 @@ from ..kernel.paths import output_dir
 from ..session.refresh import load_seed_session
 from ..storage import get_account_record, mark_quota_status, upsert_account
 from typing import Any
-from ..kernel.native_loader import load_native_module
 
 #: Lets the CPA token be supplied by the environment. This token was the same
 #: string as `cfworker_admin_token` and `sub2api.password`, so rotating it used
 #: to require all three services at once. See
 #: docs/current/security-incident-response.md.
 CPA_TOKEN_ENV = "CPA_API_TOKEN"
-
-_NATIVE_CPA_CLASSIFY = load_native_module(
-    "sms-accounts-rs", "sms_accounts_rs.cpa_classify", "RUST_ANYTHING_UNIT_CPA_CLASSIFY"
-)
-_NATIVE_CLASSIFY_CPA_AUTH_FILE = getattr(_NATIVE_CPA_CLASSIFY, "classify_cpa_auth_file", None)
 
 
 def import_cpa_session(
@@ -333,61 +327,6 @@ def refresh_cpa_quota_statuses(emails=None, workers=4, api_url="", api_token="",
         "source": {"count": len(auth_files_result.get("files") or [])},
         "results": results,
     }
-
-
-def classify_cpa_auth_file(item):
-    if _NATIVE_CLASSIFY_CPA_AUTH_FILE is not None and (item is None or isinstance(item, dict)):
-        try:
-            return str(_NATIVE_CLASSIFY_CPA_AUTH_FILE(item))
-        except (TypeError, ValueError):
-            pass
-    status = str((item or {}).get("status") or "").strip().lower()
-    text = " ".join(
-        [
-            str((item or {}).get("status") or ""),
-            str((item or {}).get("status_message") or ""),
-            str((item or {}).get("message") or ""),
-            str((item or {}).get("error") or ""),
-            str(
-                ((item or {}).get("probe") or {}).get("status_code")
-                if isinstance((item or {}).get("probe"), dict)
-                else ""
-            ),
-            str(
-                ((item or {}).get("probe") or {}).get("statusCode")
-                if isinstance((item or {}).get("probe"), dict)
-                else ""
-            ),
-            str(((item or {}).get("probe") or {}).get("error") if isinstance((item or {}).get("probe"), dict) else ""),
-            str(((item or {}).get("probe") or {}).get("raw") if isinstance((item or {}).get("probe"), dict) else ""),
-        ]
-    ).lower()
-    _raw_probe: object = (item or {}).get("probe")
-    probe: dict = _raw_probe if isinstance(_raw_probe, dict) else {}
-    try:
-        probe_status = int(probe.get("status_code") or probe.get("statusCode") or 0)
-    except Exception:
-        probe_status = 0
-    if (
-        re.search(
-            r"\b401\b|unauthorized|auth_unavailable|authentication token has been invalidated|token has been invalidated|refresh_token_expired|refresh token expired|refresh_token_reused|refresh_token_invalidated|invalid_grant",
-            text,
-        )
-        or re.search(
-            r"\bbanned\b|\bsuspended\b|\bdeactivated\b|\bterminated\b|account closed|account_locked|fraud|abuse|违反|封禁",
-            text,
-        )
-        or probe_status == 401
-        or status in {"disabled", "unavailable"}
-        or (item or {}).get("disabled") is True
-        or (item or {}).get("unavailable") is True
-    ):
-        return "token_invalid"
-    if status in {"active", "ok"}:
-        return "active"
-    if re.search(r"timeout|temporarily|context canceled", text):
-        return "transient"
-    return status or "unknown"
 
 
 def extract_cpa_auth_email(item):

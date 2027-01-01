@@ -55,4 +55,41 @@ def prune(config: Mapping[str, Any] | None = None) -> dict[str, int]:
     return removed
 
 
-__all__ = ["prune", "summary"]
+def reputation(proxy: str, config: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Read-only cross-ledger verdict for one exit (no file merging).
+
+    The four stores key rows differently (endpoint template, session-stripped
+    hash, raw-credential hash), so they cannot be joined on-disk. Asking each
+    store about *the same proxy string* is the join that is derivable, and it
+    answers the question the lanes actually miss today: a registration-side
+    Cloudflare cooldown is invisible to the payment planner selecting the same
+    exit.
+    """
+    cfg = _cfg(config)
+    from ..proxy.health import ProxyHealthTracker  # delayed: sibling package, frozen module-level edge count
+
+    registration_seconds = ProxyHealthTracker(cfg, path=None).cooldown_remaining(proxy)
+    paypal_seconds = proxy_state_from_config(cfg).cooling_remaining(proxy)
+    upi_seconds = upi_exit_health.block_remaining(proxy, cfg=cfg)
+    stores = {
+        "registration": {"cooling_seconds": round(registration_seconds, 1)},
+        "paypal_stage": {"cooling_seconds": paypal_seconds},
+        "upi_exit_health": {"cooling_seconds": round(upi_seconds, 1)},
+    }
+    for row in stores.values():
+        row["blocked"] = float(row["cooling_seconds"]) > 0
+    return {
+        "proxy": _redacted(proxy),
+        "blocked": any(row["blocked"] for row in stores.values()),
+        "cooling_stores": [name for name, row in stores.items() if row["blocked"]],
+        "stores": stores,
+    }
+
+
+def _redacted(proxy: str) -> str:
+    from ..proxy.entry import redact_proxy_url
+
+    return redact_proxy_url(str(proxy or ""), empty_placeholder="DIRECT")
+
+
+__all__ = ["prune", "reputation", "summary"]

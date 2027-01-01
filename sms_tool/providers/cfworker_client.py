@@ -32,6 +32,8 @@ _NATIVE_STRIP_LEADING_CSS = getattr(_NATIVE_CFWORKER_HTML, "_strip_leading_css",
 _NATIVE_EXTRACT_EMAILS = getattr(_NATIVE_CFWORKER_HTML, "_extract_emails", None)
 _NATIVE_DECODE_RFC822_BODY = getattr(_NATIVE_CFWORKER_HTML, "_decode_rfc822_body", None)
 _NATIVE_NORMALIZE_CFWORKER_MESSAGES = getattr(_NATIVE_CFWORKER_HTML, "_normalize_cfworker_messages", None)
+_NATIVE_EMAILS_FROM_VALUE = getattr(_NATIVE_CFWORKER_HTML, "_emails_from_value", None)
+_NATIVE_MESSAGE_RECIPIENTS = getattr(_NATIVE_CFWORKER_HTML, "_message_recipients", None)
 
 
 EMAIL_RE = re.compile(r"(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}")
@@ -634,6 +636,11 @@ def _messages_for_mailbox(messages, email, allow_missing_recipient=False):
 def _message_recipients(msg):
     if not isinstance(msg, dict):
         return []
+    if _NATIVE_MESSAGE_RECIPIENTS is not None:
+        try:
+            return _NATIVE_MESSAGE_RECIPIENTS(msg)
+        except (TypeError, ValueError):
+            pass
     values = []
     for key in ("to_address", "recipient", "mailbox", "email", "address", "to"):
         if key in msg:
@@ -652,6 +659,11 @@ def _message_recipients(msg):
 
 
 def _emails_from_value(value):
+    if _NATIVE_EMAILS_FROM_VALUE is not None:
+        try:
+            return _NATIVE_EMAILS_FROM_VALUE(value)
+        except (TypeError, ValueError):
+            pass
     if isinstance(value, dict):
         found = []
         if "emailAddress" in value:

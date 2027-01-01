@@ -45,6 +45,7 @@ def create_registration_identity(
     device_id: str = "",
     auth_session_logging_id: str = "",
     account_key: str = "",
+    protocol_backend: str = "",
     browser_identity: Mapping[str, Any] | None = None,
     config: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -59,6 +60,7 @@ def create_registration_identity(
         "device_id": str(device_id or "").strip(),
         "auth_session_logging_id": str(auth_session_logging_id or "").strip(),
         "account_key": str(account_key or "").strip(),
+        "protocol_backend": str(protocol_backend or "").strip().lower(),
     }
     if browser_identity:
         identity["browser_identity"] = dict(browser_identity)
@@ -103,6 +105,9 @@ def account_identity(account: Mapping[str, Any] | None) -> dict[str, Any]:
     identity["auth_session_logging_id"] = str(
         identity.get("auth_session_logging_id") or value.get("auth_session_logging_id") or ""
     ).strip()
+    identity["protocol_backend"] = (
+        str(identity.get("protocol_backend") or value.get("protocol_backend") or "").strip().lower()
+    )
     identity.setdefault("account_key", str(value.get("account_key") or value.get("email") or "").strip())
     if identity.get("browser_identity") is None and value.get("browser_identity"):
         identity["browser_identity"] = dict(value["browser_identity"])
@@ -128,6 +133,11 @@ def bind_account_identity(identity_or_account: Mapping[str, Any] | None) -> dict
     device_id = str(identity.get("device_id") or "").strip()
     if device_id:
         set_fingerprint_device(device_id)
+    from ..transport.http_backend import bind_protocol_backend
+
+    # Always re-bind, including the empty case: worker threads are reused, and
+    # an account without a recorded stack must not inherit the previous one.
+    bind_protocol_backend(identity.get("protocol_backend"))
     return identity
 
 

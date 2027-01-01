@@ -1,5 +1,6 @@
 pub mod auth_headers;
 pub mod auth_wire;
+pub mod cookie_header;
 pub mod env_loader;
 pub mod error_classification;
 pub mod geo_payload_parse;

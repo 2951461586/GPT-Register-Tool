@@ -40,6 +40,7 @@ from typing import Any
 
 from .upi_identity_store import env_flag, env_text
 from .upi_identity_store import account_entry, ledger_transaction
+from ..kernel.coercion import as_int as _int
 
 #: Email domains offered when generating a billing address.
 EMAIL_DOMAINS: tuple[str, ...] = ("gmail.com", "outlook.com", "icloud.com", "hotmail.com")
@@ -184,14 +185,6 @@ _MAX_PROBE = 20000
 #: Billing text script.  Only ``latin`` is implemented on purpose -- see
 #: :func:`billing_script`.
 _SCRIPTS: frozenset[str] = frozenset({"latin"})
-
-
-def _int(value: Any, default: int = 0) -> int:
-    """Parse an int defensively; a malformed seed must not raise."""
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def billing_script() -> str:

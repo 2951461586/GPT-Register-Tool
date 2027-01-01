@@ -1,7 +1,6 @@
 """Dual-mode Python vs Rust parity tests for wave-2 `rust-anything` crates.
 
 Covers `gmail-html-rs`, `data-saver-rs`, `http-utils-rs`, `sms-code-rs`, and
-`cpa-classify-rs`, asserting identical outputs between the compiled PyO3 fast
 path and the pure-Python fallback.
 """
 
@@ -9,7 +8,6 @@ from __future__ import annotations
 
 import pytest
 
-from sms_tool.importers import cpa
 from sms_tool.phone import sms_utils
 from sms_tool.providers import mailbox_gmail
 from sms_tool.registration_drivers import data_saver
@@ -119,29 +117,4 @@ def test_sms_code_rust_matches_python_fallback(monkeypatch: pytest.MonkeyPatch) 
     rust_out = [sms_utils._extract_sms_code(sample) for sample in samples]
     monkeypatch.setattr(sms_utils, "_NATIVE_EXTRACT_SMS_CODE", None)
     py_out = [sms_utils._extract_sms_code(sample) for sample in samples]
-    assert rust_out == py_out
-
-
-def test_cpa_classify_rust_matches_python_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    if cpa._NATIVE_CPA_CLASSIFY is None:
-        pytest.skip("cpa-classify-rs native extension not built in this environment")
-
-    samples = [
-        None,
-        {},
-        {"status": "active", "status_message": "ok", "probe": {"status_code": 200}},
-        {
-            "status": "error",
-            "status_message": "authentication token has been invalidated",
-            "probe": {"status_code": 401},
-        },
-        {"status": "error", "message": "context canceled", "probe": {"status_code": 504}},
-        {"status": "unknown", "error": "Account suspended for abuse", "probe": {"status_code": 403}},
-        {"status": "ok", "disabled": True},
-        {"status": "pending", "message": "账号已封禁"},
-        {"status": "custom_state", "message": "waiting", "probe": {}},
-    ]
-    rust_out = [cpa.classify_cpa_auth_file(sample) for sample in samples]
-    monkeypatch.setattr(cpa, "_NATIVE_CLASSIFY_CPA_AUTH_FILE", None)
-    py_out = [cpa.classify_cpa_auth_file(sample) for sample in samples]
     assert rust_out == py_out

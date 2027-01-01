@@ -211,20 +211,20 @@ def _default_otp_timeout(mailbox) -> int:
     return deps.default_otp_timeout_for_provider(getattr(mailbox, "provider", ""))
 
 
-def _existing_login_send_failure(otp_send_response):
+def _existing_login_send_failure(otp_send_response, proxy=""):
     """Map a failed ``email-otp/send`` onto the caller's result tuple.
 
-    429 arms the process-wide registration rate-limit circuit: the throttle is
-    per-exit, not per-address (measured 2026-09-14: three addresses in one run,
-    each preceded by a full signup attempt), so the rest of the batch must wait
-    instead of being spent against a throttled endpoint. The signup lane's
-    circuit, ``Retry-After`` parser and wording are reused rather than inventing
-    a second policy here.
+    429 arms the rate-limit circuit for the *exit* this account ran on: the
+    throttle is per-exit, not per-address (measured 2026-09-14: three addresses
+    in one run, each preceded by a full signup attempt), so only workers on that
+    exit must wait -- an exit-less call still arms the shared circuit. The signup
+    lane's circuit, ``Retry-After`` parser and wording are reused rather than
+    inventing a second policy here.
     """
     status = getattr(otp_send_response, "status_code", 0)
     if status == 429:
         retry_after = float(deps._retry_after_seconds(otp_send_response, default=300.0))
-        deps.mark_registration_rate_limited(retry_after)
+        deps.mark_registration_rate_limited(retry_after, egress=deps.egress_key(proxy))
         return ({"ok": False, "error": f"registration_rate_limited:retry_after={retry_after:.0f}s"}, None)
     return ({"ok": False, "error": f"existing_login_otp_send_failed:{status}"}, None)
 
@@ -286,7 +286,7 @@ def _existing_login_otp(
         sentinel_so_token=fresh_so or sentinel_so_token,
     )
     if not ok:
-        return _existing_login_send_failure(otp_send_response)
+        return _existing_login_send_failure(otp_send_response, proxy=proxy)
 
     email_cfg = deps.current_config_data().get("email_registration", {})
     poll_timeout = _safe_int(otp_timeout or email_cfg.get("otp_timeout"), _default_otp_timeout(mailbox))

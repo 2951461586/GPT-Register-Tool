@@ -292,6 +292,7 @@ def finalize(workflow: RegistrationWorkflow) -> dict[str, Any]:
             fingerprint_key=str(fingerprint.get("impersonate") or ""),
             device_id=s.device_id,
             auth_session_logging_id=s.session_logging_id,
+            protocol_backend=str(getattr(s.session, "_sms_http_backend", "") or ""),
             config=workflow.config,
         ),
         device_id=s.device_id,

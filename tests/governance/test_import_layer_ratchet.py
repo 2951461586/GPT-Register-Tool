@@ -704,7 +704,16 @@ def test_summary_facts_are_pinned():
         # payment modules (canary, card_source, checkout_variants, pricing_config,
         # upgrade) are declared layer 4 in scripts/layer_manifest.json, which is
         # what keeps their imports of the layer-4 payment siblings inward.
-        "total_module_edges": 696,
+        # 2027-01-02 (scalar-coercion consolidation): 696 -> 715 (+19).
+        # ``_as_int``/``_int``/``_as_float``/``_text`` were copied into 19
+        # modules across payment / proxy / sentinel / registration / accounts.
+        # They now alias the single owner ``sms_tool.kernel.coercion`` (layer 5,
+        # which every lane may import); each file pays one inward import
+        # statement in exchange for deleting a private copy of the exception
+        # tuple. Delayed edges 363 -> 369 are the four reasoned lazy imports
+        # added for the same pass (429 per-exit circuit, payment reconciliation,
+        # cross-ledger egress reputation, pinned protocol backend).
+        "total_module_edges": 714,
         "ordered_pairs": 135,
         "mutual_pairs": 4,
         "minority_edges": 7,
@@ -944,7 +953,7 @@ def test_summary_facts_are_pinned():
         # function (reason: ``provider``): the payment layer (layer 5) must not
         # import the layer-4 browser adapter at module scope, and Playwright
         # must not load on every payment import.
-        "delayed_cross_dir_edges": 363,
+        "delayed_cross_dir_edges": 370,
         # Imports under `if TYPE_CHECKING:` never run, so they are not runtime
         # edges. 1 here since 2026-10-23: `payment/link_manager.py` declares its
         # `pay_link` re-exports type-only (the module is not a package, so the

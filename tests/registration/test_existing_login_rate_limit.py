@@ -100,7 +100,7 @@ class _Recorder:
         return [record["url"] for record in self.calls]
 
 
-def _drive(*, otp_status, otp_headers=None, otp_body=None):
+def _drive(*, otp_status, otp_headers=None, otp_body=None, proxy=""):
     """Run the real function against a scripted transport.
 
     The scripted flow lands on ``/email-verification``, which is the state the
@@ -143,7 +143,7 @@ def _drive(*, otp_status, otp_headers=None, otp_body=None):
             chat_base=CHAT_BASE,
             base_headers={},
             csrf_token="caller-token",
-            proxy="",
+            proxy=proxy,
         )
     return result, recorder
 
@@ -221,6 +221,57 @@ def test_a_400_keeps_the_old_error_and_leaves_the_circuit_closed():
 
     assert result["error"] == f"{LEGACY_PREFIX}400"
     assert registration_concurrency.registration_rate_limit_remaining() == 0
+
+
+# --------------------------------------------------------------------------
+# the circuit is per exit, not per process
+# --------------------------------------------------------------------------
+
+
+def test_a_429_on_one_exit_leaves_another_exit_free_to_run():
+    """One throttled residential exit must not park every other worker."""
+    result, _ = _drive(
+        otp_status=429,
+        otp_headers={"Retry-After": "120"},
+        proxy="http://user-region-jp:secret@gateway.example.com:8000",
+    )
+
+    assert result["error"] == f"{SIGNUP_LANE_PREFIX}120s"
+    throttled = registration_concurrency.rate_limit_egress_key("http://user-region-jp:secret@gateway.example.com:8000")
+    other = registration_concurrency.rate_limit_egress_key("http://user-region-us:secret@gateway.example.com:8000")
+    assert throttled and other and throttled != other
+    assert registration_concurrency.registration_rate_limit_remaining(throttled) > 0
+    assert registration_concurrency.registration_rate_limit_remaining(other) == 0
+    # The shared circuit stays closed: another exit's admission is not refused.
+    assert registration_concurrency.registration_rate_limit_remaining() == 0
+    other_lease = registration_concurrency.acquire_registration_stage("auth_flow", other)
+    assert other_lease is not None
+    other_lease.release()
+    with pytest.raises(RuntimeError) as caught:
+        registration_concurrency.acquire_registration_stage("auth_flow", throttled)
+    assert "registration_rate_limit_circuit_open" in str(caught.value)
+
+
+def test_three_throttled_exits_promote_to_the_shared_circuit():
+    from sms_tool.transport import backoff
+
+    for index in range(backoff.GLOBAL_PROMOTION_EGRESSES - 1):
+        registration_concurrency.mark_registration_rate_limited(60, egress=f"exit-{index}")
+    assert registration_concurrency.registration_rate_limit_remaining() == 0
+
+    registration_concurrency.mark_registration_rate_limited(60, egress="exit-last")
+
+    assert registration_concurrency.registration_rate_limit_remaining() > 0
+
+
+def test_clearing_one_exit_keeps_the_others_armed():
+    registration_concurrency.mark_registration_rate_limited(60, egress="exit-a")
+    registration_concurrency.mark_registration_rate_limited(60, egress="exit-b")
+
+    registration_concurrency.clear_registration_rate_limit("exit-a")
+
+    assert registration_concurrency.registration_rate_limit_remaining("exit-a") == 0
+    assert registration_concurrency.registration_rate_limit_remaining("exit-b") > 0
 
 
 if __name__ == "__main__":

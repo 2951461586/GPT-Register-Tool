@@ -336,3 +336,74 @@ def test_rust_crates_guard_accepts_shared_workspace_cargo_lock(tmp_path):
     crates, problems = guard.validate_crates(rust_dir=rust_root, repo_root=tmp_path)
     assert len(crates) == 1
     assert problems == []
+
+
+# --------------------------------------------------------------------------
+# One owner per recorded fact: `cases.jsonl` owns case counts, the manifest
+# owns the speedup number, the re-measured doc table mirrors it
+# --------------------------------------------------------------------------
+
+
+def _derived_unit_cases(crate: Path, unit: dict) -> int:
+    """Recorded-case count for one unit, using the bridge-crate attribution rule.
+
+    ``rust/unit-cases/<unit>.jsonl`` wins when it exists (shared function names);
+    otherwise the crate's ``cases.jsonl`` rows whose ``fn`` is one of the unit's
+    exports. This is the same rule ``scripts/generate_unit_bridge_crates.py``
+    applies, so the manifest cannot claim a count the gate never sees.
+    """
+    override = RUST_DIR / "unit-cases" / f"{unit['name']}.jsonl"
+    source = override if override.is_file() else crate / "cases.jsonl"
+    export_names = {item["name"] for item in unit.get("exports", [])}
+    count = 0
+    for line in source.read_text(encoding="utf-8").split("\n"):
+        if len(line.strip()) == 0:
+            continue
+        if json.loads(line).get("fn") in export_names:
+            count += 1
+    return count
+
+
+def test_manifest_unit_cases_match_recorded_cases():
+    problems: list[str] = []
+    for crate in sorted(RUST_DIR.glob("*-rs")):
+        manifest_path = crate / "rust-anything.json"
+        if not manifest_path.is_file():
+            continue
+        for unit in json.loads(manifest_path.read_text(encoding="utf-8")).get("units", []):
+            derived = _derived_unit_cases(crate, unit)
+            if int(unit.get("cases", -1)) != derived:
+                problems.append(f"{unit['name']}: manifest cases={unit.get('cases')} != recorded={derived}")
+    assert problems == [], "manifest `cases` drifted from the recorded corpus:\n  " + "\n  ".join(problems)
+
+
+_SPEEDUP_ROW_RE = re.compile(r"^\|\s*`([a-z0-9-]+-rs)`\s*\|[^|]*\|\s*([0-9][0-9.:–\-]*×)\s*\|\s*(.*?)\s*\|\s*$")
+
+
+def test_manifest_speedups_match_the_unit_speedup_table():
+    """`speedup` lives in the manifest; the re-measured doc table must mirror it."""
+    manifests: dict[str, str] = {}
+    for crate in sorted(RUST_DIR.glob("*-rs")):
+        manifest_path = crate / "rust-anything.json"
+        if not manifest_path.is_file():
+            continue
+        for unit in json.loads(manifest_path.read_text(encoding="utf-8")).get("units", []):
+            manifests[unit["name"]] = str(unit.get("speedup") or "")
+
+    doc = (ROOT / "docs/current/rust-acceleration.md").read_text(encoding="utf-8")
+    problems: list[str] = []
+    checked = 0
+    for line in doc.splitlines():
+        match = _SPEEDUP_ROW_RE.match(line.strip())
+        if not match:
+            continue
+        unit, speedup, verdict = match.groups()
+        if unit not in manifests:
+            # A retired unit keeps its last measurement as a record only.
+            assert "retired" in verdict, f"{unit}: row without a manifest unit must say retired"
+            continue
+        checked += 1
+        if manifests[unit] != speedup:
+            problems.append(f"{unit}: manifest speedup={manifests[unit]!r} != doc table {speedup!r}")
+    assert checked >= 10, "the re-measured speedup table was not parsed"
+    assert problems == [], "manifest `speedup` drifted from the doc table:\n  " + "\n  ".join(problems)

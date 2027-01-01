@@ -96,13 +96,6 @@ class TestCpaImportTests:
 
         assert found == str(k12_path)
 
-    def test_classify_cpa_auth_file_detects_401_probe(self):
-        assert (
-            cpa_import.classify_cpa_auth_file({"probe": {"status_code": 401}, "email": "a@liziai.cloud"})
-            == "token_invalid"
-        )
-        assert cpa_import.classify_cpa_auth_file({"status": "active", "email": "a@liziai.cloud"}) == "active"
-
     def test_probe_cpa_codex_quota_formats_available_quota(self):
         class FakeResponse:
             status_code = 200

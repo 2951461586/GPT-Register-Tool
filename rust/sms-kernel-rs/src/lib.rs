@@ -12,6 +12,7 @@ pub mod units;
 fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     units::auth_headers::register(m)?;
     units::auth_wire::register(m)?;
+    units::cookie_header::register(m)?;
     units::env_loader::register(m)?;
     units::error_classification::register(m)?;
     units::geo_payload_parse::register(m)?;

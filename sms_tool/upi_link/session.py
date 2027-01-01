@@ -23,6 +23,8 @@ import uuid
 from ._extract import (
     _upi_int_value,
     _upi_is_provider_decline_text,
+    _upi_jsonable as _extract_jsonable,
+    _upi_native as _extract_native,
 )
 from ..payment.upi_identity import (
     COOKIE_DEVICE_ID,
@@ -336,6 +338,13 @@ def _upi_scrape_page_identity(html: str) -> tuple[str, str, str]:
     these to constants makes the client look stale and self-contradictory.
     """
     text = str(html or "")
+    native = _extract_native()
+    if native is not None and _extract_jsonable(html):
+        try:
+            version_n, build_n, attestation_n = native._upi_scrape_page_identity(html)
+            return str(version_n), str(build_n), str(attestation_n)
+        except (TypeError, ValueError):
+            pass
     version = ""
     build_match = _UPI_PAGE_BUILD_RE.search(text) or _UPI_PAGE_BUILD_ANY_RE.search(text)
     if build_match:

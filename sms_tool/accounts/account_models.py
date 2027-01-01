@@ -7,14 +7,11 @@ from types import MappingProxyType
 from typing import Any, Mapping
 
 from ..kernel.sanitizer import sanitize
+from ..kernel.coercion import as_text as _text
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else MappingProxyType({})
-
-
-def _text(value: Any) -> str:
-    return "" if value is None else str(value)
 
 
 @dataclass(frozen=True)

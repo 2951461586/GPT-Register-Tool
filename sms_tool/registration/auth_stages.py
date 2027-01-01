@@ -238,7 +238,10 @@ def auth_flow(workflow) -> None:
         _emit(_LOGGER, "  Signup lane hint: login (transaction says this address already has a login magic link)")
     if _safe_int(s.signup_state.get("status") or 0) == 429:
         retry_after = _safe_float(s.signup_state.get("retry_after_seconds") or 300, 300.0)
-        _registration_concurrency.mark_registration_rate_limited(retry_after)
+        _registration_concurrency.mark_registration_rate_limited(
+            retry_after,
+            egress=_registration_concurrency.rate_limit_egress_key(s.proxy),
+        )
         workflow._abort(f"registration_rate_limited:retry_after={retry_after:.0f}s")
     if not s.signup_state.get("ok"):
         workflow._abort(f"signup_auth_state:{json.dumps(s.signup_state, ensure_ascii=False)[:300]}")

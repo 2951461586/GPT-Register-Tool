@@ -222,6 +222,91 @@ class PaymentOperationStore:
             gate.discard()
             raise
 
+    def list_records(self) -> list[dict[str, Any]]:
+        """Credential-free summary rows of every ledger record, newest first."""
+        rows: list[dict[str, Any]] = []
+        for path in sorted(self.root.glob("*.json")):
+            try:
+                record = _read_record(path)
+            except PaymentOperationConflict:
+                continue
+            if not record:
+                continue
+            rows.append(
+                {
+                    "idempotency_key_hash": str(record.get("idempotency_key_hash") or path.stem),
+                    "operation_id": str(record.get("operation_id") or ""),
+                    "status": str(record.get("status") or "unknown"),
+                    "stage": str(record.get("stage") or ""),
+                    "payment_method": str(record.get("payment_method") or ""),
+                    "operation": str(record.get("operation") or ""),
+                    "attempt": int(record.get("attempt") or 0),
+                    "side_effect_started": bool(record.get("side_effect_started")),
+                    "requires_reconciliation": bool(record.get("requires_reconciliation")),
+                    "replay_blocked": not _replay_allowed(record),
+                    "reconciled_verdict": str(record.get("reconciled_verdict") or ""),
+                    "error_code": str(record.get("error_code") or ""),
+                    "updated_at": int(record.get("updated_at") or 0),
+                    "finished_at": int(record.get("finished_at") or 0),
+                }
+            )
+        rows.sort(key=lambda row: (-int(row["updated_at"]), row["idempotency_key_hash"]))
+        return rows
+
+    def resolve(self, record_id: str, *, verdict: str, note: str = "") -> dict[str, Any]:
+        """Close one record after a manual check of the provider side.
+
+        ``verdict="paid"`` finalizes it (no replay), ``verdict="failed"`` marks
+        the side effect as not charged and re-opens replay with a replacement
+        card.  The record is never deleted: that file is the replay guard.
+        """
+        wanted = str(record_id or "").strip().lower()
+        if not wanted:
+            raise ValueError("payment_operation_id_required")
+        normalized = "paid" if verdict in {"paid", "completed"} else "failed" if verdict == "failed" else ""
+        if not normalized:
+            raise ValueError(f"payment_operation_verdict_invalid:{verdict}")
+        path = self.root / f"{wanted}.json"
+        if not path.is_file():
+            path = next(
+                (
+                    candidate
+                    for candidate in sorted(self.root.glob("*.json"))
+                    if wanted
+                    in {candidate.stem.lower(), str(_read_record(candidate).get("operation_id") or "").lower()}
+                ),
+                None,
+            )
+            if path is None:
+                raise ValueError("payment_operation_not_found")
+        record = _read_record(path)
+        if not record:
+            raise ValueError("payment_operation_not_found")
+        now = int(time.time())
+        paid = normalized == "paid"
+        record.update(
+            {
+                "status": "completed" if paid else "failed",
+                "requires_reconciliation": False,
+                "retryable": not paid,
+                "reconciled_verdict": normalized,
+                "reconciled_at": now,
+                "reconciled_note": sanitize_text(str(note or ""))[:200],
+                "updated_at": now,
+                "finished_at": now,
+                "sequence": int(record.get("sequence") or 0) + 1,
+            }
+        )
+        _atomic_write(path, record)
+        return {
+            "ok": True,
+            "idempotency_key_hash": str(record.get("idempotency_key_hash") or path.stem),
+            "operation_id": str(record.get("operation_id") or ""),
+            "status": record["status"],
+            "reconciled_verdict": normalized,
+            "replay_allowed": _replay_allowed(record),
+        }
+
 
 def conflict_result(conflict: PaymentOperationConflict) -> dict[str, Any]:
     previous = conflict.record
@@ -247,7 +332,12 @@ def conflict_result(conflict: PaymentOperationConflict) -> dict[str, Any]:
 
 
 def _replay_allowed(record: Mapping[str, Any]) -> bool:
-    if record.get("requires_reconciliation") or record.get("side_effect_started"):
+    if record.get("requires_reconciliation"):
+        return False
+    # A side effect that already started blocks replay -- unless an operator
+    # closed the record after checking the provider side (``resolve`` wrote a
+    # ``reconciled_verdict``; only "failed" re-opens the replay path).
+    if record.get("side_effect_started") and not record.get("reconciled_verdict"):
         return False
     status = str(record.get("status") or "unknown")
     if status == "running":

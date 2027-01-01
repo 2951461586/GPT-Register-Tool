@@ -204,6 +204,27 @@ class StageProxyState:
                 record["last_reason"] = str(reason or "failed")[:200]
             self._save()
 
+    def cooling_remaining(self, proxy: str) -> int:
+        """Seconds until this exit leaves the stage fail-cooldown (0 = usable)."""
+        if not self.enabled or not proxy or self.fail_cooldown_seconds <= 0:
+            return 0
+        key = proxy_key(proxy)
+        now = int(time.time())
+        remaining = 0
+        stages = self._load().get("stages") or {}
+        if not isinstance(stages, Mapping):
+            return 0
+        for group in stages.values():
+            if not isinstance(group, Mapping):
+                continue
+            record = group.get(key)
+            if not isinstance(record, Mapping):
+                continue
+            last_fail = int(record.get("last_fail") or 0)
+            if last_fail and int(record.get("fail") or 0) >= self.fail_skip_after:
+                remaining = max(remaining, self.fail_cooldown_seconds - (now - last_fail))
+        return max(0, remaining)
+
     def record_zero_result(self, proxy: str, country: str, amount: int | None) -> None:
         if not self.enabled or not proxy or amount is None:
             return

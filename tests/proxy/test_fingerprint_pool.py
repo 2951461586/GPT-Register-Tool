@@ -131,3 +131,27 @@ def test_allowed_countries_mismatch_draws_once_and_warns_rate_limited(monkeypatc
     monkeypatch.setattr("sms_tool.transport.fingerprint_pool._ALLOWED_WARN_INTERVAL_SECONDS", 0.0)
     assert pool.next(proxy="socks5://us-exit:1080").country == "US"
     assert len(warnings) == 2
+
+
+def test_the_same_seed_always_draws_the_same_profile():
+    """A relogin/retry for one account must not change its profile."""
+    pool = _pool()
+    first = pool.next(seed="account-device-seed").name
+    for _ in range(20):
+        assert pool.next(seed="account-device-seed").name == first
+
+
+def test_the_bound_device_seed_is_used_when_none_is_passed(monkeypatch):
+    import sms_tool.transport.fingerprint_pool as module
+
+    pool = _pool()
+    monkeypatch.setattr(module, "_device_seed", lambda: "bound-seed-1")
+    first = pool.next().name
+    for _ in range(20):
+        assert pool.next().name == first
+
+
+def test_different_seeds_still_spread_across_the_pool():
+    pool = _pool()
+    seen = {pool.next(seed=f"device-{index}").name for index in range(40)}
+    assert len(seen) > 1

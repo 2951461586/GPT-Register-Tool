@@ -39,6 +39,7 @@ from ..proxy.routing import (
     select_operation_proxy_candidate,
 )
 from ..transport import endpoints
+from ..kernel.coercion import as_int as _as_int
 
 
 CODEX_USAGE_URL = endpoints.CHATGPT_BASE + "/backend-api/wham/usage"
@@ -487,10 +488,3 @@ def _is_token_invalid(status_code: int, error_text: str) -> bool:
         )
         is not None
     )
-
-
-def _as_int(value: Any) -> int:
-    try:
-        return int(value or 0)
-    except (TypeError, ValueError):
-        return 0

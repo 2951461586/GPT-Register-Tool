@@ -15,6 +15,7 @@ from ..transport.auth_state import fetch_client_auth_session_dump as _fetch_clie
 from ..config import current_config_data
 from ..transport.http_client import (
     _retry_after_seconds,
+    egress_key,
     mark_rate_limited as mark_registration_rate_limited,
     request_with_retry,
 )
@@ -35,6 +36,7 @@ __all__ = [
     "_follow_continue_url",
     "_json_or_raw",
     "default_otp_timeout_for_provider",
+    "egress_key",
     "mark_registration_rate_limited",
     "poll_email_otp",
     "_retry_after_seconds",

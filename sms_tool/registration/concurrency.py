@@ -135,29 +135,36 @@ class RegistrationStageLease:
         return f"<RegistrationStageLease {self.group} {state} waited={self.waited_ms:.1f}ms>"
 
 
-def mark_registration_rate_limited(retry_after_seconds: float = 300.0) -> float:
-    """Pause new auth-flow admissions after an upstream HTTP 429."""
+def mark_registration_rate_limited(retry_after_seconds: float = 300.0, egress: str = "") -> float:
+    """Pause auth-flow admissions after a 429, scoped to ``egress`` when known."""
     from ..transport.backoff import mark_rate_limited
 
-    return mark_rate_limited(retry_after_seconds)
+    return mark_rate_limited(retry_after_seconds, egress=egress)
 
 
-def clear_registration_rate_limit() -> None:
+def rate_limit_egress_key(proxy: object) -> str:
+    """Credential-free circuit key for one exit; empty when no proxy is known."""
+    from ..transport.backoff import egress_key
+
+    return egress_key(proxy)
+
+
+def clear_registration_rate_limit(egress: str | None = None) -> None:
     from ..transport.backoff import clear_rate_limit
 
-    clear_rate_limit()
+    clear_rate_limit(egress)
 
 
-def registration_rate_limit_remaining() -> float:
+def registration_rate_limit_remaining(egress: str = "") -> float:
     from ..transport.backoff import rate_limit_remaining
 
-    return rate_limit_remaining()
+    return rate_limit_remaining(egress)
 
 
-def _raise_if_registration_rate_limited(group: str) -> None:
+def _raise_if_registration_rate_limited(group: str, egress: str = "") -> None:
     if group != "auth":
         return
-    remaining = registration_rate_limit_remaining()
+    remaining = registration_rate_limit_remaining(egress)
     if remaining > 0:
         raise RuntimeError(f"registration_rate_limit_circuit_open:retry_after={remaining:.0f}s")
 
@@ -175,7 +182,7 @@ def _record_over_release(group: str) -> None:
         metrics["over_releases"] += 1
 
 
-def acquire_registration_stage(stage: str) -> RegistrationStageLease | None:
+def acquire_registration_stage(stage: str, egress: str = "") -> RegistrationStageLease | None:
     """Acquire the gate for ``stage`` and return the lease the caller owns.
 
     Returns ``None`` when the stage is not concurrency-gated, so callers can
@@ -188,7 +195,7 @@ def acquire_registration_stage(stage: str) -> RegistrationStageLease | None:
     if not group:
         return None
 
-    _raise_if_registration_rate_limited(group)
+    _raise_if_registration_rate_limited(group, egress)
 
     gate = _gate_for(group)
     cross = _cross_gate_for(group)
@@ -198,7 +205,7 @@ def acquire_registration_stage(stage: str) -> RegistrationStageLease | None:
             f"registration stage gate '{group}' stayed saturated locally for over {_LOCAL_GATE_TIMEOUT_SECONDS}s"
         )
     try:
-        _raise_if_registration_rate_limited(group)
+        _raise_if_registration_rate_limited(group, egress)
     except Exception:  # broad-except: compat
         gate.release()
         raise

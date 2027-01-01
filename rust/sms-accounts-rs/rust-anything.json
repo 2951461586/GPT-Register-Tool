@@ -434,33 +434,6 @@
       ]
     },
     {
-      "name": "cpa-classify-rs",
-      "module": "sms_accounts_rs.cpa_classify",
-      "unit": "sms_tool/importers/cpa.py",
-      "cases": 192,
-      "speedup": "1.7×",
-      "exports": [
-        {
-          "name": "classify_cpa_auth_file",
-          "file": "sms_tool/importers/cpa.py",
-          "line": 326,
-          "params": [
-            {
-              "name": "item",
-              "ts_type": "unknown",
-              "optional": false,
-              "rest": false
-            }
-          ],
-          "returns": "string",
-          "is_async": false,
-          "is_generator": false,
-          "type_params": [],
-          "uses_instanceof": false
-        }
-      ]
-    },
-    {
       "name": "desktop-read-batch-rs",
       "module": "sms_accounts_rs.desktop_read_batch",
       "unit": "sms_tool/desktop/read.py",

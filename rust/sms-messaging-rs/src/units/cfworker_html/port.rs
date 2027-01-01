@@ -20,11 +20,19 @@ fn otp_re() -> &'static Regex {
     })
 }
 
+const CFWORKER_EMAIL_PATTERN: &str =
+    r"(?i)[a-z0-9._%+\-\u{0130}\u{0131}]+@[a-z0-9.\-\u{0130}\u{0131}]+\.[a-z\u{0130}\u{0131}]{2,}";
+const CFWORKER_EMAIL_FULL_PATTERN: &str =
+    r"(?i)^[a-z0-9._%+\-\u{0130}\u{0131}]+@[a-z0-9.\-\u{0130}\u{0131}]+\.[a-z\u{0130}\u{0131}]{2,}$";
+
 fn email_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
+        // Python's `re.I` also folds U+0130/U+0131 into `[a-z]` (Unicode simple
+        // lower/upper); Rust's `(?i)` covers U+017F/U+212A only, so the two
+        // Turkish letters are spelled out to keep the match set identical.
         // INFALLIBLE: static literal regex; compilation cannot fail
-        Regex::new(r"(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}").expect("valid regex")
+        Regex::new(CFWORKER_EMAIL_PATTERN).expect("valid regex")
     })
 }
 
@@ -32,7 +40,7 @@ fn email_full_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         // INFALLIBLE: static literal regex; compilation cannot fail
-        Regex::new(r"(?i)^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$").expect("valid regex")
+        Regex::new(CFWORKER_EMAIL_FULL_PATTERN).expect("valid regex")
     })
 }
 
@@ -417,7 +425,7 @@ fn visit_emails(value: &Value, found: &mut Vec<String>) {
         }
         Value::String(s) => {
             for m in email_re().find_iter(s) {
-                found.push(m.as_str().to_ascii_lowercase());
+                found.push(m.as_str().to_lowercase());
             }
         }
         _ => {}
@@ -496,15 +504,15 @@ fn emails_from_value(value: &Value, out: &mut Vec<String>) {
         other => {
             let text = py_str_or_empty(other);
             for m in email_re().find_iter(&text) {
-                out.push(m.as_str().to_ascii_lowercase());
+                out.push(m.as_str().to_lowercase());
             }
         }
     }
 }
 
-fn message_recipients(msg: &Value) -> Vec<String> {
+fn message_recipients(msg: &Value) -> Result<Vec<String>, String> {
     let Some(map) = msg.as_object() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let mut values = Vec::new();
     for key in [
@@ -519,11 +527,33 @@ fn message_recipients(msg: &Value) -> Vec<String> {
             emails_from_value(v, &mut values);
         }
     }
+    // Python iterates ``msg.get(key) or ()``: a list yields its items, a string
+    // yields single characters, a dict yields its keys, and any other truthy
+    // value raises TypeError instead of being skipped.
     for key in ["toRecipients", "recipients"] {
-        if let Some(Value::Array(items)) = map.get(key) {
-            for item in items {
-                emails_from_value(item, &mut values);
+        let Some(value) = map.get(key) else {
+            continue;
+        };
+        if !is_py_truthy(value) {
+            continue;
+        }
+        match value {
+            Value::Array(items) => {
+                for item in items {
+                    emails_from_value(item, &mut values);
+                }
             }
+            Value::String(s) => {
+                for ch in s.chars() {
+                    emails_from_value(&Value::String(ch.to_string()), &mut values);
+                }
+            }
+            Value::Object(obj) => {
+                for key in obj.keys() {
+                    emails_from_value(&Value::String(key.clone()), &mut values);
+                }
+            }
+            _ => return Err(format!("TypeError: '{value}' object is not iterable")),
         }
     }
     let mut unique = Vec::with_capacity(values.len());
@@ -534,7 +564,19 @@ fn message_recipients(msg: &Value) -> Vec<String> {
             unique.push(email);
         }
     }
-    unique
+    Ok(unique)
+}
+
+/// `_emails_from_value`.
+pub fn _emails_from_value(value: serde_json::Value) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    emails_from_value(&value, &mut out);
+    Ok(out)
+}
+
+/// `_message_recipients`.
+pub fn _message_recipients(msg: serde_json::Value) -> Result<Vec<String>, String> {
+    message_recipients(&msg)
 }
 
 fn sender_of(map: &Map<String, Value>) -> String {
@@ -709,7 +751,7 @@ pub fn _normalize_cfworker_messages(
         messages.len()
     });
     for raw_msg in messages {
-        let recipients_for_filter = message_recipients(raw_msg);
+        let recipients_for_filter = message_recipients(raw_msg)?;
         if filter_mailbox {
             let matched = recipients_for_filter.iter().any(|r| r == &target)
                 || (allow_missing_recipient && recipients_for_filter.is_empty());

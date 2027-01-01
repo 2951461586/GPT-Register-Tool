@@ -12,6 +12,7 @@ from ..kernel.native_loader import load_native_module
 from .bundle import SentinelBundleError, sentinel_version, validate_runtime_bundle
 from .native_ffi import SentinelNativeError, native_version, solve_challenge
 from .surface import random_probes
+from ..kernel.coercion import as_float as _as_float, as_int as _as_int
 
 _NATIVE_SENTINEL_RUNNER_PARSE = load_native_module(
     "sms-registration-rs",
@@ -70,22 +71,6 @@ def _platform_for_family(family: str, profile: Mapping[str, Any]) -> str:
 def _safe_error(value: Any) -> str:
     text = str(value or "").replace("\r", " ").replace("\n", " ").strip()
     return text[:500]
-
-
-def _as_int(value: Any, default: int) -> int:
-    """Coerce a profile field to int, falling back on anything malformed."""
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
-
-
-def _as_float(value: Any, default: float) -> float:
-    """Coerce a profile field to float, falling back on anything malformed."""
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def check_sentinel_runner_readiness() -> None:

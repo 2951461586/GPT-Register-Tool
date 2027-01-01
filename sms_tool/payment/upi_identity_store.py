@@ -55,6 +55,7 @@ from typing import Any
 
 from .upi_identity import token_account_id, token_claims
 from ..kernel import env_values, state_file
+from ..kernel.coercion import as_text as _text
 
 #: Ledger file name inside the runtime directory.
 STORE_FILENAME = "upi_identity.json"
@@ -68,10 +69,6 @@ STORE_DIR_ENV = "UPI_IDENTITY_STORE_DIR"
 
 _local_locks: dict[str, threading.RLock] = {}
 _local_guard = threading.Lock()
-
-
-def _text(value: Any) -> str:
-    return "" if value is None else str(value).strip()
 
 
 def _runtime_file(cfg: Mapping[str, Any] | None, filename: str) -> Path:

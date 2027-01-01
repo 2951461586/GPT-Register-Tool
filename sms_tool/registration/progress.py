@@ -14,6 +14,7 @@ from ..kernel.paths import runtime_file
 from .concurrency import (
     RegistrationStageLease,
     acquire_registration_stage,
+    rate_limit_egress_key,
     registration_stage_group,
     registration_stage_metrics,
 )
@@ -51,8 +52,12 @@ class RegistrationProgress:
         attempt: int = 0,
         driver: str = "",
         run_id: str = "",
+        rate_limit_egress: str = "",
     ):
         self.run_id = str(run_id or uuid.uuid4().hex)
+        # Circuit key of the exit this account runs on: a 429 throttles that
+        # exit, not every worker sharing the process.
+        self.rate_limit_egress = str(rate_limit_egress or "")
         self.email = str(email or "")
         # Computed once: the operator log needs a stable per-account anchor so
         # concurrent attempts can be told apart. Without it the human channel
@@ -90,7 +95,7 @@ class RegistrationProgress:
         previous, self._lease = self._lease, None
         if previous is not None:
             previous.release()
-        self._lease = acquire_registration_stage(name)
+        self._lease = acquire_registration_stage(name, self.rate_limit_egress)
         return self._lease.waited_ms if self._lease is not None else 0.0
 
     def release_stage_gate(self) -> None:
@@ -440,6 +445,7 @@ def track_registration(func: Callable[..., dict[str, Any]]) -> Callable[..., dic
             attempt=int(kwargs.get("registration_attempt") or 0),
             driver=driver,
             run_id=run_id,
+            rate_limit_egress=rate_limit_egress_key(kwargs.get("proxy")),
         )
         token = _current.set(progress)
         result: dict[str, Any] | None = None
